@@ -56,6 +56,10 @@
   --color-mck-blue-20: #cfebfa;
   --color-mck-blue-10: #e8f4fa;
   --color-mck-blue-5: #f2f8fc; /* Blue · 5 (Figma UI – Dashboard) */
+  /* The hover fill for icon-only buttons: Blue 5 on a white surface (nav bell, drawer close, row
+     and filter chevrons), white on a blue one (notifications panel, open row header) */
+  --icon-button-hover-tint: var(--color-mck-blue-5);
+  --icon-button-hover-tint-on-blue: var(--color-mck-white);
 
   /* Teal (100/80/60 are the "step gradient" core swatches) */
   --color-mck-teal-100: #106e74; /* Dark Teal* */
@@ -472,7 +476,7 @@
   --app-page-bg: var(--color-mck-blue-10);
   --app-header-bg: var(--color-mck-white);
   /* The notifications button (2535:4111): a 44px circle, white with 16% light blue, Link Blue bell. */
-  --app-header-bell-bg: color-mix(in srgb, var(--color-mck-blue-40) 16%, var(--color-mck-white));
+  --app-header-bell-bg: var(--icon-button-hover-tint);
   --app-header-bell-fg: var(--color-mck-blue-100);
   /* The account menu under the avatar (not in Figma): a white card, Navy · 100 items,
      off-blue on hover and keyboard focus. */
@@ -571,8 +575,8 @@
   --progress-height: 6px;
   --progress-track: rgb(0 169 155 / 0.08);
   --progress-fill: #00a99b;
-  --progress-amber-track: color-mix(in srgb, var(--color-mck-orange-100) 14%, transparent);
-  --progress-amber-fill: var(--color-mck-orange-100);
+  --progress-amber-track: var(--color-mck-orange-10);
+  --progress-amber-fill: var(--color-mck-orange-80);
   --progress-red-track: color-mix(in srgb, var(--color-mck-red-100) 12%, transparent);
   --progress-red-fill: var(--color-mck-red-100);
 
@@ -581,6 +585,7 @@
   --tabs-gap: 2rem;
   --tabs-fg: var(--color-mck-navy-100);
   --tabs-indicator: var(--color-mck-blue-100);
+  --tabs-hover-bg: var(--icon-button-hover-tint); /* Blue · 5 behind a tab being pointed at */
   --tabs-border: var(--cc-line);
   --tabs-description-fg: var(--cc-muted-fg); /* the sentence under the tabs */
 
@@ -600,7 +605,7 @@
   /* An open row (2340:19822): Blue · 10 with a Light Blue · 40 outline, a white toggle */
   --table-expanded-bg: var(--color-mck-blue-10);
   --table-expanded-border: var(--color-mck-blue-40);
-  --table-expanded-toggle-bg: var(--color-mck-white);
+  --table-expanded-toggle-bg: var(--icon-button-hover-tint-on-blue);
   --table-toggle-bg: var(--color-mck-blue-10); /* the row's expand button: 8px corners, 8 padding */
   --table-cta-fade: linear-gradient(90deg, rgb(255 255 255 / 0) 0, var(--color-mck-white) 24px);
 
@@ -637,7 +642,7 @@
   --tone-on-track-fg: var(--color-mck-teal-80);
   --tone-at-risk-fg: var(--color-mck-orange-100);
   --tone-overdue-fg: var(--color-mck-red-100);
-  --ring-size: 3.875rem; /* 62 */
+  --ring-size: 4rem; /* 64 */
   --ring-fg: var(--color-mck-navy-80);
   --ring-on-track: var(--color-mck-teal-60);
   --ring-on-track-track: var(--color-mck-teal-10);
@@ -645,6 +650,10 @@
   --ring-at-risk-track: var(--color-mck-orange-10);
   --ring-overdue: var(--color-mck-red-100);
   --ring-overdue-track: var(--color-mck-red-10);
+  /* The ring card's outline carries the case status */
+  --ring-card-border-on-track: var(--color-mck-teal-20);
+  --ring-card-border-at-risk: var(--color-mck-orange-20);
+  --ring-card-border-overdue: var(--color-mck-red-20);
 
   /* Icon button: 28px round, 1px Link Blue outline, white; inverted (white outline) on the hero */
   --icon-button-size: 1.75rem;
@@ -652,7 +661,7 @@
   --icon-button-fg: var(--color-mck-blue-100);
   --icon-button-border: var(--color-mck-blue-100);
   --icon-button-bg: var(--color-mck-white);
-  --icon-button-square-bg: var(--table-toggle-bg);
+  --icon-button-square-bg: var(--icon-button-hover-tint);
   --icon-button-hover-bg: var(--color-mck-navy-100);
   --icon-button-hover-fg: var(--color-mck-white);
 
@@ -662,12 +671,17 @@
   --search-border: var(--cc-line);
   --search-icon: var(--color-mck-blue-100);
   --search-placeholder: var(--color-mck-navy-80);
+  --search-text: var(--color-mck-navy-100);
+  --search-focus-border: var(--color-mck-gray-60); /* focused and empty: inside the ring */
+  --search-focus-ring: var(--color-mck-navy-100);
+  --search-active-border: var(--color-mck-navy-100); /* focused with text in it */
 
   /* Filter/Tabs (Table / Cards, All Notifications / Unread): a white track with a 0.5px Blue · 60
      border and 4px padding; the selected item is filled Link Blue with white Medium text */
   --segmented-track-bg: var(--color-mck-white);
   --segmented-track-border: var(--color-mck-blue-60);
   --segmented-fg: var(--color-mck-navy-80);
+  --segmented-hover-bg: var(--icon-button-hover-tint); /* Blue · 5, under the option being pointed at */
   --segmented-selected-bg: var(--color-mck-blue-100);
   --segmented-selected-fg: var(--color-mck-white);
   /* On the blue hero (the switch between a user's roles) */
@@ -689,11 +703,13 @@
   --drawer-shadow: -12px 0 40px rgb(20 51 89 / 0.2);
   --drawer-scrim: var(--scrim);
 
-  /* Filter section (accordion): M Semibold title, a 24px toggle on the Light Blue tint, 6px
-     corners, Link Blue chevron */
-  --accordion-toggle-bg: var(--cc-tint);
+  /* Filter section (accordion): M Semibold title and a Link Blue chevron on its own; the 32px
+     toggle (8px corners) shows the Light Blue tint on hover and a 1px Navy outline on focus
+     (design system "List Dropdown", 7618:3654) */
+  --accordion-toggle-bg: var(--icon-button-hover-tint);
   --accordion-toggle-fg: var(--color-mck-blue-100);
-  --accordion-toggle-radius: 0.375rem;
+  --accordion-toggle-radius: 0.5rem;
+  --accordion-toggle-focus: var(--color-mck-navy-100);
 
   /* Field/Check box (2153:104093): 20px, 4px corners, 0.5px Gray · 60; checked Link Blue */
   --checkbox-size: 1.25rem;
@@ -702,10 +718,25 @@
   --checkbox-checked-bg: var(--color-mck-blue-100);
   --checkbox-check: var(--color-mck-white);
 
-  /* Toggletip: an info button that opens a small navy note on click */
-  --toggletip-bg: var(--color-mck-navy-100);
-  --toggletip-fg: var(--color-mck-white);
-  --toggletip-radius: 0.5rem;
+  /* Check box and radio button states (design system "Checkbox" 7566:1558, "Radio button"
+     7628:41): a grey halo and darker outline on hover, Error Red, faint when disabled, a 1px
+     Navy outline set off the control on focus */
+  --field-border-hover: var(--color-mck-gray-80);
+  --field-hover-halo: var(--color-mck-gray-10);
+  --field-error: var(--color-mck-red-100);
+  --field-disabled: var(--color-mck-navy-20);
+  --field-focus: var(--color-mck-navy-100);
+
+  /* Toggletip: an info button that opens a small note on hover or click. Light backgrounds: White
+     with a 0.5px Light Blue · 40 stroke. Dark backgrounds (the hero): McKesson Blue · 100 (logo
+     blue, #005A8C) with a 0.5px White · 40% stroke. 12px padding, 12px corners. */
+  --toggletip-bg: var(--color-mck-white);
+  --toggletip-fg: var(--color-mck-navy-100);
+  --toggletip-border: var(--color-mck-blue-40);
+  --toggletip-dark-bg: var(--color-mck-mckesson-blue-100);
+  --toggletip-dark-fg: var(--color-mck-white);
+  --toggletip-dark-border: color-mix(in srgb, var(--color-mck-white) 40%, transparent);
+  --toggletip-radius: 0.75rem;
   --toggletip-width: 17.5rem;
 
   /* Empty state: a white 16px card, centred copy */
@@ -744,11 +775,12 @@
      white 16px cards; a Link Blue unread dot; Navy · 60 time */
   --notice-panel-bg: var(--color-mck-blue-10);
   --notice-panel-radius: 1.5rem;
-  --notice-panel-shadow: 0 16px 10px rgb(20 51 89 / 0.08);
+  /* Light and wide: measured from the Figma render (2551:28557), 10px down, 24px blur */
+  --notice-panel-shadow: 0 10px 24px 0 rgb(20 51 89 / 0.1);
   --notice-card-bg: var(--color-mck-white);
   --notice-card-radius: 1rem;
   --notice-time-fg: var(--color-mck-navy-60);
-  --notice-unread-dot: var(--color-mck-blue-100);
+  --notice-unread-dot: var(--color-mck-blue-80);
   --notice-badge-bg: var(--color-mck-red-100);
   --notice-badge-fg: var(--color-mck-white);
 }

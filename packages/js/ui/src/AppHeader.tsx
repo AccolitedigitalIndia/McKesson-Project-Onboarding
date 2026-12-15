@@ -32,7 +32,7 @@ export interface HeaderNotifications {
   /** The button's name for screen readers, e.g. "Notifications, 3 unread". */
   label: string;
   onClick?: () => void;
-  /** Unread count: a red badge on the bell when above 0. */
+  /** Unread count: a 10px red dot on the bell when above 0 (the count is in the button's name). */
   unread?: number;
   /** The panel the bell opens is showing (sets aria-expanded). */
   expanded?: boolean;
@@ -96,20 +96,20 @@ export function AppHeader({
               aria-expanded={notifications.panel ? !!notifications.expanded : undefined}
               aria-haspopup={notifications.panel ? "dialog" : undefined}
               onClick={notifications.onClick}
-              className={`bg-(--app-header-bell-bg) text-(--app-header-bell-fg) relative flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}
+              className={`hover:bg-(--app-header-bell-bg) text-(--app-header-bell-fg) relative flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}
             >
               <NotificationsIcon />
               {!!notifications.unread && (
                 <span
                   aria-hidden="true"
-                  className="bg-(--notice-badge-bg) text-(--notice-badge-fg) absolute -right-0.5 -top-0.5 min-w-5 rounded-full px-1 text-center text-[11px] font-semibold leading-5"
-                >
-                  {notifications.unread}
-                </span>
+                  className="bg-(--notice-badge-bg) absolute right-0.5 top-0.5 size-2.5 rounded-full ring-2 ring-white"
+                />
               )}
             </button>
             {notifications.expanded && notifications.panel && (
-              <div className="absolute right-4 top-[calc(100%+8px)] z-50 lg:right-0">
+              <div className="absolute right-4 top-[calc(100%+16px)] z-50 lg:right-0 lg:top-[calc(100%+30px)]">
+                {/* 16px under the header's bottom edge. From lg the panel hangs from the bell,
+                    which sits (72 − 44) / 2 = 14px above that edge, hence 30px there. */}
                 {notifications.panel}
               </div>
             )}

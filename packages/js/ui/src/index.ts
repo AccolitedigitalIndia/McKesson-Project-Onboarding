@@ -137,6 +137,7 @@ export {
   ChevronDownGlyph,
   CloseGlyph,
   FilterGlyph,
+  EditGlyph,
   InfoGlyph,
   SearchGlyph,
 } from "./glyphs";

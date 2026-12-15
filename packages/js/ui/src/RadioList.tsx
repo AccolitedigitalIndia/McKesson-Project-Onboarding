@@ -11,6 +11,7 @@ export interface RadioListOption<T extends string = string> {
   value: T;
   label: ReactNode;
   count?: number;
+  disabled?: boolean;
 }
 
 export interface RadioListProps<T extends string = string> {
@@ -21,6 +22,8 @@ export interface RadioListProps<T extends string = string> {
   onChange: (value: T) => void;
   /** A hairline under the group, between groups in the filter drawer (default true). */
   divider?: boolean;
+  /** Error Red outline and labels. */
+  error?: boolean;
   className?: string;
 }
 
@@ -31,6 +34,7 @@ export function RadioList<T extends string>({
   options,
   onChange,
   divider = true,
+  error = false,
   className,
 }: RadioListProps<T>) {
   return (
@@ -46,7 +50,14 @@ export function RadioList<T extends string>({
         {options.map((o) => (
           <label
             key={o.value}
-            className="flex cursor-pointer items-center gap-2.5 text-sm leading-[21px]"
+            className={cx(
+              "flex items-center gap-2.5 text-sm leading-[21px]",
+              o.disabled
+                ? "text-(--field-disabled) cursor-not-allowed"
+                : error
+                  ? "text-(--field-error) cursor-pointer"
+                  : "cursor-pointer",
+            )}
           >
             <input
               type="radio"
@@ -54,11 +65,16 @@ export function RadioList<T extends string>({
               value={o.value}
               checked={o.value === value}
               onChange={() => onChange(o.value)}
+              disabled={o.disabled}
+              aria-invalid={error || undefined}
               className={cx(
-                "border-(--radio-border) m-0 grid size-6 shrink-0 cursor-pointer appearance-none place-items-center rounded-full border",
-                "checked:border-(--color-mck-mckesson-blue-100) checked:border-[1.5px]",
-                "checked:after:bg-(--color-mck-mckesson-blue-100) checked:after:size-3 checked:after:rounded-full checked:after:content-['']",
-                "focus-visible:outline-(--link-focus-ring) focus-visible:outline-2 focus-visible:outline-offset-2",
+                "border-(--radio-border) m-0 grid size-6 shrink-0 cursor-pointer appearance-none place-items-center rounded-full border transition-shadow",
+                "enabled:not-checked:not-aria-invalid:hover:border-(--field-border-hover) enabled:hover:shadow-[0_0_0_3px_var(--field-hover-halo)]",
+                "checked:border-(--color-mck-blue-100) checked:border-[1.5px]",
+                "checked:after:bg-(--color-mck-blue-100) checked:after:size-3 checked:after:rounded-full checked:after:content-['']",
+                "aria-invalid:border-(--field-error) aria-invalid:border-[1.5px]",
+                "disabled:border-(--field-disabled) disabled:cursor-not-allowed disabled:checked:after:opacity-35",
+                "focus-visible:outline-(--field-focus) focus-visible:outline-1 focus-visible:outline-offset-1",
               )}
             />
             <span className="flex-1">{o.label}</span>

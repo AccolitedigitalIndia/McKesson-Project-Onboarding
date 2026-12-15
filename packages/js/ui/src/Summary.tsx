@@ -19,7 +19,8 @@
 // it is not, whatever the page width. Values from the --summary-*, --tone-* and --ring-* tokens.
 
 import type { ReactNode } from "react";
-import { ProgressBar } from "./ProgressBar";
+import { StatusBadge } from "./Badges";
+import { ProgressBar, type ProgressTone } from "./ProgressBar";
 import { cx } from "./cx";
 
 export type SummaryTone = "on_track" | "at_risk" | "overdue";
@@ -30,10 +31,22 @@ const TONE_TEXT: Record<SummaryTone, string> = {
   overdue: "text-(--tone-overdue-fg)",
 };
 
-const RING: Record<SummaryTone, { track: string; arc: string }> = {
-  on_track: { track: "stroke-(--ring-on-track-track)", arc: "stroke-(--ring-on-track)" },
-  at_risk: { track: "stroke-(--ring-at-risk-track)", arc: "stroke-(--ring-at-risk)" },
-  overdue: { track: "stroke-(--ring-overdue-track)", arc: "stroke-(--ring-overdue)" },
+const RING: Record<SummaryTone, { track: string; arc: string; card: string }> = {
+  on_track: {
+    track: "stroke-(--ring-on-track-track)",
+    arc: "stroke-(--ring-on-track)",
+    card: "border-(--ring-card-border-on-track)",
+  },
+  at_risk: {
+    track: "stroke-(--ring-at-risk-track)",
+    arc: "stroke-(--ring-at-risk)",
+    card: "border-(--ring-card-border-at-risk)",
+  },
+  overdue: {
+    track: "stroke-(--ring-overdue-track)",
+    arc: "stroke-(--ring-overdue)",
+    card: "border-(--ring-card-border-overdue)",
+  },
 };
 
 export function SummaryPanel({
@@ -131,15 +144,25 @@ export function SummaryField({
   label,
   children,
   className,
+  valueClassName,
 }: {
   label: string;
   children: ReactNode;
   className?: string;
+  /** For the value's box, e.g. a negative top margin to close the room a line height leaves. */
+  valueClassName?: string;
 }) {
   return (
     <div className={cx("flex min-w-0 flex-col gap-2", className)}>
       <span className="text-(--summary-label-fg) text-xs leading-4">{label}</span>
-      <div className="text-(--summary-value-fg) text-base font-semibold leading-6">{children}</div>
+      <div
+        className={cx(
+          "text-(--summary-value-fg) text-base font-semibold leading-6",
+          valueClassName,
+        )}
+      >
+        {children}
+      </div>
     </div>
   );
 }
@@ -156,25 +179,33 @@ export function ToneText({ tone, children }: { tone: SummaryTone; children: Reac
   return <span className={cx("text-xs leading-4", TONE_TEXT[tone])}>{children}</span>;
 }
 
+const BAR_TONE: Record<SummaryTone, ProgressTone> = {
+  on_track: "default",
+  at_risk: "amber",
+  overdue: "red",
+};
+
 export interface ProgressStatProps {
   /** 0 to 100. */
   value: number;
   /** What is measured, for screen readers, e.g. "Whitfield Cardiology progress". */
   label: string;
   tone: SummaryTone;
-  /** The status word under the bar's end, e.g. "On Track". */
-  status: string;
+  /** The status word under the bar's end, e.g. "On Track". Leave out when the status is shown
+   * elsewhere on the card. */
+  status?: string;
 }
 
-/** A progress bar with "50%" under its start and the status word under its end. */
+/** A progress bar with "50%" under its start and, when given, the status word under its end. The
+ * bar is amber when the case is at risk and red when it is overdue. */
 export function ProgressStat({ value, label, tone, status }: ProgressStatProps) {
   const pct = Math.max(0, Math.min(100, Math.round(value)));
   return (
     <div className="flex flex-col gap-2">
-      <ProgressBar value={pct} label={label} />
+      <ProgressBar value={pct} label={label} tone={BAR_TONE[tone]} />
       <div className="flex justify-between gap-2 text-xs leading-4">
         <span className="text-(--summary-text-fg) font-medium">{pct}%</span>
-        <ToneText tone={tone}>{status}</ToneText>
+        {status && <ToneText tone={tone}>{status}</ToneText>}
       </div>
     </div>
   );
@@ -183,7 +214,7 @@ export function ProgressStat({ value, label, tone, status }: ProgressStatProps) 
 /** The white band of progress cards under the summary cards. */
 export function SummaryBand({ children }: { children: ReactNode }) {
   return (
-    <div className="bg-(--summary-band-bg) rounded-t-(--summary-band-radius) @5xl:grid-cols-5 @2xl:grid-cols-3 grid grid-cols-2 gap-4 p-5">
+    <div className="bg-(--summary-band-bg) rounded-t-(--summary-band-radius) @6xl:grid-cols-5 @2xl:grid-cols-3 grid grid-cols-2 gap-4 p-5">
       {children}
     </div>
   );
@@ -199,29 +230,36 @@ export interface RingStatProps {
   status: string;
 }
 
-const R = 28;
+const R = 29;
 const CIRCUMFERENCE = 2 * Math.PI * R;
 
-/** One progress card: the name over its status word, and a 62px ring with the percent. */
+/** One progress card: the name over its status word, and a 64px ring with the percent. */
 export function RingStat({ label, percent, tone, status }: RingStatProps) {
   const pct = Math.max(0, Math.min(100, Math.round(percent)));
   const ring = RING[tone];
   return (
-    <div className="bg-(--summary-card-bg) border-(--summary-stat-border) rounded-(--summary-card-radius-sm) min-h-(--summary-stat-height) flex items-start gap-2 border-[0.5px] p-4">
-      <div className="flex min-w-0 flex-1 flex-col justify-between self-stretch">
+    <div
+      className={cx(
+        "bg-(--summary-card-bg) rounded-(--summary-card-radius-sm) min-h-(--summary-stat-height) flex items-start gap-2 border-[0.5px] p-4",
+        ring.card,
+      )}
+    >
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 self-stretch">
         <span className="text-(--summary-label-fg) text-xs leading-4">{label}</span>
-        <span className={cx("text-xs font-medium leading-4", TONE_TEXT[tone])}>{status}</span>
+        <StatusBadge tone={tone} className="min-w-[5.75rem] self-start">
+          {status}
+        </StatusBadge>
       </div>
       <div
         role="img"
         aria-label={`${label}: ${pct}%, ${status}`}
         className="size-(--ring-size) relative shrink-0"
       >
-        <svg viewBox="0 0 62 62" aria-hidden="true" className="size-full -rotate-90">
-          <circle cx="31" cy="31" r={R} fill="none" strokeWidth="5" className={ring.track} />
+        <svg viewBox="0 0 64 64" aria-hidden="true" className="size-full -rotate-90">
+          <circle cx="32" cy="32" r={R} fill="none" strokeWidth="5" className={ring.track} />
           <circle
-            cx="31"
-            cy="31"
+            cx="32"
+            cy="32"
             r={R}
             fill="none"
             strokeWidth="5"

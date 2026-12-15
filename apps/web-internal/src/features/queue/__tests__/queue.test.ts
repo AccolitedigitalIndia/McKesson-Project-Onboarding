@@ -225,9 +225,9 @@ describe("filters", () => {
     const sam = { id: "stf-sam", name: "Sam Lee" };
     const list = [qc("p", { owner: sam, practice: "Northside" }), qc("r", { owner: null })];
     const names = filterNames(list, ctx);
-    expect(chipLabel("owner", "stf-sam", "Queue Time", names)).toBe(`${FILTERS.owner}: Sam Lee`);
-    expect(chipLabel("customer", "p", "Queue Time", names)).toBe(`${FILTERS.customer}: Northside`);
-    expect(chipLabel("status", list[0]!.status, "Queue Time", names)).toContain(
+    expect(chipLabel("owner", "stf-sam", "Tenure", names)).toBe(`${FILTERS.owner}: Sam Lee`);
+    expect(chipLabel("customer", "p", "Tenure", names)).toBe(`${FILTERS.customer}: Northside`);
+    expect(chipLabel("status", list[0]!.status, "Tenure", names)).toContain(
       statusOf(list[0]!, ctx),
     );
     const groups = filterGroups(list, {

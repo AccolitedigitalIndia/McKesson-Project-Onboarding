@@ -10,7 +10,6 @@
 // and dots are the Figma files in @mckesson/design-tokens/icons.
 
 import atRisk from "@mckesson/design-tokens/icons/status-at-risk.svg";
-import onTrack from "@mckesson/design-tokens/icons/status-on-track.svg";
 import onTrackTeal from "@mckesson/design-tokens/icons/status-on-track-teal.svg";
 import overdue from "@mckesson/design-tokens/icons/status-overdue.svg";
 import priorityHigh from "@mckesson/design-tokens/icons/priority-high.svg";
@@ -19,14 +18,22 @@ import priorityStandard from "@mckesson/design-tokens/icons/priority-standard.sv
 import type { ReactNode } from "react";
 import { cx } from "./cx";
 import { InfoGlyph } from "./glyphs";
+import { PauseFilledIcon } from "./icons";
 
-export type StatusTone = "on_track" | "at_risk" | "overdue" | "info";
+export type StatusTone = "on_track" | "at_risk" | "overdue" | "info" | "paused";
 
 const STATUS: Record<StatusTone, { box: string; border: string; icon?: string }> = {
-  on_track: { box: "bg-(--pill-blue-bg)", border: "border-(--pill-blue-border)", icon: onTrack },
+  // Teal, with the teal check badge (Figma 2577:43990).
+  on_track: {
+    box: "bg-(--pill-on-track-count-bg)",
+    border: "border-(--pill-on-track-count-border)",
+    icon: onTrackTeal,
+  },
   at_risk: { box: "bg-(--pill-amber-bg)", border: "border-(--pill-amber-border)", icon: atRisk },
   overdue: { box: "bg-(--pill-red-bg)", border: "border-(--pill-red-border)", icon: overdue },
   info: { box: "bg-(--pill-blue-bg)", border: "border-(--pill-blue-border)" },
+  // The SLA clock is stopped: grey, with a pause icon.
+  paused: { box: "bg-(--pill-gray-bg)", border: "border-(--pill-gray-border)" },
 };
 
 export interface StatusBadgeProps {
@@ -39,20 +46,13 @@ export interface StatusBadgeProps {
   className?: string;
 }
 
-// Figma's Status Badge with a Number Badge is teal for On Track (2423:4197); without one, blue.
-const ON_TRACK_COUNT = {
-  box: "bg-(--pill-on-track-count-bg)",
-  border: "border-(--pill-on-track-count-border)",
-  icon: onTrackTeal,
-  number: "border-(--number-badge-on-track-border)",
-};
-
 export function StatusBadge({ tone, children, count, wide, className }: StatusBadgeProps) {
   const counted = count !== undefined;
-  const t =
-    counted && tone === "on_track"
-      ? ON_TRACK_COUNT
-      : { ...STATUS[tone], number: STATUS[tone].border };
+  // The Number Badge's outline is a step darker than the teal pill's own.
+  const t = {
+    ...STATUS[tone],
+    number: tone === "on_track" ? "border-(--number-badge-on-track-border)" : STATUS[tone].border,
+  };
   return (
     <span
       data-tone={tone}
@@ -68,6 +68,10 @@ export function StatusBadge({ tone, children, count, wide, className }: StatusBa
       <span className="inline-flex items-center gap-1">
         {t.icon ? (
           <img src={t.icon} alt="" width={20} height={20} className="size-5 shrink-0" />
+        ) : tone === "paused" ? (
+          <span className="text-(--pill-gray-icon) inline-flex size-5 items-center justify-center">
+            <PauseFilledIcon size={16} />
+          </span>
         ) : (
           <span className="text-(--pill-blue-icon) inline-flex size-5 items-center justify-center">
             <InfoGlyph size={14} />
@@ -99,14 +103,14 @@ export function CountTag({
   className,
 }: {
   children: ReactNode;
-  /** Link Blue text (a filter section with choices made); Navy · 80 otherwise. */
+  /** 20px tall: a 16px line plus 2px above and below (the border sits inside). Link Blue text (a filter section with choices made); Navy · 80 otherwise. */
   active?: boolean;
   className?: string;
 }) {
   return (
     <span
       className={cx(
-        "bg-(--count-tag-bg) border-(--count-tag-border) inline-flex items-center justify-center rounded-full border-[0.5px] px-2 text-xs font-medium leading-5",
+        "bg-(--count-tag-bg) border-(--count-tag-border) inline-flex h-5 items-center justify-center rounded-full border-[0.5px] px-2 text-xs font-medium leading-4",
         active ? "text-(--count-tag-active-fg)" : "text-(--count-tag-fg)",
         className,
       )}

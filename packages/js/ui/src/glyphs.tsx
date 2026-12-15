@@ -11,6 +11,7 @@ import arrowRight from "@mckesson/design-tokens/icons/arrow-right.svg";
 import check from "@mckesson/design-tokens/icons/check.svg";
 import chevronDown from "@mckesson/design-tokens/icons/chevron-down.svg";
 import close from "@mckesson/design-tokens/icons/close.svg";
+import edit from "@mckesson/design-tokens/icons/edit.svg";
 import filter from "@mckesson/design-tokens/icons/filter.svg";
 import info from "@mckesson/design-tokens/icons/info.svg";
 import search from "@mckesson/design-tokens/icons/search.svg";
@@ -59,6 +60,9 @@ export const InfoGlyph = maskGlyph("Info", info, 12);
 /** 16/search. */
 export const SearchGlyph = maskGlyph("Search", search, 16);
 /** 16/filter: "Filter By". */
+/** "edit" (a pen over a square): the change-in-place mark beside a link ("Assign", the owner). */
+export const EditGlyph = maskGlyph("Edit", edit, 12);
+
 export const FilterGlyph = maskGlyph("Filter", filter, 16);
 /** Close (16px): drawers and panels. */
 export const CloseGlyph = maskGlyph("Close", close, 16);

@@ -252,7 +252,7 @@ describe("Toggletip placement", () => {
   const at = (top: number, left = 400) => ({ top, bottom: top + 20, left, width: 20 });
 
   it("goes under the button when it fits there", () => {
-    expect(placeToggletip(at(100), note, viewport)).toEqual({ top: 128, left: 270 });
+    expect(placeToggletip(at(100), note, viewport)).toEqual({ top: 128, left: 400 });
   });
 
   it("flips above the button when it would run past the bottom", () => {
@@ -263,6 +263,12 @@ describe("Toggletip placement", () => {
   it("stays under when there is no room above either", () => {
     const short = { width: 800, height: 90 };
     expect(placeToggletip(at(40), note, short).top).toBe(68);
+  });
+
+  it("lines up with the button's left edge, or its right edge when there is no room to the right", () => {
+    expect(placeToggletip(at(100, 300), note, viewport).left).toBe(300);
+    // The button spans 600 to 620: its left edge leaves room for only 200 of the 280px note.
+    expect(placeToggletip(at(100, 600), note, viewport).left).toBe(620 - 280);
   });
 
   it("is kept inside the sides of the viewport", () => {

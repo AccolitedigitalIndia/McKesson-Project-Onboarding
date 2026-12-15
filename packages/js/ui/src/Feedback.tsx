@@ -39,48 +39,60 @@ const ALERT_TYPES: Record<
 };
 
 /**
- * Alert banner (design system "Alerts", 7418:2804): a 12px-radius panel,
- * a 16px Material Symbols icon (info, warning, error, verified), an optional
- * 12/16 semibold title, then 12/16 text. Error and warning alerts are
- * announced at once (role="alert"); info and success politely (role="status").
- * Without a title the text sits next to the icon.
+ * Alert banner (design system "Alerts", 7520:1969): a 12px-radius panel with 20px/16px padding, a
+ * Material Symbols icon (info, warning, error, verified), a semibold title and the text, both
+ * Navy · 100 on 24px lines. Error and warning alerts are announced at once (role="alert"); info
+ * and success politely (role="status"). Without a title the text sits next to the icon.
+ *
+ * Two sizes, as in the design system:
+ *   - plain: a 16px icon, 14px text, 12px between the title and the text;
+ *   - with `actions` (Button = True): a 20px icon, 16px text, 8px between the title and the text,
+ *     and under them, 12px lower, a row of buttons and links 12px apart (a tertiary Button, a
+ *     TextButton).
  */
 export function Alert({
   id,
   type = "error",
   title,
+  actions,
   children,
 }: {
   id?: string;
   /** Figma "Type". Defaults to error. */
   type?: AlertType;
   title?: string;
-  children: ReactNode;
+  /** The buttons and links under the text. Makes the alert the larger size. */
+  actions?: ReactNode;
+  children?: ReactNode;
 }) {
   const { panel, icon: iconColor, Icon, role } = ALERT_TYPES[type];
-  // 16px, the height of one 12/16 line.
-  const icon = <Icon size={16} className={`${iconColor} shrink-0`} />;
+  const large = actions != null;
+  const icon = <Icon size={large ? 20 : 16} className={`${iconColor} shrink-0`} />;
+  const text = large ? "type-body-l" : "type-body-m";
   return (
     <div
       id={id}
       role={role}
       data-type={type}
-      className={`type-body-s rounded-(--alert-radius) text-(--alert-fg) flex flex-col gap-3 px-5 py-4 ${panel}`}
+      className={`${text} rounded-(--alert-radius) text-(--alert-fg) flex flex-col gap-3 px-5 py-4 ${panel}`}
     >
-      {title ? (
-        <>
-          <p className="flex items-center gap-1 font-semibold">
-            {icon}
-            {title}
+      <div className={`flex flex-col ${large ? "gap-2" : "gap-3"}`}>
+        {title ? (
+          <>
+            <p className="flex items-center gap-1 font-semibold">
+              {icon}
+              {title}
+            </p>
+            {children != null && <p>{children}</p>}
+          </>
+        ) : (
+          <p className="flex items-start gap-1">
+            <span className="flex h-6 items-center">{icon}</span>
+            <span>{children}</span>
           </p>
-          <p>{children}</p>
-        </>
-      ) : (
-        <p className="flex items-start gap-1">
-          {icon}
-          <span>{children}</span>
-        </p>
-      )}
+        )}
+      </div>
+      {large && <div className="flex flex-wrap items-center gap-3">{actions}</div>}
     </div>
   );
 }

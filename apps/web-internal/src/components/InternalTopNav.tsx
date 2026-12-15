@@ -21,7 +21,7 @@ export function InternalTopNav({ role }: { role?: StaffRole } = {}) {
   const isAdmin = access !== undefined && hasRole(access, STAFF_ROLES.admin);
   return (
     <AppHeader
-      tone="tinted"
+      tone="white"
       logo={{ src: "/mckesson-logo.svg", alt: "McKesson" }}
       account={account}
       notifications={role ? notifications : undefined}

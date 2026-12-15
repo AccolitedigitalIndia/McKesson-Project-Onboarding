@@ -11,7 +11,6 @@ import {
   DataTable,
   EmptyState,
   Skeleton,
-  TabDescription,
   Tabs,
   tabId,
   PageGutter,
@@ -85,7 +84,6 @@ function RoleQueuePage() {
   const navigate = useNavigate();
   const panel = useRef<HTMLDivElement>(null);
 
-  const queueRoles = queueRolesOf(access);
   const here = { to: "/internal/dashboard/$role", params: { role: roleSlug(role) } } as const;
 
   const query = useRoleQueue(role);
@@ -299,6 +297,7 @@ function RoleQueuePage() {
   const pageRows = rows.slice(from - 1, to);
   const pageIncoming = incoming.slice(from - 1, to);
   const noun = tab.noun ?? "cases";
+  const hasAlerts = !!query.data?.source.stale || refreshFailed || !!notice;
 
   return (
     <AppPage>
@@ -307,10 +306,6 @@ function RoleQueuePage() {
         <QueueHero
           name={name}
           role={role}
-          queueRoles={queueRoles}
-          onRoleChange={(r) =>
-            void navigate({ to: "/internal/dashboard/$role", params: { role: roleSlug(r) } })
-          }
           hero={hero}
           loading={query.isPending}
           showBanner={!!data && data.tab(firstTab.id).length > 0}
@@ -318,9 +313,44 @@ function RoleQueuePage() {
         />
 
         <PageGutter ref={panel} className="scroll-mt-4 pb-20">
+          {/* Alerts sit right under the hero, above the tabs and filters: 48px from the hero, 32px between each block below. */}
+          <div className={hasAlerts ? "mt-12 flex flex-col gap-6" : undefined}>
+            {query.data?.source.stale && (
+              <Alert
+                type="warning"
+                title={QUEUE.staleTitle}
+                actions={
+                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retrySync}</TextButton>
+                }
+              >
+                {QUEUE.staleBody(
+                  query.data.source.lastSyncedAt ? clockTime(query.data.source.lastSyncedAt) : "",
+                )}
+              </Alert>
+            )}
+
+            {refreshFailed && (
+              <Alert
+                type="warning"
+                title={QUEUE.refreshFailed}
+                actions={
+                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retry}</TextButton>
+                }
+              />
+            )}
+
+            <div aria-live="polite" className="empty:hidden">
+              {notice && (
+                <Alert type={notice.type} title={notice.text}>
+                  <TextButton onClick={() => setNotice(null)}>{ACTIONS.dismiss}</TextButton>
+                </Alert>
+              )}
+            </div>
+          </div>
+
           {visibleTabs.length > 1 ? (
             <Tabs
-              className="mt-8"
+              className={hasAlerts ? "mt-8" : "mt-12"}
               label={QUEUE.tabsLabel}
               idPrefix={TAB_PREFIX}
               panelId={PANEL_ID}
@@ -344,7 +374,9 @@ function RoleQueuePage() {
               }))}
             />
           ) : (
-            <div className="h-8" />
+            // With the 32px above the toolbar, 48px from the hero to the filters (the alerts, when
+            // shown, already carry the 48px).
+            !hasAlerts && <div className="h-4" />
           )}
 
           <div
@@ -357,9 +389,7 @@ function RoleQueuePage() {
             }
             aria-label={visibleTabs.length > 1 ? undefined : TAB_LABELS[tab.id]}
           >
-            {tab.description && <TabDescription>{tab.description}</TabDescription>}
-
-            <div className="mt-6">
+            <div className="mt-8">
               <QueueToolbar
                 filters={filters}
                 search={search.q ?? ""}
@@ -388,36 +418,7 @@ function RoleQueuePage() {
               />
             </div>
 
-            {query.data?.source.stale && (
-              <div className="mt-4">
-                <Alert type="warning" title={QUEUE.staleTitle}>
-                  {QUEUE.staleBody(
-                    query.data.source.lastSyncedAt ? clockTime(query.data.source.lastSyncedAt) : "",
-                  )}{" "}
-                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retrySync}</TextButton>
-                </Alert>
-              </div>
-            )}
-
-            {refreshFailed && (
-              <div className="mt-4">
-                <Alert type="warning" title={QUEUE.refreshFailed}>
-                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retry}</TextButton>
-                </Alert>
-              </div>
-            )}
-
-            <div aria-live="polite">
-              {notice && (
-                <div className="mt-4">
-                  <Alert type={notice.type} title={notice.text}>
-                    <TextButton onClick={() => setNotice(null)}>{ACTIONS.dismiss}</TextButton>
-                  </Alert>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4">
+            <div className="mt-8">
               {query.isPending ? (
                 <div aria-busy="true" className="flex flex-col gap-2">
                   <span className="sr-only">{QUEUE.loading}</span>
@@ -556,8 +557,6 @@ export function NoQueuePage() {
         <QueueHero
           name={access.name}
           role="portal.admin"
-          queueRoles={[]}
-          onRoleChange={() => {}}
           hero={null}
           showBanner={false}
           onApply={() => {}}
