@@ -196,3 +196,26 @@ async def run_scheduler(
         except TimeoutError:
             pass
     log.info("scheduler_stopped")
+
+
+async def run_overdue_alerts(
+    sessions: Sessions,
+    *,
+    grace_seconds: float = DEFAULT_OVERDUE_GRACE_SECONDS,
+    every_seconds: float = DEFAULT_ALERT_EVERY_SECONDS,
+    stop: asyncio.Event,
+) -> None:
+    """Only the alert half of ``run_scheduler``. With the Service Bus carrier nothing polls the
+    table, but a timer that never arrived (the listener is down, its message dead-lettered) must
+    still be seen: a row ``scheduled`` well past its due time is logged as a warning."""
+    log.info("overdue_alerts_started", every_seconds=every_seconds)
+    while not stop.is_set():
+        try:
+            await alert_overdue(sessions, grace_seconds)
+        except Exception:
+            log.exception("overdue_alert_failed")  # the database is unreachable, most likely
+        try:
+            await asyncio.wait_for(stop.wait(), every_seconds)
+        except TimeoutError:
+            pass
+    log.info("overdue_alerts_stopped")

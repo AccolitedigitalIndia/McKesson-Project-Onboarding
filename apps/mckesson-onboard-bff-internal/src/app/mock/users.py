@@ -9,6 +9,12 @@ their permission codes come from their roles in the permission matrix
 
 * admin@mckesson.example: `portal.admin` (Command Center and Admin settings)
 * specialist@mckesson.example: `onboarding.specialist` (Command Center, no Admin settings)
+* one person per My Queue dashboard role (their own dashboard, no Admin settings). Their addresses
+  are the staff of the mock cases (`app/cases/mock_cases.json`), so each sees their own cases:
+  onboarding.lead@ (`onboarding.team_lead`), account.manager@ (`bd.sales_ae`),
+  underwriting@ (`credit.specialist`), gpo.specialist@ (`gpo.specialist`), mdm.specialist@
+  (`mdm.specialist`), all at mckesson.example
+* lead.and.specialist@mckesson.example: two roles (the dashboard's role switch)
 * pending.role@mckesson.example: staff with no role ("Your role is being set up")
 * no.access@mckesson.example: signs in, but is not staff ("You don't have permission ...")
 * any other address: not a mock identity (the sign-in failure screen)
@@ -30,6 +36,29 @@ STAFF: list[dict[str, Any]] = [
         "email": "specialist@mckesson.example",
         "name": "Sam Specialist",
         "roles": ["onboarding.specialist"],
+    },
+    # One person per My Queue dashboard role, with the staff addresses of the mock cases.
+    {
+        "email": "onboarding.lead@mckesson.example",
+        "name": "Lee Lead",
+        "roles": ["onboarding.team_lead"],
+    },
+    {
+        "email": "account.manager@mckesson.example",
+        "name": "Max Manager",
+        "roles": ["bd.sales_ae"],
+    },
+    {
+        "email": "underwriting@mckesson.example",
+        "name": "Uma Underwriter",
+        "roles": ["credit.specialist"],
+    },
+    {"email": "gpo.specialist@mckesson.example", "name": "Gia GPO", "roles": ["gpo.specialist"]},
+    {"email": "mdm.specialist@mckesson.example", "name": "Mo MDM", "roles": ["mdm.specialist"]},
+    {
+        "email": "lead.and.specialist@mckesson.example",
+        "name": "Dana Dual",
+        "roles": ["onboarding.team_lead", "onboarding.specialist"],
     },
     {"email": "pending.role@mckesson.example", "name": "Pat Pending", "roles": []},
     # Not an OnBoard staff member: the interceptor refuses them (no staff row).

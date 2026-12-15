@@ -9,8 +9,8 @@ import pytest
 from session_login.user_import import COLUMNS, MAX_ROWS, MAX_TENANT_NAME, ImportRejected, parse
 
 HEADER = ",".join(COLUMNS)
-STAFF = "jane@example.com,Jane,internal,PS,,onboarding.specialist,,1990-04-02,Pet?,Rex,City?,Lisbon"
-CONTACT = "sam@example.com,Sam,external,ACME,Acme Co,,true,23/11/1985,Car?,Corolla,School?,St Mary"
+STAFF = "jane@example.com,Jane,internal,PS,,onboarding.specialist,,Pet?,Rex,City?,Lisbon"
+CONTACT = "sam@example.com,Sam,external,ACME,Acme Co,,true,Car?,Corolla,School?,St Mary"
 
 
 def _csv(*lines: str) -> bytes:
@@ -34,18 +34,11 @@ def test_a_good_file_gives_one_row_per_person() -> None:
     assert rows[0].answer_1 == "rex"  # normalised like the sign-in compares them
 
 
-@pytest.mark.parametrize(
-    "value", ["1985-11-23", "23/11/1985", "23-11-1985", "23111985", " 1985-11-23 "]
-)
-def test_the_date_of_birth_is_read_in_the_accepted_forms(value: str) -> None:
-    line = CONTACT.replace("23/11/1985", value)
-    assert parse(_csv(HEADER, line))[0].dob_iso == "1985-11-23"
-
-
-@pytest.mark.parametrize("value", ["11/23/1985", "31/02/1990", "1985/11/23", "yesterday", ""])
-def test_a_date_that_is_not_one_of_those_is_refused(value: str) -> None:
-    problems = _problems(_csv(HEADER, CONTACT.replace("23/11/1985", value)))
-    assert [p[:2] for p in problems] == [(2, "date_of_birth")]
+def test_a_file_made_from_the_old_template_with_a_date_of_birth_column_is_still_read() -> None:
+    old_header = HEADER.replace("question_1", "date_of_birth,question_1", 1)
+    old_row = CONTACT.replace(",Car?,", ",23/11/1985,Car?,", 1)
+    rows = parse(_csv(old_header, old_row))
+    assert [(r.email, r.answer_1) for r in rows] == [("sam@example.com", "corolla")]
 
 
 def test_a_bom_header_case_and_blank_lines_are_fine() -> None:
@@ -161,7 +154,6 @@ def test_the_template_in_the_staff_app_has_the_right_columns_and_empty_answers()
         "display_name",
         "user_type",
         "tenant_code",
-        "date_of_birth",
         "question_1",
         "answer_1",
         "question_2",
@@ -175,14 +167,13 @@ def test_every_mandatory_column_left_empty_is_reported_as_required(column: str) 
 
 
 def test_all_the_empty_mandatory_values_of_a_row_are_listed_together() -> None:
-    row = ",,,,,,,,,,,x"  # only the last cell is filled in
+    row = ",,,,,,,,,,x"  # only the last cell is filled in
     columns = {c for _, c, m in _problems(_csv(HEADER, row)) if m == "Required."}
     assert columns == {
         "email",
         "display_name",
         "user_type",
         "tenant_code",
-        "date_of_birth",
         "question_1",
         "answer_1",
         "question_2",

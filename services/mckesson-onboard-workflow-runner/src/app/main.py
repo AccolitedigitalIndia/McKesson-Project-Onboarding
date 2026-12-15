@@ -29,6 +29,7 @@ from mckesson_logging import (
 
 from app import __version__
 from app.adapters.factory import AdapterFactory, default_adapters
+from app.carriers.servicebus import open_carrier
 from app.channels import OUTBOX_CHANNEL
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
@@ -55,7 +56,7 @@ from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
-from app.runtime.scheduled import run_scheduler
+from app.runtime.scheduled import run_overdue_alerts, run_scheduler
 from app.testui import routes as testui_routes
 
 configure_logging()
@@ -106,6 +107,7 @@ def create_app(
         out_signal: InboxSignal | None = None
         executor: asyncio.Task[None] | None = None
         senders = sender_factory or default_senders()
+        timers, close_timers = await open_carrier(resolved)
         invitations = (
             InvitationClient(
                 resolved.invitation_service_url,
@@ -118,6 +120,7 @@ def create_app(
         services = ExecutorServices(
             adapters=adapter_factory or default_adapters(resolved.adapters_mode),
             event_actions=app.state.action_factory,
+            timers=timers,
             invitations=invitations,
         )
         if resolved.executor_enabled:
@@ -148,6 +151,18 @@ def create_app(
                     stop=stop,
                 ),
                 name="event-scheduler",
+            )
+        elif resolved.timer_carrier == "servicebus":
+            # Service Bus delivers the timers, so nothing polls; a timer that never arrives is
+            # still reported (the listener down, a message dead-lettered)
+            scheduler = asyncio.create_task(
+                run_overdue_alerts(
+                    sessions,
+                    grace_seconds=resolved.scheduler_overdue_grace_seconds,
+                    every_seconds=resolved.scheduler_alert_seconds,
+                    stop=stop,
+                ),
+                name="overdue-alerts",
             )
         log.info(
             "worker_started",
@@ -182,6 +197,7 @@ def create_app(
                         await executor
             if out_signal is not None:
                 await out_signal.close()
+            await close_timers()
             if consumer is not None:
                 try:
                     await asyncio.wait_for(consumer, CONSUMER_STOP_TIMEOUT)

@@ -72,6 +72,7 @@ jobs:
           - { module: invitation-service, run: "pnpm turbo run test --filter=@mckesson/invitation-service", projects: "services/mckesson-onboard-invitation-service" }
           - { module: user-service, run: "pnpm turbo run test --filter=@mckesson/user-service", projects: "services/mckesson-onboard-user-service" }
           - { module: workflow-runner, run: "pnpm turbo run test --filter=@mckesson/workflow-runner", projects: "services/mckesson-onboard-workflow-runner" }
+          - { module: timer-listener, run: "pnpm turbo run test --filter=@mckesson/timer-listener", projects: "services/mckesson-onboard-timer-listener" }
           - { module: rules, run: "pnpm turbo run test --filter=@mckesson/onboard-rules", projects: "services/mckesson-onboard-rules" }
           - { module: mcp, run: "pnpm turbo run test --filter=@mckesson/onboard-mcp && pnpm test:mcp", projects: "services/mckesson-onboard-mcp" }
           - { module: python libraries, run: "pnpm db:test && pnpm test:session && pnpm test:authz && pnpm test:login && pnpm test:wf", projects: "packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-workflow-engine" }

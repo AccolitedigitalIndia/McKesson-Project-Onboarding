@@ -11,9 +11,11 @@ dependencies (the poetry projects use `package-mode = false`), so uvicorn at `pn
 (packages/python/mckesson-onboard-db)
 - `mckesson_logging`: shared logging, correlation and telemetry
 (packages/python/mckesson-onboard-logging, ADR-0005)
+- `shared_api`: the shared API contract of the Command Center queue
+(packages/python/mckesson-onboard-shared-api)
 
-In the Docker image the sources are copied to /app/shared-py-src, /app/db-src and
-/app/shared-logging-src and surfaced through PYTHONPATH (see
+In the Docker image the sources are copied to /app/shared-py-src, /app/db-src,
+/app/shared-logging-src and /app/schemas-src and surfaced through PYTHONPATH (see
 apps/mckesson-onboard-bff-internal/Dockerfile), so
 this walk finds nothing and does nothing.
 """
@@ -33,6 +35,7 @@ for _package in (
     "mckesson-onboard-session-login",
     "mckesson-onboard-db",
     "mckesson-onboard-logging",
+    "mckesson-onboard-shared-api",
 ):
     for _parent in _here.parents[: min(6, len(_here.parents))]:
         _candidate = _parent / "packages" / "python" / _package / "src"

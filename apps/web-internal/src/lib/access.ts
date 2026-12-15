@@ -1,5 +1,6 @@
 import { STAFF_ROLES, StaffAccessSchema, type StaffAccess } from "@mckesson/api-types";
 import { API_PATHS } from "@mckesson/api-types";
+import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "./queryClient";
 
 export type { StaffAccess, StaffAccessStatus as AccessStatus } from "@mckesson/api-types";
@@ -36,4 +37,10 @@ export function forgetAccess(): void {
 
 export function hasRole(access: StaffAccess, role: string): boolean {
   return access.status === "granted" && access.roles.includes(role);
+}
+
+/** The signed-in person's access, for components (the route guards have already loaded it).
+ * Undefined until known. Only decides what to show: the server enforces every call. */
+export function useAccess(): StaffAccess | undefined {
+  return useQuery({ queryKey: ACCESS_QUERY_KEY, queryFn: fetchAccess, staleTime: 30_000 }).data;
 }

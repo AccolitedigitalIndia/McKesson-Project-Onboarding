@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from tests.mini import mini
-from workflow_engine.actions import plan_actions
+from workflow_engine.actions import current_role, plan_actions
 from workflow_engine.condition_eval import EvalContext
 from workflow_engine.rules import NoRules
 from workflow_engine.snapshot.parse import SnapshotError, parse_snapshot
@@ -112,6 +112,16 @@ def test_a_task_gets_a_title_and_context_from_fields_the_case_and_fixed_values()
         },
         "step": "S02",
     }
+
+
+def test_a_task_for_a_renamed_role_is_made_for_its_current_key() -> None:
+    # The published onboarding_v2 version 1 names sales.account_manager; the role is bd.sales_ae
+    # since ROLE_0004, and a published version cannot change.
+    params = {"role": "sales.account_manager", "user_type": "internal", "title": "Sales review"}
+    (planned,) = plan(snapshot_with(action("create_task", 1, params)))
+    assert planned.target == "bd.sales_ae"
+    assert planned.payload["role"] == "bd.sales_ae"
+    assert current_role("onboarding.specialist") == "onboarding.specialist"
 
 
 def test_a_task_can_name_the_event_that_completing_it_raises() -> None:

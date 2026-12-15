@@ -37,6 +37,7 @@
   --color-mck-navy-40: #829aae;
   --color-mck-navy-20: #cdd6de;
   --color-mck-navy-10: #e6ebef;
+  --color-mck-navy-5: #f3f5f7; /* Navy · 5 (Figma UI – Dashboard) */
 
   /* McKesson Blue (logo blue) */
   --color-mck-mckesson-blue-100: #005a8c; /* McKesson Blue · 100* — Logo blue */
@@ -54,6 +55,7 @@
   --color-mck-blue-40: #b6e2fa; /* Light Blue · 40* — Primary core */
   --color-mck-blue-20: #cfebfa;
   --color-mck-blue-10: #e8f4fa;
+  --color-mck-blue-5: #f2f8fc; /* Blue · 5 (Figma UI – Dashboard) */
 
   /* Teal (100/80/60 are the "step gradient" core swatches) */
   --color-mck-teal-100: #106e74; /* Dark Teal* */
@@ -70,6 +72,7 @@
   --color-mck-orange-40: #ffd5a4; /* Light Orange · 40* — Primary core */
   --color-mck-orange-20: #fce6cc;
   --color-mck-orange-10: #fdf3e5;
+  --color-mck-orange-5: #fef9f2; /* Orange · 5 (Figma UI – Dashboard) */
 
   /* Red */
   --color-mck-red-100: #da291c; /* Error Red · 100 */
@@ -78,6 +81,7 @@
   --color-mck-red-40: #f0a9a4;
   --color-mck-red-20: #f8d4d2;
   --color-mck-red-10: #fbeae8;
+  --color-mck-red-5: #fdf4f4; /* Red · 5 (Figma UI – Dashboard) */
 
   /* Gray */
   --color-mck-gray-100: #333333; /* Gray · 100* — Primary core */
@@ -422,6 +426,11 @@
      expiry warning, 2399:4878 in "UI - Sign In and Create Account") and the
      workspace-loading card (1:2102) */
   --overlay-bg: var(--color-mck-gray-40);
+  /* Behind a modal or a drawer: Navy at 40%, so the page stays visible, dimmed (UI – Dashboard,
+     2237:37291). --overlay-bg (opaque) is for the full-page loading card, which has no page
+     behind it. */
+  --scrim: color-mix(in srgb, var(--color-mck-navy-100) 40%, transparent);
+  --modal-scrim: var(--scrim);
 
   /* Modal — session expiry warning (2399:4878): a white card on the overlay,
      608px wide, 32px corners, 48/64 padding, no shadow; H4 title and
@@ -500,4 +509,246 @@
   /* An embedded page (OneTrust's request form): a frame can't size itself to a page
      on another site, so it is as tall as the form at the column width (~1770px). */
   --legal-embed-height: 1800px;
+
+  /*
+   * Command Center (internal staff app): Figma "UI – Dashboard" (yi7A9L46xHOnDIuowEom5X),
+   * frames 2237:36071 (My Queue), 2237:37291 / 2237:38610 (Filters), 2237:40668 (Notifications).
+   * Every queue component reads these; change a value here and every dashboard follows.
+   */
+
+  /* Shared lines and tints */
+  --cc-line: var(--color-mck-blue-40); /* 0.5px table and tab hairlines (Light Blue · 40) */
+  --cc-line-soft: color-mix(in srgb, var(--color-mck-blue-100) 16%, transparent); /* pagination */
+  --cc-divider: var(--color-mck-blue-20); /* between filter sections */
+  --cc-tint: color-mix(in srgb, var(--color-mck-blue-40) 24%, var(--color-mck-white));
+  --cc-muted-fg: #757575; /* Figma Gray · 60 in this file: table cells, header detail */
+  --cc-page-gutter: clamp(1.5rem, 5.7vw, 5rem); /* 24 to 80 */
+  --cc-page-bg: var(--color-mck-white); /* the dashboard page under the hero */
+
+  /* Status Badge (On Track / At Risk / Overdue, 2346:62819): 40px round, 0.5px border, 8/4
+     padding, 20px icon, S Medium Navy · 100. With a count: a white Number Badge on the right. */
+  --pill-radius: 2.5rem;
+  --pill-fg: var(--color-mck-navy-100);
+  --pill-blue-bg: var(--color-mck-blue-5);
+  --pill-blue-border: var(--color-mck-blue-40);
+  --pill-blue-icon: var(--color-mck-blue-80);
+  --pill-amber-bg: var(--color-mck-orange-5);
+  --pill-amber-border: var(--color-mck-orange-20);
+  --pill-amber-icon: var(--color-mck-orange-100);
+  --pill-red-bg: var(--color-mck-red-5);
+  --pill-red-border: var(--color-mck-red-20);
+  --pill-red-icon: var(--color-mck-red-100);
+  --pill-teal-bg: var(--color-mck-teal-10);
+  --pill-teal-border: color-mix(in srgb, var(--color-mck-teal-60) 24%, transparent);
+  --pill-teal-icon: var(--color-mck-teal-60);
+  /* On Track with a count (the hero's Case Breakdown, 2423:4197): Teal · 10 with a Teal · 20
+     outline, and Teal · 40 around the number. Without a count (the table) On Track is blue. */
+  --pill-on-track-count-bg: var(--color-mck-teal-10);
+  --pill-on-track-count-border: var(--color-mck-teal-20);
+  --number-badge-on-track-border: var(--color-mck-teal-40);
+  --pill-gray-bg: var(--color-mck-navy-5);
+  --pill-gray-border: var(--color-mck-navy-10);
+  --pill-gray-icon: var(--color-mck-navy-80);
+  --number-badge-bg: var(--color-mck-white);
+  --number-badge-fg: var(--color-mck-blue-100);
+
+  /* Count tag next to a tab or filter title ("number tag", 7530:2310): Blue · 5, a 24% Link
+     Blue hairline, 12/20; Navy · 80 on tabs, Link Blue in the filters */
+  --count-tag-bg: var(--color-mck-blue-5);
+  --count-tag-border: color-mix(in srgb, var(--color-mck-blue-100) 24%, transparent);
+  --count-tag-fg: var(--color-mck-navy-80);
+  --count-tag-active-fg: var(--color-mck-blue-100);
+
+  /* Priority Badge (dots + amount): Navy · 5, Navy · 10 border, 8/6 padding */
+  --priority-bg: var(--color-mck-navy-5);
+  --priority-border: var(--color-mck-navy-10);
+
+  /* Tag: small bordered label; inverted on the blue hero */
+  --tag-border: color-mix(in srgb, var(--color-mck-gray-80) 15%, transparent);
+  --tag-on-dark-fg: var(--color-mck-off-blue);
+
+  /* Progress bar (table): 6px, the prototype's accent teal on an 8% track */
+  --progress-height: 6px;
+  --progress-track: rgb(0 169 155 / 0.08);
+  --progress-fill: #00a99b;
+  --progress-amber-track: color-mix(in srgb, var(--color-mck-orange-100) 14%, transparent);
+  --progress-amber-fill: var(--color-mck-orange-100);
+  --progress-red-track: color-mix(in srgb, var(--color-mck-red-100) 12%, transparent);
+  --progress-red-fill: var(--color-mck-red-100);
+
+  /* Simple Tabs (2237:36602): 32px apart, M (14/24) Navy · 100, Semibold when selected, a 3px
+     Link Blue underline 8px below the selected tab, a 0.5px Light Blue · 40 rule */
+  --tabs-gap: 2rem;
+  --tabs-fg: var(--color-mck-navy-100);
+  --tabs-indicator: var(--color-mck-blue-100);
+  --tabs-border: var(--cc-line);
+  --tabs-description-fg: var(--cc-muted-fg); /* the sentence under the tabs */
+
+  /* Data table (List/Onboarding Specialist, 2305:53729): 16px corners, 0.5px Light Blue · 40,
+     64px rows, Blue · 10 header with Link Blue S Medium labels; cells S (12/16) */
+  --table-bg: var(--color-mck-white);
+  --table-radius: 1rem;
+  --table-row-height: 4rem;
+  --table-border: var(--cc-line);
+  --table-header-bg: var(--color-mck-blue-10);
+  --table-header-fg: var(--color-mck-blue-100);
+  --table-fg: var(--color-mck-navy-100);
+  --table-sub-fg: var(--cc-muted-fg);
+  --table-danger-fg: var(--color-content-error); /* a late date */
+  --table-icon-warning: var(--pill-amber-icon);
+  --table-icon-success: var(--pill-teal-icon);
+  /* An open row (2340:19822): Blue · 10 with a Light Blue · 40 outline, a white toggle */
+  --table-expanded-bg: var(--color-mck-blue-10);
+  --table-expanded-border: var(--color-mck-blue-40);
+  --table-expanded-toggle-bg: var(--color-mck-white);
+  --table-toggle-bg: var(--color-mck-blue-10); /* the row's expand button: 8px corners, 8 padding */
+  --table-cta-fade: linear-gradient(90deg, rgb(255 255 255 / 0) 0, var(--color-mck-white) 24px);
+
+  /* Summary panel: what opens under a table row (2340:19822). White cards on the open row's
+     Blue · 10: a 16px-corner card of fields in columns, 12px-corner cards beside it, and a white
+     band (20px top corners) of progress cards with a ring each. Labels S Regular Gray · 60,
+     values L Semibold Navy, running text S Medium Navy · 80. */
+  --summary-card-bg: var(--color-mck-white);
+  --summary-card-radius: 1rem;
+  --summary-card-radius-sm: 0.75rem;
+  --summary-label-fg: var(--cc-muted-fg);
+  --summary-value-fg: var(--color-mck-navy-100);
+  --summary-text-fg: var(--color-mck-navy-80);
+  --summary-divider: var(--color-mck-blue-40);
+  --summary-band-bg: var(--color-mck-white);
+  --summary-band-radius: 1.25rem;
+  --summary-stat-border: var(--color-mck-blue-40);
+  --summary-stat-height: 5.75rem; /* 92 */
+  /* Record cards: the cards view of a work queue (2253:8869). A 16px-corner card with a 0.5px
+     Link Blue 24% border: a Blue · 10 heading (name L Semibold Navy, detail S Regular Gray · 80)
+     over fields two to a row, 16px apart, with a hairline between rows. Labels S Regular
+     Gray · 60, values S Medium Navy · 80. */
+  --record-card-bg: var(--color-mck-white);
+  --record-card-radius: 1rem;
+  --record-card-border: color-mix(in srgb, var(--color-mck-blue-100) 24%, transparent);
+  --record-card-header-bg: var(--color-mck-blue-10);
+  --record-card-title-fg: var(--color-mck-navy-100);
+  --record-card-subtitle-fg: var(--color-mck-gray-80);
+  --record-card-label-fg: var(--cc-muted-fg);
+  --record-card-value-fg: var(--color-mck-navy-80);
+  --record-card-divider: var(--record-card-border);
+  --record-card-row-min-height: 3.3125rem; /* 53 */
+  /* Status words and rings: On Track, At Risk, Overdue */
+  --tone-on-track-fg: var(--color-mck-teal-80);
+  --tone-at-risk-fg: var(--color-mck-orange-100);
+  --tone-overdue-fg: var(--color-mck-red-100);
+  --ring-size: 3.875rem; /* 62 */
+  --ring-fg: var(--color-mck-navy-80);
+  --ring-on-track: var(--color-mck-teal-60);
+  --ring-on-track-track: var(--color-mck-teal-10);
+  --ring-at-risk: var(--color-mck-orange-100);
+  --ring-at-risk-track: var(--color-mck-orange-10);
+  --ring-overdue: var(--color-mck-red-100);
+  --ring-overdue-track: var(--color-mck-red-10);
+
+  /* Icon button: 28px round, 1px Link Blue outline, white; inverted (white outline) on the hero */
+  --icon-button-size: 1.75rem;
+  --icon-button-square-size: 2rem;
+  --icon-button-fg: var(--color-mck-blue-100);
+  --icon-button-border: var(--color-mck-blue-100);
+  --icon-button-bg: var(--color-mck-white);
+  --icon-button-square-bg: var(--table-toggle-bg);
+  --icon-button-hover-bg: var(--color-mck-navy-100);
+  --icon-button-hover-fg: var(--color-mck-white);
+
+  /* Search (2215:21028): 44px, 24px corners, 0.5px Light Blue · 40, 16px icon, Navy · 80 text */
+  --search-width: 17.0625rem; /* 273 */
+  --search-height: 2.75rem;
+  --search-border: var(--cc-line);
+  --search-icon: var(--color-mck-blue-100);
+  --search-placeholder: var(--color-mck-navy-80);
+
+  /* Filter/Tabs (Table / Cards, All Notifications / Unread): a white track with a 0.5px Blue · 60
+     border and 4px padding; the selected item is filled Link Blue with white Medium text */
+  --segmented-track-bg: var(--color-mck-white);
+  --segmented-track-border: var(--color-mck-blue-60);
+  --segmented-fg: var(--color-mck-navy-80);
+  --segmented-selected-bg: var(--color-mck-blue-100);
+  --segmented-selected-fg: var(--color-mck-white);
+  /* On the blue hero (the switch between a user's roles) */
+  --segmented-on-dark-fg: var(--color-mck-off-blue);
+  --segmented-on-dark-selected-bg: rgb(255 255 255 / 0.16);
+  --segmented-on-dark-selected-fg: var(--color-mck-white);
+
+  /* Table Pagination (2317:59001): 56px pill, 0.5px 16% Link Blue, a 30px page box */
+  --pagination-height: 3.5rem;
+  --pagination-border: var(--cc-line-soft);
+  --pagination-fg: var(--color-mck-navy-100);
+  --pagination-accent: var(--color-mck-blue-100);
+
+  /* Drawer (Filters, 2237:39891): white, 372px, H4 title, 24px padding, a round 32px close */
+  --drawer-width: 23.25rem; /* 372 */
+  --drawer-radius: 0;
+  --drawer-bg: var(--color-mck-white);
+  --drawer-border: var(--cc-divider);
+  --drawer-shadow: -12px 0 40px rgb(20 51 89 / 0.2);
+  --drawer-scrim: var(--scrim);
+
+  /* Filter section (accordion): M Semibold title, a 24px toggle on the Light Blue tint, 6px
+     corners, Link Blue chevron */
+  --accordion-toggle-bg: var(--cc-tint);
+  --accordion-toggle-fg: var(--color-mck-blue-100);
+  --accordion-toggle-radius: 0.375rem;
+
+  /* Field/Check box (2153:104093): 20px, 4px corners, 0.5px Gray · 60; checked Link Blue */
+  --checkbox-size: 1.25rem;
+  --checkbox-radius: 0.25rem;
+  --checkbox-border: var(--cc-muted-fg);
+  --checkbox-checked-bg: var(--color-mck-blue-100);
+  --checkbox-check: var(--color-mck-white);
+
+  /* Toggletip: an info button that opens a small navy note on click */
+  --toggletip-bg: var(--color-mck-navy-100);
+  --toggletip-fg: var(--color-mck-white);
+  --toggletip-radius: 0.5rem;
+  --toggletip-width: 17.5rem;
+
+  /* Empty state: a white 16px card, centred copy */
+  --empty-bg: var(--color-mck-white);
+  --empty-radius: var(--table-radius);
+  --empty-title: var(--color-mck-navy-100);
+  --empty-body: var(--cc-muted-fg);
+
+  /* Skeleton shimmer */
+  --skeleton-from: #eef1f4;
+  --skeleton-to: #f6f8fa;
+
+  /* Hero (2237:36072): McKesson Blue · 100 with 40px bottom corners and two Link Blue circles;
+     cards and banner are 5% white with a 0.25px 40% white border and 20px corners */
+  --hero-bg: var(--color-mck-mckesson-blue-100);
+  --hero-radius: 2.5rem;
+  --hero-fg: var(--color-mck-white);
+  --hero-muted-fg: var(--color-mck-off-blue);
+  --hero-date-fg: var(--color-mck-gray-10);
+  --hero-label-fg: var(--color-mck-gray-10); /* a count row's label: S Medium, Off-white · 10 */
+  --hero-accent-fg: var(--color-mck-blue-40);
+  --hero-card-bg: rgb(255 255 255 / 0.05);
+  --hero-card-border: rgb(255 255 255 / 0.4);
+  --hero-card-radius: 1.25rem;
+  --hero-card-min-height: 14.625rem; /* 234 */
+  --hero-bar-track: rgb(255 255 255 / 0.2);
+  --hero-bar-fill: var(--color-mck-white);
+  --hero-banner-bg: var(--hero-card-bg);
+  --hero-banner-border: var(--hero-card-border);
+  --hero-banner-fg: var(--color-mck-gray-10);
+
+  /* Signed-in header on the dashboards (Nav, 2326:59112): the AppHeader on Blue · 10 */
+  --app-header-tinted-bg: var(--color-mck-blue-10);
+
+  /* Notifications panel (2237:40668): Blue · 10, 24px padding and corners, a soft navy shadow;
+     white 16px cards; a Link Blue unread dot; Navy · 60 time */
+  --notice-panel-bg: var(--color-mck-blue-10);
+  --notice-panel-radius: 1.5rem;
+  --notice-panel-shadow: 0 16px 10px rgb(20 51 89 / 0.08);
+  --notice-card-bg: var(--color-mck-white);
+  --notice-card-radius: 1rem;
+  --notice-time-fg: var(--color-mck-navy-60);
+  --notice-unread-dot: var(--color-mck-blue-100);
+  --notice-badge-bg: var(--color-mck-red-100);
+  --notice-badge-fg: var(--color-mck-white);
 }

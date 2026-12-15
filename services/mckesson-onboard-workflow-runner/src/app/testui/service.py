@@ -131,21 +131,50 @@ async def _accounts(repo: ViewRepository, case_uid: uuid.UUID) -> list[AccountOu
     ]
 
 
-async def list_workflows(repo: ViewRepository) -> list[WorkflowItem]:
+async def list_workflows(repo: ViewRepository, *, trashed: bool = False) -> list[WorkflowItem]:
     return [
         WorkflowItem(
             onboarding_id=w.uid,
             opportunity_id=w.opportunity_id,
             label=f"{w.opportunity_id} ({w.customer_type}, started {w.started_at:%Y-%m-%d %H:%M})"
-            + ("" if w.status == "active" else f" [{w.status}]"),
+            + ("" if w.status == "active" else f" [{w.status}]")
+            + (" [trash]" if w.trashed_at else ""),
             status=w.status,
             started_at=w.started_at,
             customer_type=w.customer_type,
             workflow=w.workflow_key,
             version_no=w.version_no,
+            trashed=w.trashed_at is not None,
         )
-        for w in await repo.active_workflows()
+        for w in await repo.active_workflows(trashed=trashed)
     ]
+
+
+async def set_trashed(session: AsyncSession, case_uid: uuid.UUID, *, trash: bool) -> None:
+    """Move a cancelled case to the trash, or back. The case and everything about it stay: only the
+    list hides it. Only a cancelled case can be trashed; a case not in the trash cannot be restored.
+    The caller has checked that the case exists."""
+    row = (
+        await session.execute(
+            text(
+                "SELECT status, trashed_at IS NOT NULL FROM runtime.onboarding_case WHERE uid = :c"
+            ),
+            {"c": case_uid},
+        )
+    ).one()
+    if trash and row[0] != "cancelled":
+        raise ApiError(409, "not_cancelled", "Only a cancelled case can be moved to the trash")
+    if trash == row[1]:
+        return  # already there (or already out): nothing changes
+    await session.execute(
+        text(
+            "UPDATE runtime.onboarding_case SET trashed_at = "
+            "CASE WHEN :t THEN now() END, updated_by = :sys WHERE uid = :c"
+        ),
+        {"t": trash, "sys": SYSTEM, "c": case_uid},
+    )
+    await session.commit()
+    log.info("case_trashed" if trash else "case_restored", onboarding_case_uid=str(case_uid))
 
 
 async def workflow_detail(
@@ -265,6 +294,7 @@ async def workflow_detail(
         owning_tenant=row.owning_tenant,
         started_at=row.started_at,
         completed_at=row.completed_at,
+        trashed_at=row.trashed_at,
         customer_type=row.customer_type,
         workflow=row.workflow_key,
         version_no=row.version_no,

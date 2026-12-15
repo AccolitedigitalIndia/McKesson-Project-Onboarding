@@ -4,10 +4,9 @@
 // on @mckesson/ui's StatusPage (Figma "UI - Sign In and Create Account",
 // 2533:3995): the signed-in header (2535:4111) and the card.
 
-import { getInitials, type AuthUser } from "@mckesson/auth";
-import { StatusPage, type AccountSummary, type StatusPageProps } from "@mckesson/ui";
-import { useEffect, useState } from "react";
+import { StatusPage, type StatusPageProps } from "@mckesson/ui";
 import { authProvider } from "../../auth";
+import { useAccountSummary } from "../../hooks/useAccountSummary";
 import { NOTIFICATIONS, SIGN_OUT } from "../../content/staffCopy";
 
 export function StaffStatusPage(
@@ -26,24 +25,4 @@ export function StaffStatusPage(
       {...props}
     />
   );
-}
-
-// The header's account: name and email. None until known, or when signed out.
-function useAccountSummary(): AccountSummary | undefined {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  useEffect(() => {
-    let current = true;
-    void authProvider.getUser().then((u) => {
-      if (current) setUser(u);
-    });
-    return () => {
-      current = false;
-    };
-  }, []);
-  if (!user) return undefined;
-  return {
-    initials: getInitials(user),
-    name: user.name ?? user.email ?? "",
-    detail: user.name ? user.email : undefined,
-  };
 }

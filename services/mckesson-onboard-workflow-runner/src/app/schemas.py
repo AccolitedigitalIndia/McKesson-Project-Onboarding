@@ -203,8 +203,9 @@ class EventIn(BaseModel):
 
 
 class EventAccepted(BaseModel):
-    inbox_uid: uuid.UUID
-    status: Literal["accepted", "duplicate"]
+    # None for an "ignored" event: a cancelled timer is not stored.
+    inbox_uid: uuid.UUID | None
+    status: Literal["accepted", "duplicate", "ignored"]
     # None until the event can be tied to an onboarding (it may arrive before its start event).
     onboarding_case_uid: uuid.UUID | None
     # True when this event created the onboarding.

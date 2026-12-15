@@ -85,6 +85,17 @@ WHILE_HELD = ("run", "skip")
 # Who a task is for: the kinds of user, and the shape of a role key (like an auth group name).
 USER_TYPES = ("internal", "external")
 _ROLE_KEY = re.compile(r"^[a-z][a-z0-9_.]*$")
+# Role keys renamed since a published workflow version named them: the old key, then the current
+# one. A published version cannot change, so a task it makes for an old key is made for the current
+# one instead (migration ROLE_0004 renamed the role and the rows that already named it).
+RENAMED_ROLES: Mapping[str, str] = {"sales.account_manager": "bd.sales_ae"}
+
+
+def current_role(role: str) -> str:
+    """The key a role has now: ``role`` itself unless it was renamed (``RENAMED_ROLES``)."""
+    return RENAMED_ROLES.get(role, role)
+
+
 _ALLOWED = {
     "call_adapter": {"inputs", "only_if", "when", "fields"},
     "create_task": {
@@ -388,12 +399,12 @@ def plan_actions(
             target = str(action.adapter_operation)
             payload = {"operation": action.adapter_operation, "inputs": filled}
         elif action.action_type == "create_task":
-            target = str(action.params["role"])  # validated: with its user_type
+            target = current_role(str(action.params["role"]))  # validated: with its user_type
             payload = {
                 "title": action.params.get("title") or step.name,
                 "context": filled,
                 "step": step.code,
-                "role": action.params["role"],
+                "role": target,
                 "user_type": action.params["user_type"],
             }
             if action.params.get("priority") is not None:

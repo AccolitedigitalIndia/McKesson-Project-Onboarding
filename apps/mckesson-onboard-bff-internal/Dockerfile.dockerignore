@@ -29,7 +29,6 @@ knowledge/
 backups/
 logs/
 packages/js/
-packages/python/mckesson-onboard-shared-api/
 packages/python/mckesson-onboard-db/migrations/
 packages/python/mckesson-onboard-db/tests/
 apps/mckesson-onboard-bff-internal/tests/

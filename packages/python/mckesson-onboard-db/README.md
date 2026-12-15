@@ -67,16 +67,16 @@ Things the models do on purpose:
 
 The connection is one variable, `DATABASE_URL` (host, port, user, password, database, SSL). The pool and the timeouts are separate variables, read by `create_db_engine_from_env` (the function services call), so an operator can tune them per environment without a code change or a new image.
 
-| Variable                            | Meaning                                                      | Default      |
-| ----------------------------------- | ------------------------------------------------------------ | ------------ |
-| `DB_POOL_SIZE`                      | connections kept open per process                            | `5`          |
-| `DB_MAX_OVERFLOW`                   | extra connections allowed under load                         | `5`          |
-| `DB_POOL_TIMEOUT_SECONDS`           | how long to wait for a free connection                       | `10`         |
-| `DB_POOL_RECYCLE_SECONDS`           | replace a connection older than this                         | `1800`       |
-| `DB_CONNECT_TIMEOUT_SECONDS`        | give up opening a connection after this                      | `10`         |
-| `DB_STATEMENT_TIMEOUT_MS`           | the server aborts a statement that runs longer               | `30000`      |
-| `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | the server ends a transaction left idle                      | `60000`      |
-| `DB_APPLICATION_NAME`               | shown in `pg_stat_activity` (max 63 bytes)                   | service name |
+| Variable                            | Meaning                                        | Default      |
+| ----------------------------------- | ---------------------------------------------- | ------------ |
+| `DB_POOL_SIZE`                      | connections kept open per process              | `5`          |
+| `DB_MAX_OVERFLOW`                   | extra connections allowed under load           | `5`          |
+| `DB_POOL_TIMEOUT_SECONDS`           | how long to wait for a free connection         | `10`         |
+| `DB_POOL_RECYCLE_SECONDS`           | replace a connection older than this           | `1800`       |
+| `DB_CONNECT_TIMEOUT_SECONDS`        | give up opening a connection after this        | `10`         |
+| `DB_STATEMENT_TIMEOUT_MS`           | the server aborts a statement that runs longer | `30000`      |
+| `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | the server ends a transaction left idle        | `60000`      |
+| `DB_APPLICATION_NAME`               | shown in `pg_stat_activity` (max 63 bytes)     | service name |
 
 - **Unset or blank** means the default, so an empty line in a `.env` file changes nothing.
 - **A bad value** (not a number, out of range) raises `DbSettingsError` naming the variable. `bff-internal` checks everything at start-up, so a typo stops the deploy instead of the first request.
@@ -125,6 +125,8 @@ migrations/
     WFE_0005_milestones.py              handoff readiness: config.milestone, the milestones each function needs and the fact that marks each
     WFE_0006_scheduled_event_cancelled.py  a restarted step cancels the events it had scheduled (status cancelled)
     WFE_0007_case_owner_user.py            a case can have an owner (a person), set by the assign_owner action
+    CCD_0002_case_action_permissions.py the permission code case.release, for the Command Center's "Start onboarding" (runs after WFRUNNER_0001)
+    ROLE_0004_rename_sales_role.py      renames the role key sales.account_manager to bd.sales_ae, with the workflow's Sales tasks (runs after CCD_0002)
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)
@@ -194,4 +196,3 @@ What they cover:
 - A template database (`CREATE DATABASE ... TEMPLATE`) was tried to put the schema back after a
   test took it apart: it was slower than running the migrations in-process (it forces a checkpoint
   and a file copy), so it is not used.
-

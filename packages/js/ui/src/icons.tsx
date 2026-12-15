@@ -110,3 +110,95 @@ export const ArrowForwardIosIcon = materialIcon(
   "ArrowForwardIos",
   "m321-80-71-71 329-329-329-329 71-71 400 400L321-80Z",
 );
+
+// Command Center (queue, filters, hero cards).
+
+/** "search": the search field. */
+export const SearchIcon = materialIcon(
+  "Search",
+  "M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Z",
+);
+
+/** "close": dismiss a drawer, panel or filter chip. */
+export const CloseIcon = materialIcon(
+  "Close",
+  "m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z",
+);
+
+/** "tune": open the filters. */
+export const TuneIcon = materialIcon(
+  "Tune",
+  "M440-120v-240h80v80h320v80H520v80h-80Zm-320-80v-80h240v80H120Zm160-160v-80H120v-80h160v-80h80v240h-80Zm160-80v-80h400v80H440Zm160-160v-240h80v80h160v80H680v80h-80Zm-480-80v-80h400v80H120Z",
+);
+
+/** "list": the list (table) view. */
+export const ListIcon = materialIcon(
+  "List",
+  "M280-600v-80h560v80H280Zm0 160v-80h560v80H280Zm0 160v-80h560v80H280ZM160-600q-17 0-28.5-11.5T120-640q0-17 11.5-28.5T160-680q17 0 28.5 11.5T200-640q0 17-11.5 28.5T160-600Zm0 160q-17 0-28.5-11.5T120-480q0-17 11.5-28.5T160-520q17 0 28.5 11.5T200-480q0 17-11.5 28.5T160-440Zm0 160q-17 0-28.5-11.5T120-320q0-17 11.5-28.5T160-360q17 0 28.5 11.5T200-320q0 17-11.5 28.5T160-280Z",
+);
+
+/** "grid_view": the cards view. */
+export const GridViewIcon = materialIcon(
+  "GridView",
+  "M120-520v-320h320v320H120Zm0 400v-320h320v320H120Zm400-400v-320h320v320H520Zm0 400v-320h320v320H520ZM200-600h160v-160H200v160Zm400 0h160v-160H600v160Zm0 400h160v-160H600v160Zm-400 0h160v-160H200v160Zm400-400Zm0 240Zm-240 0Zm0-240Z",
+);
+
+/** "expand_more": open a row or sort descending. */
+export const ExpandMoreIcon = materialIcon(
+  "ExpandMore",
+  "M480-345 240-585l56-56 184 184 184-184 56 56-240 240Z",
+);
+
+/** "expand_less": close a row or sort ascending. */
+export const ExpandLessIcon = materialIcon(
+  "ExpandLess",
+  "m296-345-56-56 240-240 240 240-56 56-184-184-184 184Z",
+);
+
+/** "arrow_forward": open a case, apply a hero-card filter. */
+export const ArrowForwardIcon = materialIcon(
+  "ArrowForward",
+  "M647-440H160v-80h487L423-744l57-56 320 320-320 320-57-56 224-224Z",
+);
+
+/** "edit": change a value in place (the case owner). */
+export const EditIcon = materialIcon(
+  "Edit",
+  "M200-200h57l391-391-57-57-391 391v57Zm-80 80v-170l528-527q12-11 26.5-17t30.5-6q16 0 31 6t26 18l55 56q12 11 17.5 26t5.5 30q0 16-5.5 30.5T817-647L290-120H120Zm640-584-56-56 56 56Zm-141 85-28-29 57 57-29-28Z",
+);
+
+/** "schedule": overdue, in progress. */
+export const ScheduleIcon = materialIcon(
+  "Schedule",
+  "m612-292 56-56-148-148v-184h-80v216l172 172ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-400Zm0 320q133 0 226.5-93.5T800-480q0-133-93.5-226.5T480-800q-133 0-226.5 93.5T160-480q0 133 93.5 226.5T480-160Z",
+);
+
+/** "pause": waiting on the customer (SLA paused). */
+export const PauseIcon = materialIcon(
+  "Pause",
+  "M520-200v-560h240v560H520Zm-320 0v-560h240v560H200Zm400-80h80v-400h-80v400Zm-320 0h80v-400h-80v400Zm0-400v400-400Zm320 0v400-400Z",
+);
+
+/** "radio_button_unchecked": not started. */
+export const CircleIcon = materialIcon(
+  "Circle",
+  "M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z",
+);
+
+/** "description": a manufacturer packet not sent yet. */
+export const DescriptionIcon = materialIcon(
+  "Description",
+  "M320-240h320v-80H320v80Zm0-160h320v-80H320v80ZM240-80q-33 0-56.5-23.5T160-160v-640q0-33 23.5-56.5T240-880h320l240 240v480q0 33-23.5 56.5T720-80H240Zm280-520v-200H240v640h480v-440H520ZM240-800v200-200 640-640Z",
+);
+
+/** "local_shipping": a manufacturer packet sent. */
+export const ShippingIcon = materialIcon(
+  "Shipping",
+  "M240-160q-50 0-85-35t-35-85H40v-440q0-33 23.5-56.5T120-800h560v160h120l120 160v200h-80q0 50-35 85t-85 35q-50 0-85-35t-35-85H360q0 50-35 85t-85 35Zm0-80q17 0 28.5-11.5T280-280q0-17-11.5-28.5T240-320q-17 0-28.5 11.5T200-280q0 17 11.5 28.5T240-240ZM120-360h32q17-18 39-29t49-11q27 0 49 11t39 29h272v-360H120v360Zm600 120q17 0 28.5-11.5T760-280q0-17-11.5-28.5T720-320q-17 0-28.5 11.5T680-280q0 17 11.5 28.5T720-240Zm-40-200h170l-90-120h-80v120ZM360-540Z",
+);
+
+/** "task_alt": a manufacturer packet received, a step done. */
+export const TaskAltIcon = materialIcon(
+  "TaskAlt",
+  "M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q65 0 123 19t107 53l-58 59q-38-24-81-37.5T480-800q-133 0-226.5 93.5T160-480q0 133 93.5 226.5T480-160q133 0 226.5-93.5T800-480q0-18-2-36t-6-35l65-65q11 32 17 66t6 70q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm-56-216L254-466l56-56 114 114 400-401 56 56-456 457Z",
+);

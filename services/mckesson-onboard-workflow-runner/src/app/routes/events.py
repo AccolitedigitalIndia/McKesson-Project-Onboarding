@@ -14,7 +14,7 @@ from app.callers import BFF_INTERNAL, EVENT_SOURCE
 from app.db import get_session
 from app.deps import event_scope, needs_any
 from app.errors import ApiError
-from app.permissions import ADMIN
+from app.permissions import RUNNER
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import Accepted, accept_event
@@ -81,7 +81,7 @@ async def _check_resolved_tenant(
 
 @router.post(
     "/events",
-    dependencies=[Depends(needs_any(*ADMIN))],
+    dependencies=[Depends(needs_any(*RUNNER))],
     response_model=EventAccepted,
     status_code=202,
     responses={200: {"model": EventAccepted, "description": "Already accepted (same dedupe key)"}},
@@ -97,9 +97,10 @@ async def post_event(
     """Accept an event in the canonical format and store it for the workflow controller.
 
     202: stored (and, for a start event, the onboarding created). 200: the same ``dedupe_key`` was
-    accepted before; nothing changed. 409: no published workflow for the customer type. 413: too
-    large. 422: the envelope is malformed, the ``event_type`` is unknown, the ``status`` does not
-    fit the event type, or a start event lacks its subject, customer type, or has bad ``values``.
+    accepted before, or the event is a timer that was cancelled (status ``ignored``); nothing
+    changed. 409: no published workflow for the customer type. 413: too large. 422: the envelope
+    is malformed, the ``event_type`` is unknown, the ``status`` does not fit the event type, or a
+    start event lacks its subject, customer type, or has bad ``values``.
     """
     limit: int = request.app.state.max_payload_bytes
     if len(body.model_dump_json()) > limit:
@@ -114,6 +115,11 @@ async def post_event(
         await _check_scope(repo, body, scope)
     # Saved only after the tenant the event lands in has been checked against the caller's scope
     accepted = await accept_event(repo, body, factory, commit=scope is None)
+    if accepted.ignored:
+        response.status_code = 200
+        return EventAccepted(
+            inbox_uid=None, status="ignored", onboarding_case_uid=None, started=False
+        )
     if scope is not None:
         await _check_resolved_tenant(repo, accepted, body, scope)
         await session.commit()

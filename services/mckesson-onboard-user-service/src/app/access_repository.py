@@ -299,15 +299,15 @@ class AccessRepository:
     async def list_assignments(
         self,
         *,
-        user_uid: uuid.UUID | None,
+        user_uids: list[uuid.UUID] | None,
         group_uid: uuid.UUID | None,
         tenant_uid: uuid.UUID | None,
         limit: int,
         offset: int,
     ) -> tuple[list[UserGroup], int]:
         conditions: list[ColumnElement[bool]] = []
-        if user_uid is not None:
-            conditions.append(UserGroup.user_uid == user_uid)
+        if user_uids is not None:
+            conditions.append(UserGroup.user_uid.in_(user_uids))
         if group_uid is not None:
             conditions.append(UserGroup.group_uid == group_uid)
         if tenant_uid is not None:

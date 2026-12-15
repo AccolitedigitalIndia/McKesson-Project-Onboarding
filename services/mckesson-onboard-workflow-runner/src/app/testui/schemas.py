@@ -18,6 +18,8 @@ class WorkflowItem(BaseModel):
     customer_type: str
     workflow: str
     version_no: int
+    # in the trash (a cancelled case someone hid): only listed when the list asks for the trash too
+    trashed: bool = False
 
 
 class NeedOut(BaseModel):
@@ -169,6 +171,8 @@ class WorkflowDetail(BaseModel):
     owning_tenant: str
     started_at: datetime
     completed_at: datetime | None = None
+    # when the case was moved to the trash (empty: it is not there)
+    trashed_at: datetime | None = None
     customer_type: str
     workflow: str
     version_no: int

@@ -229,7 +229,7 @@ async def test_the_sales_review_is_always_raised_even_when_every_lookup_found_so
     case = await begin(client, "v21-review-1")
     await settle(db, case)
     # no score, no gate: the lookups are done, so the case goes to Sales
-    assert await open_tasks(db, case) == {REVIEW_TITLE: "sales.account_manager"}
+    assert await open_tasks(db, case) == {REVIEW_TITLE: "bd.sales_ae"}
     assert await step_status(db, case) == {"S01": "started"}
     assert (
         await rows(
@@ -244,7 +244,7 @@ async def test_the_sales_review_is_always_raised_even_when_every_lookup_found_so
     assert "hibcc.request_hin" not in calls  # it had a HIN
     assert "augmentation.score" not in calls
     listed = (await client.get("/tasks", params={"onboarding_id": case})).json()
-    assert [(t["role"], t["user_type"]) for t in listed] == [("sales.account_manager", "internal")]
+    assert [(t["role"], t["user_type"]) for t in listed] == [("bd.sales_ae", "internal")]
 
 
 async def test_a_missing_mandatory_field_holds_the_lookups_until_sales_acts(
@@ -392,6 +392,66 @@ async def test_cancelling_after_the_release_cancels_the_scheduled_events_and_ope
     assert {s for _, s in await scheduled(db, case)} == {"cancelled"}
 
 
+async def test_a_cancelled_case_can_be_moved_to_the_trash_and_back_without_losing_anything(
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    async with build_client(db, test_ui_enabled=True) as screen:
+        case = await released(screen, db, "v21-trash-1")
+
+        async def listed(trashed: bool = False) -> list[str]:
+            url = "/test-ui/api/workflows" + ("?trashed=true" if trashed else "")
+            return [w["onboarding_id"] for w in (await screen.get(url)).json()]
+
+        # a live case is not trashed: it must be cancelled first
+        refused = await screen.post(f"/test-ui/api/workflows/{case}/trash")
+        assert refused.status_code == 409
+        assert case in await listed()
+        cancel = event(
+            "command_center.onboarding.cancelled",
+            {"onboarding_id": case},
+            reason="terminated_by_person",
+            data={"note": "no longer a customer"},
+        )
+        assert (await post(screen, cancel)).status_code == 202
+        await settle(db, case)
+        before = await rows(
+            db,
+            "SELECT (SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = c.uid), "
+            "(SELECT count(*) FROM runtime.onboarding_status_history "
+            f" WHERE onboarding_case_uid = c.uid) FROM runtime.onboarding_case c "
+            f"WHERE c.uid = '{case}'",
+        )
+
+        assert (await screen.post(f"/test-ui/api/workflows/{case}/trash")).json() == {
+            "trashed": True
+        }
+        assert case not in await listed()  # hidden from the dropdown
+        shown = [w for w in (await screen.get("/test-ui/api/workflows?trashed=true")).json()]
+        assert [w["trashed"] for w in shown if w["onboarding_id"] == case] == [True]
+        detail = (await screen.get(f"/test-ui/api/workflows/{case}")).json()
+        assert detail["status"] == "cancelled" and detail["trashed_at"] is not None
+        # nothing was deleted
+        assert (
+            await rows(
+                db,
+                "SELECT (SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = c.uid), "
+                "(SELECT count(*) FROM runtime.onboarding_status_history "
+                f" WHERE onboarding_case_uid = c.uid) FROM runtime.onboarding_case c "
+                f"WHERE c.uid = '{case}'",
+            )
+            == before
+        )
+
+        assert (await screen.post(f"/test-ui/api/workflows/{case}/restore")).json() == {
+            "trashed": False
+        }
+        assert case in await listed()
+        assert (await screen.get(f"/test-ui/api/workflows/{case}")).json()["trashed_at"] is None
+        missing = "00000000-0000-0000-0000-00000000dead"
+        assert (await screen.post(f"/test-ui/api/workflows/{missing}/trash")).status_code == 404
+
+
 async def test_the_owner_must_belong_to_the_tenant_that_works_the_case(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
@@ -522,7 +582,7 @@ async def test_the_invitation_starts_the_48_and_72_hour_clocks(
     ]
 
 
-async def test_after_48_hours_the_customer_gets_a_reminder_and_the_specialist_a_task(
+async def test_after_48_hours_the_team_lead_gets_a_task_and_the_customer_no_email(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -531,9 +591,9 @@ async def test_after_48_hours_the_customer_gets_a_reminder_and_the_specialist_a_
     await pull_back(db, case, 49)
     assert await deliver(db, case) == 1
     await settle(db, case)
-    assert (await outbox_calls(db, case)).count("send_notice") == 1
+    assert (await outbox_calls(db, case)).count("send_notice") == 0  # in-app only, no email
     tasks = await open_tasks(db, case)
-    assert tasks["48 hours, no sign-in: reach out to the customer"] == "onboarding.specialist"
+    assert tasks["48 hours, no sign-in: reach out to the customer"] == "onboarding.team_lead"
     assert not titled(tasks, "72 hours")
 
 
@@ -603,7 +663,9 @@ async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_ag
     await pull_back(db, case, 73)
     assert await deliver(db, case) == 2
     await settle(db, case)
-    assert titled(await open_tasks(db, case), "72 hours")
+    lockout = await open_tasks(db, case)
+    assert titled(lockout, "72 hours")
+    assert lockout[titled(lockout, "72 hours")[0]] == "onboarding.team_lead"
     await age_events(db, case)
     assert (await answer(client, db, case, "72 hours", "resend")).status_code == 200
     await settle(db, case)
@@ -614,7 +676,7 @@ async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_ag
     assert not titled(await open_tasks(db, case), "72 hours")  # the old task is gone
 
 
-async def test_a_bounce_gives_the_specialist_a_task_and_correcting_it_restarts_step_2(
+async def test_a_bounce_gives_the_team_lead_a_task_and_correcting_it_restarts_step_2(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -625,7 +687,7 @@ async def test_a_bounce_gives_the_specialist_a_task_and_correcting_it_restarts_s
     await settle(db, case)
     tasks = await open_tasks(db, case)
     bounced = titled(tasks, "The invitation bounced")
-    assert bounced and tasks[bounced[0]] == "onboarding.specialist"
+    assert bounced and tasks[bounced[0]] == "onboarding.team_lead"
     await age_events(db, case)
     assert (
         await answer(client, db, case, "The invitation bounced", "corrected")
@@ -676,6 +738,11 @@ async def test_the_customer_signing_in_completes_step_2_and_starts_step_3(
     assert status["S01"] == status["S02"] == "done"
     assert status["S03"] == "started"
     assert await case_status(db, case) == "active"  # Steps 3 to 7 follow: the case is not closed
+    # the 48 hour reminder and the 72 hour lock-out are cancelled, not left to arrive and be ignored
+    assert await scheduled(db, case) == [
+        ("workflow.timer.s02_lockout.due", "cancelled"),
+        ("workflow.timer.s02_reminder.due", "cancelled"),
+    ]
     # a reminder that comes due after the sign-in makes no task
     await pull_back(db, case, 100)
     await deliver(db, case)
@@ -841,3 +908,125 @@ async def test_the_lockout_that_comes_due_during_a_hold_is_answered_after_the_re
     assert (await post(client, resumed)).status_code == 202
     await settle(db, case)
     assert titled(await open_tasks(db, case), "72 hours")  # V1 answered it during the hold
+
+
+# ---------------------------------------------------------------- a timer carried by Service Bus
+async def reminder_row(db: AsyncConnection, case: str) -> tuple[str, str]:  # noqa: F811
+    """The 48 hour timer's dedupe key and its status."""
+    found = await rows(
+        db,
+        "SELECT dedupe_key, status FROM runtime.scheduled_event "
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = 'workflow.timer.s02_reminder.due'",
+    )
+    return str(found[0][0]), str(found[0][1])
+
+
+def timer_event(case: str, dedupe_key: str) -> dict[str, Any]:
+    return {
+        "event_type": "workflow.timer.s02_reminder.due",
+        "dedupe_key": dedupe_key,
+        "subject": {"onboarding_id": case},
+    }
+
+
+async def test_an_event_with_a_scheduled_rows_key_marks_the_row_delivered(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-1")
+    key, status = await reminder_row(db, case)
+    assert status == "scheduled"
+    assert (await post(client, timer_event(case, key))).status_code == 202
+    assert (await reminder_row(db, case)) == (key, "delivered")
+
+
+async def test_the_same_timer_sent_twice_is_one_inbox_row_and_one_delivered_row(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-2")
+    key, _ = await reminder_row(db, case)
+    assert (await post(client, timer_event(case, key))).status_code == 202
+    assert (await post(client, timer_event(case, key))).status_code == 200  # a duplicate
+    inbox = await rows(db, f"SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key = '{key}'")
+    assert inbox == [(1,)]
+    assert (await reminder_row(db, case)) == (key, "delivered")
+
+
+async def test_a_cancelled_scheduled_row_stays_cancelled_and_its_event_is_not_stored(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-3")
+    key, _ = await reminder_row(db, case)
+    await db.exec_driver_sql(
+        f"UPDATE runtime.scheduled_event SET status = 'cancelled' WHERE dedupe_key = '{key}'"
+    )
+    response = await post(client, timer_event(case, key))
+    assert response.status_code == 200
+    assert response.json()["status"] == "ignored"
+    assert (await reminder_row(db, case)) == (key, "cancelled")
+    inbox = await rows(db, f"SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key = '{key}'")
+    assert inbox == [(0,)]
+
+
+async def test_the_old_runs_lockout_arriving_after_a_restart_makes_no_72_hour_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-4")
+    old = await rows(
+        db,
+        "SELECT dedupe_key FROM runtime.scheduled_event "
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = 'workflow.timer.s02_lockout.due'",
+    )
+    old_key = str(old[0][0])
+    bounce = event("okta.invitation.bounced", {"onboarding_id": case})
+    assert (await post(client, bounce)).status_code == 202
+    await settle(db, case)
+    await age_events(db, case)
+    assert (
+        await answer(client, db, case, "The invitation bounced", "corrected")
+    ).status_code == 200
+    await settle(db, case)
+    assert await run_no(db, case, "S02") == 2
+    late = {
+        "event_type": "workflow.timer.s02_lockout.due",
+        "dedupe_key": old_key,
+        "subject": {"onboarding_id": case},
+    }
+    assert (await post(client, late)).status_code == 200  # the old clock was cancelled
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), "72 hours")
+
+
+async def test_a_timer_arriving_after_the_customer_signed_in_makes_no_48_hour_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-5")
+    key, _ = await reminder_row(db, case)
+    signed = event("portal.customer.signed_in", {"onboarding_id": case})
+    assert (await post(client, signed)).status_code == 202
+    await settle(db, case)
+    assert (await reminder_row(db, case)) == (key, "cancelled")
+    assert (await post(client, timer_event(case, key))).status_code == 200
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), "48 hours")
+
+
+async def test_an_event_of_one_case_with_another_cases_timer_key_leaves_that_row_scheduled(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case_a = await released(client, db, "v21-sb-6a")
+    case_b = await released(client, db, "v21-sb-6b")
+    key_b, _ = await reminder_row(db, case_b)
+    assert (await post(client, timer_event(case_a, key_b))).status_code in (200, 202)
+    assert (await reminder_row(db, case_b)) == (key_b, "scheduled")

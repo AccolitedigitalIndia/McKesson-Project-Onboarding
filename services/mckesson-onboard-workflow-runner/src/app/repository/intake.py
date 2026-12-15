@@ -242,6 +242,36 @@ class IntakeRepository:
             {"c": case.uid, "t": case.tenant_uid, "i": inbox_uid, "sys": SYSTEM},
         )
 
+    async def is_cancelled_timer(self, dedupe_key: str, event_type: str) -> bool:
+        """The key names a scheduled event that was cancelled (its step finished or restarted).
+        Service Bus cannot take a message back, so such a timer still arrives; it is not stored,
+        or it would count as an event of the new run."""
+        result = await self.session.execute(
+            text(
+                "SELECT 1 FROM runtime.scheduled_event "
+                "WHERE dedupe_key = :k AND event_type = :t AND status = 'cancelled'"
+            ),
+            {"k": dedupe_key, "t": event_type},
+        )
+        return result.first() is not None
+
+    async def mark_scheduled_delivered(
+        self, dedupe_key: str, case_uid: uuid.UUID | None, event_type: str
+    ) -> bool:
+        """A scheduled event whose key arrived through the door (a Service Bus message carried
+        it) is delivered. Only a row still ``scheduled`` for this case and event type changes: a
+        cancelled one stays cancelled, a key with no row (an event nobody scheduled) or another
+        case's key changes nothing."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'delivered', delivered_at = now(), "
+                "updated_by = :sys WHERE dedupe_key = :k AND status = 'scheduled' "
+                "AND onboarding_case_uid = :c AND event_type = :t RETURNING uid"
+            ),
+            {"k": dedupe_key, "sys": SYSTEM, "c": case_uid, "t": event_type},
+        )
+        return result.first() is not None
+
     async def notify(self, inbox_uid: uuid.UUID) -> None:
         """Wake the consumer. Delivered at commit, so never for an event that was rolled back."""
         await self.session.execute(

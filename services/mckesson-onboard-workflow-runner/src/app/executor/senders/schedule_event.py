@@ -9,16 +9,19 @@ other event (``app.runtime.scheduled.deliver_due``), and the controller responds
 The row's ``idempotency_key`` is the event's dedupe key, so a retry saves one row and the event
 arrives once.
 
-TODO(azure-service-bus): this is where the carrier is chosen. Instead of only saving the row,
-publish a Service Bus message scheduled for ``due_at`` whose consumer posts the event to ``/events``
-with the
-same dedupe key. The row stays as the record of what was scheduled; delivering twice is harmless.
-Until it is connected the Workflow Runner delivers due events on request.
+The carrier (``ctx.services.timers``) is where the delivery is arranged. With Azure Service Bus it
+publishes a message scheduled for ``due_at``, and the timer-listener service posts the event to
+``/events`` with the same dedupe key. The row stays as the record of what was scheduled; delivering
+twice is harmless. The publish runs **every time** the sender runs, not only when the row is new:
+if it failed after the row was saved, the executor's retry finds the row already there and must
+still publish. Publishing is repeatable because the key is the message id. With the default
+(null) carrier nothing is published and the polling scheduler delivers the row.
 """
 
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -28,6 +31,7 @@ from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
+from app.carriers import ScheduledTimer
 from app.executor.base import ActionSender, SendContext
 
 log = get_logger(__name__)
@@ -48,7 +52,8 @@ class ScheduleEventPayload(BaseModel):
 
 class ScheduleEventSender(ActionSender):
     action_type = ActionType.SCHEDULE_EVENT
-    writes_only_own_transaction = True
+    # The carrier is an outside call (Service Bus), so a retry must repeat it with the same key.
+    writes_only_own_transaction = False
     payload_model = ScheduleEventPayload
     payload: ScheduleEventPayload
 
@@ -81,4 +86,20 @@ class ScheduleEventSender(ActionSender):
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
             due_at=self.payload.due_at.isoformat(),
             new=result.first() is not None,
+        )
+        started = time.perf_counter()
+        await ctx.services.timers.schedule(
+            ScheduledTimer(
+                event_type=self.payload.event_type,
+                onboarding_case_uid=ctx.item.onboarding_case_uid,
+                dedupe_key=ctx.item.idempotency_key,
+                due_at=self.payload.due_at,
+            )
+        )
+        log.info(
+            "event_published",
+            event_type=self.payload.event_type,
+            onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            outcome="ok",
         )

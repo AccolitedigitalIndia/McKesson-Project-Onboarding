@@ -75,7 +75,7 @@ async def test_the_start_event_creates_the_onboarding_on_the_published_version(
         "active",
         "independent_pharmacy",
         "published",
-        1,
+        2,  # the version the draft scripts in itests/db/v2 build (version 1 is the frozen release)
         SYSTEM_USER,
     )
     history = (

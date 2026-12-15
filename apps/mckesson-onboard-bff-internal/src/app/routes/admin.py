@@ -1,9 +1,11 @@
 """Role administration for staff: a gated pass-through to the internal user-service.
 
-An admin manages roles (``/admin/auth-groups``), permissions (``/admin/auth-permissions``) and who
-holds which role (``/admin/user-groups``, ``/admin/users/{uid}/access``). The user-service has no
-sign-in of its own, so this is where access is checked: only staff holding ``roles.manage`` get
-through, state-changing calls must come from the web app's origin, and the acting staff member's
+An admin manages roles (``/api/admin/access/auth-groups``), permissions
+(``/api/admin/access/auth-permissions``) and who holds which role
+(``/api/admin/access/user-groups``, ``/api/admin/access/users/{uid}/access``), and lists staff
+(``/api/admin/access/users``) to pick from. The user-service has no sign-in of its own, so this is
+where access is checked: only staff holding ``roles.manage`` get through, state-changing calls
+must come from the web app's origin, and the acting staff member's
 uid is sent to the service for ``created_by`` / ``updated_by`` (a client-sent ``x-actor-uid`` is
 never forwarded).
 
@@ -34,11 +36,24 @@ _SEGMENT = re.compile(
     r"[A-Za-z0-9-]+"
 )  # a resource name or a uuid: nothing that can climb or inject
 _UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-_QUERY_PARAMS = {"q", "is_active", "limit", "offset", "user_uid", "group_uid", "tenant_uid"}
+# Only the staff list (GET users) takes a search text or a status; nothing else filters on them.
+_USERS_ONLY_PARAMS = {"q", "status"}
+_QUERY_PARAMS = {
+    *_USERS_ONLY_PARAMS,
+    "is_active",
+    "limit",
+    "offset",
+    "user_uid",
+    "group_uid",
+    "tenant_uid",
+}
 _FORWARDED_RESPONSE_HEADERS = ("content-type", "location")
 
 # CSRF (Origin on unsafe methods) is checked for every non-public route by the staff resolver.
-router = APIRouter(prefix="/admin", tags=["admin"])
+# Under /api so the staff ingress and the Vite dev proxy carry it; the sub-prefix keeps this
+# catch-all away from the fixed /api/admin/* routes (settings, password-users import).
+PREFIX = "/api/admin/access"
+router = APIRouter(prefix=PREFIX, tags=["admin"])
 
 
 def user_service_token() -> str | None:
@@ -59,7 +74,8 @@ Client = Annotated[httpx.AsyncClient, Depends(get_user_service_client)]
 
 
 def _allowed(path: str, method: str = "GET") -> bool:
-    """Only the role resources, ``users/<uuid>/access``, and a user's tenant memberships:
+    """Only the role resources, the staff list (``GET users``), ``users/<uuid>/access``, and a
+    user's tenant memberships:
     ``POST users/<uuid>/tenants`` adds one and ``DELETE users/<uuid>/tenants/<uuid>`` removes one.
     Everyone who reaches this proxy holds ``roles.manage``, so only an administrator can add a
     user to a tenant, the super tenant (McKesson) included.
@@ -71,6 +87,8 @@ def _allowed(path: str, method: str = "GET") -> bool:
     segments = path.split("/")
     if not all(_SEGMENT.fullmatch(segment) for segment in segments):
         return False
+    if segments == ["users"]:
+        return method == "GET"
     if segments[0] in _RESOURCES:
         return True
     if segments[0] != "users" or len(segments) < 3 or not _UUID.fullmatch(segments[1]):
@@ -92,8 +110,13 @@ def _allowed(path: str, method: str = "GET") -> bool:
 async def forward(path: str, request: Request, admin: Admin, client: Client) -> Response:
     if not _allowed(path, request.method):
         raise HTTPException(status_code=404, detail="Not found")
-    if not set(request.query_params) <= _QUERY_PARAMS:
+    sent = set(request.query_params)
+    if not sent <= _QUERY_PARAMS or (path != "users" and sent & _USERS_ONLY_PARAMS):
         raise HTTPException(status_code=422, detail="Unknown query parameter")
+    # multi_items keeps a repeated parameter (``user_uid=a&user_uid=b``); a mapping keeps the last.
+    params = httpx.QueryParams(request.query_params.multi_items())
+    if path == "users":  # the staff list: whatever is asked, it holds internal users only
+        params = params.set("user_type", "internal")
     base = user_service_url()
     token = user_service_token()
     if base is None or token is None:
@@ -110,7 +133,7 @@ async def forward(path: str, request: Request, admin: Admin, client: Client) -> 
         upstream = await client.request(
             request.method,
             f"{base}/{path}",
-            params=request.query_params,
+            params=params,
             content=await request.body(),
             headers=headers,
         )
@@ -139,6 +162,6 @@ async def forward(path: str, request: Request, admin: Admin, client: Client) -> 
         if name == "location":
             if not value.startswith("/") or value.startswith("//"):
                 continue  # only a path on the service itself is passed on
-            value = f"/admin{value}"
+            value = f"{PREFIX}{value}"
         out.headers[name] = value
     return out

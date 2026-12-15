@@ -315,6 +315,36 @@ class DecisionWriter:
                 ),
                 params,
             )
+        if change.status == "done":
+            await self._cancel_step_timers(case_uid, step_uid, change.run_no)
+
+    async def _cancel_step_timers(
+        self, case_uid: uuid.UUID, step_uid: uuid.UUID, run_no: int
+    ) -> None:
+        """The step is done: the reminders and expiries it scheduled (Step 2's 48 hour reminder
+        and 72 hour lock-out, once the customer signed in) are cancelled. Service Bus cannot take
+        a message back, so the event still arrives; the door answers it and stores nothing
+        (``is_cancelled_timer``). Only what the step's own
+        actions scheduled: an SLA clock has its own stop, and an event already delivered stays
+        delivered."""
+        cancelled = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event e SET status = 'cancelled', updated_by = :sys "
+                "FROM runtime.workflow_step_instance i "
+                "WHERE e.workflow_step_instance_uid = i.uid AND i.onboarding_case_uid = :c "
+                "AND i.workflow_step_uid = :s AND i.run_no = :run "
+                "AND e.status = 'scheduled' AND e.source_kind = 'step_action' "
+                "RETURNING e.event_type"
+            ),
+            {"sys": SYSTEM, "c": case_uid, "s": step_uid, "run": run_no},
+        )
+        types = sorted(row[0] for row in cancelled.all())
+        if types:
+            log.info(
+                "step_timers_cancelled",
+                onboarding_case_uid=str(case_uid),
+                event_types=types,
+            )
 
     async def _target(self, planned: PlannedAction) -> dict[str, Any]:
         """The ids of the adapter operation, template and audience the action names."""

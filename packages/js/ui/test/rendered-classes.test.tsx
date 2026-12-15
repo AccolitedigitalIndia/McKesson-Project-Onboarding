@@ -35,6 +35,62 @@ import {
   UnauthFooter,
   UnauthLayout,
   WorkspaceLoading,
+  DataTable,
+  Drawer,
+  EmptyState,
+  FilterChip,
+  HeroBanner,
+  HeroBarRow,
+  HeroCard,
+  HeroCountRow,
+  HeroStatusRow,
+  HeroMetric,
+  HeroPanel,
+  IconButton,
+  ListIcon,
+  Pill,
+  ProgressBar,
+  RadioList,
+  SearchField,
+  SegmentedControl,
+  Skeleton,
+  Tabs,
+  Tag,
+  Toggletip,
+  WarningIcon,
+  ArrowForwardIcon,
+  AccordionSection,
+  CheckboxGroup,
+  CountTag,
+  FilterGlyph,
+  NotificationCard,
+  NotificationsPanel,
+  Pagination,
+  PriorityBadge,
+  StatusBadge,
+  AppHeader,
+  Button,
+  IconButtonAnchor,
+  RowLinkAnchor,
+  ProgressStat,
+  RingStat,
+  SummaryBand,
+  SummaryCard,
+  SummaryColumn,
+  SummaryColumns,
+  SummaryField,
+  SummaryPanel,
+  SummaryText,
+  ToneText,
+  AppPage,
+  CellText,
+  HeroCardSkeleton,
+  HeroText,
+  HeroTitle,
+  PageGutter,
+  RecordCard,
+  RecordCardGrid,
+  TabDescription,
 } from "../src";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -166,9 +222,281 @@ function Gallery() {
   );
 }
 
+// Command Center: work-queue components in each of their states.
+function QueueGallery() {
+  const rows = [{ id: "a", name: "Whitfield" }];
+  return (
+    <div>
+      <HeroPanel label="Summary">
+        <Tag variant="onDark">Onboarding Specialist</Tag>
+        <HeroCard title="My Queue" info="Why" footer="Assigned to me">
+          <HeroMetric value={8} />
+          <HeroMetric value="$1.2M" />
+          <HeroStatusRow tone="overdue" label="Overdue" count={1} onSelect={() => {}} />
+          <HeroStatusRow tone="at_risk" label="At Risk" count={2} />
+          <HeroStatusRow tone="info" label="Unassigned" count={2} />
+          <HeroStatusRow tone="on_track" label="On Track" count={6} />
+          <HeroCountRow label="Unassigned" count={1} onSelect={() => {}} />
+          <HeroCountRow label="Blocked" count={6} />
+          <HeroBarRow
+            label="Credit"
+            percent={50}
+            value="1 of 2"
+            suffix="at risk"
+            onSelect={() => {}}
+          />
+          <HeroBarRow label="GPO" percent={0} value="0 of 0" suffix="at risk" />
+        </HeroCard>
+        <HeroBanner
+          strong="Credit is causing the most delays."
+          text="2 of 3"
+          action={{ label: "View", onClick: () => {} }}
+        />
+        <Skeleton tone="onDark" className="h-7" />
+      </HeroPanel>
+      {(["blue", "amber", "red", "teal", "gray"] as const).map((t) => (
+        <Pill key={t} tone={t} icon={WarningIcon}>
+          {t}
+        </Pill>
+      ))}
+      <Tag size="sm">Reassigned</Tag>
+      <ProgressBar value={40} label="Progress" />
+      <ProgressBar value={40} label="Progress" tone="amber" />
+      <ProgressBar value={40} label="Progress" tone="red" />
+      <Tabs
+        label="Views"
+        idPrefix="t"
+        panelId="p"
+        value="a"
+        onChange={() => {}}
+        items={[
+          { id: "a", label: "My Queue", count: 8 },
+          { id: "b", label: "All" },
+        ]}
+      />
+      <Toggletip text="Note" />
+      <Toggletip text="Note" tone="onDark" />
+      <IconButton icon={ArrowForwardIcon} label="Open" />
+      <IconButton icon={ArrowForwardIcon} label="Open" shape="square" />
+      <IconButton icon={ArrowForwardIcon} label="Open" shape="onDark" disabled />
+      <IconButtonAnchor icon={ArrowForwardIcon} label="Open" href="/x" />
+      <RowLinkAnchor href="/x">Whitfield Cardiology</RowLinkAnchor>
+      <Button variant="secondary" icon={FilterGlyph}>
+        Filter By
+      </Button>
+      <SearchField label="Search by customer" placeholder="Search" />
+      <SegmentedControl
+        label="View as"
+        value="list"
+        onChange={() => {}}
+        options={[
+          { value: "list", label: "List", icon: ListIcon },
+          { value: "cards", label: "Cards" },
+        ]}
+      />
+      <SegmentedControl
+        label="View as"
+        tone="onDark"
+        value="a"
+        onChange={() => {}}
+        options={[
+          { value: "a", label: "Specialist" },
+          { value: "b", label: "Team Lead" },
+        ]}
+      />
+      <FilterChip onRemove={() => {}}>Status: At Risk</FilterChip>
+      <EmptyState title="Your queue is empty" action={<Button>Clear</Button>}>
+        Cases appear here.
+      </EmptyState>
+      <Skeleton className="h-7" />
+      <RadioList
+        legend="Owner"
+        name="owner"
+        value=""
+        onChange={() => {}}
+        options={[
+          { value: "", label: "All owners", count: 3 },
+          { value: "x", label: "Avery Chen" },
+        ]}
+      />
+      <DataTable
+        label="Queue"
+        rows={rows}
+        rowKey={(r) => r.id}
+        sort={{ key: "name", direction: "asc" }}
+        onSort={() => {}}
+        columns={[
+          {
+            key: "name",
+            header: "Practice",
+            width: "1fr",
+            sortable: true,
+            info: "Why",
+            cell: (r) => r.name,
+          },
+          { key: "x", header: "Other", width: "100px", sortable: true, cell: () => "x" },
+          { key: "y", header: "Plain", width: "100px", cell: () => "y" },
+        ]}
+        expansion={{
+          isExpanded: () => true,
+          onToggle: () => {},
+          label: (r) => r.name,
+          title: (r) => r.name,
+          action: () => (
+            <Button variant="secondary" compact>
+              View Full Details
+            </Button>
+          ),
+          render: () => (
+            <SummaryPanel
+              band={
+                <SummaryBand>
+                  <RingStat
+                    label="Customer Response"
+                    percent={72}
+                    tone="on_track"
+                    status="On Track"
+                  />
+                  <RingStat
+                    label="Credit & Underwriting"
+                    percent={12}
+                    tone="at_risk"
+                    status="At Risk"
+                  />
+                  <RingStat label="MDM & Identity" percent={90} tone="overdue" status="Overdue" />
+                </SummaryBand>
+              }
+            >
+              <SummaryCard>
+                <SummaryColumns>
+                  <SummaryColumn>
+                    <SummaryField label="Overall Progress">
+                      <ProgressStat value={50} label="Progress" tone="on_track" status="On Track" />
+                    </SummaryField>
+                    <SummaryField label="Estimated Value">$12,000,000</SummaryField>
+                  </SummaryColumn>
+                  <SummaryColumn>
+                    <SummaryField label="Field/Specialty">Cardiology</SummaryField>
+                    <SummaryField label="Go Live">May 2, 2026</SummaryField>
+                  </SummaryColumn>
+                </SummaryColumns>
+              </SummaryCard>
+              <SummaryCard size="sm">
+                <SummaryField label="Blocker">
+                  <SummaryText>
+                    Awaiting credit decision <ToneText tone="at_risk">At Risk</ToneText>
+                  </SummaryText>
+                </SummaryField>
+              </SummaryCard>
+            </SummaryPanel>
+          ),
+        }}
+        rowAction={() => <IconButton icon={ArrowForwardIcon} label="Open" />}
+      />
+      <AppPage>
+        <PageGutter as="main">
+          <HeroTitle>Welcome</HeroTitle>
+          <HeroText tone="sub">You have 2 open cases.</HeroText>
+          <HeroText tone="date">Monday</HeroText>
+          <HeroCardSkeleton />
+          <TabDescription>Cases assigned to you.</TabDescription>
+          <CellText tone="muted">Not blocked</CellText>
+          <CellText tone="danger" title="Past due">
+            Dec 4, 2026
+          </CellText>
+          <CellText tone="strong">Dec 4, 2026</CellText>
+          <CellText icon={ArrowForwardIcon} iconTone="warning">
+            2 open
+          </CellText>
+          <CellText tone="muted" icon={ArrowForwardIcon} iconTone="success">
+            No open issues
+          </CellText>
+          <RecordCardGrid label="Cases">
+            <RecordCard
+              title="Whitfield Cardiology"
+              subtitle="Internal Medicine"
+              action={<IconButton icon={ArrowForwardIcon} label="Open" />}
+              fields={[
+                { key: "a", label: "Priority", value: "$90K", roomy: true },
+                { key: "b", label: "Go Live", value: "May 2, 2026" },
+                { key: "c", label: "Next Action", value: "Follow up" },
+              ]}
+              footer={<Button>Start Onboarding</Button>}
+            />
+            <RecordCard as="div" title="Reeves Family Medicine" fields={[]} />
+          </RecordCardGrid>
+        </PageGutter>
+      </AppPage>
+      <Drawer open onClose={() => {}} title="Filters" description="8 cases" footer="Buttons">
+        <AccordionSection title="Milestone" open count={1} onToggle={() => {}}>
+          <CheckboxGroup
+            legend="Milestone"
+            allLabel="All"
+            values={["a"]}
+            onChange={() => {}}
+            options={[
+              { value: "a", label: "Not started" },
+              { value: "b", label: "Submitted" },
+            ]}
+          />
+        </AccordionSection>
+        <AccordionSection title="Status" open={false} onToggle={() => {}}>
+          x
+        </AccordionSection>
+      </Drawer>
+      <StatusBadge tone="on_track">On Track</StatusBadge>
+      <StatusBadge tone="overdue" count={1} wide>
+        Overdue
+      </StatusBadge>
+      <CountTag>8</CountTag>
+      <CountTag active>1</CountTag>
+      <PriorityBadge level="high" label="High priority">
+        $12M
+      </PriorityBadge>
+      <Pagination page={2} pageCount={3} onPageChange={() => {}} summary="Showing 11-20 of 24" />
+      <AppHeader
+        tone="tinted"
+        logo={{ src: "/logo.svg", alt: "McKesson" }}
+        account={{ initials: "TR", name: "Tiffany Ritz", detail: "Onboarding Specialist" }}
+        notifications={{
+          label: "Notifications",
+          unread: 3,
+          expanded: true,
+          panel: (
+            <NotificationsPanel
+              title="Notifications"
+              closeLabel="Close"
+              onClose={() => {}}
+              sections={[
+                {
+                  label: "Unread",
+                  children: (
+                    <NotificationCard
+                      unread
+                      time="1hr ago"
+                      action={<Button variant="tertiary">View</Button>}
+                    >
+                      Text
+                    </NotificationCard>
+                  ),
+                },
+              ]}
+            />
+          ),
+        }}
+      />
+    </div>
+  );
+}
+
 describe("rendered component classes", () => {
   it("all compile to CSS against the design tokens", async () => {
-    const { container } = render(<Gallery />);
+    const { container } = render(
+      <>
+        <Gallery />
+        <QueueGallery />
+      </>,
+    );
     const classes = new Set<string>();
     container.querySelectorAll("[class]").forEach((el) => {
       for (const c of (el.getAttribute("class") ?? "").split(/\s+/)) {
@@ -192,5 +520,7 @@ describe("rendered component classes", () => {
       new RegExp(`\\.${escapeRegExp(escapeClass(c))}(?![A-Za-z0-9_\\\\-])`).test(css);
     const unknown = [...classes].filter((c) => !emitted(c));
     expect(unknown).toEqual([]);
-  });
+    // Compiles every component with Tailwind: about 2s alone, several times that when the whole
+    // repo's suites run side by side.
+  }, 30_000);
 });

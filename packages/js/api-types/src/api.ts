@@ -33,9 +33,20 @@ export const API_PATHS = {
   authChoosePassword: "/auth/password/set-password",
   // Dev and QA only, administrators only: create people from a CSV (they then choose a password).
   adminPasswordUsersImport: "/api/admin/password-users/import",
+  // Administrators only: roles, who holds them, and the staff list (a pass-through to the user-service).
+  adminAccessRoles: "/api/admin/access/auth-groups",
+  adminAccessAssignments: "/api/admin/access/user-groups",
+  adminAccessStaff: "/api/admin/access/users",
   // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
   staffAccess: "/api/access",
   staffAdminSettings: "/api/admin/settings",
+  // Command Center: the caller's work queue for one of their roles, the dashboard actions,
+  // and notifications.
+  staffQueue: "/api/queue",
+  staffCaseAssign: "/api/cases/:caseId/assign",
+  staffCaseRelease: "/api/cases/:caseId/release",
+  staffNotifications: "/api/notifications",
+  staffNotificationsRead: "/api/notifications/read",
   // Handoff readiness of an onboarding (the milestones each function needs).
   staffHandoffReadiness: "/workflow/onboardings/:id/milestones",
   // Customer sign-in screens (email -> password or passkey -> emailed code). The BFF

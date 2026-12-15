@@ -112,7 +112,19 @@ def test_every_staff_route_is_declared() -> None:
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
         expected[("/workflow/configurator/{path:path}", method)] = ("all", ("configurator.access",))
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
-        expected[("/admin/{path:path}", method)] = admin
+        expected[("/api/admin/access/{path:path}", method)] = admin
+    # The Command Center queue: its own cases for every role with a dashboard; assigning an owner
+    # is a reassignment (the role rules in app.routes.queue then decide which role may act).
+    view_queue = ("all", ("queue.view_own",))
+    expected[("/api/queue", "GET")] = view_queue
+    expected[("/api/notifications", "GET")] = view_queue
+    expected[("/api/notifications/read", "POST")] = view_queue
+    # "Start onboarding" needs its own code as well.
+    expected[("/api/cases/{case_id}/release", "POST")] = (
+        "all",
+        ("queue.view_own", "case.release"),
+    )
+    expected[("/api/cases/{case_id}/assign", "POST")] = ("all", ("task.reassign",))
     for path in ("/auth/login", "/auth/callback", "/auth/session", "/auth/me"):
         expected[(path, "GET")] = public
     expected[("/auth/logout", "POST")] = public

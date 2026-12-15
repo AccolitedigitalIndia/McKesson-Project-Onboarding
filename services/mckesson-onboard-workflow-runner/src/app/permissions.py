@@ -9,5 +9,7 @@ ACT = ("document.review", "signoff.business_unit", "task.reassign", "validation.
 RETRY = ("task.reassign", "validation.override")
 # The workflow definition is shared by every tenant: draft, edit, approve and publish.
 CONFIGURATOR = ("configurator.access",)
-# The Runner (events, clock, configurator, ...): a development and demo tool, for administrators.
-ADMIN = ("roles.manage",)
+# The Runner (events, clock, configurator, ...): a development and demo tool, for administrators
+# and for the system.wf_runner role. WFRUNNER_0001 creates that permission in dev and QA only.
+# The staff API lists the same two codes (RUNNER_PERMISSIONS, routes/wf_runner.py): keep equal.
+RUNNER = ("roles.manage", "wf_runner.access")

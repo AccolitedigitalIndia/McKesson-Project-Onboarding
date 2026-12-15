@@ -28,20 +28,23 @@ exception.
    The session row has `idp_issuer = 'password-login'`, no `idp_session_id` and no refresh token.
    `user_addon_info.okta_user_id` stays NULL (it is optional).
 3. **D3: people are created by us; users choose their own password once.** For each person we collect
-   the email, the date of birth and two security questions with answers (free text). They are added to
+   the email and two security questions with answers (free text). They are added to
    `USERS` in the migration `PWLOGIN_0002` (the same list in dev and qa), which creates the user,
    tenant membership, role and a `user_credential` row **without a password**. The file holds only
-   argon2id hashes of the date and answers, made with `python -m session_login.provision_hash`; the
+   argon2id hashes of the answers, made with `python -m session_login.provision_hash`; the
    two questions are stored as typed. On `/login/ba` the user enters the email; if no password is set
-   the page asks for the date of birth and both answers and, if all three match, for a new password
+   the page asks for both answers and, if both match, for a new password
    (12 characters or more, twice). It works once (guarded by `password_hash IS NULL`), has its own
-   lockout (5 failures, 15 minutes), checks all three secrets every time and refuses with one answer.
+   lockout (5 failures, 15 minutes), checks both answers every time and refuses with one answer.
+   (The date of birth was asked as a third secret until `PWLOGIN_0003`; it was dropped because it
+   added typing and little protection, so the proof is now two answers. `dob_hash` stays in the table,
+   unused and nullable, for rows made before.)
    `PWLOGIN_0002` also maps `portal.admin` to its permissions (a frozen copy of the matrix) in dev and
    qa only, because `ROLE_0001` left every role empty and a staff user whose role holds nothing gets no
    session. `PWLOGIN_SEED=off` skips the people and the grant; the test suites use it.
    There is no self-registration and no emailed reset; a forgotten password is reset by an operator
    clearing `password_hash` in the database (`UPDATE onboard.user_credential SET password_hash = NULL WHERE user_uid = ...`), after which the person goes through the set-up questions again.
-4. **D4: storage.** `onboard.user_credential` (argon2id hashes of the password, date of birth and
+4. **D4: storage.** `onboard.user_credential` (argon2id hashes of the password and the
    answers; the two questions; `failed_attempts`/`locked_until` for the sign-in and
    `setup_failed_attempts`/`setup_locked_until` for the first-time set-up), one row per user, deleted
    with the user; `password_hash` is NULL until chosen. Five failed attempts lock the account for 15 minutes;
@@ -72,8 +75,8 @@ exception.
    (`apps/web-internal/public/templates/user-import-template.csv`). It posts the file to
    `POST /api/admin/password-users/import` (`bff-internal`, `roles.manage` only, mounted only where the
    sign-in flag is on, so dev and qa). Columns: `email, display_name, user_type, tenant_code,
-   tenant_name, role, is_primary, date_of_birth, question_1, answer_1, question_2, answer_2`; the
-   date is `YYYY-MM-DD` or day-first. The whole file is checked first (roles, tenants, duplicates,
+   tenant_name, role, is_primary, question_1, answer_1, question_2, answer_2` (a `date_of_birth`
+   column from the older template is accepted and ignored). The whole file is checked first (roles, tenants, duplicates,
    at most 100 rows, 256 KB) and **nothing is written if any row is wrong**; the 422 answer lists
    line and column, never a value. Each new person gets a user, a tenant
    membership, a role or `is_primary`, and a credential with no password (the date and answers
@@ -92,7 +95,7 @@ exception.
 
 - **Accepted risks (dev and QA only).** The password door works for every staff user who has a
   credential, a `portal.admin` holding `roles.manage` included; until a person chooses a password,
-  the date of birth and two answers are the only protection of that account, and they are only as
+  the two answers are the only protection of that account, and they are only as
   secret as the person keeps them. The staff `403 role_pending` after a correct password tells a
   caller that the password was right; accepted, as the Okta flow shows the same page. The staff admin page
   shows the "Import users" section in every build, production included (one build serves every environment);
@@ -124,7 +127,7 @@ exception.
   of queueing, and a contended account row is refused at once. The limit slows probing and lockout
   abuse from one address; it does not stop a determined attacker with many addresses, so the
   sign-in stays limited to dev and QA.
-- The first-time proof (date of birth and two answers) is only as secret as the person keeps it;
+- The first-time proof (two answers) is only as secret as the person keeps it;
   whoever knows them can choose the password first. `/auth/password/status` says whether an address is a
   user here (the page shows its button only for one) and, if it has no password, its two questions, so
   the list of people can be probed one address at a time, at the per-client rate above. Accepted for test

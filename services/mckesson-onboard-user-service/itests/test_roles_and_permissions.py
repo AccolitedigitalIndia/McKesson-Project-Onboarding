@@ -193,6 +193,8 @@ async def test_assign_list_and_revoke(client: httpx.AsyncClient) -> None:
     assert (await client.get(f"/user-groups/{body['uid']}")).json()["group_uid"] == group["uid"]
     by_user = await client.get("/user-groups", params={"user_uid": user})
     assert by_user.json()["total"] == 1
+    two = await client.get("/user-groups", params={"user_uid": [user, str(uuid.uuid4())]})
+    assert two.json()["total"] == 1  # several people at once: an unknown one adds nothing
     by_group = await client.get("/user-groups", params={"group_uid": str(uuid.uuid4())})
     assert by_group.json()["total"] == 0
 

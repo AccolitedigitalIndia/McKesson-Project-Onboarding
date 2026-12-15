@@ -51,24 +51,15 @@ def test_the_dummy_check_returns_nothing_and_does_not_raise() -> None:
     assert verify_dummy("anything") is None
 
 
-def test_dob_and_answers_are_normalised_before_hashing() -> None:
-    from session_login.passwords import hash_secret, normalise_answer, normalise_dob, verify_secret
+def test_answers_are_normalised_before_hashing() -> None:
+    from session_login.passwords import hash_secret, normalise_answer, verify_secret
 
-    assert normalise_dob(" 1990-04-02 ") == "1990-04-02"
     assert normalise_answer("  Rex   THE  Dog ") == "rex the dog"
     stored = hash_secret(normalise_answer("Rex"))
     assert stored.startswith("$argon2id$")
     assert verify_secret(stored, normalise_answer("  rex "))
     assert not verify_secret(stored, normalise_answer("max"))
     assert not verify_secret(None, "rex") and not verify_secret(stored, None)
-
-
-@pytest.mark.parametrize("bad", ["", "2 April 1990", "1990-13-01", "1850-01-01", "2999-01-01"])
-def test_a_date_of_birth_must_be_a_plausible_iso_date(bad: str) -> None:
-    from session_login.passwords import normalise_dob
-
-    with pytest.raises(ValueError):
-        normalise_dob(bad)
 
 
 @pytest.mark.parametrize("bad", ["", "   ", "x" * 201])

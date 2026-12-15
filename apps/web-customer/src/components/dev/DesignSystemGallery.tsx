@@ -8,6 +8,52 @@
 
 import {
   Alert,
+  AccordionSection,
+  AppHeader,
+  ArrowForwardGlyph,
+  ArrowForwardIcon,
+  CheckboxGroup,
+  CountTag,
+  FilterGlyph,
+  NotificationCard,
+  NotificationsPanel,
+  Pagination,
+  PriorityBadge,
+  StatusBadge,
+  CircleIcon,
+  CloseIcon,
+  DataTable,
+  DescriptionIcon,
+  Drawer,
+  EditIcon,
+  EmptyState,
+  ExpandLessIcon,
+  ExpandMoreIcon,
+  FilterChip,
+  GridViewIcon,
+  HeroBanner,
+  HeroBarRow,
+  HeroCard,
+  HeroCountRow,
+  HeroStatusRow,
+  HeroMetric,
+  HeroPanel,
+  IconButton,
+  ListIcon,
+  PauseIcon,
+  Pill,
+  ProgressBar,
+  RadioList,
+  ScheduleIcon,
+  SearchField,
+  SearchIcon,
+  SegmentedControl,
+  ShippingIcon,
+  Skeleton,
+  Tabs,
+  Tag,
+  TaskAltIcon,
+  Toggletip,
   ArrowBackIosNewIcon,
   ArrowForwardIosIcon,
   Button,
@@ -40,6 +86,20 @@ import {
   WarningIcon,
   WorkspaceLoading,
   type IconProps,
+  ProgressStat,
+  RingStat,
+  SummaryBand,
+  TabDescription,
+  RecordCardGrid,
+  RecordCard,
+  CellText,
+  SummaryCard,
+  SummaryColumn,
+  SummaryColumns,
+  SummaryField,
+  SummaryPanel,
+  SummaryText,
+  ToneText,
 } from "@mckesson/ui";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { PasswordRules } from "../signin/PasswordRules";
@@ -61,6 +121,7 @@ const SECTIONS = [
   ["footer", "Footer"],
   ["legal-page", "Legal page"],
   ["status-page", "Status page"],
+  ["work-queue", "Work queue"],
 ] as const;
 
 const FAMILIES = [
@@ -124,6 +185,20 @@ const ICONS: Array<[string, ComponentType<IconProps>]> = [
   ["PillIcon", PillIcon],
   ["ArrowBackIosNewIcon", ArrowBackIosNewIcon],
   ["ArrowForwardIosIcon", ArrowForwardIosIcon],
+  ["ArrowForwardIcon", ArrowForwardIcon],
+  ["SearchIcon", SearchIcon],
+  ["CloseIcon", CloseIcon],
+  ["ListIcon", ListIcon],
+  ["GridViewIcon", GridViewIcon],
+  ["ExpandMoreIcon", ExpandMoreIcon],
+  ["ExpandLessIcon", ExpandLessIcon],
+  ["EditIcon", EditIcon],
+  ["ScheduleIcon", ScheduleIcon],
+  ["PauseIcon", PauseIcon],
+  ["CircleIcon", CircleIcon],
+  ["DescriptionIcon", DescriptionIcon],
+  ["ShippingIcon", ShippingIcon],
+  ["TaskAltIcon", TaskAltIcon],
 ];
 
 const LOREM =
@@ -678,7 +753,7 @@ function Modals() {
     <Section
       id="modal"
       title="Modal"
-      intro="A white card on the solid Gray · 40 overlay (--overlay-bg), from the session expiry warning (2399:4878). Escape closes it; a click on the overlay closes it only when closeOnBackdropClick is set. Every modal in the apps uses this component."
+      intro="A white card over the dimmed page (Navy at 40%, --modal-scrim), from the session expiry warning (2399:4878). Escape closes it; a click on the overlay closes it only when closeOnBackdropClick is set. Every modal in the apps uses this component."
     >
       <div className="flex flex-wrap gap-4">
         <Button variant="secondary" onClick={() => setOpen("center")}>
@@ -819,6 +894,416 @@ function LegalPageTemplate() {
   );
 }
 
+const QUEUE_ROWS = [
+  { id: "1", practice: "Whitfield Cardiology", owner: "Sam Specialist", progress: 74 },
+  { id: "2", practice: "Reeves Family Medicine", owner: "Avery Chen", progress: 78 },
+];
+
+function WorkQueue() {
+  const [tab, setTab] = useState("queue");
+  const [view, setView] = useState("list");
+  const [open, setOpen] = useState<Set<string>>(new Set(["2"]));
+  const [drawer, setDrawer] = useState(false);
+  const [owner, setOwner] = useState("");
+  const [milestones, setMilestones] = useState<string[]>(["not_started"]);
+  const [sectionOpen, setSectionOpen] = useState(true);
+  return (
+    <Section
+      id="work-queue"
+      title="Work queue"
+      intro="The Command Center's queue components (web-internal My Queue), from Figma UI – Dashboard (yi7A9L46xHOnDIuowEom5X). Every value is a --pill-*, --table-*, --hero-*, --notice-* … token; the status icons, priority dots, hero circles and glyphs are the Figma files in @mckesson/design-tokens/icons."
+    >
+      <Example label="Header: AppHeader tone=tinted, with the bell's unread badge and the NotificationsPanel">
+        <div className="pb-[22rem]">
+          <AppHeader
+            tone="tinted"
+            logo={{ src: "/mckesson-logo.svg", alt: "McKesson" }}
+            account={{ initials: "TR", name: "Tiffany Ritz", detail: "Onboarding Specialist" }}
+            notifications={{
+              label: "Notifications, 1 unread",
+              unread: 1,
+              expanded: true,
+              panel: (
+                <NotificationsPanel
+                  title="Notifications"
+                  closeLabel="Close notifications"
+                  onClose={() => {}}
+                  filter={
+                    <SegmentedControl
+                      label="Show"
+                      value="all"
+                      onChange={() => {}}
+                      options={[
+                        { value: "all", label: "All Notifications" },
+                        { value: "unread", label: "Unread (1)" },
+                      ]}
+                    />
+                  }
+                  sections={[
+                    {
+                      label: "Unread",
+                      action: <TextButton>Mark all as read</TextButton>,
+                      children: (
+                        <NotificationCard
+                          unread
+                          time="3d ago"
+                          action={<Button variant="tertiary">View details</Button>}
+                        >
+                          Reeves Family Medicine is past its go-live date.
+                        </NotificationCard>
+                      ),
+                    },
+                  ]}
+                />
+              ),
+            }}
+          />
+        </div>
+      </Example>
+      <Example label="Dashboard hero: HeroPanel, HeroCard, HeroMetric, HeroStatusRow, HeroCountRow, HeroBarRow, HeroBanner">
+        <HeroPanel label="Summary" className="rounded-t-2xl">
+          <div className="flex items-center gap-4">
+            <span className="type-h4">Welcome, Sam Specialist</span>
+            <Tag variant="onDark">Onboarding Specialist</Tag>
+          </div>
+          <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-3">
+            <HeroCard title="My Queue" footer="Assigned to me">
+              <HeroMetric value={8} />
+            </HeroCard>
+            <HeroCard title="Case Breakdown" footer="10 cases total">
+              <HeroStatusRow tone="overdue" label="Overdue" count={1} onSelect={() => {}} />
+              <HeroStatusRow tone="at_risk" label="At Risk" count={3} onSelect={() => {}} />
+              <HeroStatusRow tone="on_track" label="On Track" count={6} onSelect={() => {}} />
+            </HeroCard>
+            <HeroCard title="Case Assignment" info="Who needs you." footer="9 cases need attention">
+              <HeroCountRow label="Unassigned" count={1} onSelect={() => {}} />
+              <HeroCountRow label="Reassigned" count={2} onSelect={() => {}} />
+              <HeroCountRow label="Blocked" count={6} onSelect={() => {}} />
+            </HeroCard>
+            <HeroCard title="Risk Tracker" info="By function." footer="Assigned to me">
+              <HeroBarRow
+                label="Credit"
+                percent={66}
+                value="2 of 3"
+                suffix="at risk"
+                onSelect={() => {}}
+              />
+              <HeroBarRow label="GPO" percent={0} value="0 of 1" suffix="at risk" />
+            </HeroCard>
+          </div>
+          <HeroBanner
+            strong="Emerging trend:"
+            text="Credit delays tied to 4 of 7 at risk cases."
+            action={{ label: "View Accounts", onClick: () => {} }}
+          />
+        </HeroPanel>
+      </Example>
+      <Example label="StatusBadge (with and without a count) · PriorityBadge · CountTag">
+        <div className="flex flex-wrap items-center gap-3">
+          <StatusBadge tone="on_track">On Track</StatusBadge>
+          <StatusBadge tone="at_risk">At Risk</StatusBadge>
+          <StatusBadge tone="overdue">Overdue</StatusBadge>
+          <StatusBadge tone="info">Unassigned</StatusBadge>
+          <StatusBadge tone="overdue" count={1} wide>
+            Overdue
+          </StatusBadge>
+          <PriorityBadge level="high" label="High priority">
+            $12M
+          </PriorityBadge>
+          <PriorityBadge level="medium" label="Medium priority">
+            $240K
+          </PriorityBadge>
+          <PriorityBadge level="standard" label="Standard priority">
+            $90K
+          </PriorityBadge>
+          <CountTag>8</CountTag>
+          <CountTag active>1</CountTag>
+        </div>
+      </Example>
+      <Example label="Pill: blue, amber, red, teal, gray · Tag · Toggletip">
+        <div className="flex flex-wrap items-center gap-3">
+          <Pill tone="blue" icon={CheckIcon}>
+            On Track
+          </Pill>
+          <Pill tone="amber" icon={WarningIcon}>
+            At Risk
+          </Pill>
+          <Pill tone="red" icon={ScheduleIcon}>
+            Overdue
+          </Pill>
+          <Pill tone="teal" icon={CheckIcon}>
+            Completed
+          </Pill>
+          <Pill tone="gray" icon={ShippingIcon}>
+            Pfizer
+          </Pill>
+          <Tag>Reassigned to Team Lead</Tag>
+          <Toggletip text="Days the case has been with its current team." />
+        </div>
+      </Example>
+      <Example label="ProgressBar: default, amber, red">
+        <div className="flex max-w-md flex-col gap-3">
+          <ProgressBar value={74} label="On pace" />
+          <ProgressBar value={40} label="At risk" tone="amber" />
+          <ProgressBar value={50} label="Blocked" tone="red" />
+        </div>
+      </Example>
+      <Example label="Tabs · Button with icon (Filter By) · SearchField · SegmentedControl · FilterChip · IconButton">
+        <div className="flex flex-col gap-4">
+          <Tabs
+            label="Queue views"
+            idPrefix="gallery-tab"
+            panelId="gallery-panel"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { id: "queue", label: "My Queue", count: 8 },
+              { id: "all", label: "All Onboarding", count: 16 },
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="secondary" icon={FilterGlyph} onClick={() => setDrawer(true)}>
+              Filter By (1)
+            </Button>
+            <SearchField label="Search by customer" placeholder="Search" />
+            <SegmentedControl
+              label="View as"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "list", label: "Table" },
+                { value: "cards", label: "Cards" },
+              ]}
+            />
+            <FilterChip onRemove={() => {}}>Status: At Risk</FilterChip>
+            <IconButton icon={ArrowForwardGlyph} label="Open" />
+            <IconButton icon={ExpandMoreIcon} label="Expand" shape="square" />
+          </div>
+        </div>
+      </Example>
+      <Example label="DataTable: sortable, info, expandable rows, row action, row call to action · Pagination">
+        <DataTable
+          label="Example queue"
+          rows={QUEUE_ROWS}
+          rowKey={(r) => r.id}
+          sort={{ key: "practice", direction: "asc" }}
+          onSort={() => {}}
+          columns={[
+            {
+              key: "practice",
+              header: "Practice",
+              width: "minmax(175px, 1.4fr)",
+              sortable: true,
+              cell: (r) => <b>{r.practice}</b>,
+            },
+            { key: "owner", header: "Owner", width: "150px", sortable: true, cell: (r) => r.owner },
+            {
+              key: "progress",
+              header: "Progress",
+              info: "Average of the five functions.",
+              width: "120px",
+              collapse: 1,
+              cell: (r) => <ProgressBar value={r.progress} label={`${r.practice} progress`} />,
+            },
+          ]}
+          expansion={{
+            isExpanded: (r) => open.has(r.id),
+            onToggle: (r) =>
+              setOpen((s) => {
+                const next = new Set(s);
+                if (next.has(r.id)) next.delete(r.id);
+                else next.add(r.id);
+                return next;
+              }),
+            label: (r) => r.practice,
+            title: (r) => r.practice,
+            action: () => (
+              <Button variant="secondary" compact>
+                View Full Details
+              </Button>
+            ),
+            render: () => (
+              <SummaryPanel
+                band={
+                  <SummaryBand>
+                    <RingStat
+                      label="Customer Response"
+                      percent={72}
+                      tone="on_track"
+                      status="On Track"
+                    />
+                    <RingStat
+                      label="Credit & Underwriting"
+                      percent={12}
+                      tone="at_risk"
+                      status="At Risk"
+                    />
+                    <RingStat label="MDM & Identity" percent={90} tone="overdue" status="Overdue" />
+                  </SummaryBand>
+                }
+              >
+                <SummaryCard>
+                  <SummaryColumns>
+                    <SummaryColumn>
+                      <SummaryField label="Overall Progress">
+                        <ProgressStat
+                          value={50}
+                          label="Progress"
+                          tone="on_track"
+                          status="On Track"
+                        />
+                      </SummaryField>
+                      <SummaryField label="Estimated Value">$12,000,000</SummaryField>
+                    </SummaryColumn>
+                    <SummaryColumn>
+                      <SummaryField label="Field/Specialty">Cardiology</SummaryField>
+                      <SummaryField label="Go Live">May 2, 2026</SummaryField>
+                    </SummaryColumn>
+                  </SummaryColumns>
+                </SummaryCard>
+                <SummaryCard size="sm">
+                  <SummaryField label="Blocker">
+                    <SummaryText>
+                      Awaiting credit decision <ToneText tone="at_risk">At Risk</ToneText>
+                    </SummaryText>
+                  </SummaryField>
+                </SummaryCard>
+              </SummaryPanel>
+            ),
+          }}
+          rowAction={() => <IconButton icon={ArrowForwardGlyph} label="Open" />}
+          rowOverlay={(r) =>
+            r.id === "2" ? <Button variant="tertiary">Start Onboarding</Button> : null
+          }
+        />
+        <TabDescription>Cards view of the same queue (RecordCardGrid, RecordCard).</TabDescription>
+        <RecordCardGrid label="Cases as cards" className="mt-4">
+          <RecordCard
+            title="Whitfield Cardiology"
+            subtitle="Internal Medicine"
+            action={<IconButton icon={ArrowForwardGlyph} label="Open Whitfield Cardiology" />}
+            fields={[
+              {
+                key: "priority",
+                label: "Priority",
+                roomy: true,
+                value: (
+                  <PriorityBadge level="standard" label="Standard priority">
+                    $90K
+                  </PriorityBadge>
+                ),
+              },
+              {
+                key: "sla",
+                label: "SLA Status",
+                roomy: true,
+                value: <StatusBadge tone="on_track">On Track</StatusBadge>,
+              },
+              { key: "goLive", label: "Go Live", value: "May 2, 2026" },
+              { key: "next", label: "Next Action", value: "Follow up with customer" },
+            ]}
+          />
+          <RecordCard
+            title="Reeves Family Medicine"
+            subtitle="Family Medicine"
+            action={<IconButton icon={ArrowForwardGlyph} label="Open Reeves Family Medicine" />}
+            fields={[
+              {
+                key: "sla",
+                label: "SLA Status",
+                roomy: true,
+                value: <StatusBadge tone="at_risk">At Risk</StatusBadge>,
+              },
+              {
+                key: "goLive",
+                label: "Go Live",
+                value: <CellText tone="danger">November 29, 2026</CellText>,
+              },
+              {
+                key: "blocker",
+                label: "Blocker",
+                value: (
+                  <CellText tone="muted">
+                    Awaiting credit decision <CountTag active>+1</CountTag>
+                  </CellText>
+                ),
+              },
+            ]}
+            footer={<Button variant="tertiary">Start Onboarding</Button>}
+          />
+        </RecordCardGrid>
+        <Pagination
+          className="mt-6"
+          page={1}
+          pageCount={3}
+          onPageChange={() => {}}
+          summary="Showing 1-10 of 24 assigned cases"
+        />
+      </Example>
+      <Example label="EmptyState · Skeleton">
+        <div className="flex flex-col gap-3">
+          <EmptyState
+            title="Your queue is empty"
+            action={<Button variant="secondary">Clear all filters</Button>}
+          >
+            Cases assigned to you appear here.
+          </EmptyState>
+          <Skeleton className="h-10" />
+        </div>
+      </Example>
+      <Drawer
+        open={drawer}
+        onClose={() => setDrawer(false)}
+        title="Filters"
+        footer={
+          <>
+            <Button className="flex-1" onClick={() => setDrawer(false)}>
+              View Results
+            </Button>
+            <Button variant="secondary" className="flex-1" onClick={() => setMilestones([])}>
+              Clear
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3.5">
+          <AccordionSection
+            title="Milestone"
+            open={sectionOpen}
+            onToggle={() => setSectionOpen((o) => !o)}
+            count={milestones.length || undefined}
+          >
+            <CheckboxGroup
+              legend="Milestone"
+              allLabel="All"
+              values={milestones}
+              onChange={setMilestones}
+              options={[
+                { value: "not_started", label: "Not started" },
+                { value: "in_progress", label: "In progress" },
+                { value: "submitted", label: "Submitted" },
+              ]}
+            />
+          </AccordionSection>
+          <AccordionSection title="Owner" open={false} onToggle={() => {}}>
+            <RadioList
+              legend="Owner"
+              name="gallery-owner"
+              value={owner}
+              onChange={setOwner}
+              divider={false}
+              options={[
+                { value: "", label: "All owners" },
+                { value: "avery", label: "Avery Chen" },
+              ]}
+            />
+          </AccordionSection>
+        </div>
+      </Drawer>
+    </Section>
+  );
+}
+
 export function DesignSystemGallery() {
   return (
     <div className="bg-surface-default min-h-screen">
@@ -862,6 +1347,7 @@ export function DesignSystemGallery() {
         <Footer />
         <LegalPageTemplate />
         <StatusPageTemplate />
+        <WorkQueue />
       </main>
     </div>
   );
