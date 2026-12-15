@@ -19,10 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.errors import ApiError
 from app.runtime.actions.onboarding import CreateOnboarding
 from app.runtime.actions.tenant import CreateTenant
-from itests.helpers import event, post, post_and_settle, settle, step_status
+from itests.helpers import event, post, post_and_settle, settle, start_event, step_status
 from itests.test_accounts import NORTH, PARENT, with_accounts
 from itests.test_evaluation import rows
-from itests.test_event_api import one, start_event
+from itests.test_event_api import one
 from itests.test_workflow_v2 import (  # noqa: F401  (hibcc_has_a_hin is a fixture)
     SALES_REVIEW,
     answer,
