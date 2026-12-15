@@ -29,6 +29,7 @@ from mckesson_logging import (
 
 from app import __version__
 from app.adapters.factory import AdapterFactory, default_adapters
+from app.carriers.servicebus import open_carrier
 from app.channels import OUTBOX_CHANNEL
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
@@ -105,9 +106,11 @@ def create_app(
         out_signal: InboxSignal | None = None
         executor: asyncio.Task[None] | None = None
         senders = sender_factory or default_senders()
+        timers, close_timers = await open_carrier(resolved)
         services = ExecutorServices(
             adapters=adapter_factory or default_adapters(resolved.adapters_mode),
             event_actions=app.state.action_factory,
+            timers=timers,
         )
         if resolved.executor_enabled:
             out_signal = InboxSignal(resolved.listen_dsn, channel=OUTBOX_CHANNEL)
@@ -171,6 +174,7 @@ def create_app(
                         await executor
             if out_signal is not None:
                 await out_signal.close()
+            await close_timers()
             if consumer is not None:
                 try:
                     await asyncio.wait_for(consumer, CONSUMER_STOP_TIMEOUT)

@@ -56,6 +56,14 @@ class Settings:
     scheduler_interval_seconds: float = 30.0
     scheduler_overdue_grace_seconds: float = 300.0
     scheduler_alert_seconds: float = 900.0
+    # What holds a scheduled event until it is due. ``none``: nothing (the saved row is delivered by
+    # the polling scheduler). ``servicebus``: a scheduled Azure Service Bus message, delivered by
+    # the timer-listener service. A deployed worker signs in with its managed identity
+    # (``servicebus_namespace``); a connection string is accepted only with ENVIRONMENT=local.
+    timer_carrier: str = "none"
+    servicebus_namespace: str | None = None
+    servicebus_queue: str | None = None
+    servicebus_connection_string: str | None = field(default=None, repr=False)
     # Which adapters the executor can call. ``off``: none, so every call_adapter row waits.
     # ``simulated``: the lookups, answered by a simulation (development only: no real system is
     # called). Real adapters are new modes, as they are written.
@@ -153,6 +161,24 @@ def get_settings() -> Settings:
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Runner must never run where real customers are"
         )
+    carrier = _choice("WORKER_TIMER_CARRIER", "none", ("none", "servicebus"))
+    sb_namespace = os.environ.get("WORKER_SERVICEBUS_NAMESPACE", "").strip() or None
+    sb_queue = os.environ.get("WORKER_SERVICEBUS_QUEUE", "").strip() or None
+    sb_connection = os.environ.get("WORKER_SERVICEBUS_CONNECTION_STRING", "").strip() or None
+    environment = os.environ.get("ENVIRONMENT", "").strip().lower()
+    if sb_connection and environment != "local":
+        raise RuntimeError(
+            "WORKER_SERVICEBUS_CONNECTION_STRING is accepted only with ENVIRONMENT=local: "
+            "a deployed worker signs in to Service Bus with its managed identity"
+        )
+    if carrier == "servicebus":
+        if not sb_queue:
+            raise RuntimeError("WORKER_TIMER_CARRIER=servicebus needs WORKER_SERVICEBUS_QUEUE")
+        if not (sb_namespace or sb_connection):
+            raise RuntimeError(
+                "WORKER_TIMER_CARRIER=servicebus needs WORKER_SERVICEBUS_NAMESPACE "
+                "(or, with ENVIRONMENT=local, WORKER_SERVICEBUS_CONNECTION_STRING)"
+            )
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
@@ -170,10 +196,12 @@ def get_settings() -> Settings:
         ),
         executor_claim_timeout_seconds=_whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300"),
         executor_send_timeout_seconds=send_timeout,
-        # On unless local: a deployed worker that forgot it would never fire a reminder or expiry
+        # On unless local, or unless Service Bus carries the timers (the poller is then only a
+        # fallback, switched on by hand). A deployed worker with neither would never fire a
+        # reminder
         scheduler_enabled=os.environ.get(
             "WORKER_SCHEDULER_ENABLED",
-            "false" if os.environ.get("ENVIRONMENT", "").strip().lower() == "local" else "true",
+            "false" if environment == "local" or carrier == "servicebus" else "true",
         )
         .strip()
         .lower()
@@ -181,6 +209,10 @@ def get_settings() -> Settings:
         scheduler_interval_seconds=_seconds("SCHEDULER_INTERVAL_SECONDS", 30.0),
         scheduler_overdue_grace_seconds=_seconds("SCHEDULER_OVERDUE_GRACE_SECONDS", 300.0),
         scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
+        timer_carrier=carrier,
+        servicebus_namespace=sb_namespace,
+        servicebus_queue=sb_queue,
+        servicebus_connection_string=sb_connection,
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
     )

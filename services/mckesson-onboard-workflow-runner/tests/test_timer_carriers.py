@@ -43,3 +43,126 @@ async def test_recording_carrier_raises_the_error_it_was_told_to_once() -> None:
 
 def test_executor_services_default_to_the_null_carrier() -> None:
     assert isinstance(ExecutorServices().timers, NullCarrier)
+
+
+# --- the Service Bus carrier and its settings --------------------------------------------------
+
+import json  # noqa: E402
+from typing import Any  # noqa: E402
+
+from app.carriers.servicebus import ServiceBusCarrier  # noqa: E402
+from app.config import get_settings  # noqa: E402
+
+
+class _FakeSbSender:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, datetime]] = []
+        self.error: Exception | None = None
+
+    async def schedule_messages(self, message: Any, schedule_time_utc: datetime) -> list[int]:
+        if self.error is not None:
+            raise self.error
+        self.calls.append((message, schedule_time_utc))
+        return [1]
+
+
+async def test_service_bus_carrier_schedules_one_message_at_the_due_time() -> None:
+    sender = _FakeSbSender()
+    timer = _timer("outbox-key-9")
+    await ServiceBusCarrier(sender).schedule(timer)
+    [(message, at)] = sender.calls
+    assert at == timer.due_at
+    assert message.message_id == "outbox-key-9"
+    assert message.content_type == "application/json"
+    body = json.loads(b"".join(message.body))
+    assert body == {
+        "event_type": "workflow.timer.s02_reminder.due",
+        "onboarding_id": "11111111-1111-1111-1111-111111111111",
+        "dedupe_key": "outbox-key-9",
+    }
+
+
+async def test_a_service_bus_error_is_raised_so_the_outbox_retries() -> None:
+    sender = _FakeSbSender()
+    sender.error = ConnectionError("down")
+    with pytest.raises(ConnectionError):
+        await ServiceBusCarrier(sender).schedule(_timer())
+
+
+_BASE_ENV = {
+    "DATABASE_URL": "postgresql://u:p@localhost/db",
+    "WORKFLOW_RUNNER_TOKENS": json.dumps({"bff-internal": "a" * 24, "event-source": "b" * 24}),
+}
+
+
+def _env(monkeypatch: pytest.MonkeyPatch, **extra: str) -> None:
+    for name in (
+        "WORKER_TIMER_CARRIER",
+        "WORKER_SERVICEBUS_NAMESPACE",
+        "WORKER_SERVICEBUS_QUEUE",
+        "WORKER_SERVICEBUS_CONNECTION_STRING",
+        "WORKER_SCHEDULER_ENABLED",
+        "ENVIRONMENT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in {**_BASE_ENV, **extra}.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_the_carrier_is_none_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(monkeypatch)
+    assert get_settings().timer_carrier == "none"
+
+
+def test_servicebus_carrier_without_a_queue_refuses_to_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch, WORKER_TIMER_CARRIER="servicebus", WORKER_SERVICEBUS_NAMESPACE="x.sb")
+    with pytest.raises(RuntimeError, match="WORKER_SERVICEBUS_QUEUE"):
+        get_settings()
+
+
+def test_servicebus_carrier_without_a_namespace_or_local_string_refuses_to_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch, WORKER_TIMER_CARRIER="servicebus", WORKER_SERVICEBUS_QUEUE="timers")
+    with pytest.raises(RuntimeError, match="WORKER_SERVICEBUS_NAMESPACE"):
+        get_settings()
+
+
+def test_a_connection_string_is_refused_outside_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(
+        monkeypatch,
+        WORKER_TIMER_CARRIER="servicebus",
+        WORKER_SERVICEBUS_QUEUE="timers",
+        WORKER_SERVICEBUS_CONNECTION_STRING="Endpoint=sb://x/;SharedAccessKey=k",
+        ENVIRONMENT="dev",
+    )
+    with pytest.raises(RuntimeError, match="CONNECTION_STRING"):
+        get_settings()
+
+
+def test_a_connection_string_is_accepted_locally(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(
+        monkeypatch,
+        WORKER_TIMER_CARRIER="servicebus",
+        WORKER_SERVICEBUS_QUEUE="timers",
+        WORKER_SERVICEBUS_CONNECTION_STRING="Endpoint=sb://x/;SharedAccessKey=k",
+        ENVIRONMENT="local",
+    )
+    assert get_settings().timer_carrier == "servicebus"
+
+
+def test_the_polling_scheduler_is_off_by_default_when_service_bus_carries_the_timers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(
+        monkeypatch,
+        WORKER_TIMER_CARRIER="servicebus",
+        WORKER_SERVICEBUS_QUEUE="timers",
+        WORKER_SERVICEBUS_NAMESPACE="x.servicebus.windows.net",
+        ENVIRONMENT="dev",
+    )
+    assert get_settings().scheduler_enabled is False
+    monkeypatch.setenv("WORKER_SCHEDULER_ENABLED", "true")
+    assert get_settings().scheduler_enabled is True
