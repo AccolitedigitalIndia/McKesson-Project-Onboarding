@@ -347,7 +347,7 @@ async def import_users(db: AsyncSession, prepared: PreparedImport) -> ImportResu
     return result
 
 
-async def _create(db: AsyncSession, row: Row, hashes: tuple[str, str, str]) -> uuid.UUID:
+async def _create(db: AsyncSession, row: Row, hashes: tuple[str, str]) -> uuid.UUID:
     uid = (
         await db.execute(
             text(
