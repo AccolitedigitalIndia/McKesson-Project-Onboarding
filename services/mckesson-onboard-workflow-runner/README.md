@@ -227,8 +227,10 @@ the cases that wait on that person and gives each one `okta.invitation.bounced` 
   skipped: a late hook for an address that was corrected and invited again is not a new bounce.
 - What follows is the workflow's: the bounce task, and "address corrected" restarts Step 2.
 
-Nothing records which invitation went to which case, so the case is inferred from the tenant and the
-primary flag. That is an assumption until the invitation sender records who it invited.
+A bounce names an address, not a case. The invitation is sent once per person, so the case is found
+from the tenant: the person is the primary contact and the invitation step is started. The invitation
+sender does not record which case an invitation was for, so a person with two waiting cases would
+get an event on each.
 
 ## How the API triggers the controller: signal, then scan
 
