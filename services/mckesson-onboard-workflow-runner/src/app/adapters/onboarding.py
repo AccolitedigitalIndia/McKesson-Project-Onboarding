@@ -299,7 +299,7 @@ class RecordStartValuesOperation(EntityOperation):
     key = "onboard.record_start_values"
     response_event = "onboard.values.recorded"
     executor = RecordValues
-    default_params = {"source": "sales"}
+    default_params = {"source": "sales", "baseline": True}
 
     def note(self, event: EventIn) -> str:
         return f"values: {_keys(event.values)}"

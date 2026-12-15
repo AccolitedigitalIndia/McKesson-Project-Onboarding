@@ -651,8 +651,12 @@ class IntakeRepository:
         source: str,
         source_system: str,
         account_uid: uuid.UUID | None = None,
+        only_if_absent: bool = False,
     ) -> bool:
         """Record a value of the onboarding as a new version. False if it is the current value.
+
+        ``only_if_absent``: a baseline write. A field that already has a current value is left
+        alone, so a late or repeated write of the start values never supersedes a newer value.
 
         ``account_uid``: the value is of that account (a child site), not of the onboarding.
 
@@ -671,7 +675,7 @@ class IntakeRepository:
                 {"c": case.uid, "f": field.uid, "v": value, "a": account_uid},
             )
         ).first()
-        if current is not None and current[2]:
+        if current is not None and (current[2] or only_if_absent):
             return False
         if current is not None:
             await self.session.execute(

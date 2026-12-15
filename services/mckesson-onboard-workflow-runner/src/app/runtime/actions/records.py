@@ -28,6 +28,9 @@ class RecordValuesParams(BaseModel):
     # The data fields this event type may write. Left out: any field. A field outside the list
     # refuses the event, and the Workflow Runner offers the event only for these fields.
     fields: list[str] | None = Field(default=None, min_length=1)
+    # A baseline write: a field that already has a value is left alone (the start values of S01, so
+    # a late or repeated write never supersedes a correction or a newer edit).
+    baseline: bool = False
 
 
 class RecordValues(ActionExecutor):
@@ -73,6 +76,7 @@ class RecordValues(ActionExecutor):
                 pair[1],
                 self.params.source.value,
                 ctx.definition.source_system,
+                only_if_absent=self.params.baseline,
             ):
                 ctx.values_recorded += 1
 
