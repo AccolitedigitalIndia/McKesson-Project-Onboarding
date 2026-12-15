@@ -17,7 +17,7 @@ import {
 // The hand-off tests run wherever the hand-off is configured (the staff app is
 // stubbed). The landing page tests need a staff sign-in: locally the staff
 // mock sign-in (#38), whose staff and roles are in
-// apps/bff-internal/src/app/mock/users.py; no deployed environment has the
+// apps/mckesson-onboard-bff-internal/src/app/mock/users.py; no deployed environment has the
 // staff app yet. Real staff are pre-provisioned in the database with portal
 // roles, which decide the landing page.
 
@@ -126,7 +126,7 @@ test.describe("staff login: landing pages", () => {
   test("staff outside the OnBoard access group land on the no-access screen", async ({ page }) => {
     // Known issue (#38): without a database the staff mock answers 503 for a
     // mock identity that is not staff, so the staff app shows "Something went
-    // wrong" (apps/bff-internal/src/app/authz_wiring.py: only mock staff are
+    // wrong" (apps/mckesson-onboard-bff-internal/src/app/authz_wiring.py: only mock staff are
     // answered from memory; anyone else falls through to the database lookup).
     test.fixme(
       !dbEnabled,

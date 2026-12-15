@@ -23,7 +23,7 @@ test.describe("customer invitation: waiting on a build or a decision", () => {
     [
       "TC-12",
       "when Okta reports a bounced invitation, OnBoard records it against the person",
-      "QA has no hook secret and no user-service to read the record; covered by the repo tests (apps/bff-customer test_okta_events) until then (OI-10)",
+      "QA has no hook secret and no user-service to read the record; covered by the repo tests (apps/mckesson-onboard-bff-customer test_okta_events) until then (OI-10)",
     ],
     [
       "TC-14",

@@ -22,7 +22,7 @@ import {
 } from "../../support/test-data";
 import { newTestmailInbox, testmailEnabled } from "../../support/testmail";
 
-// invitation-service API (services/invitation-service): invites a person to a
+// invitation-service API (services/mckesson-onboard-invitation-service): invites a person to a
 // customer tenant. It records them through the user-service, and Okta sends
 // the invitation email. Customers are invited; staff are not (they sign in
 // with their McKesson account, see staff-login.spec.ts).
@@ -42,10 +42,11 @@ const SKIP_NO_SERVICE = environment.startServers
   : `set E2E_INVITATION_API_KEY for the invitation service on E2E_ENV=${environment.name}`;
 
 // The deployed ingress allows 2 requests per second; one at a time keeps the
-// specs well under it (post() also waits out a rate-limit answer).
-test.describe.configure({ mode: "serial" });
+// specs well under it (post() also waits out a rate-limit answer). Each group below runs in
+// order; a failure in one group does not skip the others.
 
 test.describe("invitation service: health", () => {
+  test.describe.configure({ mode: "serial" });
   test.skip(!invitationEnabled, SKIP_NO_SERVICE);
   // A deployed ingress exposes only /invitationService: /livez and /health
   // there reach the web app (which answers 200 with HTML), not the service.
@@ -70,6 +71,7 @@ test.describe("invitation service: health", () => {
 });
 
 test.describe("invitation service: rejected requests (nothing is sent)", () => {
+  test.describe.configure({ mode: "serial" });
   test.skip(!invitationEnabled, SKIP_NO_SERVICE);
 
   test("[MPL348-TC-22] a wrong API key is refused", async () => {
@@ -190,6 +192,7 @@ test.describe("invitation service: rejected requests (nothing is sent)", () => {
 // (ADR-0005; MPL-344 TC-AC5-11/12). Uses a resend with no invitation (404), so
 // nothing reaches Okta.
 test.describe("invitation service: correlation ID", () => {
+  test.describe.configure({ mode: "serial" });
   test.skip(!invitationEnabled, SKIP_NO_SERVICE);
 
   const resendWith = async (headers: Record<string, string>) => {
@@ -225,6 +228,7 @@ test.describe("invitation service: correlation ID", () => {
 // POST /invitationService/recovery-state: Okta's state of an account, read
 // only (MPL-344 TC-AC1-17). It asks Okta, but never creates or changes a user.
 test.describe("invitation service: Okta account state (read only)", () => {
+  test.describe.configure({ mode: "serial" });
   test.skip(!invitationEnabled, SKIP_NO_SERVICE);
 
   test("reading an account state without the API key is refused", async () => {
@@ -235,9 +239,12 @@ test.describe("invitation service: Okta account state (read only)", () => {
     await api.dispose();
   });
 
+  // Asks the service itself (no fallback to Okta): on QA it answers 502 until MPL-1057 is fixed.
   test("an address Okta does not know answers 404", async () => {
-    const state = await oktaAccountState(newInviteEmail());
-    expect(state.httpStatus).toBe(404);
+    const api = await invitationApi();
+    const res = await post(api, RECOVERY_STATE, { email: newInviteEmail() });
+    expect(res.status()).toBe(404);
+    await api.dispose();
   });
 
   test("an invalid email is rejected before Okta is asked", async () => {
@@ -249,6 +256,7 @@ test.describe("invitation service: Okta account state (read only)", () => {
 });
 
 test.describe("invitation service: sending invitations", () => {
+  test.describe.configure({ mode: "serial" });
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
   // One address through invite -> invite again -> resend.
 
@@ -281,6 +289,14 @@ test.describe("invitation service: sending invitations", () => {
     await api.dispose();
   });
 
+  test("Okta holds the invited person as PROVISIONED (created, activation email sent)", async () => {
+    const state = await oktaAccountState(email);
+    expect(state.httpStatus).toBe(200);
+    expect(state.status).toBe("PROVISIONED");
+    expect(state.passwordChanged ?? null).toBeNull();
+  });
+
+  // Last in the group: it needs the service's own read of the user (QA, MPL-1057), so a failure here does not hide the Okta checks above.
   test("[MPL348-TC-9] resending to a pending invitation sends a new email", async () => {
     const api = await invitationApi();
     const res = await post(api, RESEND, { email });
@@ -291,19 +307,13 @@ test.describe("invitation service: sending invitations", () => {
     expect(JSON.stringify(body)).not.toMatch(/token|activation/i);
     await api.dispose();
   });
-
-  test("Okta holds the invited person as PROVISIONED (created, activation email sent)", async () => {
-    const state = await oktaAccountState(email);
-    expect(state.httpStatus).toBe(200);
-    expect(state.status).toBe("PROVISIONED");
-    expect(state.passwordChanged ?? null).toBeNull();
-  });
 });
 
 // A customer's primary and secondary contact are separate people on the same
 // tenant; re-sends to one never touch the other (MPL-344 TC-AC1-02, AC2-11,
 // AC4-20). Sends 4 emails and creates 2 users in Okta per run.
 test.describe("invitation service: primary and secondary contacts", () => {
+  test.describe.configure({ mode: "serial" });
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
 
   const address = (role: string) =>
@@ -340,6 +350,15 @@ test.describe("invitation service: primary and secondary contacts", () => {
     await api.dispose();
   });
 
+  test("Okta holds both contacts as their own pending users", async () => {
+    for (const email of [primary, secondary]) {
+      const state = await oktaAccountState(email);
+      expect(state.httpStatus, email).toBe(200);
+      expect(state.status, email).toBe("PROVISIONED");
+    }
+  });
+
+  // Last in the group, see above.
   test("two near-simultaneous re-sends both succeed", async () => {
     const api = await invitationApi();
     const [a, b] = await Promise.all([
@@ -350,14 +369,6 @@ test.describe("invitation service: primary and secondary contacts", () => {
     expect(b.status()).toBe(200);
     await api.dispose();
   });
-
-  test("Okta holds both contacts as their own pending users", async () => {
-    for (const email of [primary, secondary]) {
-      const state = await oktaAccountState(email);
-      expect(state.httpStatus, email).toBe(200);
-      expect(state.status, email).toBe("PROVISIONED");
-    }
-  });
 });
 
 // Dev's MPL-971 / MPL344-D2 / MPL344-D1 change to the invitation service. These specs need the
@@ -365,6 +376,7 @@ test.describe("invitation service: primary and secondary contacts", () => {
 const RESET_FACTORS = "/invitationService/reset-factors";
 
 test.describe("invitation service: names Okta would refuse (MPL344-D2)", () => {
+  test.describe.configure({ mode: "serial" });
   test.skip(!invitationV2, SKIP_NO_INVITATION_V2);
 
   for (const [label, value] of [
@@ -404,6 +416,7 @@ test.describe("invitation service: names Okta would refuse (MPL344-D2)", () => {
 });
 
 test.describe("invitation service: recovery-state and reset-factors take an Okta user id", () => {
+  test.describe.configure({ mode: "serial" });
   test.skip(!invitationV2, SKIP_NO_INVITATION_V2);
 
   test("recovery-state with both an email and an Okta user id is refused", async () => {

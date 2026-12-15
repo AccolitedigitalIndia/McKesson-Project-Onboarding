@@ -1,3 +1,4 @@
+import { knownDefect } from "../../support/known-defect";
 import { randomBytes } from "node:crypto";
 import { request, type APIRequestContext } from "@playwright/test";
 import { expect, test } from "@playwright/test";
@@ -144,10 +145,10 @@ test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
     // session code only ever read from Okta (token and key endpoints, no /api/v1).
     const root = process.env.E2E_REPO_ROOT ?? "../";
     const files = [
-      "apps/bff-internal/src/app",
-      "services/user-service/src/app",
-      "packages/python/session-core/src",
-      "packages/python/session-login/src",
+      "apps/mckesson-onboard-bff-internal/src/app",
+      "services/mckesson-onboard-user-service/src/app",
+      "packages/python/mckesson-onboard-session-core/src",
+      "packages/python/mckesson-onboard-session-login/src",
     ];
     const { execFileSync } = await import("node:child_process");
     for (const dir of files) {
@@ -654,7 +655,7 @@ test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
   });
 
   test("[TC-081] a user is added by the company's name", async () => {
-    test.fail(true, "MPL-954 says a company name is accepted; the API takes only tenant_code or tenant_uid");
+    knownDefect("MPL-954", "MPL-954 says a company name is accepted; the API takes only tenant_code or tenant_uid");
     const res = await inv.post("/users", {
       data: { user_type: "external", tenant_name: "Unassigned (invited users)", email: `qa.name.${tag()}@example.com`, display_name: "By name" },
     });

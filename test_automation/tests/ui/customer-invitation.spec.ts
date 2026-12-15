@@ -1,3 +1,4 @@
+import { knownDefect } from "../../support/known-defect";
 import { expect, test } from "../../support/fixtures";
 import {
   INVITE,
@@ -173,7 +174,7 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
   // [TC-E503-005, 004] The link should stay valid for 72 hours (AC2). Fails
   // today: the email says 7 days (Okta's default).
   test("[MPL348-TC-5] the activation email says the link is valid for 72 hours", async () => {
-    test.fail(true, "MPL-1022: the email says 7 days, Okta's default");
+    knownDefect("MPL-1022", "MPL-1022: the email says 7 days, Okta's default");
     expect(emailText).toMatch(/72\s*hours|3\s*days/i);
     expect(emailText).not.toMatch(/7\s*days/i);
   });
@@ -195,6 +196,21 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
     await page.goto(`/activate?token=${encodeURIComponent(firstToken)}`);
     await expect(page).toHaveURL(/\/activate\/login$/, { timeout: 30_000 });
     await expect(page.getByLabel("Email address")).toHaveValue(inbox.email);
+  });
+
+  // [TC-E503-007] Asking again for an address that has no pending invitation
+  // answers the same as for one that has (no way to find out who is invited).
+  test("[MPL348-TC-7] asking for a new invitation for an unknown address looks the same and sends nothing", async ({
+    page,
+  }) => {
+    test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
+    test.setTimeout(90_000);
+    await page.goto("/activate/expired");
+    await page.getByLabel("Work email address").fill(newInviteEmail());
+    await page.getByRole("button", { name: "Send me a new invitation" }).click();
+    await expect(page.getByRole("status").or(page.getByRole("alert")).first()).toBeVisible({
+      timeout: 30_000,
+    });
   });
 
   // [TC-E503-007, 009] An expired or unknown link lets the customer ask for a
@@ -222,21 +238,6 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
     await expect(page).toHaveURL(/\/activate\/expired$/, { timeout: 30_000 });
     await page.goto(`/activate?token=${encodeURIComponent(newToken)}`);
     await expect(page).toHaveURL(/\/activate\/login$/, { timeout: 30_000 });
-  });
-
-  // [TC-E503-007] Asking again for an address that has no pending invitation
-  // answers the same as for one that has (no way to find out who is invited).
-  test("[MPL348-TC-7] asking for a new invitation for an unknown address looks the same and sends nothing", async ({
-    page,
-  }) => {
-    test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
-    test.setTimeout(90_000);
-    await page.goto("/activate/expired");
-    await page.getByLabel("Work email address").fill(newInviteEmail());
-    await page.getByRole("button", { name: "Send me a new invitation" }).click();
-    await expect(page.getByRole("status").or(page.getByRole("alert")).first()).toBeVisible({
-      timeout: 30_000,
-    });
   });
 });
 

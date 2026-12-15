@@ -1,5 +1,5 @@
 import { expect, test } from "../../support/fixtures";
-import { enterCode, enterEmail, enterPassword, sessionStatus, signOut } from "../../support/signin";
+import { sessionStatus, signOut } from "../../support/signin";
 import { authData, features, SKIP_NO_MOCK_SIGNIN } from "../../support/test-data";
 
 // Lockout (MPL-347 E5-02 AC6) on the local mock sign-in, which locks a user at
@@ -21,19 +21,19 @@ test.describe("sign-in lockout (mock)", () => {
   test.describe.configure({ mode: "serial" });
 
   // [TC-E502-048] Four failures do not lock.
-  test("[MPL347-TC-48] four wrong passwords do not lock the account", async ({ page }) => {
+  test("[MPL347-TC-48] four wrong passwords do not lock the account", async ({ page, login }) => {
     await page.goto("/login");
-    await enterEmail(page, LOCK_EMAIL);
+    await login.enterEmail(LOCK_EMAIL);
     await expect(page, "restart the API: the spare account is already locked").toHaveURL(
       /\/login\/password$/,
     );
     for (let i = 1; i <= 4; i++) {
-      await enterPassword(page, `${signin.wrongPassword}${i}`);
+      await login.enterPassword(`${signin.wrongPassword}${i}`);
       await expect(page.getByText("That password isn't right.", { exact: false })).toBeVisible();
     }
-    await enterPassword(page, signin.password);
+    await login.enterPassword(signin.password);
     await expect(page).toHaveURL(/\/login\/verify$/);
-    await enterCode(page, signin.code);
+    await login.enterCode(signin.code);
     await expect(page).toHaveURL(/\/home$/);
     await signOut(page);
   });
@@ -41,12 +41,13 @@ test.describe("sign-in lockout (mock)", () => {
   // [TC-E502-049] The fifth failure locks and shows the unlock path.
   test("[MPL347-TC-49] the fifth wrong password locks the account and shows how to unlock", async ({
     page,
+    login,
   }) => {
     await page.goto("/login");
-    await enterEmail(page, LOCK_EMAIL);
+    await login.enterEmail(LOCK_EMAIL);
     await expect(page).toHaveURL(/\/login\/password$/);
     for (let i = 1; i <= 5; i++) {
-      await enterPassword(page, `${signin.wrongPassword}${i}`);
+      await login.enterPassword(`${signin.wrongPassword}${i}`);
       if (i < 5)
         await expect(page.getByText("That password isn't right.", { exact: false })).toBeVisible();
     }
@@ -62,11 +63,12 @@ test.describe("sign-in lockout (mock)", () => {
   // [TC-E502-050, 073] Locked: told at the email step, no password, no session.
   test("[MPL347-TC-50, 73] a locked account is told at the email step and gets no session", async ({
     page,
+    login,
   }) => {
     await page.goto("/login");
-    await enterEmail(page, LOCK_EMAIL);
+    await login.enterEmail(LOCK_EMAIL);
     await expect(page.getByRole("heading", { name: LOCKED })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
+    await expect(login.passwordField).toHaveCount(0);
     expect(await sessionStatus(page)).toBe(401);
   });
 });
@@ -77,18 +79,20 @@ test.describe("sign-in lockout: the locked screen (mock)", () => {
   // [TC-E502-073]
   test("[MPL347-TC-73] a user locked in Okta sees the locked message at the email step", async ({
     page,
+    login,
   }) => {
     await page.goto("/login");
-    await enterEmail(page, LOCKED_USER);
+    await login.enterEmail(LOCKED_USER);
     await expect(page.getByRole("heading", { name: LOCKED })).toBeVisible({ timeout: 15_000 });
   });
 
   // [TC-E502-074] Reset works; Contact support waits for a contact (OI-17).
   test("[MPL347-TC-74] Reset your password on the locked screen opens the reset screen", async ({
     page,
+    login,
   }) => {
     await page.goto("/login");
-    await enterEmail(page, LOCKED_USER);
+    await login.enterEmail(LOCKED_USER);
     await expect(page.getByRole("heading", { name: LOCKED })).toBeVisible({ timeout: 15_000 });
     await page
       .getByRole("link", { name: "Reset your password" })

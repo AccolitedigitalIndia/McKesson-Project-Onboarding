@@ -1,3 +1,5 @@
+import { RecoveryPage } from "../../support/pages/recovery-page";
+import { knownDefect } from "../../support/known-defect";
 import { type Page } from "@playwright/test";
 import { contrastOnly, axeViolations, seriousNotContrast } from "../../support/axe";
 import {
@@ -74,7 +76,8 @@ test.describe("password recovery: screens that need no account", () => {
   }) => {
     const sent: string[] = [];
     page.on("request", (r) => {
-      if (/recovery/i.test(r.url())) sent.push(r.url());
+      // Only calls to the API: the Vite dev server also serves the page's own recovery.tsx module.
+      if (["fetch", "xhr"].includes(r.resourceType()) && /recovery/i.test(r.url())) sent.push(r.url());
     });
     await page.goto("/forgot-password");
     for (const bad of ["abc", "abc@", "a b@x.com"]) {
@@ -178,7 +181,7 @@ test.describe("password recovery: addresses with no customer account", () => {
   test("[MPL349-TC-12] an address Okta does not know gets the same screen as a customer and no email", async ({
     page,
   }) => {
-    test.fail(true, DEFECT_NOT_FOUND);
+    knownDefect("MPL-1029", DEFECT_NOT_FOUND);
     const inbox = newTestmailInbox("nouser");
     const at = new Date();
     const text = await asksForCode(page, inbox.email);
@@ -194,7 +197,7 @@ test.describe("password recovery: addresses with no customer account", () => {
   test("[MPL349-TC-38] a staff address on the customer reset gets the neutral screen and no email", async ({
     page,
   }) => {
-    test.fail(true, DEFECT_NOT_FOUND);
+    knownDefect("MPL-1029", DEFECT_NOT_FOUND);
     const text = await asksForCode(page, staff.admin.email);
     expect(text).toContain("If an account matches");
     expect(text).not.toContain(staff.admin.email);
@@ -218,26 +221,17 @@ test.describe("password recovery: a real customer", () => {
   const web = new URL(urls.web).host;
 
   async function requestReset(page: Page, email: string): Promise<Date> {
+    const recovery = new RecoveryPage(page);
     await roomForRequests();
-    await page.goto("/forgot-password");
-    await page.getByLabel("Email address").fill(email);
-    const at = new Date();
+    await recovery.open();
     noteRequest();
-    await page.getByRole("button", { name: "Send reset link" }).click();
-    await expect(page).toHaveURL(/\/forgot-password\/sent$/, { timeout: 60_000 });
+    const at = await recovery.requestReset(email);
+    await recovery.expectSent();
     return at;
   }
-  async function typeResetCode(page: Page, code: string) {
-    for (let i = 0; i < code.length; i++) {
-      await page.getByLabel(`Digit ${i + 1} of 6`).fill(code[i]!);
-    }
-    await page.getByRole("button", { name: "Continue" }).click();
-  }
-  async function setNewPassword(page: Page, password: string, confirm = password) {
-    await page.getByLabel("New password", { exact: true }).fill(password);
-    await page.getByLabel("Confirm new password", { exact: true }).fill(confirm);
-    await page.getByRole("button", { name: "Reset password" }).click();
-  }
+  const typeResetCode = (page: Page, code: string) => new RecoveryPage(page).enterCode(code);
+  const setNewPassword = (page: Page, password: string, confirm = password) =>
+    new RecoveryPage(page).setNewPassword(password, confirm);
   /** Request a reset and enter its code: lands on "Set a new password". */
   async function toNewPasswordScreen(page: Page) {
     const at = await requestReset(page, c.email);
@@ -537,8 +531,8 @@ test.describe("password recovery: a real customer", () => {
   test("[MPL349-TC-21] a reset for a locked account unlocks it, or shows the unlock path", async ({
     page,
   }) => {
-    test.fail(
-      true,
+    knownDefect(
+      "MPL-1048",
       "MPL349-D3 (related to MPL-1016): for a locked account the reset request ends on /login/error 'We couldn't sign you in', Contact support is disabled: a dead end",
     );
     test.setTimeout(420_000);

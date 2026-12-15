@@ -1,3 +1,4 @@
+import { knownDefect } from "../../support/known-defect";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { type Page } from "@playwright/test";
@@ -123,7 +124,7 @@ test.describe("sign-in accessibility: axe scan", () => {
 
   // [TC-E502-054, 058] Fails today: footer links 4.02:1 (MPL-1019).
   test("[MPL347-TC-54, 58] text has enough contrast on the Log In screen", async ({ page }) => {
-    test.fail(true, "MPL-1019 (MPL347-D5): footer links #007bc7 on #e8f4fa = 4.02:1");
+    knownDefect("MPL-1019", "MPL-1019 (MPL347-D5): footer links #007bc7 on #e8f4fa = 4.02:1");
     await page.goto("/login");
     const contrast = (await axeViolations(page)).filter((v) => v.id === "color-contrast");
     expect(contrast, JSON.stringify(contrast)).toEqual([]);

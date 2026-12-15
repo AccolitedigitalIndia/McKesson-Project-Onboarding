@@ -16,14 +16,11 @@ import {
 // Needs OKTA_ADMIN_API_TOKEN (read access to apps and the System Log) and a deployed target.
 //   E2E_OKTA_SERVICE_APP_LABEL   the service app's name in Okta (default "OAuth - Ext")
 //   E2E_OKTA_SERVICE_DPOP        "true" (default) when the service runs with OKTA_DPOP_ENABLED=true
-//   E2E_SERVICE_DPOP_FIXED=true  once the service answers a DPoP nonce challenge with a new client
-//                                assertion (until then the nonce test is an expected failure)
 
 const ORG = (process.env.OKTA_ORG_URL ?? "https://integrator-9693938.okta.com").replace(/\/+$/, "");
 const TOKEN = process.env.OKTA_ADMIN_API_TOKEN ?? "";
 const SERVICE_LABEL = process.env.E2E_OKTA_SERVICE_APP_LABEL ?? "OAuth - Ext";
 const DPOP_EXPECTED = (process.env.E2E_OKTA_SERVICE_DPOP ?? "true") === "true";
-const SERVICE_DPOP_FIXED = process.env.E2E_SERVICE_DPOP_FIXED === "true";
 const SKIP_NO_ADMIN =
   "needs OKTA_ADMIN_API_TOKEN (an Okta admin API token) and a deployed target (E2E_ENV=testing)";
 
@@ -139,10 +136,6 @@ test.describe("Okta service app: settings and token requests", () => {
     });
 
     test("[MPL339-AC5-06] a DPoP nonce challenge is answered with a new client assertion, so no assertion is used twice", async () => {
-      test.fail(
-        !SERVICE_DPOP_FIXED,
-        "MPL339-D17 (not yet raised): the service retries the token request with the same client assertion, Okta answers client_assertion_already_used",
-      );
       const since = new Date();
       // A new process has no token and no nonce: the first call after a start shows it. This test
       // can only look at what the System Log recorded since the run started and in the last day.
