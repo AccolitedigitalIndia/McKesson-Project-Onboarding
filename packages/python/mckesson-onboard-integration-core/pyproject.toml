@@ -1,0 +1,53 @@
+[project]
+name = "mckesson-onboard-integration-core"
+version = "0.1.0"
+description = "The shared layer for calling third-party APIs from workflow steps: error classes, retry policy, HTTP transport, exchange records (ADR-0010)"
+requires-python = ">=3.11,<4.0"
+dependencies = [
+  "httpx>=0.28",
+  # mckesson_logging (packages/python/mckesson-onboard-logging, ADR-0005) is not installed: the host app puts it on
+  # sys.path, as the other deployables do. Its own dependencies are declared here so tests run.
+  "structlog>=24.0",
+  "starlette>=0.40",
+  "opentelemetry-api>=1.27",
+  "opentelemetry-sdk>=1.27",
+]
+
+[tool.poetry]
+packages = [{ include = "integration_core", from = "src" }]
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.0"
+pytest-asyncio = ">=0.25"
+ruff = ">=0.9"
+mypy = ">=1.14"
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../mckesson-onboard-logging/src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["integration_core"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = ["src", "../mckesson-onboard-logging/src"]
+
+[[tool.mypy.overrides]]
+# The shared logging package is checked in its own project; here it is only imported.
+module = ["mckesson_logging", "mckesson_logging.*"]
+follow_imports = "skip"
+
+[build-system]
+requires = ["poetry-core>=2.0"]
+build-backend = "poetry.core.masonry.api"

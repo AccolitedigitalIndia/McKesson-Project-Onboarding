@@ -89,6 +89,20 @@ Standard: `knowledge/architecture-decisions/0005-application-logging.md`. Shared
 - Tracing: `init_telemetry(app)` (OpenTelemetry, OTLP export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set). Outbound httpx calls propagate `traceparent` automatically; do not hand-roll trace headers.
 - Not yet built (deferred/placeholder in the ADR): event catalog (AC3, MPL-438), health-check alerting (AC4), all frontend/UI logging (ADR-0005 Phase 2).
 
+## Third-party integrations (ADR-0010) — apply to every new lookup or outside call from a workflow step
+
+Standard: `knowledge/architecture-decisions/0010-third-party-integration-framework.md`. Shared package: `packages/python/mckesson-onboard-integration-core` (`integration_core`). Step-by-step guide, where each setting goes, and the NPI registry as the worked example: its `README.md`. When you add or change a lookup, follow it in the same change, without being asked.
+
+- All calls go through `HttpTransport` (retry, timeouts, rate limit, correlation id). No `requests`, no raw `httpx` in an operation.
+- One connector and one response parser per vendor API version, in `services/mckesson-onboard-workflow-runner/src/app/adapters/<vendor>/`. The parser maps the vendor payload to a small normalized `<x>_result`; steps and rules never see the vendor's shape. The reader is tolerant: unknown fields ignored, optional fields become `None`.
+- Raise only `IntegrationError` classes (`RetryableError`, `PermanentError`, `AuthError`, `UnexpectedResponseError`, `OutcomeUnknownError`). "Not found" is a result (`not_found`), never an error.
+- The operation has a `config.adapter_operation` row (`idempotent`, `default_timeout`); the executor enforces both. Keep the simulated operation's key, inputs and result field when going live.
+- Address, API version, timeouts and rate limit are configuration (`<VENDOR>_MODE`, `_BASE_URL`, `_API_VERSION`, `_TIMEOUT_*_SECONDS`, `_RATE_LIMIT_*`), validated at start-up. Secrets only from Key Vault/environment, never in the repo, a log or a database row.
+- Failure is modelled in the workflow, not in code: a call that fails for good answers `adapters.lookup.responded` with status `error` and `<x>_failed`; the step's rules raise the task (team lead: Retry / Ignore).
+- Never log or show inputs, answers, bodies, vendor error text or NPI/DEA/licence numbers. A note shown in the Inbox is our own wording.
+- Tests with no network: parser, connector through `httpx.MockTransport`, factory registration, failure answer. Dev and QA stay simulated unless the vendor is public and needs no credentials (the NPI registry).
+- Nothing vendor-specific in the engine, the executor or the outbox.
+
 ## Deferred / Not Yet Built
 
 These were PoC non-goals; now that this is production, treat them as open backlog items rather than permanent exclusions — scope/priority on each needs an explicit decision, not an assumption:
@@ -132,6 +146,7 @@ packages/
     mckesson-onboard-workflow-engine/ -- `workflow_engine`: the workflow controller as a pure library (no I/O): snapshot in, state in, Decision out (structure only so far)
     mckesson-onboard-session-login/ -- Database sign-in backend and cookie resolver shared by both BFFs (ADR-0007)
     mckesson-onboard-authz-core/ -- The shared authorization interceptor: route declarations, start-up audit, DB permission source (ADR-0007)
+    mckesson-onboard-integration-core/ -- `integration_core`: calls to third-party systems from workflow steps: errors, retry, rate limit, HTTP transport, exchange record (ADR-0010)
 infra/
   docker/         -- Web Dockerfile + nginx SPA config (BFF/service Dockerfiles sit beside each app)
   k8s/local/      -- kind cluster, kustomize manifests, db-migrate and seed jobs, local-cluster script
@@ -155,6 +170,8 @@ knowledge/        -- ADRs, context notes, ER diagram
 - `knowledge/context/invitation-demo-gaps.md` -- Invitation demo gaps
 - `docs/okta-setup.md` and `docs/change-requests/` -- Okta configuration and change requests
 - `knowledge/architecture-decisions/0007-shared-authorization-interceptor.md` -- Authorization, deny by default
+- `knowledge/architecture-decisions/0010-third-party-integration-framework.md` -- Third-party integrations: errors, retry, timeouts, failure answer, configuration
+- `packages/python/mckesson-onboard-integration-core/README.md` -- How to add a lookup that follows the framework, where each setting goes, the NPI registry as the example
 - `services/mckesson-onboard-workflow-runner/itests/db/README.md` -- Workflow releases as Alembic revisions (`WFR_*`): generator, same-sprint vs new-sprint, approver, `APPLY_WORKFLOW_RELEASES`, and the retry Job (`infra/devops/jobs/workflow-release-retry.yaml`) when no admin existed at deploy time
 - `docs/testing-standard.md` -- Where tests live (`tests/`, `itests/`, `testing/`) and how it is enforced
 
