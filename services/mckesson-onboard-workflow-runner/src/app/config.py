@@ -21,6 +21,30 @@ DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
+class NpiSettings:
+    """The NPI registry (NPPES): a public API, so no credentials. Mode ``live`` calls it for real,
+    whatever ``WORKER_ADAPTERS`` says; empty follows ``WORKER_ADAPTERS`` (the simulated lookup).
+    The URL and the API version are configuration because the registry can change either
+    (ADR-0010).
+    """
+
+    mode: str = ""
+    base_url: str = "https://npiregistry.cms.hhs.gov/api/"
+    api_version: str = "2.1"
+    connect_timeout_seconds: float = 3.0
+    read_timeout_seconds: float = 10.0
+    total_timeout_seconds: float = 30.0
+    # the standard limit per runner process; with several replicas the registry sees the sum
+    rate_per_second: float = 5.0
+    rate_burst: int = 10
+    max_retries: int = 2
+
+    @property
+    def live(self) -> bool:
+        return self.mode == "live"
+
+
+@dataclass(frozen=True)
 class Settings:
     database_url: str
     pool_size: int = 5
@@ -63,6 +87,7 @@ class Settings:
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
     rules_mode: str = "off"
+    npi: NpiSettings = field(default_factory=NpiSettings)
 
     @property
     def listen_dsn(self) -> str:
@@ -70,14 +95,14 @@ class Settings:
         return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
 
 
-def _whole_number(name: str, default: str) -> int:
+def _whole_number(name: str, default: str, minimum: int = 1) -> int:
     raw = os.environ.get(name, default).strip()
     try:
         value = int(raw)
     except ValueError:
         raise RuntimeError(f"{name} must be a whole number") from None
-    if value < 1:
-        raise RuntimeError(f"{name} must be at least 1")
+    if value < minimum:
+        raise RuntimeError(f"{name} must be at least {minimum}")
     return value
 
 
@@ -97,6 +122,25 @@ def _seconds(name: str, default: float) -> float:
     if value <= 0:
         raise RuntimeError(f"{name} must be more than 0")
     return value
+
+
+def _npi_settings() -> NpiSettings:
+    defaults = NpiSettings()
+    url = os.environ.get("NPI_BASE_URL", defaults.base_url).strip()
+    local = os.environ.get("ENVIRONMENT", "").strip().lower() == "local"
+    if not (url.startswith("https://") or (local and url.startswith("http://"))):
+        raise RuntimeError("NPI_BASE_URL must be an https:// URL")
+    return NpiSettings(
+        mode=_choice("NPI_MODE", "", ("", "live")),
+        base_url=url,
+        api_version=os.environ.get("NPI_API_VERSION", defaults.api_version).strip(),
+        connect_timeout_seconds=_seconds("NPI_TIMEOUT_CONNECT_SECONDS", 3.0),
+        read_timeout_seconds=_seconds("NPI_TIMEOUT_READ_SECONDS", 10.0),
+        total_timeout_seconds=_seconds("NPI_TIMEOUT_TOTAL_SECONDS", 30.0),
+        rate_per_second=_seconds("NPI_RATE_LIMIT_PER_SECOND", 5.0),
+        rate_burst=_whole_number("NPI_RATE_LIMIT_BURST", "10"),
+        max_retries=_whole_number("NPI_MAX_RETRIES", "2", minimum=0),
+    )
 
 
 def _service_tokens(raw: str) -> dict[str, str]:
@@ -183,4 +227,5 @@ def get_settings() -> Settings:
         scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        npi=_npi_settings(),
     )

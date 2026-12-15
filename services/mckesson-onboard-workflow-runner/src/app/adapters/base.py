@@ -54,6 +54,15 @@ class AdapterError(Exception):
     """The outside system could not answer now (a timeout, an outage). The executor tries again."""
 
 
+class VendorUnavailable(AdapterError):
+    """A real system could not answer now. ``label`` is the class of the integration error and its
+    short code (``RetryableError: http_503``), kept as the row's ``last_error``; never a value."""
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+        super().__init__(label)
+
+
 @dataclass(frozen=True)
 class AdapterContext:
     """Whose onboarding the call is for. A real system may ignore it; a simulation can use it."""
@@ -69,6 +78,9 @@ class AdapterContext:
     # ``Idempotency-Key`` header or the system's own field) so an attempt that is repeated, after a
     # timeout or a re-claim, is applied once. A simulation ignores it.
     idempotency_key: str | None = None
+    # From ``config.adapter_operation.idempotent``: whether calling again does no harm. A real
+    # client passes it on, so a lost answer is repeated only when it is true (ADR-0010 D4).
+    idempotent: bool = False
 
 
 @dataclass(frozen=True)
@@ -163,6 +175,17 @@ class AdapterOperation(ABC):
     def __init__(self, inputs: BaseModel, client: Any) -> None:
         self.inputs = inputs
         self.client = client
+
+    @classmethod
+    def failed_field(cls) -> str | None:
+        """The data field that says "this call failed" (``npi_failed``, for ``npi_result``), or None
+        for an operation whose failure the workflow does not model. When a real call fails for
+        good, the answer ``error`` is raised with this field set, and the workflow's rules take it
+        from there (a task for the team lead)."""
+        field = cls.result_field
+        if field is not None and field.endswith("_result"):
+            return field[: -len("_result")] + "_failed"
+        return None
 
     def event_data(self) -> dict[str, str]:
         """What the answer event carries besides the status and the result (a document type)."""

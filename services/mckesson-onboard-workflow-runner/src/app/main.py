@@ -16,7 +16,9 @@ import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
+from urllib.parse import urlsplit
 
+import httpx
 from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
 from mckesson_logging import (
@@ -29,6 +31,8 @@ from mckesson_logging import (
 
 from app import __version__
 from app.adapters.factory import AdapterFactory, default_adapters
+from app.adapters.live import LiveAdapters
+from app.adapters.npi.connector import build_npi_connector
 from app.channels import OUTBOX_CHANNEL
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
@@ -39,6 +43,7 @@ from app.executor.factory import default_factory as default_senders
 from app.executor.outbox import run_executor
 from app.executor.services import ExecutorServices
 from app.guard import build_interceptor
+from app.mocks import set_live
 from app.routes import (
     configurator,
     documents,
@@ -105,10 +110,23 @@ def create_app(
         out_signal: InboxSignal | None = None
         executor: asyncio.Task[None] | None = None
         senders = sender_factory or default_senders()
+        # the systems called for real: one HTTP client, owned here and closed at shutdown
+        live_http: httpx.AsyncClient | None = None
+        live = LiveAdapters()
+        if resolved.npi.live and adapter_factory is None:
+            live_http = httpx.AsyncClient(follow_redirects=False)
+            live = LiveAdapters(npi=build_npi_connector(resolved.npi, live_http))
+            log.info(
+                "live_adapter_enabled",
+                adapter="npi",
+                host=urlsplit(resolved.npi.base_url).hostname,
+                api_version=resolved.npi.api_version,
+            )
         services = ExecutorServices(
-            adapters=adapter_factory or default_adapters(resolved.adapters_mode),
+            adapters=adapter_factory or default_adapters(resolved.adapters_mode, live),
             event_actions=app.state.action_factory,
         )
+        set_live(services.adapters.live_operations)  # the page must not call these mocks
         if resolved.executor_enabled:
             out_signal = InboxSignal(resolved.listen_dsn, channel=OUTBOX_CHANNEL)
             await out_signal.start()
@@ -181,6 +199,8 @@ def create_app(
                         await consumer
             if signal is not None:
                 await signal.close()
+            if live_http is not None:
+                await live_http.aclose()
             await engine.dispose()
             log.info("worker_stopped")
 

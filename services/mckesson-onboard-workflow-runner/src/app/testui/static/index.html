@@ -885,7 +885,7 @@ async function loadInbox() {
   try {
     const { body } = await call("/test-ui/api/inbox" + (id ? "?onboarding_id=" + id : ""));
     $("inboxBody").replaceChildren(table(["Received", "Event", "Action", "Status", "Attempts", "Onboarding", "Error"],
-      body.map((i) => [new Date(i.received_at).toLocaleString(), evt(i.event_type), i.actions.length ? el("div", {}, ...i.actions.map((x) => el("div", {}, x))) : el("span", { class: "mute" }, "none (recorded only)"), i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
+      body.map((i) => [new Date(i.received_at).toLocaleString(), el("div", {}, evt(i.event_type), i.description ? el("div", { class: "mute" }, i.description) : ""), i.actions.length ? el("div", {}, ...i.actions.map((x) => el("div", {}, x))) : el("span", { class: "mute" }, "none (recorded only)"), i.status, i.attempts, i.opportunity_id || "", i.last_error || ""])));
   } catch (e) { $("inboxBody").replaceChildren(el("div", { class: "bad" }, e.message)); }
 }
 $("reloadInbox").addEventListener("click", loadInbox);
