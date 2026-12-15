@@ -55,7 +55,7 @@ from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
-from app.runtime.scheduled import run_scheduler
+from app.runtime.scheduled import run_overdue_alerts, run_scheduler
 from app.testui import routes as testui_routes
 
 configure_logging()
@@ -140,6 +140,18 @@ def create_app(
                     stop=stop,
                 ),
                 name="event-scheduler",
+            )
+        elif resolved.timer_carrier == "servicebus":
+            # Service Bus delivers the timers, so nothing polls; a timer that never arrives is
+            # still reported (the listener down, a message dead-lettered)
+            scheduler = asyncio.create_task(
+                run_overdue_alerts(
+                    sessions,
+                    grace_seconds=resolved.scheduler_overdue_grace_seconds,
+                    every_seconds=resolved.scheduler_alert_seconds,
+                    stop=stop,
+                ),
+                name="overdue-alerts",
             )
         log.info(
             "worker_started",

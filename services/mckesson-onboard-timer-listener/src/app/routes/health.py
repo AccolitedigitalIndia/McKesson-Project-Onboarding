@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from authz_core import public
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 
 from app import __version__
@@ -30,9 +30,13 @@ async def livez() -> LivenessResponse:
 
 @router.get("/health", response_model=HealthResponse)
 @public
-async def health(request: Request) -> HealthResponse:
+async def health(request: Request, response: Response) -> HealthResponse:
+    """503 when the receive loop has died: the pod is up but no timer is being delivered, so the
+    orchestrator should restart it."""
     task = getattr(request.app.state, "receiver_task", None)
     state: Literal["running", "off", "stopped"] = (
         "off" if task is None else "stopped" if task.done() else "running"
     )
+    if state == "stopped":
+        response.status_code = 503
     return HealthResponse(status="ok", version=__version__, receiver=state)

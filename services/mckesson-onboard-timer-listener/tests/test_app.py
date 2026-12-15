@@ -29,3 +29,20 @@ def test_health_answers_and_says_the_receiver_is_off() -> None:
 def test_there_is_no_event_route() -> None:
     with _app() as client:
         assert client.post("/events", json={}).status_code in (401, 404, 405)
+
+
+def test_health_is_503_when_the_receive_loop_has_died() -> None:
+    import asyncio
+
+    async def died() -> None:
+        raise RuntimeError("loop crashed")
+
+    with _app() as client:
+        loop = asyncio.new_event_loop()
+        task = loop.create_task(died())
+        loop.run_until_complete(asyncio.gather(task, return_exceptions=True))
+        client.app.state.receiver_task = task  # type: ignore[attr-defined]
+        response = client.get("/health")
+        loop.close()
+    assert response.status_code == 503
+    assert response.json()["receiver"] == "stopped"

@@ -21,10 +21,10 @@ The listener posts `{"event_type", "dedupe_key", "subject": {"onboarding_id"}}` 
 | Runner answers | The message |
 |---|---|
 | 202 accepted, 200 already had it | **completed** |
-| network error, timeout, 5xx, 401, 403, 408, 409, 429 | **abandoned**: Service Bus delivers it again (the queue's max delivery count then dead-letters it) |
+| network error, timeout, 5xx, 401, 403, 408, 409, 429 | **retried later**: a copy is scheduled 30 s, 60 s, 120 s ... (at most 15 min) ahead and the message is completed; after 20 attempts (about four hours) it is dead-lettered. Abandoning would redeliver at once and the queue's max delivery count would dead-letter it within seconds of a runner outage |
 | any other 4xx (for example 422), or a body that is not what the runner wrote | **dead-lettered** (reason `timer_not_deliverable`) |
 
-A late event (the customer signed in, or the case was cancelled) is accepted and ignored by the controller: nothing is cancelled in Service Bus.
+A late timer (the customer signed in, the step restarted or the case was cancelled) still arrives: nothing is cancelled in Service Bus. The runner's door answers 200 `ignored` for it, stores nothing, and the message is completed.
 
 ## Configuration (environment)
 

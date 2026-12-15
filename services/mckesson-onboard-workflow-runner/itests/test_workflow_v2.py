@@ -955,7 +955,7 @@ async def test_the_same_timer_sent_twice_is_one_inbox_row_and_one_delivered_row(
     assert (await reminder_row(db, case)) == (key, "delivered")
 
 
-async def test_a_cancelled_scheduled_row_stays_cancelled_when_its_event_arrives(
+async def test_a_cancelled_scheduled_row_stays_cancelled_and_its_event_is_not_stored(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -965,5 +965,68 @@ async def test_a_cancelled_scheduled_row_stays_cancelled_when_its_event_arrives(
     await db.exec_driver_sql(
         f"UPDATE runtime.scheduled_event SET status = 'cancelled' WHERE dedupe_key = '{key}'"
     )
-    assert (await post(client, timer_event(case, key))).status_code == 202
+    response = await post(client, timer_event(case, key))
+    assert response.status_code == 200
+    assert response.json()["status"] == "ignored"
     assert (await reminder_row(db, case)) == (key, "cancelled")
+    inbox = await rows(db, f"SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key = '{key}'")
+    assert inbox == [(0,)]
+
+
+async def test_the_old_runs_lockout_arriving_after_a_restart_makes_no_72_hour_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-4")
+    old = await rows(
+        db,
+        "SELECT dedupe_key FROM runtime.scheduled_event "
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = 'workflow.timer.s02_lockout.due'",
+    )
+    old_key = str(old[0][0])
+    bounce = event("okta.invitation.bounced", {"onboarding_id": case})
+    assert (await post(client, bounce)).status_code == 202
+    await settle(db, case)
+    await age_events(db, case)
+    assert (
+        await answer(client, db, case, "The invitation bounced", "corrected")
+    ).status_code == 200
+    await settle(db, case)
+    assert await run_no(db, case, "S02") == 2
+    late = {
+        "event_type": "workflow.timer.s02_lockout.due",
+        "dedupe_key": old_key,
+        "subject": {"onboarding_id": case},
+    }
+    assert (await post(client, late)).status_code == 200  # the old clock was cancelled
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), "72 hours")
+
+
+async def test_a_timer_arriving_after_the_customer_signed_in_makes_no_48_hour_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-5")
+    key, _ = await reminder_row(db, case)
+    signed = event("portal.customer.signed_in", {"onboarding_id": case})
+    assert (await post(client, signed)).status_code == 202
+    await settle(db, case)
+    assert (await reminder_row(db, case)) == (key, "cancelled")
+    assert (await post(client, timer_event(case, key))).status_code == 200
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), "48 hours")
+
+
+async def test_an_event_of_one_case_with_another_cases_timer_key_leaves_that_row_scheduled(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case_a = await released(client, db, "v21-sb-6a")
+    case_b = await released(client, db, "v21-sb-6b")
+    key_b, _ = await reminder_row(db, case_b)
+    assert (await post(client, timer_event(case_a, key_b))).status_code in (200, 202)
+    assert (await reminder_row(db, case_b)) == (key_b, "scheduled")

@@ -41,6 +41,12 @@ _QUIET_PATHS = ("/health", "/livez")
 STOP_TIMEOUT_SECONDS = 15.0
 
 
+def _log_receiver_end(task: asyncio.Task[None]) -> None:
+    """The loop ends only on a stop or a crash; a crash must not be silent."""
+    if not task.cancelled() and task.exception() is not None:
+        log.error("receiver_crashed", exc_info=task.exception())
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -58,11 +64,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         http = httpx.AsyncClient()
         close_receiver = None
         if resolved.receiver_enabled:
-            receiver, close_receiver = await open_receiver(resolved)
+            receiver, reschedule, close_receiver = await open_receiver(resolved)
             app.state.receiver_task = asyncio.create_task(
-                run_receiver(receiver, partial(deliver, http=http, settings=resolved), stop),
+                run_receiver(
+                    receiver,
+                    partial(deliver, http=http, settings=resolved),
+                    stop,
+                    reschedule=reschedule,
+                ),
                 name="timer-receiver",
             )
+            app.state.receiver_task.add_done_callback(_log_receiver_end)
         log.info("startup", version=__version__, environment=resolved.environment)
         try:
             yield
@@ -77,6 +89,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
+                except Exception:
+                    pass  # the loop crashed earlier: already logged by _log_receiver_end
             if close_receiver is not None:
                 await close_receiver()
             await http.aclose()
