@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.adapters.factory import AdapterFactory
+from app.invitation_client import InvitationClient
 from app.runtime.actions import ActionFactory, default_factory
 
 
@@ -18,3 +19,6 @@ class ExecutorServices:
     adapters: AdapterFactory = field(default_factory=AdapterFactory)
     # The prerequisite actions an event raised by a sender runs (``accept_event``).
     event_actions: ActionFactory = field(default_factory=default_factory)
+    # The invitation service, for ``invite_user``. None: the invitation is the mock (or, in manual
+    # mode, a task for a person).
+    invitations: InvitationClient | None = None

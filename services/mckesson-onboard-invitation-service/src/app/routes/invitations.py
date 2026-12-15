@@ -14,15 +14,22 @@ Sequence for one email address:
   4c. user-service: DELETE /users/{uid}/invitation-bounce, only when Okta had reported the previous
       invitation email as bounced (MPL-348; a failure is only logged)
 
-An address that already has a user is not invited again and gets no email. It is given the tenant
-asked for (`POST /users/{uid}/tenants` on the user-service; a tenant code no tenant has yet creates
-the customer tenant), whether the user is pending (`invited`) or active. Asking for a tenant the
-user already has is 409 `already_member`. A disabled user is left alone.
+A user the onboarding recorded as `pending_approval` (the contact of a customer, made when the
+onboarding starts) IS invited: the first invitation. They are given the requested tenant if they
+lack it, moved to `invited` through the user-service (`POST /users/{uid}/invite`), then Okta
+creates them and sends the email, as for a new address (action `invited`, header
+`X-Address-Had-Account: false`: they have no account yet). To send that contact another email
+later (expired link, bounce), use `POST /invitationService/resend`.
+
+Any other address that already has a user is not invited again and gets no email. It is given the
+tenant asked for (`POST /users/{uid}/tenants` on the user-service; a tenant code no tenant has yet
+creates the customer tenant), whether the user is pending (`invited`) or active. Asking for a
+tenant the user already has is 409 `already_member`. A disabled user is left alone.
 
 The answer for a new or an existing address is 202 `{"status": "accepted"}`: it carries no uid,
 email, status or tenant. The calling service alone is told whether the address already had an
 account, in the `X-Address-Had-Account` header (`true`/`false`); it must not pass that on. What
-happened is logged (`action`: created, linked, ignored).
+happened is logged (`action`: created, invited, linked, ignored).
 
 The user row turns `active` later, on the person's first sign-in to the customer app
 (bff-customer, GET /me).
@@ -93,17 +100,19 @@ log = get_logger(__name__)
 
 INVITED = "invited"
 ACTIVE = "active"
+# What the onboarding makes its contact: recorded, not yet invited (`UserStatus.PENDING_APPROVAL`).
+PENDING_APPROVAL = "pending_approval"
 # Okta's names for a person invited without them (both are required in Okta's profile).
 DEFAULT_FIRST_NAME = "Test"
 DEFAULT_LAST_NAME = "User"
 ALREADY_ACTIVE = "already_active"
 
 # What a call did for the address (logged; the body is the same for all of them).
-Action = Literal["created", "linked", "ignored"]
+Action = Literal["created", "invited", "linked", "ignored"]
 # Told to the calling service only (never in the body): did this address already have an account?
 # The caller must not pass it on to the person who asked.
 HAD_ACCOUNT_HEADER = "x-address-had-account"
-DELIVERS = ("created",)  # the actions that send the person an Okta email
+DELIVERS = ("created", "invited")  # the actions that send the person an Okta email
 
 
 router = APIRouter(prefix="/invitationService", tags=["invitations"])
@@ -288,6 +297,45 @@ async def _record_okta_details(
         )
 
 
+async def _invite_pending(
+    users: UserServiceClient, existing: UserRecord, body: InvitationCreate
+) -> tuple[UserRecord, Action]:
+    """The first invitation of a contact the onboarding recorded as `pending_approval`.
+
+    Makes sure they have the requested tenant (they usually do: the onboarding put them in it, so
+    `already_member` is expected here, not an error), then moves them to `invited`. The caller
+    then has Okta create them and send the email. Done before anything goes to Okta, as for a new
+    address: a refused tenant stops it with nothing sent. After this the person is `invited`, so
+    a retry of the same request is `POST /invitationService/resend`.
+    """
+    try:
+        await users.add_tenant(
+            existing.uid, tenant_uid=body.tenant_uid, tenant_code=body.tenant_code
+        )
+    except AlreadyMemberError:
+        pass  # the onboarding already made them a member of this tenant
+    except InvalidTenantError:
+        log.warning("invitation_rejected", reason="invalid_tenant", **_tenant_log_fields(body))
+        raise HTTPException(422, "tenant is not an active customer tenant") from None
+    except UserServiceError as exc:
+        raise _user_service_failed("tenant_link_failed", exc) from exc
+    try:
+        invited = await users.mark_invited(existing.uid)
+    except UserServiceError as exc:
+        if exc.code == "not_pending_approval":
+            # Someone changed the person between our lookup and now (they signed up, or were
+            # disabled): do not email them.
+            log.info("invitation_rejected", reason="no_longer_pending", user_uid=str(existing.uid))
+            raise _already_active() from None
+        raise _user_service_failed("user_invite_failed", exc) from exc
+    log.info(
+        "pending_user_invited",
+        user_uid=str(invited.uid),
+        tenant_uids=[str(t) for t in invited.tenant_uids],
+    )
+    return invited, "invited"
+
+
 async def _handle_existing(
     users: UserServiceClient, existing: UserRecord, body: InvitationCreate
 ) -> tuple[UserRecord, Action]:
@@ -296,6 +344,8 @@ async def _handle_existing(
     No email goes out, whether the user is pending or active. Asking for a tenant they already
     have is a 409; a disabled user is left alone.
     """
+    if existing.status == PENDING_APPROVAL:
+        return await _invite_pending(users, existing, body)
     if existing.status not in (INVITED, ACTIVE):
         log.info("invitation_ignored", reason="account_disabled", user_uid=str(existing.uid))
         return existing, "ignored"

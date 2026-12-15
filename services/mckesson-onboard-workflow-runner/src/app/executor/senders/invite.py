@@ -1,23 +1,37 @@
 """``invite_user``: invite the onboarding's primary contact to sign in.
 
-The controller queues it as soon as the primary contact is approved (S21). The sender is meant to
-ask the invitation service (``services/mckesson-onboard-invitation-service``: it invites a user
-through
-user-service and Okta) to invite the contact, who is the pending primary user of the onboarding's
-tenant. S21 is not done until the invitation has flowed back as the event ``okta.invitation.sent``
-(``INVITATION_SENT_EVENT``).
+The controller queues it when Step 1 is complete (Step 2 starts) and again each time Step 2
+restarts (a retry, a resend, a corrected bounce). The sender asks the invitation service
+(``services/mckesson-onboard-invitation-service``: it records the person and Okta emails the
+invitation, valid 72 hours) to invite the contact, who is the primary user of the onboarding's
+tenant (created at Step 1). Step 2 waits for the answer as the event ``okta.invitation.sent``
+(``INVITATION_SENT_EVENT``), which starts its 48 and 72 hour clocks.
 
-**Manual mode** (``WORKER_ADAPTERS=manual``): the sender raises a task for a person
-(``ADAPTER_ROLE``, staff who play the outside system's part), in place of the invitation service.
-It belongs to no step or action of a workflow. Approving it raises ``okta.invitation.sent``, which
-is what lets S21 finish. A retry finds the task it made.
+Three ways it can run:
 
-TODO(invitation): MOCK. Nothing is sent. The sender answers ``INVITATION_SENT``, raises
-``okta.invitation.sent`` itself and the row is marked done, so the flow can be tried end to end.
-When the invitation service can be called from the worker (and accepts a user waiting for
-approval): find the pending primary user of ``ctx.item.tenant_uid`` (by id, never log the email),
-call the service with the row's ``idempotency_key`` so a retry invites once, and raise the event
-when it has invited the contact. S05 waits for the user to sign in.
+* **Manual mode** (``WORKER_ADAPTERS=manual``): the sender raises a task for a person
+  (``ADAPTER_ROLE``, staff who play the outside system's part), in place of the invitation service.
+  Approving it raises ``okta.invitation.sent``. A retry finds the task it made.
+* **With the invitation service** (``INVITATION_SERVICE_URL`` and ``INVITATION_SERVICE_API_KEY``):
+  the real call. The row's ``idempotency_key`` goes with it. The event is raised only when the
+  service accepted the request AND sent an invitation. Otherwise:
+
+  * a failure that can pass (the service or Okta is down or rate limited, a timeout) is raised
+    as it is: the executor tries again with backoff;
+  * a failure that cannot (a refused request, an address that is already a member, a wrong key) is
+    a ``PermanentFailure``: the row is dead-lettered and Step 2 raises its "invitation failed" task
+    (Retry or Terminate);
+  * ``X-Address-Had-Account: true`` means the service found an existing account, linked it and sent
+    **no email**. Nobody was invited, so the event is NOT raised: it is a permanent failure, and a
+    person decides.
+
+* **Neither**: the mock. Nothing is sent; it raises the event itself so the flow can be tried end
+  to end. The app refuses to start without the service outside ``ENVIRONMENT=local`` unless the
+  adapters are ``manual`` or ``simulated`` (see ``config.get_settings``).
+
+The first invitation (the contact is ``pending_approval``) is ``POST /invitationService``: the
+service moves them to ``invited`` and Okta emails them. Any later send finds them ``invited`` and is
+``POST /invitationService/resend``. Never log the email.
 """
 
 from __future__ import annotations
@@ -30,6 +44,7 @@ from sqlalchemy import text
 from app.adapters.base import ADAPTER_ROLE, ADAPTER_USER_TYPE
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
+from app.invitation_client import InvitationClient, InvitationServiceError
 from app.repository.intake import IntakeRepository
 from app.repository.tasks import TaskRepository
 from app.runtime.intake import accept_event
@@ -38,6 +53,10 @@ from app.schemas import EventIn, Subject
 log = get_logger(__name__)
 
 INVITATION_SENT = "INVITATION_SENT"
+# The contact's status (``onboard.user.status``): made at Step 1 pending_approval, moved to
+# invited by the invitation service when the first invitation goes out.
+PENDING_APPROVAL = "pending_approval"
+INVITED = "invited"
 # The event that says the invitation was sent: S21 waits for it. Raised by the invitation service
 # once it is connected (TODO(invitation)); until then by the task a person completes, or the mock.
 INVITATION_SENT_EVENT = "okta.invitation.sent"
@@ -52,7 +71,9 @@ class InviteUserPayload(BaseModel):
 
 class InviteUserSender(ActionSender):
     action_type = ActionType.INVITE_USER
-    is_mock = True  # TODO: the real sender must pass ctx.item.idempotency_key
+    # The real call is made when the invitation service is configured; with neither it and manual
+    # mode, the sender is the mock (see the module docstring). It passes ctx.item.idempotency_key.
+    is_mock = False
     payload_model = InviteUserPayload
     payload: InviteUserPayload
 
@@ -99,15 +120,88 @@ class InviteUserSender(ActionSender):
         if ctx.services.adapters.manual:
             await self._raise_human_task(ctx)
             return
-        # TODO(invitation): replace this mock with the call to the invitation service.
+        client = ctx.services.invitations
+        if client is None:
+            # TODO(invitation): the mock, for a laptop. Nothing is sent.
+            log.info(
+                "invitation_sent",
+                result=INVITATION_SENT,
+                mock=True,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                tenant_uid=str(ctx.item.tenant_uid),
+            )
+            await self._raise_sent(ctx, "Invitation sent (mock)")
+            return
+        await self._invite(ctx, client)
+
+    async def _primary_contact(self, ctx: SendContext) -> tuple[str, str]:
+        """The email and status of the tenant's primary user (made at Step 1). Never logged."""
+        found = (
+            await ctx.session.execute(
+                text(
+                    'SELECT u.email, u.status FROM onboard."user" u '
+                    "JOIN onboard.user_tenant ut ON ut.user_uid = u.uid AND ut.tenant_uid = :t "
+                    "JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE u.user_type = 'external' AND a.is_primary "
+                    "ORDER BY u.created_at, u.uid LIMIT 1"
+                ),
+                {"t": ctx.item.tenant_uid},
+            )
+        ).first()
+        if found is None:
+            raise PermanentFailure("the onboarding has no primary contact to invite")
+        return str(found[0]), str(found[1])
+
+    async def _invite(self, ctx: SendContext, client: InvitationClient) -> None:
+        """The real call. Raises the event only when an invitation really went out.
+
+        The first invitation (the contact is ``pending_approval``) is
+        ``POST /invitationService``, which moves them to ``invited``. Every later send (a retry
+        after a temporary failure, a resend, a corrected bounce) finds them ``invited`` and is
+        ``POST /invitationService/resend``.
+        """
+        email, status = await self._primary_contact(ctx)
+        try:
+            if status == PENDING_APPROVAL:
+                result = await client.invite(
+                    email=email,
+                    tenant_uid=ctx.item.tenant_uid,
+                    idempotency_key=ctx.item.idempotency_key,
+                )
+            elif status == INVITED:
+                result = await client.resend(
+                    email=email,
+                    tenant_uid=ctx.item.tenant_uid,
+                    idempotency_key=ctx.item.idempotency_key,
+                )
+            else:
+                # signed up already, or disabled: there is nobody to invite
+                raise PermanentFailure(f"the primary contact is {status}: nothing to send")
+        except InvitationServiceError as exc:
+            if exc.retryable:
+                raise  # a failed attempt: the executor tries again later
+            raise PermanentFailure(
+                f"the invitation service refused the invitation: {exc.code}"
+            ) from None
+        if result.had_account:
+            log.warning(
+                "invitation_not_sent",
+                reason="address_already_has_an_account",
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                tenant_uid=str(ctx.item.tenant_uid),
+            )
+            raise PermanentFailure(
+                "the invitation service sent no invitation: the address already has an account"
+            )
+        await self._raise_sent(ctx, "Invitation sent")
         log.info(
             "invitation_sent",
             result=INVITATION_SENT,
-            mock=True,
+            mock=False,
+            call="first" if status == PENDING_APPROVAL else "resend",
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
             tenant_uid=str(ctx.item.tenant_uid),
         )
-        await self._raise_sent(ctx, "Invitation sent (mock)")
 
     async def _raise_sent(self, ctx: SendContext, description: str) -> None:
         """The event S21 waits for, through the event door, in the executor's transaction (so the

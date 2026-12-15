@@ -45,6 +45,7 @@ class FakeUserService:
         self.clear_bounce_response: httpx.Response | None = None
         self.appears_on_conflict: dict[str, Any] | None = None
         self.tenant_response: httpx.Response | None = None
+        self.invite_response: httpx.Response | None = None
         self.calls: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -72,6 +73,11 @@ class FakeUserService:
             return httpx.Response(
                 200, json={**current, "tenant_uids": [*current["tenant_uids"], wanted]}
             )
+        if request.method == "POST" and request.url.path.endswith("/invite"):
+            if self.invite_response is not None:
+                return self.invite_response
+            current = self.existing or user_json()
+            return httpx.Response(200, json={**current, "status": "invited"})
         if request.method == "PATCH" and request.url.path.endswith("/okta"):
             if self.okta_response is not None:
                 return self.okta_response
@@ -100,6 +106,12 @@ class FakeUserService:
             json.loads(c.content)
             for c in self.calls
             if c.method == "POST" and c.url.path.endswith("/tenants")
+        ]
+
+    def invites(self) -> list[str]:
+        """The path of every call that moved a pending user to `invited`."""
+        return [
+            c.url.path for c in self.calls if c.method == "POST" and c.url.path.endswith("/invite")
         ]
 
     def okta_updates(self) -> list[dict[str, Any]]:
@@ -287,6 +299,93 @@ def assert_no_email(env: Env) -> None:
 def assert_already_member(response: httpx.Response) -> None:
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "already_member"
+
+
+def okta_paths(env: Env) -> list[tuple[str, str]]:
+    return [(c.method, c.url.path) for c in env.okta_calls]
+
+
+def test_a_contact_the_onboarding_recorded_is_invited_for_the_first_time(env: Env) -> None:
+    """pending_approval is what the onboarding makes its contact: no account, no invitation yet."""
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+
+    response = env.invite(tenant_uid=TENANT, is_primary=True)
+
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert not had_account(response), "they have no account yet"
+    assert len(env.users.invites()) == 1, "moved to invited through the user service"
+    assert env.users.creates() == [], "the person already exists: no second user"
+    assert okta_paths(env) == [
+        ("POST", "/api/v1/users"),
+        ("POST", "/api/v1/users/00u1/lifecycle/activate"),
+    ], "Okta creates them and emails the invitation"
+    assert env.okta_calls[1].url.params.get("sendEmail") == "true"
+
+
+def test_a_pending_contact_is_given_the_requested_tenant_when_they_lack_it(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+
+    response = env.invite(tenant_uid=NEW_TENANT)
+
+    assert response.status_code == 202 and not had_account(response)
+    assert env.users.tenant_links() == [{"tenant_uid": NEW_TENANT}]
+    assert len(env.users.invites()) == 1
+    assert len(env.okta_calls) == 2
+
+
+def test_a_pending_contact_is_marked_invited_before_anything_goes_to_okta(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+    env.users.invite_response = httpx.Response(502, json={"code": "boom", "message": "x"})
+
+    response = env.invite(tenant_uid=TENANT)
+
+    assert response.status_code == 502
+    assert env.okta_calls == [], "nothing is sent while the status could not be recorded"
+
+
+def test_a_pending_contact_whose_tenant_is_refused_is_not_invited(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+    env.users.tenant_response = httpx.Response(
+        422, json={"code": "tenant_mismatch", "message": "x"}
+    )
+
+    response = env.invite(tenant_uid=NEW_TENANT)
+
+    assert response.status_code == 422
+    assert env.users.invites() == [] and env.okta_calls == []
+
+
+def test_a_contact_who_signed_up_meanwhile_is_not_emailed(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+    env.users.invite_response = httpx.Response(
+        409, json={"code": "not_pending_approval", "message": "x"}
+    )
+
+    response = env.invite(tenant_uid=TENANT)
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "already_active"
+    assert env.okta_calls == []
+
+
+def test_an_okta_failure_for_a_pending_contact_leaves_them_invited_for_a_resend(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+    env.okta["fn"] = lambda request: httpx.Response(
+        503, json={"errorCode": "E0000047", "errorSummary": "rate"}
+    )
+
+    response = env.invite(tenant_uid=TENANT)
+
+    assert response.status_code in (502, 503)
+    assert len(env.users.invites()) == 1, "recorded first, as for a new address"
+
+
+def test_a_pending_contact_response_says_nothing_about_the_person(env: Env) -> None:
+    env.users.existing = user_json(email="secret@example.com", status="pending_approval")
+
+    body = env.invite(email="secret@example.com", tenant_uid=TENANT).text
+
+    assert "secret@example.com" not in body and "pending_approval" not in body
 
 
 def test_a_pending_user_asked_for_the_same_tenant_again_is_a_409(env: Env) -> None:

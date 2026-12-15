@@ -39,6 +39,7 @@ from app.executor.factory import default_factory as default_senders
 from app.executor.outbox import run_executor
 from app.executor.services import ExecutorServices
 from app.guard import build_interceptor
+from app.invitation_client import InvitationClient
 from app.routes import (
     configurator,
     documents,
@@ -105,9 +106,19 @@ def create_app(
         out_signal: InboxSignal | None = None
         executor: asyncio.Task[None] | None = None
         senders = sender_factory or default_senders()
+        invitations = (
+            InvitationClient(
+                resolved.invitation_service_url,
+                resolved.invitation_service_api_key,
+                timeout_seconds=resolved.invitation_service_timeout_seconds,
+            )
+            if resolved.invitation_service_url
+            else None
+        )
         services = ExecutorServices(
             adapters=adapter_factory or default_adapters(resolved.adapters_mode),
             event_actions=app.state.action_factory,
+            invitations=invitations,
         )
         if resolved.executor_enabled:
             out_signal = InboxSignal(resolved.listen_dsn, channel=OUTBOX_CHANNEL)
@@ -181,6 +192,8 @@ def create_app(
                         await consumer
             if signal is not None:
                 await signal.close()
+            if invitations is not None:
+                await invitations.aclose()
             await engine.dispose()
             log.info("worker_stopped")
 

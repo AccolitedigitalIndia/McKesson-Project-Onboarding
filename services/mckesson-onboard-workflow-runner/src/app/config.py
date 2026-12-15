@@ -63,6 +63,12 @@ class Settings:
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
     rules_mode: str = "off"
+    # The invitation service (``invite_user``): where it is, the key it admits this service with
+    # (its INTERNAL_API_KEY), and how long one call may take. Unset: the invitation is the mock
+    # (or, in ``manual`` mode, a task for a person). Both are set together or neither.
+    invitation_service_url: str = ""
+    invitation_service_api_key: str = field(default="", repr=False)  # a secret: never in a repr
+    invitation_service_timeout_seconds: float = 20.0
 
     @property
     def listen_dsn(self) -> str:
@@ -133,6 +139,28 @@ def _service_tokens(raw: str) -> dict[str, str]:
     return tokens
 
 
+def _invitation_service(send_timeout_seconds: int) -> tuple[str, str, float]:
+    """INVITATION_SERVICE_URL, INVITATION_SERVICE_API_KEY and the per-call timeout, checked.
+
+    The URL and the key come together or not at all. One call must end before the executor's own
+    send timeout cancels the whole send, or the cancel would hide the real error.
+    """
+    url = os.environ.get("INVITATION_SERVICE_URL", "").strip()
+    key = os.environ.get("INVITATION_SERVICE_API_KEY", "").strip()
+    timeout = _seconds("INVITATION_SERVICE_TIMEOUT_SECONDS", 20.0)
+    if bool(url) != bool(key):
+        raise RuntimeError(
+            "INVITATION_SERVICE_URL and INVITATION_SERVICE_API_KEY must be set together"
+        )
+    if url and not url.lower().startswith(("http://", "https://")):
+        raise RuntimeError("INVITATION_SERVICE_URL must start with http:// or https://")
+    if url and timeout >= send_timeout_seconds:
+        raise RuntimeError(
+            "INVITATION_SERVICE_TIMEOUT_SECONDS must be less than EXECUTOR_SEND_TIMEOUT_SECONDS"
+        )
+    return url, key, timeout
+
+
 def get_settings() -> Settings:
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url:
@@ -152,6 +180,23 @@ def get_settings() -> Settings:
             "WORKER_TEST_UI=true is allowed only with ENVIRONMENT="
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Runner must never run where real customers are"
+        )
+    invitation_url, invitation_key, invitation_timeout = _invitation_service(send_timeout)
+    executor_on = os.environ.get("WORKER_EXECUTOR_ENABLED", "false").strip().lower() == "true"
+    adapters = _choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual"))
+    # With no adapters and no invitation service, the executor would "send" every invitation with
+    # the mock: nobody is invited and the flow carries on as if they were. Allowed on a laptop;
+    # anywhere else (an unset ENVIRONMENT counts as production, ADR-0007) it must be configured.
+    # ``manual`` (a person does it) and ``simulated`` (development) say plainly they are not real.
+    if (
+        executor_on
+        and adapters == "off"
+        and not invitation_url
+        and os.environ.get("ENVIRONMENT", "").strip().lower() != "local"
+    ):
+        raise RuntimeError(
+            "INVITATION_SERVICE_URL is required when the executor is on and WORKER_ADAPTERS is "
+            "off, outside ENVIRONMENT=local: the invitation would otherwise be a mock"
         )
     return Settings(
         database_url=url,
@@ -181,6 +226,9 @@ def get_settings() -> Settings:
         scheduler_interval_seconds=_seconds("SCHEDULER_INTERVAL_SECONDS", 30.0),
         scheduler_overdue_grace_seconds=_seconds("SCHEDULER_OVERDUE_GRACE_SECONDS", 300.0),
         scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
-        adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
+        adapters_mode=adapters,
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        invitation_service_url=invitation_url,
+        invitation_service_api_key=invitation_key,
+        invitation_service_timeout_seconds=invitation_timeout,
     )
