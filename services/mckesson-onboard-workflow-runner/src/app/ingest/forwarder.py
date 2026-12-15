@@ -84,6 +84,15 @@ class Forwarder:
             return Outcome(Verdict.RETRY_UNAVAILABLE)
         code = _error_code(response)
         outcome = _read(response.status_code, code)
+        ignored = _ignored_reason(response)
+        if ignored is not None:
+            log.info(
+                "event_ignored_by_runner",
+                event_type=event.event_type,
+                request_id=rid,
+                reason=ignored,
+                **context,
+            )
         log.info(
             "ingest_event_forwarded",
             event_type=event.event_type,
@@ -116,6 +125,19 @@ def _error_code(response: httpx.Response) -> str | None:
     # the code ends up in a log line and a dead-letter header: only a short token is trusted, so a
     # proxy's error page cannot put arbitrary text there
     return code if isinstance(code, str) and _CODE.fullmatch(code) else None
+
+
+def _ignored_reason(response: httpx.Response) -> str | None:
+    """The reason when the runner answered 202 ``ignored`` (an existing customer), else None. Only a
+    short token is trusted, as for the error code."""
+    try:
+        body = response.json()
+        if body["status"] != "ignored":
+            return None
+        reason = body["reason"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return reason if isinstance(reason, str) and _CODE.fullmatch(reason) else None
 
 
 def _ms(began: float) -> float:

@@ -76,4 +76,6 @@ async def run_prerequisites(
             onboarding_case_uid=str(ctx.case_uid) if ctx.case_uid else None,
             tenant_uid=str(ctx.tenant_uid) if ctx.tenant_uid else None,
         )
+        if ctx.ignored_reason is not None:
+            break  # the event is ignored: nothing after the gate may create anything
     return ctx

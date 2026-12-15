@@ -4,6 +4,7 @@ Which actions an event type runs is data (``config.event_prerequisite_action``).
 is a class here, and ``ActionFactory`` builds the right one for a configured row.
 
 =====================  =========================================================================
+``check_start_event``  the start event's shape (422) and the existing-customer gate (no params)
 ``create_tenant``      the customer's new tenant, for the opportunity (no params)
 ``create_onboarding``  the onboarding for the opportunity, in that tenant (no params)
 ``create_user``        the contact as a user of the tenant, ``pending_approval``
@@ -42,6 +43,7 @@ from app.runtime.actions.records import (
     RecordValues,
 )
 from app.runtime.actions.restart import RestartStep
+from app.runtime.actions.start_check import CheckStartEvent
 from app.runtime.actions.tenant import CreateTenant, CreateUser
 
 __all__ = [
@@ -49,6 +51,7 @@ __all__ = [
     "ActionFactory",
     "AddExternalRef",
     "AssignOwner",
+    "CheckStartEvent",
     "Context",
     "CreateAccount",
     "CreateOnboarding",
@@ -69,6 +72,7 @@ def default_factory() -> ActionFactory:
     """A factory with every action that is written."""
     return ActionFactory(
         [
+            CheckStartEvent,
             CreateTenant,
             CreateOnboarding,
             CreateAccount,

@@ -36,6 +36,7 @@ from app.runtime.prerequisites import run_prerequisites
 from app.schemas import EventIn
 
 WRITTEN = {
+    EventActionType.CHECK_START_EVENT,
     EventActionType.CREATE_TENANT,
     EventActionType.CREATE_ONBOARDING,
     EventActionType.CREATE_USER,

@@ -224,10 +224,12 @@ class InvitationBounceOut(BaseModel):
 
 class EventAccepted(BaseModel):
     inbox_uid: uuid.UUID
-    status: Literal["accepted", "duplicate"]
+    status: Literal["accepted", "duplicate", "ignored"]
     # None until the event can be tied to an onboarding (it may arrive before its start event).
     onboarding_case_uid: uuid.UUID | None
     # True when this event created the onboarding.
     started: bool
     # The tenant of the onboarding (None while the event is not tied to one).
     tenant_uid: uuid.UUID | None = None
+    # Why an ignored event was ignored (``existing_customer``); None otherwise.
+    reason: str | None = None

@@ -272,6 +272,16 @@ class IntakeRepository:
         )
         return [row[0] for row in found]
 
+    async def mark_inbox_ignored(self, inbox_uid: uuid.UUID, reason: str) -> None:
+        """The event is kept but nothing will be done for it: the consumer claims only ``new``."""
+        await self.session.execute(
+            text(
+                "UPDATE runtime.event_inbox SET status = 'ignored', last_error = :r, "
+                "processed_at = now(), updated_by = :sys WHERE uid = :i"
+            ),
+            {"r": reason, "i": inbox_uid, "sys": SYSTEM},
+        )
+
     async def notify(self, inbox_uid: uuid.UUID) -> None:
         """Wake the consumer. Delivered at commit, so never for an event that was rolled back."""
         await self.session.execute(

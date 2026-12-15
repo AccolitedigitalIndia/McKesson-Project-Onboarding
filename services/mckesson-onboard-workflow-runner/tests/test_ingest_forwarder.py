@@ -57,3 +57,27 @@ def test_only_a_short_token_is_taken_as_the_runners_error_code(
     from app.ingest.forwarder import _error_code
 
     assert _error_code(httpx.Response(422, json=body)) == expected
+
+
+def test_an_ignored_event_is_delivered_not_retried() -> None:
+    """The runner answers 202 ``ignored`` for an existing customer: the message is done."""
+    assert _read(202, None).verdict is D
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"status": "ignored", "reason": "existing_customer"}, "existing_customer"),
+        ({"status": "accepted"}, None),
+        ({"status": "ignored", "reason": "<html>"}, None),
+        ({"status": "ignored", "reason": 7}, None),
+    ],
+)
+def test_the_ignored_reason_is_read_only_as_a_short_token(
+    body: dict[str, object], expected: str | None
+) -> None:
+    import httpx
+
+    from app.ingest.forwarder import _ignored_reason
+
+    assert _ignored_reason(httpx.Response(202, json=body)) == expected

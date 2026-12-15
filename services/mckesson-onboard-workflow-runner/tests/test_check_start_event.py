@@ -1,0 +1,130 @@
+"""``check_start_event``: the start event's shape, then the existing-customer gate."""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.errors import ApiError
+from app.repository.intake import CaseRef
+from app.runtime.actions import default_factory
+from app.runtime.actions.base import Context
+from app.runtime.actions.start_check import CheckStartEvent
+from app.runtime.prerequisites import run_prerequisites
+from app.schemas import EventIn
+
+EXISTING = CaseRef(uuid.uuid4(), uuid.uuid4())
+
+
+def start(**overrides: Any) -> EventIn:
+    body: dict[str, Any] = {
+        "event_type": "salesforce.opportunity.secure_voc",
+        "dedupe_key": "k",
+        "subject": {"opportunity_id": "006-1"},
+        "customer_type": "independent_pharmacy",
+        "tenant": {"name": "Patel", "salesforce_account_id": "001-1"},
+        "contact": {"email": "a@example.invalid"},
+    }
+    body.update(overrides)
+    return EventIn.model_validate(body)
+
+
+class FakeRepo:
+    def __init__(self, existing: CaseRef | None = None) -> None:
+        self.existing = existing
+        self.asked: list[str] = []
+
+    async def case_by_opportunity(self, opportunity_id: str) -> CaseRef | None:
+        self.asked.append(opportunity_id)
+        return self.existing
+
+
+def ctx(event: EventIn, repo: FakeRepo) -> Context:
+    return Context(repo=repo, event=event, definition=None)  # type: ignore[arg-type]
+
+
+async def run(event: EventIn, repo: FakeRepo) -> Context:
+    c = ctx(event, repo)
+    await CheckStartEvent(CheckStartEvent.params_model()).execute(c)
+    return c
+
+
+async def test_a_new_opportunity_passes_the_gate() -> None:
+    c = await run(start(), FakeRepo())
+    assert c.ignored_reason is None
+
+
+async def test_an_opportunity_that_already_has_a_case_is_ignored_as_an_existing_customer() -> None:
+    repo = FakeRepo(EXISTING)
+    c = await run(start(), repo)
+    assert c.ignored_reason == "existing_customer"
+    assert c.case_uid == EXISTING.uid, "the log names the case the opportunity already has"
+    assert repo.asked == ["006-1"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "code"),
+    [
+        ({"tenant": None}, "tenant_required"),
+        ({"tenant": {"name": "Patel"}}, "salesforce_account_id_required"),
+        ({"contact": None}, "contact_required"),
+    ],
+)
+async def test_a_start_event_without_its_tenant_account_or_contact_is_a_422(
+    overrides: dict[str, Any], code: str
+) -> None:
+    repo = FakeRepo(EXISTING)  # even for an opportunity that has a case: the shape comes first
+    with pytest.raises(ApiError) as e:
+        await run(start(**overrides), repo)
+    assert e.value.status_code == 422 and e.value.code == code
+    assert repo.asked == []
+
+
+async def test_a_subject_that_is_not_an_opportunity_is_a_422() -> None:
+    with pytest.raises(ApiError) as e:
+        await run(start(subject={"onboarding_id": str(uuid.uuid4())}), FakeRepo())
+    assert e.value.status_code == 422 and e.value.code == "subject_not_allowed"
+
+
+async def test_the_runner_stops_at_the_action_that_ignores_the_event() -> None:
+    """Nothing after the gate runs for an ignored event (it would create the case it must not)."""
+
+    class Rows:
+        position = 1
+        action_type = "x"
+        params: dict[str, Any] = {}
+
+    class Later:
+        ran = False
+
+        async def execute(self, c: Context) -> None:
+            Later.ran = True
+
+    class Repo(FakeRepo):
+        async def prerequisite_actions(self, _uid: uuid.UUID) -> list[Any]:
+            return [Rows(), Rows()]
+
+    class Factory:
+        def __init__(self) -> None:
+            self.made = 0
+
+        def create(self, *_a: Any, **_k: Any) -> Any:
+            self.made += 1
+            return CheckStartEvent(CheckStartEvent.params_model()) if self.made == 1 else Later()
+
+    c = await run_prerequisites(
+        Repo(EXISTING), SimpleNamespace(uid=uuid.uuid4()), start(), Factory()
+    )  # type: ignore[arg-type]
+    assert c.ignored_reason == "existing_customer" and not Later.ran
+
+
+def test_the_factory_builds_the_gate_from_its_action_type() -> None:
+    from mckesson_db.workflow_constants import EventActionType
+
+    built = default_factory().create(
+        EventActionType.CHECK_START_EVENT, {}, event_type="x", position=1
+    )
+    assert isinstance(built, CheckStartEvent)

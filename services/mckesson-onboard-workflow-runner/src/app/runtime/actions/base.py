@@ -43,6 +43,8 @@ class Context:
     values_recorded: int = 0
     identifiers_recorded: int = 0
     accounts_created: int = 0
+    # set by ``check_start_event``: the event is stored but nothing more happens for it
+    ignored_reason: str | None = None
 
     @property
     def case(self) -> CaseRef | None:

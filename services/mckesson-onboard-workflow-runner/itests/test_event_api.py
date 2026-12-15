@@ -791,7 +791,7 @@ async def test_the_same_opportunity_sent_again_makes_no_second_tenant_or_user(
 
 @pytest.mark.xfail(
     strict=True,
-    reason="MPL-1061 task 6: contact_required moves to check_start_event (create_user is S01's)",
+    reason="MPL-1061 task 7: contact_required moves to check_start_event (row in WFE_0011)",
 )
 async def test_a_start_event_needs_a_tenant_and_a_contact_and_keeps_nothing_without(
     client: httpx.AsyncClient, db: AsyncConnection

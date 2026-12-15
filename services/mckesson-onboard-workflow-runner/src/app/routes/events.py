@@ -121,8 +121,15 @@ async def post_event(
         response.status_code = 200
     return EventAccepted(
         inbox_uid=accepted.inbox_uid,
-        status="duplicate" if accepted.duplicate else "accepted",
+        status=(
+            "ignored"
+            if accepted.ignored_reason
+            else "duplicate"
+            if accepted.duplicate
+            else "accepted"
+        ),
         onboarding_case_uid=accepted.onboarding_case_uid,
         started=accepted.started,
         tenant_uid=accepted.tenant_uid,
+        reason=accepted.ignored_reason,
     )
