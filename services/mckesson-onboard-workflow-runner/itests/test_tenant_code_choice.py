@@ -66,8 +66,8 @@ async def test_the_same_opportunity_sent_again_with_the_same_code_makes_no_secon
     first = await post(client, named("006-code-3", "ACME_ODD_3"))
     again = await post(client, named("006-code-3", "ACME_ODD_3"))  # a new dedupe key
     assert again.status_code == 202
-    assert again.json()["started"] is False
-    assert again.json()["onboarding_case_uid"] == first.json()["onboarding_case_uid"]
+    assert again.json()["started"] is False and again.json()["status"] == "ignored"
+    assert first.json()["onboarding_case_uid"] is not None
     assert (
         await one(db, "SELECT count(*) FROM onboard.tenant WHERE tenant_code = 'ACME_ODD_3'") == 1
     )

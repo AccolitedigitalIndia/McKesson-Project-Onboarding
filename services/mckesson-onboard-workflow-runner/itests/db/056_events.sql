@@ -92,12 +92,14 @@ ON CONFLICT (event_type) DO UPDATE SET
 -- What the worker does before it passes an event on: config.event_prerequisite_action, in order, in the transaction that
 -- stores the event. DATA, NOT CODE: change a row and the next event follows it, with no deployment and no restart. enabled is
 -- the kill switch. A row counts only when it is approved (here by the dev approver, because an author cannot approve their own).
--- The kinds of action are a closed list in the worker (create_tenant, create_onboarding, create_user, create_account,
+-- The kinds of action are a closed list in the worker (check_start_event, create_tenant, create_onboarding, create_user, create_account,
 -- record_values, record_decision, record_document, add_external_ref); all but create_account and record_document are written, and
 -- a row for one of those is refused. Every runtime row carries the tenant of its onboarding.
 -- E01, the opportunity reaching Secure VOC (the event carries tenant.name and contact.email):
---   1 create_tenant       the customer's new tenant, external, its code made from the opportunity id (one tenant for each onboarding)
---   2 create_onboarding   the onboarding for the opportunity, in that tenant, on the published workflow of the customer type
+--   1 check_start_event   the event's shape (tenant, its Salesforce Account, the contact), and the gate: an opportunity that already
+--                         has an onboarding is an existing customer, its event is kept as ignored and nothing more happens (WFE_0011)
+--   2 create_tenant       the customer's new tenant, external, its code made from the opportunity id (one tenant for each onboarding)
+--   3 create_onboarding   the onboarding for the opportunity, in that tenant, on the published workflow of the customer type
 -- The records of the onboarding (the values, the opportunity id, the contact's user, the numbers, the accounts) are made by
 -- step S01 (onboard.* operations), not here: the cut-over of MPL-1061 (WFE_0010). The old rows stay, DISABLED, at positions
 -- 13 to 17, so setting enabled back restores the old behaviour with no deployment:
@@ -118,8 +120,9 @@ FROM (VALUES
   ('value_sources.value.checked', 1, 'record_value_check', '{}'),
   ('docusign.envelope.completed', 1, 'record_document', '{"mode": "signed"}'),
   ('manufacturer.declaration.responded', 1, 'record_document', '{"mode": "received", "document_type": "manufacturer_response"}'),
-  ('salesforce.opportunity.secure_voc', 1, 'create_tenant', '{}'),
-  ('salesforce.opportunity.secure_voc', 2, 'create_onboarding', '{}'),
+  ('salesforce.opportunity.secure_voc', 1, 'check_start_event', '{}'),
+  ('salesforce.opportunity.secure_voc', 2, 'create_tenant', '{}'),
+  ('salesforce.opportunity.secure_voc', 3, 'create_onboarding', '{}'),
   ('salesforce.opportunity.secure_voc', 13, 'record_values', '{"source": "sales"}'),
   ('salesforce.opportunity.secure_voc', 14, 'add_external_ref', '{}'),
   ('salesforce.opportunity.secure_voc', 15, 'create_user', '{"is_primary": true}'),

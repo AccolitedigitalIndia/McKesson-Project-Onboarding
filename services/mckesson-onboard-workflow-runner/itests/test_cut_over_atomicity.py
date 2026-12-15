@@ -140,3 +140,24 @@ async def test_replay_completes_s01_and_s02_starts(
     await settle(db, case)
     status = await step_status(db, case)
     assert status.get("S01") == "done" and status.get("S02") == "started", status
+
+
+async def test_the_seeded_start_event_rows_are_the_ones_wfe_0011_migrates_to(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """The rows the seed loads are the end state of WFE_0010 + WFE_0011 (db package test)."""
+    assert await rows(
+        db,
+        "SELECT a.position, a.action_type, a.enabled FROM config.event_prerequisite_action a "
+        "JOIN config.event_definition d ON d.uid = a.event_definition_uid "
+        "WHERE d.event_type = 'salesforce.opportunity.secure_voc' ORDER BY a.position",
+    ) == [
+        (1, "check_start_event", True),
+        (2, "create_tenant", True),
+        (3, "create_onboarding", True),
+        (13, "record_values", False),
+        (14, "add_external_ref", False),
+        (15, "create_user", False),
+        (16, "record_identifier", False),
+        (17, "create_account", False),
+    ]

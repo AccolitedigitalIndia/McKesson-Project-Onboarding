@@ -13,7 +13,6 @@ import uuid
 from typing import Any
 
 import httpx
-import pytest
 import structlog
 from mckesson_db.workflow_constants import EventActionType
 from pydantic import BaseModel, ConfigDict
@@ -200,8 +199,15 @@ async def test_the_same_opportunity_under_a_new_key_does_not_start_a_second_onbo
     first = await post_and_settle(client, db, start_event("006-7001"))
     second = (await post(client, start_event("006-7001"))).json()
     await settle(db, first["onboarding_case_uid"])
-    assert second["started"] is False and second["status"] == "accepted"
-    assert second["onboarding_case_uid"] == first["onboarding_case_uid"]
+    # the opportunity already has a case: an existing customer, kept as ignored (check_start_event)
+    assert second["started"] is False and second["status"] == "ignored"
+    assert second["reason"] == "existing_customer" and second["onboarding_case_uid"] is None
+    inbox = second["inbox_uid"]
+    ignored = await one(
+        db,
+        f"SELECT status || '|' || last_error FROM runtime.event_inbox WHERE uid = '{inbox}'",
+    )
+    assert ignored == "ignored|existing_customer"
     sql = "SELECT count(*) FROM runtime.onboarding_case WHERE opportunity_id = '006-7001'"
     assert await one(db, sql) == 1
     values = (
@@ -568,7 +574,7 @@ async def test_the_actions_of_one_event_run_in_their_position_order(
         "WHERE event_type = 'salesforce.opportunity.secure_voc')"
     )
     await db.exec_driver_sql(
-        "UPDATE config.event_prerequisite_action SET position = position + 10 "
+        "UPDATE config.event_prerequisite_action SET position = position + 100 "
         f"WHERE event_definition_uid = {start}"
     )
     for action, position in (("record_values", 1), ("create_tenant", 2), ("create_onboarding", 3)):
@@ -780,7 +786,7 @@ async def test_the_same_opportunity_sent_again_makes_no_second_tenant_or_user(
     first = await post_and_settle(client, db, start_event("006-6011"))
     second = (await post(client, start_event("006-6011"))).json()
     await settle(db, first["onboarding_case_uid"])
-    assert second["started"] is False and second["tenant_uid"] == first["tenant_uid"]
+    assert second["started"] is False and second["status"] == "ignored"
     code = code_of("006-6011")
     assert await one(db, f"SELECT count(*) FROM onboard.tenant WHERE tenant_code = '{code}'") == 1
     users = f"SELECT count(*) FROM onboard.\"user\" WHERE lower(email) = lower('{EMAIL}')"
@@ -789,10 +795,6 @@ async def test_the_same_opportunity_sent_again_makes_no_second_tenant_or_user(
     assert await one(db, members) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="MPL-1061 task 7: contact_required moves to check_start_event (row in WFE_0011)",
-)
 async def test_a_start_event_needs_a_tenant_and_a_contact_and_keeps_nothing_without(
     client: httpx.AsyncClient, db: AsyncConnection
 ) -> None:

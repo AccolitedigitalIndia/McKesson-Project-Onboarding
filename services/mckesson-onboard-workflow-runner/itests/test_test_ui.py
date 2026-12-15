@@ -192,7 +192,8 @@ async def test_the_inbox_shows_the_events_of_one_onboarding_or_all(
 async def test_the_event_types_list_the_actions_each_one_runs(screen: httpx.AsyncClient) -> None:
     types = {t["event_type"]: t for t in (await screen.get("/test-ui/api/event-types")).json()}
     assert RELEASED in types and "portal.customer.signed_in" in types
-    assert types["salesforce.opportunity.secure_voc"]["actions"][:2] == [
+    assert types["salesforce.opportunity.secure_voc"]["actions"][:3] == [
+        "check_start_event",
         "create_tenant",
         "create_onboarding",
     ]
