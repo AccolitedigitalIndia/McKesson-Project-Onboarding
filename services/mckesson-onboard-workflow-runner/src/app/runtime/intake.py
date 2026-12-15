@@ -109,6 +109,7 @@ async def accept_event(
         raise
     if ctx.case is not None:
         await repo.attach_case(inbox_uid, ctx.case)
+    scheduled_delivered = await repo.mark_scheduled_delivered(event.dedupe_key)
     await repo.notify(inbox_uid)
     if commit:
         await repo.session.commit()  # a caller that passes commit=False saves it with its own work
@@ -134,6 +135,7 @@ async def accept_event(
         identifiers_recorded=ctx.identifiers_recorded,
         accounts_created=ctx.accounts_created,
         unresolved=ctx.case_uid is None,
+        scheduled_delivered=scheduled_delivered,
         duration_ms=round((time.monotonic() - began) * 1000, 2),
     )
     return Accepted(inbox_uid, False, ctx.case_uid, ctx.created, ctx.tenant_uid)

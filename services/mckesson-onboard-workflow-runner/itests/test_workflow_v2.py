@@ -906,3 +906,62 @@ async def test_the_lockout_that_comes_due_during_a_hold_is_answered_after_the_re
     assert (await post(client, resumed)).status_code == 202
     await settle(db, case)
     assert titled(await open_tasks(db, case), "72 hours")  # V1 answered it during the hold
+
+
+# ---------------------------------------------------------------- a timer carried by Service Bus
+async def reminder_row(db: AsyncConnection, case: str) -> tuple[str, str]:  # noqa: F811
+    """The 48 hour timer's dedupe key and its status."""
+    found = await rows(
+        db,
+        "SELECT dedupe_key, status FROM runtime.scheduled_event "
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = 'workflow.timer.s02_reminder.due'",
+    )
+    return str(found[0][0]), str(found[0][1])
+
+
+def timer_event(case: str, dedupe_key: str) -> dict[str, Any]:
+    return {
+        "event_type": "workflow.timer.s02_reminder.due",
+        "dedupe_key": dedupe_key,
+        "subject": {"onboarding_id": case},
+    }
+
+
+async def test_an_event_with_a_scheduled_rows_key_marks_the_row_delivered(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-1")
+    key, status = await reminder_row(db, case)
+    assert status == "scheduled"
+    assert (await post(client, timer_event(case, key))).status_code == 202
+    assert (await reminder_row(db, case)) == (key, "delivered")
+
+
+async def test_the_same_timer_sent_twice_is_one_inbox_row_and_one_delivered_row(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-2")
+    key, _ = await reminder_row(db, case)
+    assert (await post(client, timer_event(case, key))).status_code == 202
+    assert (await post(client, timer_event(case, key))).status_code == 200  # a duplicate
+    inbox = await rows(db, f"SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key = '{key}'")
+    assert inbox == [(1,)]
+    assert (await reminder_row(db, case)) == (key, "delivered")
+
+
+async def test_a_cancelled_scheduled_row_stays_cancelled_when_its_event_arrives(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-3")
+    key, _ = await reminder_row(db, case)
+    await db.exec_driver_sql(
+        f"UPDATE runtime.scheduled_event SET status = 'cancelled' WHERE dedupe_key = '{key}'"
+    )
+    assert (await post(client, timer_event(case, key))).status_code == 202
+    assert (await reminder_row(db, case)) == (key, "cancelled")

@@ -242,6 +242,19 @@ class IntakeRepository:
             {"c": case.uid, "t": case.tenant_uid, "i": inbox_uid, "sys": SYSTEM},
         )
 
+    async def mark_scheduled_delivered(self, dedupe_key: str) -> bool:
+        """A scheduled event whose key arrived through the door (a Service Bus message carried
+        it) is delivered. Only a row still ``scheduled`` changes: a cancelled one stays cancelled,
+        and a key with no row (an event nobody scheduled) changes nothing."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'delivered', delivered_at = now(), "
+                "updated_by = :sys WHERE dedupe_key = :k AND status = 'scheduled' RETURNING uid"
+            ),
+            {"k": dedupe_key, "sys": SYSTEM},
+        )
+        return result.first() is not None
+
     async def notify(self, inbox_uid: uuid.UUID) -> None:
         """Wake the consumer. Delivered at commit, so never for an event that was rolled back."""
         await self.session.execute(
