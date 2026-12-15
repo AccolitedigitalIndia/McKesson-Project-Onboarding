@@ -2,7 +2,7 @@ import { request, type APIRequestContext, type APIResponse } from "@playwright/t
 import { withFreedSlot } from "./okta-slots";
 import { environment, invitationApiKey, invitationData, urls } from "./test-data";
 
-// Calls to the invitation service (services/invitation-service): invite a
+// Calls to the invitation service (services/mckesson-onboard-invitation-service): invite a
 // person to a customer tenant (Okta then emails them an activation link) or
 // re-send that email.
 //
@@ -101,12 +101,30 @@ export async function oktaAccountState(email: string): Promise<OktaAccountState>
   const api = await invitationApi();
   try {
     const res = await post(api, RECOVERY_STATE, { email });
-    if (res.status() !== 200) return { httpStatus: res.status() };
+    if (res.status() !== 200) return (await oktaAccountStateFromOkta(email)) ?? { httpStatus: res.status() };
     const body = (await res.json()) as { status: string; password_changed: string | null };
     return { httpStatus: 200, status: body.status, passwordChanged: body.password_changed };
   } finally {
     await api.dispose();
   }
+}
+
+/**
+ * The same state read straight from Okta with the admin API token (OKTA_ADMIN_API_TOKEN), used when
+ * the service's own read fails (QA, MPL-1057: it answers 502 for a user looked up by login). The
+ * callers check Okta's state, not the service's read, so they still run; null without a token.
+ */
+async function oktaAccountStateFromOkta(email: string): Promise<OktaAccountState | null> {
+  const token = process.env.OKTA_ADMIN_API_TOKEN;
+  if (!token) return null;
+  const org = (process.env.OKTA_ORG_URL ?? "https://integrator-9693938.okta.com").replace(/\/+$/, "");
+  const res = await fetch(`${org}/api/v1/users/${encodeURIComponent(email)}`, {
+    headers: { Authorization: `SSWS ${token}`, Accept: "application/json" },
+  });
+  if (res.status === 404) return { httpStatus: 404 };
+  if (res.status !== 200) return null;
+  const u = (await res.json()) as { status: string; passwordChanged: string | null };
+  return { httpStatus: 200, status: u.status, passwordChanged: u.passwordChanged };
 }
 
 /** Re-sends the activation email to a pending person. */

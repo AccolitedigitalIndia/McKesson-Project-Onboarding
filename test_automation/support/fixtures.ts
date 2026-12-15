@@ -1,3 +1,6 @@
+import { ActivationPage } from "./pages/activation-page";
+import { RecoveryPage } from "./pages/recovery-page";
+import { LoginPage } from "./pages/login-page";
 import { request, test as base, type APIRequestContext } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { environment, urls } from "./test-data";
@@ -28,7 +31,7 @@ export async function newApiContext(baseURL: string = urls.api): Promise<APIRequ
 }
 
 // The sign-in API rate-limits per client IP, read from X-Forwarded-For (see
-// apps/bff-customer/src/app/limiter.py): e.g. 10 email checks a minute. Every
+// apps/mckesson-onboard-bff-customer/src/app/limiter.py): e.g. 10 email checks a minute. Every
 // test runs from this one machine, so without this the suite shares a single
 // bucket and starts failing with "Too many attempts" as it grows.
 //
@@ -61,7 +64,20 @@ const isApiRequest = (url: URL) => {
   return !isAppFile;
 };
 
-export const test = base.extend({
+export const test = base.extend<{ login: LoginPage; activation: ActivationPage; recovery: RecoveryPage }>({
+  // The customer sign-in screens: `async ({ login }) => { await login.open(); ... }`.
+  login: async ({ page }, use) => {
+    await use(new LoginPage(page));
+  },
+  // The account setup screens (/activate/...).
+  activation: async ({ page }, use) => {
+    await use(new ActivationPage(page));
+  },
+  // The forgot-password screens.
+  recovery: async ({ page }, use) => {
+    await use(new RecoveryPage(page));
+  },
+
   // The header is added by interception, after the browser's CORS checks: a
   // header set on the page itself (extraHTTPHeaders) would make every API call
   // cross-origin "non-simple", and the API rejects that preflight.

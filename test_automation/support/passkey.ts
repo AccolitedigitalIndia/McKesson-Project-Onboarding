@@ -1,3 +1,4 @@
+import { ActivationPage } from "./pages/activation-page";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
@@ -66,26 +67,15 @@ export async function createCustomerWithPasskey(
   );
 
   const authenticator = await addVirtualAuthenticator(page);
-  await page.goto(`/activate?token=${encodeURIComponent(token)}`);
-  await expect(page).toHaveURL(/\/activate\/login$/, { timeout: 30_000 });
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page).toHaveURL(/\/activate\/password$/, { timeout: 30_000 });
-  const passwordSetAt = new Date();
-  await page.getByLabel("Create Password", { exact: true }).fill(password);
-  await page.getByLabel("Confirm Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Continue" }).click();
   // The passkey prompt opens by itself and the virtual authenticator approves it.
-  await expect(page).toHaveURL(/\/activate\/(second-step|ready)$/, { timeout: 60_000 });
-  if (page.url().endsWith("/activate/second-step")) {
-    const code = codeOf(await waitForEmail(inbox, { receivedAfter: passwordSetAt }));
-    for (let i = 0; i < 6; i++) await page.getByLabel(`Digit ${i + 1} of 6`).fill(code![i]!);
-    await page.getByRole("button", { name: "Verify and finish" }).click();
-  }
-  await expect(page).toHaveURL(/\/activate\/ready$/, { timeout: 30_000 });
-  const go = page.getByRole("button", { name: "Continue to onboarding" });
-  await expect(go).not.toHaveAttribute("aria-disabled", "true");
-  await go.click();
-  await expect(page).toHaveURL(/\/home$|\/onboarding/, { timeout: 30_000 });
+  const act = new ActivationPage(page);
+  await act.setUp(
+    token,
+    password,
+    async (passwordSetAt) => codeOf(await waitForEmail(inbox, { receivedAfter: passwordSetAt }))!,
+    "approve",
+  );
+  await act.finishOnReadyScreen();
 
   const passkeys = await getPasskeys(authenticator);
   expect(passkeys.length, "the setup created a passkey").toBeGreaterThan(0);

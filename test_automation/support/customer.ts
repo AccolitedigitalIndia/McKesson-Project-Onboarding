@@ -1,3 +1,4 @@
+import { ActivationPage } from "./pages/activation-page";
 import { randomBytes } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import { inviteCustomer } from "./invitation";
@@ -46,36 +47,9 @@ export async function createActiveCustomer(page: Page, prefix = "reset"): Promis
 
   // A refusing virtual authenticator: no real browser or Windows passkey dialog opens.
   await addVirtualAuthenticator(page, { userVerifies: false });
-  await page.goto(`/activate?token=${encodeURIComponent(token)}`);
-  await expect(page).toHaveURL(/\/activate\/login$/, { timeout: 30_000 });
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page).toHaveURL(/\/activate\/password$/, { timeout: 30_000 });
-  const passwordSetAt = new Date();
-  await page.getByLabel("Create Password", { exact: true }).fill(password);
-  await page.getByLabel("Confirm Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Continue" }).click();
-
-  await expect(page).toHaveURL(/\/activate\/(passkey|second-step|ready)$/, { timeout: 60_000 });
-  if (page.url().endsWith("/activate/passkey")) {
-    const skip = page.getByRole("button", { name: "Continue without a passkey" });
-    const cancel = page.getByRole("button", { name: "Cancel" });
-    await expect(cancel.or(skip)).toBeVisible({ timeout: 30_000 });
-    if (!(await skip.isVisible()) && (await cancel.isVisible())) {
-      await cancel.click({ timeout: 5_000 }).catch(() => {});
-    }
-    await expect(skip).toBeVisible({ timeout: 30_000 });
-    await skip.click();
-  }
-  await expect(page).toHaveURL(/\/activate\/(second-step|ready)$/, { timeout: 60_000 });
-  if (page.url().endsWith("/activate/second-step")) {
-    const mail = await waitForEmail(inbox, { receivedAfter: passwordSetAt });
-    const code = codeIn(mail);
-    for (let i = 0; i < code.length; i++) {
-      await page.getByLabel(`Digit ${i + 1} of 6`).fill(code[i]!);
-    }
-    await page.getByRole("button", { name: "Verify and finish" }).click();
-  }
-  await expect(page).toHaveURL(/\/activate\/ready$/, { timeout: 30_000 });
+  await new ActivationPage(page).setUp(token, password, async (passwordSetAt) =>
+    codeIn(await waitForEmail(inbox, { receivedAfter: passwordSetAt })),
+  );
   return { inbox, email: inbox.email, password };
 }
 
