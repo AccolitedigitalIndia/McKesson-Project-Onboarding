@@ -1,3 +1,4 @@
+import { config } from "../../support/config";
 import { expect, test } from "@playwright/test";
 import { newApiContext } from "../../support/fixtures";
 import { environment } from "../../support/test-data";
@@ -70,7 +71,7 @@ test.describe("Okta event hook: calls without the right secret are refused", () 
 // With the hook's real secret (E2E_OKTA_HOOK_SECRET, never stored): email results that are
 // not bounces, and a bounce for an address nobody invited, are accepted and change nothing.
 // Okta must always get 200 back, or it retries (MPL-348 TC-E503-013).
-const hookSecret = process.env.E2E_OKTA_HOOK_SECRET;
+const hookSecret = config.okta.hookSecret;
 
 test.describe("Okta event hook: email results that are not a pending bounce change nothing", () => {
   test.skip(!hookSecret, "needs the hook secret: set E2E_OKTA_HOOK_SECRET");

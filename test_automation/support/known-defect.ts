@@ -1,4 +1,5 @@
 import { test } from "@playwright/test";
+import { config } from "./config";
 
 // A test that shows an open defect is written to fail ("expected to fail": the run stays green
 // while the defect is open, and goes red as soon as the defect is fixed).
@@ -7,10 +8,7 @@ import { test } from "@playwright/test";
 //   E2E_FIXED=MPL-1017,MPL-1020   those tests now have to pass
 //   E2E_FIXED=all                 every defect is treated as fixed
 // Keep it in .env or in the command line; remove the line from the spec when the defect is closed.
-const fixed = (process.env.E2E_FIXED ?? "")
-  .split(",")
-  .map((s) => s.trim().toUpperCase())
-  .filter(Boolean);
+const fixed = config.fixedDefects;
 
 export const isFixed = (key: string): boolean => fixed.includes("ALL") || fixed.includes(key.toUpperCase());
 

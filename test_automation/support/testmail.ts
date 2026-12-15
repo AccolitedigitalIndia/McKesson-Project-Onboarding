@@ -1,3 +1,4 @@
+import { config } from "./config";
 import { request } from "@playwright/test";
 import "./env";
 
@@ -19,8 +20,8 @@ const API = "https://api.testmail.app";
 const DOMAIN = "inbox.testmail.app";
 
 export const testmail = {
-  apiKey: process.env.TESTMAIL_API_KEY ?? "",
-  namespace: process.env.TESTMAIL_NAMESPACE ?? "",
+  apiKey: config.testmail.apiKey,
+  namespace: config.testmail.namespace,
 };
 
 export const testmailEnabled = !!(testmail.apiKey && testmail.namespace);

@@ -1,3 +1,4 @@
+import { config } from "../../support/config";
 import { expect, request, test, type APIRequestContext } from "@playwright/test";
 import { INVITE, INVITE_ACCEPTED, RESEND, invitationApi, post } from "../../support/invitation";
 import { withFreedSlot } from "../../support/okta-slots";
@@ -18,9 +19,9 @@ import {
 // Needs OKTA_ADMIN_API_TOKEN, E2E_INVITATION_SEND=true, a testmail inbox and a deployed target.
 // Uses 5 Okta user slots (removed by the clean-up like every other test user).
 
-const ORG = (process.env.OKTA_ORG_URL ?? "https://integrator-9693938.okta.com").replace(/\/+$/, "");
-const TOKEN = process.env.OKTA_ADMIN_API_TOKEN ?? "";
-const CUSTOMER_GROUP = process.env.E2E_OKTA_CUSTOMER_GROUP ?? "customer";
+const ORG = config.okta.orgUrl;
+const TOKEN = config.okta.adminToken;
+const CUSTOMER_GROUP = config.okta.customerGroup;
 const SKIP =
   "needs a deployed target, the invitation API key, E2E_INVITATION_SEND=true, OKTA_ADMIN_API_TOKEN and a testmail inbox";
 

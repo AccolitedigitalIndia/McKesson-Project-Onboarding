@@ -1,3 +1,4 @@
+import { config } from "./config";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { cleanupOktaTestUsers, oktaCleanupConfigured } from "./okta-cleanup";
@@ -30,7 +31,7 @@ function poetry(args: string[], env: NodeJS.ProcessEnv): void {
 // OKTA_ADMIN_API_TOKEN; OKTA_CLEANUP=off skips it. A failed clean-up is
 // reported but does not stop the run.
 async function freeOktaSlots(): Promise<void> {
-  if (environment.startServers || !oktaCleanupConfigured() || process.env.OKTA_CLEANUP === "off") {
+  if (environment.startServers || !oktaCleanupConfigured() || config.okta.cleanupOff) {
     return;
   }
   try {

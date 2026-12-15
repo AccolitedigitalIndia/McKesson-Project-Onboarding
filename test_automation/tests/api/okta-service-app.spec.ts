@@ -1,3 +1,4 @@
+import { config } from "../../support/config";
 import { expect, request, test, type APIRequestContext } from "@playwright/test";
 import { oktaAccountState } from "../../support/invitation";
 import {
@@ -17,10 +18,10 @@ import {
 //   E2E_OKTA_SERVICE_APP_LABEL   the service app's name in Okta (default "OAuth - Ext")
 //   E2E_OKTA_SERVICE_DPOP        "true" (default) when the service runs with OKTA_DPOP_ENABLED=true
 
-const ORG = (process.env.OKTA_ORG_URL ?? "https://integrator-9693938.okta.com").replace(/\/+$/, "");
-const TOKEN = process.env.OKTA_ADMIN_API_TOKEN ?? "";
-const SERVICE_LABEL = process.env.E2E_OKTA_SERVICE_APP_LABEL ?? "OAuth - Ext";
-const DPOP_EXPECTED = (process.env.E2E_OKTA_SERVICE_DPOP ?? "true") === "true";
+const ORG = config.okta.orgUrl;
+const TOKEN = config.okta.adminToken;
+const SERVICE_LABEL = config.okta.serviceAppLabel;
+const DPOP_EXPECTED = config.okta.serviceAppUsesDpop;
 const SKIP_NO_ADMIN =
   "needs OKTA_ADMIN_API_TOKEN (an Okta admin API token) and a deployed target (E2E_ENV=testing)";
 

@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { config } from "./support/config";
 import {
   authData,
   databaseUrl,
@@ -21,7 +22,7 @@ const DATABASE_URL = dbEnabled ? databaseUrl() : "";
 
 // How to call poetry for the Python servers. Set E2E_POETRY="python -m poetry"
 // when poetry is installed but not on PATH.
-const POETRY = process.env.E2E_POETRY ?? "poetry";
+const POETRY = config.poetry;
 
 // A deployed target (E2E_ENV other than local) is shared with other people:
 // fewer parallel browsers, one retry for network blips, and no local servers.
@@ -30,21 +31,22 @@ const remote = !environment.startServers;
 // A server already running on a port the suite needs is an error unless you say it may be reused
 // (E2E_REUSE_SERVERS=true): a reused dev server carries its own code and settings, and the mock
 // sign-in specs then fail without saying why. Move the web app instead: E2E_WEB_PORT.
-const reuseServers = process.env.E2E_REUSE_SERVERS === "true";
+const reuseServers = config.reuseServers;
 
 export default defineConfig({
   testDir: "./tests",
   // Seeds and links the test customers in the database (E2E_DB=true only).
   globalSetup: "./support/global-setup.ts",
   fullyParallel: true,
-  forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : remote ? 1 : 0,
+  forbidOnly: config.ci,
+  retries: config.ci ? 2 : remote ? 1 : 0,
   ...(remote ? { workers: 2 } : {}),
   // Dev servers (Vite) are slow under a
   // parallel run; 5s (the default) is too tight for page-to-page redirects.
   expect: { timeout: 10_000 },
   reporter: [
     ["list"],
+    ["./support/summary-reporter.ts"],
     ["json", { outputFile: "test-output/results.json" }],
     ["html", { open: "never" }],
     ["allure-playwright", { resultsDir: "allure-results", detail: true, suiteTitle: true }],
@@ -64,7 +66,7 @@ export default defineConfig({
   webServer: [
     // Customer web app (UI specs). Skipped when E2E_BASE_URL points at a running
     // app, or the target is deployed (E2E_ENV).
-    ...(remote || process.env.E2E_BASE_URL
+    ...(remote || config.urls.web
       ? []
       : [
           {
@@ -86,7 +88,7 @@ export default defineConfig({
     // password and code from test-data/auth.json, with no Okta call. No mock
     // token (MPL-351). No database by default (in-memory fixtures); the
     // database with E2E_DB=true. Skipped when E2E_API_URL is set.
-    ...(remote || process.env.E2E_API_URL
+    ...(remote || config.urls.api
       ? []
       : [
           {
@@ -127,7 +129,7 @@ export default defineConfig({
     // sign-in (#38): GET /auth/login?login_hint=<email> signs in a mock staff
     // member from apps/mckesson-onboard-bff-internal/src/app/mock/users.py, no Okta call.
     // Skipped when E2E_STAFF_BASE_URL is set or the target has no staff sign-in.
-    ...(remote || process.env.E2E_STAFF_BASE_URL || !features.staffSignin
+    ...(remote || config.urls.staffWeb || !features.staffSignin
       ? []
       : [
           {

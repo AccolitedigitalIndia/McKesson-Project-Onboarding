@@ -1,3 +1,4 @@
+import { config } from "./config";
 import { request, type APIRequestContext, type APIResponse } from "@playwright/test";
 import { withFreedSlot } from "./okta-slots";
 import { environment, invitationApiKey, invitationData, urls } from "./test-data";
@@ -115,9 +116,9 @@ export async function oktaAccountState(email: string): Promise<OktaAccountState>
  * callers check Okta's state, not the service's read, so they still run; null without a token.
  */
 async function oktaAccountStateFromOkta(email: string): Promise<OktaAccountState | null> {
-  const token = process.env.OKTA_ADMIN_API_TOKEN;
+  const token = config.okta.adminToken;
   if (!token) return null;
-  const org = (process.env.OKTA_ORG_URL ?? "https://integrator-9693938.okta.com").replace(/\/+$/, "");
+  const org = config.okta.orgUrl;
   const res = await fetch(`${org}/api/v1/users/${encodeURIComponent(email)}`, {
     headers: { Authorization: `SSWS ${token}`, Accept: "application/json" },
   });

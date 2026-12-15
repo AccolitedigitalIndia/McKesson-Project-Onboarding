@@ -1,3 +1,4 @@
+import { config } from "../../support/config";
 import { knownDefect } from "../../support/known-defect";
 import { randomBytes } from "node:crypto";
 import { request, type APIRequestContext } from "@playwright/test";
@@ -19,12 +20,12 @@ import { expect, test } from "@playwright/test";
 // need an internal user row with the same uid, as the database keeps created_by.
 // The keys are read from the environment and never printed.
 
-const enabled = process.env.E2E_STAFF_ROLES === "true";
-const STAFF_API = process.env.E2E_STAFF_API_URL ?? "http://127.0.0.1:8011";
-const ORIGIN = process.env.E2E_STAFF_WEB_ORIGIN ?? "http://localhost:5184";
-const USER_SERVICE = process.env.E2E_USER_SERVICE_URL ?? "http://127.0.0.1:8013";
-const KEY_BFF = process.env.E2E_USER_SERVICE_TOKEN_BFF_INTERNAL ?? "";
-const KEY_INVITE = process.env.E2E_USER_SERVICE_TOKEN_INVITATION ?? "";
+const enabled = config.features.staffRoles;
+const STAFF_API = config.staff.api;
+const ORIGIN = config.staff.webOrigin;
+const USER_SERVICE = config.staff.userServiceUrl;
+const KEY_BFF = config.staff.userServiceKeyBffInternal;
+const KEY_INVITE = config.staff.userServiceKeyInvitation;
 // Tenants (ADR-0008, migration MTIS_0001): McKesson is the super tenant, Provider Solutions is where
 // new staff start, SES is reserved with no members; UNASSIGNED is the customers' placeholder.
 const SUPER_TENANT = "00000000-0000-0000-0000-000000010000";
@@ -143,7 +144,7 @@ test.describe("staff roles and permissions (MPL-350 / MPL-954)", () => {
   test("[TC-004] the staff path makes no call that writes to Okta", async () => {
     // Static check of the code: the staff app, the user-service and the shared
     // session code only ever read from Okta (token and key endpoints, no /api/v1).
-    const root = process.env.E2E_REPO_ROOT ?? "../";
+    const root = config.repoRoot;
     const files = [
       "apps/mckesson-onboard-bff-internal/src/app",
       "services/mckesson-onboard-user-service/src/app",

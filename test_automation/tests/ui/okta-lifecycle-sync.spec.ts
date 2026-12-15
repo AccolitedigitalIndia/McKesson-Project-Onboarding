@@ -1,3 +1,4 @@
+import { config } from "../../support/config";
 import { createActiveCustomer, type RealCustomer } from "../../support/customer";
 import { expect, request, test, type APIRequestContext, type Page } from "@playwright/test";
 import { enterEmail } from "../../support/signin";
@@ -13,8 +14,8 @@ import { SKIP_NO_TESTMAIL, testmailEnabled } from "../../support/testmail";
 // Okta event hook on that target must be subscribed to user.lifecycle.suspend and .unsuspend.
 // Uses one Okta user slot (removed by the clean-up like every other test user).
 
-const ORG = (process.env.OKTA_ORG_URL ?? "https://integrator-9693938.okta.com").replace(/\/+$/, "");
-const TOKEN = process.env.OKTA_ADMIN_API_TOKEN ?? "";
+const ORG = config.okta.orgUrl;
+const TOKEN = config.okta.adminToken;
 
 async function okta(): Promise<APIRequestContext> {
   return request.newContext({

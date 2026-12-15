@@ -1,3 +1,4 @@
+import { config } from "../../support/config";
 import { ActivationPage } from "../../support/pages/activation-page";
 import { knownDefect } from "../../support/known-defect";
 import { randomBytes } from "node:crypto";
@@ -648,7 +649,7 @@ test.describe("activation: a real invitation with a passkey", () => {
 
   test("a customer sets up a passkey during setup (or a saved one is reused)", async ({ page }) => {
     test.setTimeout(240_000);
-    const saved = process.env.E2E_PASSKEY_CUSTOMER;
+    const saved = config.passkeyCustomer;
     if (saved) {
       const found = loadPasskeyCustomer(saved);
       expect(

@@ -1,3 +1,4 @@
+import { config } from "./config";
 import { cleanupOktaTestUsers, oktaCleanupConfigured } from "./okta-cleanup";
 import { environment } from "./test-data";
 
@@ -20,7 +21,7 @@ let lastCheck = 0;
 let lastFree = Number.POSITIVE_INFINITY;
 
 function enabled(): boolean {
-  return !environment.startServers && oktaCleanupConfigured() && process.env.OKTA_CLEANUP !== "off";
+  return !environment.startServers && oktaCleanupConfigured() && !config.okta.cleanupOff;
 }
 
 /**

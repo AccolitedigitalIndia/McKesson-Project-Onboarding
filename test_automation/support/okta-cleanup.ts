@@ -27,6 +27,7 @@
 // test_automation/.env. The token is never printed or written anywhere.
 //
 // Self-contained (node: imports only) so Node can run it directly.
+import { config } from "./config.ts";
 
 const COUNTED_STATUSES = [
   "ACTIVE",
@@ -73,20 +74,14 @@ export interface CleanupResult {
 }
 
 function settings() {
-  const orgUrl = (process.env.OKTA_ORG_URL ?? "https://integrator-9693938.okta.com").replace(
-    /\/+$/,
-    "",
-  );
-  const token = process.env.OKTA_ADMIN_API_TOKEN ?? "";
-  const limit = Number(process.env.OKTA_USER_LIMIT ?? 10);
-  const threshold = Number(process.env.OKTA_CLEANUP_AT ?? limit - 2);
-  const namespace = (process.env.TESTMAIL_NAMESPACE ?? "").toLowerCase();
+  const { orgUrl, adminToken: token, userLimit: limit, cleanupAt: threshold } = config.okta;
+  const namespace = config.testmail.namespace.toLowerCase();
   return { orgUrl, token, limit, threshold, namespace };
 }
 
 /** True when the cleanup can run (an admin token is configured). */
 export function oktaCleanupConfigured(): boolean {
-  return !!process.env.OKTA_ADMIN_API_TOKEN;
+  return !!config.okta.adminToken;
 }
 
 function escapeRegex(s: string): string {
