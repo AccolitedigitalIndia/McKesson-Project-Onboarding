@@ -504,7 +504,8 @@ class IntakeRepository:
                 text(
                     'SELECT 1 FROM onboard."user" u '
                     "WHERE u.uid = :u AND u.user_type = 'internal' AND u.status = 'active' "
-                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug WHERE ug.user_uid = u.uid) "
+                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug "
+                    "WHERE ug.user_uid = u.uid AND ug.is_active) "
                     "AND EXISTS (SELECT 1 FROM onboard.user_tenant ut WHERE ut.user_uid = u.uid "
                     "AND ut.tenant_uid = (SELECT owning_tenant_uid FROM runtime.onboarding_case "
                     "WHERE uid = :c))"

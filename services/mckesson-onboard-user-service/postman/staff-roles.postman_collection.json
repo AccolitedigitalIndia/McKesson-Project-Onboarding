@@ -799,7 +799,7 @@
       ]
     },
     {
-      "name": "21 Deactivate the role",
+      "name": "19 Deactivate the role",
       "request": {
         "method": "PATCH",
         "header": [
@@ -837,7 +837,7 @@
       ]
     },
     {
-      "name": "22 Jane's access is empty again",
+      "name": "20 Jane's access is empty again",
       "request": {
         "method": "GET",
         "header": [],
@@ -867,7 +867,7 @@
       ]
     },
     {
-      "name": "23 Reactivate the role",
+      "name": "21 Reactivate the role",
       "request": {
         "method": "PATCH",
         "header": [
@@ -904,7 +904,7 @@
       ]
     },
     {
-      "name": "24 Revoke Jane's role",
+      "name": "22 Revoke Jane's role",
       "request": {
         "method": "DELETE",
         "header": [],
@@ -932,7 +932,7 @@
       ]
     },
     {
-      "name": "25 Delete the role (its mappings go too)",
+      "name": "23 Delete the role (deactivates it, the row stays)",
       "request": {
         "method": "DELETE",
         "header": [],
@@ -960,7 +960,7 @@
       ]
     },
     {
-      "name": "26 Delete the permission",
+      "name": "24 Delete the permission (deactivates it)",
       "request": {
         "method": "DELETE",
         "header": [],
@@ -988,7 +988,7 @@
       ]
     },
     {
-      "name": "27 The deleted role is gone -> 404",
+      "name": "25 The deactivated role is still there, inactive",
       "request": {
         "method": "GET",
         "header": [],
@@ -1009,7 +1009,8 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('status is 404', () => pm.response.to.have.status(404));"
+              "pm.test('status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('role is inactive with a date', () => { const j = pm.response.json(); pm.expect(j.is_active).to.eql(false); pm.expect(j.deactivated_at).to.not.eql(null); });"
             ]
           }
         }
