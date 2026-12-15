@@ -197,19 +197,26 @@ async def settle(conn: AsyncConnection, case: str, rounds: int = 12) -> None:
     raise AssertionError("the onboarding never settled")
 
 
-async def start_and_settle(
-    client: httpx.AsyncClient,
-    conn: AsyncConnection,
-    opportunity: str = "006-4411",
-    **overrides: Any,
+async def post_and_settle(
+    client: httpx.AsyncClient, conn: AsyncConnection, body: dict[str, Any]
 ) -> dict[str, Any]:
     """Send a start event, then run S01 (evaluate and send) until it settles. Returns the response.
 
     The start event no longer creates the contact's user, the accounts, the values, the numbers or
     the outside ids: S01's ``onboard.*`` operations do (the cut-over). A test that asserts one of
     those records starts the onboarding with this."""
-    response = await post(client, start_event(opportunity, **overrides))
+    response = await post(client, body)
     assert response.status_code == 202, response.text
-    body: dict[str, Any] = response.json()
-    await settle(conn, str(body["onboarding_case_uid"]))
-    return body
+    result: dict[str, Any] = response.json()
+    await settle(conn, str(result["onboarding_case_uid"]))
+    return result
+
+
+async def start_and_settle(
+    client: httpx.AsyncClient,
+    conn: AsyncConnection,
+    opportunity: str = "006-4411",
+    **overrides: Any,
+) -> dict[str, Any]:
+    """``post_and_settle`` of the hero customer's start event (see ``start_event``)."""
+    return await post_and_settle(client, conn, start_event(opportunity, **overrides))

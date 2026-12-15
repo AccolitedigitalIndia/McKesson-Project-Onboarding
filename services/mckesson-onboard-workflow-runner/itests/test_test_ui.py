@@ -14,6 +14,7 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.callers import BFF_INTERNAL
+from itests.helpers import post_and_settle
 from itests.test_evaluation import evaluate
 from itests.test_event_api import (  # noqa: F401  (fixtures)
     EMAIL,
@@ -368,6 +369,7 @@ async def test_what_a_queued_action_shows_holds_no_personal_data(
 
 async def test_the_salesforce_id_check_tells_a_customer_a_site_and_a_new_id_apart(
     screen: httpx.AsyncClient,
+    db: AsyncConnection,  # noqa: F811
 ) -> None:
     started = start_event(
         "006-ui-sfid",
@@ -377,7 +379,7 @@ async def test_the_salesforce_id_check_tells_a_customer_a_site_and_a_new_id_apar
             {"key": "site_1", "name": "North", "parent": "parent", "salesforce_id": "001-UI-SITE"},
         ],
     )
-    assert (await post(screen, started)).status_code == 202
+    await post_and_settle(screen, db, started)
 
     async def check(sf_id: str) -> dict[str, Any]:
         response = await screen.get("/test-ui/api/salesforce-id", params={"id": sf_id})

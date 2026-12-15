@@ -98,15 +98,20 @@ ON CONFLICT (event_type) DO UPDATE SET
 -- E01, the opportunity reaching Secure VOC (the event carries tenant.name and contact.email):
 --   1 create_tenant       the customer's new tenant, external, its code made from the opportunity id (one tenant for each onboarding)
 --   2 create_onboarding   the onboarding for the opportunity, in that tenant, on the published workflow of the customer type
---   3 record_values       the envelope's values, as version 1 of the onboarding's values, from Sales
---   4 add_external_ref    the opportunity id against the onboarding, so later events from Salesforce find it
---   5 create_user         the contact as the primary user of the tenant, in the status pending_approval: recorded, not invited
+-- The records of the onboarding (the values, the opportunity id, the contact's user, the numbers, the accounts) are made by
+-- step S01 (onboard.* operations), not here: the cut-over of MPL-1061 (WFE_0010). The old rows stay, DISABLED, at positions
+-- 13 to 17, so setting enabled back restores the old behaviour with no deployment:
+--   13 record_values       the envelope's values, as version 1 of the onboarding's values, from Sales
+--   14 add_external_ref    the opportunity id against the onboarding, so later events from Salesforce find it
+--   15 create_user         the contact as the primary user of the tenant, in the status pending_approval: recorded, not invited
+--   16 record_identifier   the numbers the event gives (the NPI)
+--   17 create_account      the parent account and the sites
 -- command_center.contact.decided (E37, S21 Contact approval): Sales Ops approves or rejects the contact.
 --   1 record_decision     a decision of kind contact_approval, its outcome the event's status (approved or rejected)
 -- The same value or decision sent again changes nothing, and a different one becomes the next version.
 INSERT INTO config.event_prerequisite_action
   (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, a.position, a.action_type, a.params::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, a.position, a.action_type, a.params::jsonb, (a.position < 10), 'approved', '00000000-0000-0000-0002-000000000001', now()
 FROM (VALUES
   ('portal.document.uploaded', 1, 'record_document', '{"mode": "uploaded"}'),
   ('document_ai.document.checked', 1, 'record_document', '{"mode": "checked"}'),
@@ -115,11 +120,11 @@ FROM (VALUES
   ('manufacturer.declaration.responded', 1, 'record_document', '{"mode": "received", "document_type": "manufacturer_response"}'),
   ('salesforce.opportunity.secure_voc', 1, 'create_tenant', '{}'),
   ('salesforce.opportunity.secure_voc', 2, 'create_onboarding', '{}'),
-  ('salesforce.opportunity.secure_voc', 3, 'record_values', '{"source": "sales"}'),
-  ('salesforce.opportunity.secure_voc', 4, 'add_external_ref', '{}'),
-  ('salesforce.opportunity.secure_voc', 5, 'create_user', '{"is_primary": true}'),
-  ('salesforce.opportunity.secure_voc', 6, 'record_identifier', '{"types": ["npi"], "status": "unverified"}'),
-  ('salesforce.opportunity.secure_voc', 7, 'create_account', '{}'),
+  ('salesforce.opportunity.secure_voc', 13, 'record_values', '{"source": "sales"}'),
+  ('salesforce.opportunity.secure_voc', 14, 'add_external_ref', '{}'),
+  ('salesforce.opportunity.secure_voc', 15, 'create_user', '{"is_primary": true}'),
+  ('salesforce.opportunity.secure_voc', 16, 'record_identifier', '{"types": ["npi"], "status": "unverified"}'),
+  ('salesforce.opportunity.secure_voc', 17, 'create_account', '{}'),
   ('salesforce.account.number_returned', 1, 'record_values', '{"source": "system", "fields": ["sap_account_number"]}'),
   ('command_center.contact.decided', 1, 'record_decision', '{"kind": "contact_approval", "outcome_from": "status"}'),
   ('command_center.launch.confirmed', 1, 'record_decision', '{"kind": "launch", "outcome": "confirmed"}'),
@@ -141,4 +146,5 @@ JOIN config.event_definition d ON d.event_type = a.event_type
 ON CONFLICT (event_definition_uid, position) DO UPDATE SET
   action_type = EXCLUDED.action_type,
   params = EXCLUDED.params,
+  enabled = EXCLUDED.enabled,
   updated_by = EXCLUDED.updated_by;
