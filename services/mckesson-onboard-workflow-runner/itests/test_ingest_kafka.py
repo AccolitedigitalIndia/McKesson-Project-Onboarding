@@ -150,3 +150,17 @@ async def test_a_runner_that_is_down_for_a_while_is_waited_for(
     )
     assert len(runner.requests) == 4 and runner.requests[-1] is not None
     assert await dead_letters(kafka, topics[1], 1) == [], "nothing was set aside for it"
+
+
+async def test_an_ignored_start_is_committed_not_dead_lettered(
+    kafka: KafkaSettings, topics: tuple[str, str]
+) -> None:
+    """The runner answers 202 ``ignored`` for an existing customer: the message is done."""
+    await publish(kafka, topics[0], start_message("ignored-1"))
+    ignored = httpx.Response(202, json={"status": "ignored", "reason": "existing_customer"})
+    group, runner = f"g-{uuid.uuid4().hex[:8]}", Runner(ignored)
+    await ingest_until(kafka, topics, group, runner, lambda: len(runner.requests) >= 1)
+    again = Runner()
+    await ingest_until(kafka, topics, group, again, lambda: len(again.requests) >= 1)
+    assert again.requests == [], "committed: not delivered again"
+    assert await dead_letters(kafka, topics[1], 1) == []
