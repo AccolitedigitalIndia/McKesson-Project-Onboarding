@@ -1,0 +1,142 @@
+"""The cut-over keeps the start atomic and stops a failed setup (MPL-1061).
+
+Intake (the inbox row, the tenant, the case) is one transaction: a failure in any intake action
+stores nothing. The records of S01 (user, accounts, values, ids) are separate, idempotent
+operations: a failed one stops the case in S01 (S02 never starts), staff get a task, and a restart
+completes it once the cause is gone.
+
+Uses the fixtures of ``test_event_api``: a published workflow, each test in a rolled-back savepoint.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.errors import ApiError
+from app.runtime.actions.onboarding import CreateOnboarding
+from app.runtime.actions.tenant import CreateTenant
+from itests.helpers import event, post, post_and_settle, settle, step_status
+from itests.test_accounts import NORTH, PARENT, with_accounts
+from itests.test_evaluation import rows
+from itests.test_event_api import one, start_event
+from itests.test_workflow_v2 import (  # noqa: F401  (hibcc_has_a_hin is a fixture)
+    SALES_REVIEW,
+    answer,
+    hibcc_has_a_hin,
+    open_tasks,
+    titled,
+    v2_start,
+)
+
+STORES = {
+    "tenants": "SELECT count(*) FROM onboard.tenant",
+    "cases": "SELECT count(*) FROM runtime.onboarding_case",
+    "inbox": "SELECT count(*) FROM runtime.event_inbox",
+    "users": 'SELECT count(*) FROM onboard."user"',
+}
+
+
+async def stored(db: AsyncConnection) -> dict[str, int]:  # noqa: F811
+    return {name: await one(db, sql) for name, sql in STORES.items()}
+
+
+@pytest.mark.parametrize("action", [CreateTenant, CreateOnboarding])
+async def test_failure_in_each_intake_action_stores_nothing(
+    action: type[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """The action does its work and then fails: nothing it (or the actions before it) wrote stays,
+    and nothing is left in the inbox, so the sender's retry is a fresh event."""
+    real = action.execute
+
+    async def work_then_fail(self: Any, ctx: Any) -> None:
+        await real(self, ctx)
+        raise ApiError(409, "injected", "an injected failure")
+
+    monkeypatch.setattr(action, "execute", work_then_fail)
+    before = await stored(db)
+    body = start_event("006-atomic-1")
+    response = await post(client, body)
+    assert response.status_code == 409, response.text
+    assert await stored(db) == before
+    assert (
+        await one(
+            db,
+            f"SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key = '{body['dedupe_key']}'",
+        )
+        == 0
+    )
+
+
+async def started_with_a_taken_site_id(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> str:
+    """A start whose S01 ``create_account`` fails for good: another onboarding holds the site id."""
+    await post_and_settle(client, db, with_accounts("006-atomic-a", [PARENT, NORTH]))
+    other = {"name": "Another Clinic", "salesforce_account_id": "001-ANOTHER-ATOMIC"}
+    body = v2_start("006-atomic-b")
+    body["accounts"] = [{"key": "parent", "name": "Another Clinic"}, NORTH]
+    body["tenant"] = other
+    second = await post_and_settle(client, db, body)
+    return str(second["onboarding_case_uid"])
+
+
+async def test_failed_creation_stops_the_case_in_s01(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await started_with_a_taken_site_id(client, db)
+    status = await step_status(db, case)
+    assert status.get("S01") == "started" and "S02" not in status, status
+    tasks = await rows(
+        db,
+        "SELECT title, status FROM runtime.task "
+        f"WHERE onboarding_case_uid = '{case}' ORDER BY title",
+    )
+    assert ("Onboarding setup failed: onboard.create_account", "open") in tasks
+    # the siblings' work stays: the contact's user and the start values
+    assert (
+        await one(
+            db,
+            "SELECT count(*) FROM onboard.user_tenant ut JOIN runtime.onboarding_case c "
+            f"ON c.tenant_uid = ut.tenant_uid WHERE c.uid = '{case}'",
+        )
+        == 1
+    )
+    assert (
+        await one(
+            db,
+            "SELECT count(*) FROM runtime.onboarding_case_value "
+            f"WHERE onboarding_case_uid = '{case}' AND source = 'sales'",
+        )
+        > 0
+    )
+
+
+async def test_replay_completes_s01_and_s02_starts(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await started_with_a_taken_site_id(client, db)
+    # the cause is gone: the first onboarding lets the site id go
+    await db.exec_driver_sql(
+        "DELETE FROM runtime.external_ref WHERE system = 'salesforce' "
+        "AND external_id = '001NORTH' AND onboarding_case_uid <> '" + case + "'"
+    )
+    restart = event("onboard.setup.restarted", {"onboarding_id": case})
+    assert (await post(client, restart)).status_code == 202
+    await settle(db, case)
+    # S01's setup is whole again; the case waits for Sales, whose release ends S01 and starts S02
+    assert titled(await open_tasks(db, case), SALES_REVIEW)
+    assert (await answer(client, db, case, SALES_REVIEW, "release")).status_code == 200
+    await settle(db, case)
+    status = await step_status(db, case)
+    assert status.get("S01") == "done" and status.get("S02") == "started", status
