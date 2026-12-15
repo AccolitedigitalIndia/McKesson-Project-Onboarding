@@ -86,26 +86,29 @@ once so that adding a vendor is a configuration row, one connector and tests.
    so on. They are never stored in the database or in seed SQL, and never logged. Non-secret settings
    (base URL, timeouts, rate limits, mode) go in `services.<svc>.config` or `config.config_parameter`.
    OAuth vendors share one token cache with refresh and a single refresh in flight.
-8. **D8: exchanges are stored in the database with the customer's onboarding data.** Each attempt,
-   including retries, is one row in a new table in the database package (a migration, like the other
-   `onboard` tables), keyed by case, step, outbox id and idempotency key, with the adapter, operation,
-   status, timing, and the request and response bodies. The design of the transport and the record
-   follows `okta-client`, but nothing is shared with it. Rules:
-   - **Secrets are never stored:** authorization and other credential headers, tokens and client
-     secrets are removed before the row is written. Request and response bodies are kept as they are,
-     including the PII and PHI in them, because they are part of the case record.
-   - **Only an administrator can read them.** A new permission code (for example
-     `integration.exchange.read`) is declared with `@requires` under ADR-0007 on a `bff-internal`
-     route, read from the database on every call, and held only by `portal.admin`. No customer
-     route and no other staff role can read the rows. Every read is logged by id (`exchange_read`).
-   - **Retention is the case's retention.** An exchange row lives exactly as long as its case data and
-     has no separate expiry. Encryption of the stored bodies is handled at the platform level and is
-     not decided here.
-   - **They follow the case.** The rows are scoped by tenant like the onboarding data
-     (`tenant_scope`, ADR-0008), and are removed or kept exactly as the case data is when a case is
-     cancelled or moved to the trash.
-   - Bodies are size-capped, a write failure is logged and never fails the vendor call, and the
-     rows are written by the runner only. The bodies never go to logs (D13).
+8. **D8: every exchange is archived to Azure Blob Storage, by the framework.** Each attempt,
+   including retries, is one JSON record (`ExchangeRecord`: adapter, operation, method, URL, attempt,
+   request headers and body, status, response body or the error class, duration, correlation id and
+   idempotency key), written by an `ExchangeSink` in `integration-core`. It is written once, in the
+   transport, for every vendor, so a connector does nothing for it. The pattern is the one
+   `okta-client` already uses (`blob_archive.py`); the code is not shared with it. Rules:
+   - **An archive, not the log stream.** Bodies go to the storage account only, never to the
+     application logs (D13, ADR-0005). The archive is the one place where full request and response
+     bodies, with the PII and PHI in them, are kept.
+   - **Secrets are never stored:** authorization and other credential headers, tokens, and secret
+     query values are removed before the record reaches the sink (built, in `exchange.py`).
+   - **Findable without opening the bodies.** The blob name and blob metadata carry the adapter, the
+     operation, the date, the correlation id, and the case and outbox ids, so one call can be found
+     from a case or a log line.
+   - **Access, retention and encryption are Azure's.** Read access is an Azure RBAC role on the storage
+     account, given to named people; the runner's workload identity may only write. Retention is a blob
+     lifecycle policy, and encryption is the platform's. Nothing in the application scopes the records
+     by tenant or by the `portal.admin` permission. (An earlier version of this ADR stored the records
+     in a database table with an admin-only read route; that was dropped.)
+   - **It cannot fail a call.** The sink uses a bounded queue, drops and counts on overflow, never
+     raises, and logs a failed write as `exchange_archive_failed` with the error class only. It is off
+     unless configured (`INTEGRATION_ARCHIVE_ENABLED`, storage account URL, container: proposed names),
+     per environment, and bodies are size-capped.
 9. **D9: sync, poll and webhook answers.** The operation declares which one it is. *Sync*: the answer
    becomes the response event at once. *Poll*: the operation answers `Pending` and uses `schedule_event`
    to check again; the timer is cancelled when the step is done (already built). *Webhook*: a route
@@ -131,7 +134,7 @@ once so that adding a vendor is a configuration row, one connector and tests.
     implementation that uses the same normalized result model and includes no-match and failure cases.
 12. **D12: a conformance suite and a developer path.**
     - Every operation must pass one shared test set: the idempotency key is sent, the timeout is
-      enforced, errors map to D4, no secret is stored in an exchange row, no input or answer reaches a
+      enforced, errors map to D4, no secret reaches an exchange record, no input or answer reaches a
       log line, and the simulated and live implementations return the same result model.
     - Connectors are tested with `httpx.MockTransport` (or respx) and recorded, sanitized vendor
       responses (success, no match, 4xx, 5xx, timeout, malformed). Opt-in sandbox smoke tests are run
@@ -159,7 +162,7 @@ once so that adding a vendor is a configuration row, one connector and tests.
       path, and logs `adapter_response_unexpected` with field names only, never values.
     - *Quirks stay in the connector:* for example a vendor that answers an error with HTTP 200 and an
       `Errors` body. The framework looks only at the classes in D4.
-    - *The raw answer is kept* in the exchange row (D8), so an answer can be read again when a parser
+    - *The raw answer is kept* in the Azure archive (D8), so an answer can be read again when a parser
       is fixed. The normalized result carries the source API version.
     - *Contract tests* hold one recorded, sanitized sample per vendor version; a new version adds one.
 
@@ -177,8 +180,10 @@ once so that adding a vendor is a configuration row, one connector and tests.
   steps or to the executor (D14).
 - `okta-client` is left alone, so retry and redaction logic exists in two places by design: Okta is a
   separate integration outside the workflow.
-- Exchange rows hold PII and PHI in the main database. Access control (one admin-only permission),
-  database backups and the retention rule for these rows now matter as much as for the case data.
+- The archive holds PII and PHI in a storage account. Who can read it (Azure RBAC), how long it is kept
+  (the lifecycle policy) and its network rules matter as much as for the case data, and the application
+  does not enforce tenant scoping on it. Each environment needs a storage account and a write role for
+  the runner's workload identity.
 - Failed lookups create manual work. Task volume has to be watched once a vendor is live.
 
 ## 4. Alternatives considered
@@ -189,6 +194,11 @@ once so that adding a vendor is a configuration row, one connector and tests.
   would lose retry, idempotency and replay.
 - **Put the framework inside `okta-client`:** it already holds the code, but the package name, env vars
   and PII list are Okta-specific and it is used by the sign-in path, so a change there is riskier.
+- **A database table of exchanges, readable only by `portal.admin`** (an earlier decision here): it would
+  keep the records with the case and under its tenant scope, but it needs a migration, a permission and
+  a staff route, and it puts bodies in the main database. Dropped in favour of the archive in D8.
+- **Request and response bodies in the application logs:** simplest, but it breaks ADR-0005 and puts
+  PII in a widely readable log stream.
 - **Route through MuleSoft:** the architecture diagram shows it, but the decision is direct calls to
   each vendor. The framework would not change if this is reversed; only the connector base URL and auth.
 
@@ -197,6 +207,9 @@ once so that adding a vendor is a configuration row, one connector and tests.
 - The standard default values for timeout, rate limit and breaker thresholds (to be set when the first
   integration is built; vendor-specific values are then configuration).
 - The proposed order of the first operations: NPI, then LexisNexis.
+- The archive: the storage account and container per environment, who gets the read role, and the
+  retention period of the lifecycle policy (needs a compliance decision), and whether it may share the
+  account `okta-client` archives to.
 - Task volume and ownership for failed lookups (who works the human tasks).
 - Whether any vendor offers a sandbox that can be used from dev or qa later.
 
@@ -204,5 +217,5 @@ once so that adding a vendor is a configuration row, one connector and tests.
 
 1. Error classes and result types. 2. Transport, taken from `okta-client`. 3. Executor gaps (timeout,
 `idempotent`, `error` outcome) and the D10 failure path. 4. Registry check and per-adapter mode.
-5. Secret stripping and the exchange table, with the admin-only read route. 6. The conformance suite. 7. NPI as the reference integration,
+5. Secret stripping (built) and the Azure Blob archive sink. 6. The conformance suite. 7. NPI as the reference integration,
 then LexisNexis.

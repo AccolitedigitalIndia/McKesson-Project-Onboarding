@@ -44,7 +44,7 @@ A step never knows the vendor. It names an operation (`npi.lookup`) and reads fa
 
 | Piece | Where |
 |---|---|
-| Errors, retry policy, rate limiter, HTTP transport, exchange record | this package, `src/integration_core/` |
+| Errors, retry policy, rate limiter, HTTP transport, exchange record (the Azure Blob sink is planned) | this package, `src/integration_core/` |
 | Operation class, connector, response parser, one folder per vendor | `services/mckesson-onboard-workflow-runner/src/app/adapters/<vendor>/` |
 | Simulated lookups (dev, tests) and the lookup base class | `.../adapters/lookups.py`, `.../adapters/simulated.py` |
 | Registry of operations, live switch, failure-answer lookup | `.../adapters/factory.py`, `.../adapters/live.py` |
@@ -126,6 +126,7 @@ Say the vendor is `acme` and the operation is `acme.lookup`, answering into `acm
 | Rate limit (per runner process) | `<VENDOR>_RATE_LIMIT_PER_SECOND`, `<VENDOR>_RATE_LIMIT_BURST` | 5, 10 |
 | Short in-call retries | `<VENDOR>_MAX_RETRIES` | 2 |
 | Retries over minutes (the outbox) | `config.config_parameter`: `outbox_max_attempts`, `outbox_retry_base_seconds` | 5, 30 |
+| Request and response archive (planned, ADR-0010 D8) | `INTEGRATION_ARCHIVE_ENABLED`, storage account URL and container (proposed names), one per environment; read access and retention in Azure | off until configured |
 | Credentials | Azure Key Vault, mapped in Helm `secrets: [{objectName, envName}]`, e.g. `ACME_CLIENT_ID`, `ACME_CLIENT_SECRET` | none for NPI |
 | Non-secret deployment values | `infra/devops/values/values-workflow-<env>.yaml`, `services.workflow-runner.config` | `NPI_MODE: "live"` |
 
@@ -192,8 +193,11 @@ something other than the registry's JSON.
 
 ## Not built yet
 
-- A table of every request and response (readable only by `portal.admin`), ADR-0010 D8. Today the transport hands a
-  record to a sink and nothing stores it.
+- The **Azure Blob archive of every request and response** (ADR-0010 D8). The transport already builds an
+  `ExchangeRecord` for each attempt, with credential headers and secret query values stripped, and hands it to a
+  sink. No sink writes it yet, so nothing is stored today. Once built, the archive is written once by the
+  transport for every vendor (a connector does nothing for it), and who can read it, how long it is kept and how it
+  is encrypted are set in Azure (RBAC, a lifecycle policy), not in the application.
 - A circuit breaker and a start-up health call.
 - Real connectors for LexisNexis and HIBCC; they are still simulated.
 - Answers that arrive later, by webhook or by polling (ADR-0010 D9).
