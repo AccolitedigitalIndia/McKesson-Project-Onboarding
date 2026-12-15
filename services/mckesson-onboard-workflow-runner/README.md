@@ -74,7 +74,16 @@ What happens, in one transaction:
    (**422** `invalid_status` or `status_not_allowed`).
 2. The event goes into `runtime.event_inbox` (`status = new`) once, as the whole envelope. A repeated
    `dedupe_key` changes nothing.
-3. The event type's **prerequisite actions** run, in order (next section). For E01 they create the onboarding
+3. The event type's **prerequisite actions** run, in order (next section). **E01 runs three** (the cut-over, MPL-1061):
+   `check_start_event` (the shape: **422** `tenant_required`, `salesforce_account_id_required`, `contact_required`;
+   and the gate: an opportunity that already has an onboarding is an *existing customer*, so the event is kept in
+   the inbox as `ignored` (`last_error = existing_customer`) and the answer is **202** `{"status": "ignored",
+   "reason": "existing_customer"}` with no case uid; `TODO(salesforce-payload)` in `start_check.py`),
+   `create_tenant` and `create_onboarding`, all in one transaction. Everything else about the customer (the
+   contact's user, the accounts, the values, the numbers, the outside ids) is made by **S01's `onboard.*`
+   operations**, which fail as a staff task, not as a 422 (the old rows stay at positions 13 to 17, disabled).
+   A tenant has **one primary user**, the first onboarding's contact (`runtime.onboarding_case.primary_user_uid`);
+   a restart corrects a never-invited user's email in place. For reference, the old E01 rows created the onboarding
    (`subject` must be an `opportunity_id`, **422** `subject_not_allowed`; `customer_type` is needed, **422**
    `customer_type_required`, `unknown_customer_type`; pinned to the current published workflow version of the
    customer type, **409** `no_workflow` if none), record `values` (**422** `invalid_values`, naming keys but never
@@ -149,6 +158,7 @@ stub `create_account` is refused by the default app and runs in one built with i
 
 | `action_type` | Does | `params` | |
 |---|---|---|---|
+| `check_start_event` | the start event's shape (**422**) and the existing-customer gate (the event is kept as `ignored`, nothing more happens) | none | written |
 | `create_tenant` | the customer's new **external tenant** (`onboard.tenant`), its code made from the opportunity id, or the optional `tenant.code` the event names, used as it is (no format check in the worker). Needs `tenant.name`. A code that already belongs to another tenant is refused (**409** `tenant_code_taken`), so a chosen code can never put two onboardings in one tenant | none | written |
 | `create_onboarding` | the onboarding for the subject's opportunity, **in that tenant**, on the published workflow of the customer type. Needs `create_tenant` before it, or an onboarding that exists | none | written |
 | `record_values` | the envelope's `values`, each a new **version** of the value (the old one stops being current). The same value again changes nothing | `{"source": "sales"}`: who it came from (`customer`, `sales`, `system`, `employee`, `lookup`, `document_ai`). Optional `"fields": [...]`: the only data fields the event type may set; any other refuses the event (**422** `values_not_allowed`) | written |
@@ -166,8 +176,8 @@ stub `create_account` is refused by the default app and runs in one built with i
   actions (B20).
 - **Checked before anything is written.** An unknown type or bad `params` is a configuration error: **500**
   `definition_invalid`, logged with the event type and position, never with the event.
-- **Seeded:** E01 (`create_tenant`, `create_onboarding`, `record_values` from `sales`, `add_external_ref`,
-  `create_user`) and `command_center.contact.decided` (`record_decision` of kind `contact_approval`, its outcome the
+- **Seeded:** E01 (`check_start_event`, `create_tenant`, `create_onboarding`; the five creation rows are
+  disabled, S01 makes those records) and `command_center.contact.decided` (`record_decision` of kind `contact_approval`, its outcome the
   status). Also `record_decision` for E17, E19, E20, E24, E25 and E26 (`master_data_unblock`, `launch`,
   `credit_decision`, `customer_center_activation`, `tech_setup`, `test_order`), and `record_values` for E04
   (`pricing_approved`) and E11 (the three lookup results), each limited to its `fields`. Others (E06 values, E07 and

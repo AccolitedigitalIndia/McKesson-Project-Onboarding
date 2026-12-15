@@ -83,10 +83,8 @@ The engine: `cd packages/python/mckesson-onboard-workflow-engine; poetry run pyt
 
 ## Left to do
 
-1. **The cut-over.** The start event still creates the records itself (`056_events.sql`: `record_values`, `add_external_ref`, `create_user`,
-   `record_identifier`, `create_account`), so S01's actions currently find them already made. Remove those rows and S01 is the real creator.
-   Then a bad request (no contact, a taken Salesforce id) fails in S01 as a task, not as a 422 at intake. Many tests assume the records exist
-   at intake and will need the S01 chain run first.
+1. ~~**The cut-over.**~~ Done (MPL-1061, `WFE_0010`/`WFE_0011`): E01 runs `check_start_event`, `create_tenant`, `create_onboarding`; S01's
+   `onboard.*` operations create the records, and a bad request fails there as a staff task. The five old rows are disabled (13 to 17).
 2. **Update the design page** `Event_Driven_Workflow_Model.html`: S01's eight actions, the `onboard.*` events, the restart, S21's new name and
    done condition, the child's plain S01. It is the master copy (the generators in `workflow-engine-arch/_generators` are out of date).
 3. **Child workflows, stages 2 to 5** (stage 1, the database, is done): `onboarding.child.requested` and `create_child_onboarding`, the
@@ -96,7 +94,8 @@ The engine: `cd packages/python/mckesson-onboard-workflow-engine; poetry run pyt
 5. **More yellow tasks.** The credit application, the credit package and the notices are mock senders with no task. Stand-in tasks are not
    highlighted in the Open tasks list (only in the Action Register).
 6. **An exception type** for a dead-lettered S01 action (today only the task alerts staff).
-7. **A restart leaves records behind**: a corrected contact email makes a second user and keeps the first. Clean-up is not written.
+7. ~~**A restart leaves records behind**~~ A corrected contact email is now fixed in place for a never-invited user (MPL-1061); an invited or
+   signed-in user fails `create_user` for staff. Still open: a restart does not remove accounts or numbers that the corrected request no longer names.
 8. **A hard guard** at `POST /events` for `okta.invitation.sent` before the approval (today only the page hides it).
 9. **Microservices.** `onboard.*` operations and the invitation: swap the in-process client for HTTP clients (`TODO(service)`, `TODO(invitation)`).
 10. **Still open from before:** timers and SLA wake-up (`SLA_Timers_Proposal.html`, a proposal only), the onboarding status (complete or
