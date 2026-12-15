@@ -202,6 +202,23 @@ class EventIn(BaseModel):
         return self
 
 
+class InvitationBounceIn(BaseModel):
+    """A bounced invitation email, as the customer BFF reports it after recording it on the user.
+    It names the person, not a case: the runner finds the cases that wait on that person."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_uid: uuid.UUID
+    # The source's own id of the bounce (Okta's event uuid): with the case, the event's dedupe key.
+    okta_event_id: str = Field(min_length=1, max_length=200)
+    occurred_at: datetime | None = None
+
+
+class InvitationBounceOut(BaseModel):
+    # The cases the bounce was sent to (a repeat of a bounce names the same ones again).
+    case_uids: list[uuid.UUID]
+
+
 class EventAccepted(BaseModel):
     inbox_uid: uuid.UUID
     status: Literal["accepted", "duplicate"]
