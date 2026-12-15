@@ -159,7 +159,6 @@ def test_the_in_process_backend_has_no_passwords() -> None:
 
 SETUP = {
     "email": "a@example.com",
-    "dob": "1990-04-02",
     "answer_1": "rex",
     "answer_2": "lisbon",
     "password": "correct horse battery",
@@ -202,7 +201,7 @@ def test_set_password_success_is_a_204_and_no_cookie() -> None:
     assert response.status_code == 204
     assert "set-cookie" not in response.headers
     assert backend.calls == [("internal", "a@example.com")]
-    assert backend.details["dob"] == "1990-04-02"
+    assert "dob" not in backend.details  # the date of birth is no longer asked
 
 
 @pytest.mark.parametrize("reason", ["no_credential", "bad_details", "locked", "already_set"])
@@ -235,7 +234,6 @@ def test_the_other_two_routes_also_refuse_another_origin(path: str) -> None:
     client = _client(backend)
     body = {
         "email": "a@example.com",
-        "dob": "1990-04-02",
         "answer_1": "x",
         "answer_2": "y",
         "password": "a long enough password",

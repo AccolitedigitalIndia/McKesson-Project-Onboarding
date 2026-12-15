@@ -14,8 +14,8 @@ from session_login.backend import SessionCoreBackend
 from session_login.user_import import COLUMNS, ImportRejected, import_users, prepare_import
 
 HEADER = ",".join(COLUMNS)
-STAFF = "ivy@example.com,Ivy,internal,PS,,onboarding.specialist,,1990-04-02,Pet?,Rex,City?,Lisbon"
-CONTACT = "sam@example.com,Sam,external,ACME,Acme Co,,true,23/11/1985,Car?,Corolla,School?,St Mary"
+STAFF = "ivy@example.com,Ivy,internal,PS,,onboarding.specialist,,Pet?,Rex,City?,Lisbon"
+CONTACT = "sam@example.com,Sam,external,ACME,Acme Co,,true,Car?,Corolla,School?,St Mary"
 
 
 @pytest.fixture(autouse=True)
@@ -65,8 +65,9 @@ async def test_people_are_created_ready_for_their_first_password(
         is True
     )
     assert await _count("onboard.user_credential WHERE password_hash IS NULL") == 2
-    stored = await _scalar("SELECT dob_hash FROM onboard.user_credential LIMIT 1")
-    assert stored.startswith("$argon2id$") and "1990" not in stored
+    stored = await _scalar("SELECT answer_1_hash FROM onboard.user_credential LIMIT 1")
+    assert stored.startswith("$argon2id$") and "rex" not in stored.lower()
+    assert await _scalar("SELECT dob_hash IS NULL FROM onboard.user_credential LIMIT 1") is True
 
     # "Ready for the password reset": the person can choose a password with the file's details.
     status = await backend.password_status("ivy@example.com", only_user_type="internal")
@@ -78,7 +79,6 @@ async def test_people_are_created_ready_for_their_first_password(
     await backend.choose_password(
         "ivy@example.com",
         only_user_type="internal",
-        dob="1990-04-02",
         answer_1="rex",
         answer_2="LISBON",
         password="a brand new password",

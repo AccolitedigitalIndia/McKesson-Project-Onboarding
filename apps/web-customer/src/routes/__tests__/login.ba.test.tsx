@@ -109,7 +109,7 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
 
       await waitFor(() => expect(screen.getByText(PASSWORD_LOGIN.noAccount)).toBeTruthy());
       expect(document.getElementById("password")).toBeNull();
-      expect(document.getElementById("dob")).toBeNull();
+      expect(document.getElementById("answer1")).toBeNull();
     });
   });
 
@@ -271,22 +271,22 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
   describe("an address with no password yet", () => {
     async function toSetup() {
       await enterEmail("a@example.com", NO_PASSWORD);
-      await waitFor(() => expect(field("dob")).toBeTruthy());
+      await waitFor(() => expect(field("answer1")).toBeTruthy());
     }
     function fillSetup(password = "a brand new password", repeat = password) {
-      type("dob", "1990-04-02");
       type("answer1", "Rex");
       type("answer2", "Lisbon");
       type("new-password", password);
       type("repeat-password", repeat);
     }
 
-    it("asks for the date of birth, both questions and the new password twice", async () => {
+    it("asks for both questions and the new password twice, and not for a date of birth", async () => {
       await toSetup();
       expect(screen.getByText("First pet?")).toBeTruthy();
       expect(screen.getByText("First city?")).toBeTruthy();
       expect(field("new-password")).toBeTruthy();
       expect(field("repeat-password")).toBeTruthy();
+      expect(document.getElementById("dob")).toBeNull();
     });
 
     it("sets the password, then signs in with it and loads the app from scratch", async () => {
@@ -299,7 +299,6 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
       expect(setupCall).toHaveBeenCalledWith({
         email: "a@example.com",
-        dob: "1990-04-02",
         answer1: "Rex",
         answer2: "Lisbon",
         password: "a brand new password",
@@ -310,17 +309,12 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       });
     });
 
-    it("says what is missing, without calling the server, when the date or an answer is empty", async () => {
+    it("says what is missing, without calling the server, when an answer is empty", async () => {
       await toSetup();
       type("answer1", "Rex");
-      type("answer2", "Lisbon");
+      type("answer2", "  ");
       type("new-password", "a brand new password");
       type("repeat-password", "a brand new password");
-      submitForm(); // no date: a half-typed date box gives an empty value
-      await waitFor(() => expect(screen.getByText(PASSWORD_LOGIN.dobMissing)).toBeTruthy());
-
-      type("dob", "1990-04-02");
-      type("answer2", "  ");
       submitForm();
       await waitFor(() => expect(screen.getByText(PASSWORD_LOGIN.answersMissing)).toBeTruthy());
       expect(setupCall).not.toHaveBeenCalled();
@@ -387,7 +381,6 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       await waitFor(() => expect(loginCall).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(field("answer1").value).toBe(""));
       expect(field("answer2").value).toBe("");
-      expect(field("dob").value).toBe("");
       expect(field("new-password").value).toBe("");
       expect(field("repeat-password").value).toBe("");
     });
@@ -403,9 +396,8 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       fireEvent.click(screen.getByText(PASSWORD_LOGIN.back));
       type("email", "a@example.com");
       submitForm();
-      await waitFor(() => expect(field("dob")).toBeTruthy());
+      await waitFor(() => expect(field("answer1")).toBeTruthy());
 
-      expect(field("dob").value).toBe("");
       expect(field("answer1").value).toBe("");
       expect(field("answer2").value).toBe("");
     });
