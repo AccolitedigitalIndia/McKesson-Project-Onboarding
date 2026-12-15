@@ -52,6 +52,9 @@ class FakeRepo:
         assert self.state is not None
         return self.state
 
+    async def external_user_is_primary(self, email: str) -> tuple[uuid.UUID, bool] | None:
+        return None
+
     async def primary_user_of_tenant(self, tenant: uuid.UUID) -> uuid.UUID | None:
         return self.tenant_primary
 

@@ -210,3 +210,26 @@ async def test_the_indexes_the_primary_user_rule_relies_on_exist(engine: AsyncEn
             ).all()
         }
     assert found == {"tenant_id_salesforce_account_uk", "onboarding_case_tenant"}
+
+
+async def test_an_edited_row_in_the_way_stops_the_upgrade_instead_of_leaving_e01_without_its_gate(
+    engine: AsyncEngine,
+) -> None:
+    alembic("downgrade", revision_before("WFE_0011"))
+    await seed_before(engine)
+    async with engine.begin() as c:  # an edited creation row WFE_0010 left enabled at position 3
+        await c.execute(
+            text(
+                "INSERT INTO config.event_prerequisite_action (created_by, updated_by, "
+                "event_definition_uid, position, action_type, enabled, status, approved_by, approved_at) "
+                "SELECT :s, :s, uid, 3, 'record_values', true, 'approved', :a, now() "
+                "FROM config.event_definition WHERE event_type = :e"
+            ),
+            {"s": SYSTEM_USER, "e": EVENT, "a": APPROVER},
+        )
+    try:
+        with pytest.raises(AssertionError, match="check_start_event"):
+            alembic("upgrade", "WFE_0011")
+    finally:
+        await wipe(engine)
+        alembic("upgrade", "head")

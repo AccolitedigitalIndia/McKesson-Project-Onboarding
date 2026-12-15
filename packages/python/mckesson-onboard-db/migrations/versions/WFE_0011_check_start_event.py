@@ -57,9 +57,17 @@ UPGRADE = [
         FROM config.event_prerequisite_action t
         WHERE t.event_definition_uid = {_EVENT} AND t.action_type = 'create_tenant' AND t.position = 2
         AND NOT {_HAS_CHECK}""",
+    # an edited row can block the moves above: stop, never leave E01 without its gate
+    f"""DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM config.event_prerequisite_action t WHERE t.event_definition_uid = {_EVENT} AND t.action_type = 'create_tenant')
+           AND NOT {_HAS_CHECK} THEN
+            RAISE EXCEPTION 'WFE_0011: check_start_event could not be added to E01 (an edited row holds position 1 to 3): fix config.event_prerequisite_action and run again';
+        END IF; END $$""",
+    "CREATE INDEX IF NOT EXISTS onboarding_case_primary_user_uid_idx ON runtime.onboarding_case (primary_user_uid)",
 ]
 
 DOWNGRADE = [
+    "DROP INDEX IF EXISTS runtime.onboarding_case_primary_user_uid_idx",
     f"DELETE FROM config.event_prerequisite_action WHERE event_definition_uid = {_EVENT} AND action_type = 'check_start_event'",
     _move("create_tenant", 2, 1, only_without_check=False),
     _move("create_onboarding", 3, 2, only_without_check=False),

@@ -158,3 +158,56 @@ async def test_validate_records_requires_exactly_one_primary(
         f"VALUES ('{uid}', '{tenant}', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff')"
     )
     assert await problems() == ["primary_user_conflict"], "two primaries"
+
+
+async def dead_create_user(db: AsyncConnection, case: str) -> int:
+    return await one(
+        db,
+        "SELECT count(*) FROM runtime.outbox_action o JOIN config.adapter_operation op "
+        f"ON op.uid = o.adapter_operation_uid WHERE o.onboarding_case_uid = '{case}' "
+        "AND op.operation_key = 'create_user' AND o.status = 'dead_letter'",
+    )
+
+
+async def test_a_returning_primary_of_another_customer_is_not_a_second_primary_here(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    # Y is the primary of customer C
+    other = start_event("006-pu-7")
+    other["contact"] = {"email": "returning.y@example.invalid", "first_name": "Y"}
+    await post_and_settle(client, db, other)
+    # customer B has its own primary
+    first = await post_and_settle(client, db, start_event("006-pu-8"))
+    # a second opportunity of B names Y as its contact
+    again = start_event("006-pu-9")
+    again["tenant"] = start_event("006-pu-8")["tenant"]
+    again["contact"] = {"email": "returning.y@example.invalid", "first_name": "Y"}
+    second = await post_and_settle(client, db, again)
+    assert second["tenant_uid"] == first["tenant_uid"]
+    assert await dead_create_user(db, second["onboarding_case_uid"]) == 1
+    assert await one(db, PRIMARIES.format(t=first["tenant_uid"])) == 1
+
+
+async def test_a_user_of_two_customers_is_not_renamed_by_a_restart_of_one(
+    client: httpx.AsyncClient, db: AsyncConnection
+) -> None:
+    a = start_event("006-pu-10")
+    a["contact"] = {"email": "shared.x@example.invalid", "first_name": "X"}
+    await post_and_settle(client, db, a)
+    b = start_event("006-pu-11")
+    b["contact"] = {"email": "shared.x@example.invalid", "first_name": "X"}
+    b["tenant"] = {"name": "Other Clinic", "salesforce_account_id": "001-OTHER-PU"}
+    second = await post_and_settle(client, db, b)
+    case = second["onboarding_case_uid"]
+    await db.exec_driver_sql(
+        "UPDATE runtime.event_inbox SET payload = jsonb_set(payload, '{contact,email}', "
+        "'\"renamed@example.invalid\"') "
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = 'salesforce.opportunity.secure_voc'"
+    )
+    await post(client, event("onboard.setup.restarted", {"onboarding_id": case}))
+    await settle(db, case)
+    assert await dead_create_user(db, case) == 1
+    kept = await one(
+        db, "SELECT count(*) FROM onboard.\"user\" WHERE lower(email) = 'shared.x@example.invalid'"
+    )
+    assert kept == 1, "the user of the first customer keeps their email"

@@ -115,7 +115,8 @@ async def test_the_parameters_of_the_action_can_be_set_by_the_step() -> None:
     )
     operation.client = service
     await operation.call(CTX)
-    assert service.made == [("RecordValues", {"source": "employee"}, "x.y")]
+    # the step sets the source; the operation keeps its baseline flag
+    assert service.made == [("RecordValues", {"source": "employee", "baseline": True}, "x.y")]
 
 
 async def test_a_refused_entity_is_a_failure_that_trying_again_cannot_mend() -> None:

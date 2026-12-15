@@ -122,6 +122,15 @@ class CreateUser(ActionExecutor):
             return
         existing_primary = await repo.primary_user_of_tenant(tenant_uid)
         make_primary = self.params.is_primary and existing_primary is None
+        if existing_primary is not None:
+            known_user = await repo.external_user_is_primary(email)
+            if known_user is not None and known_user[1] and known_user[0] != existing_primary:
+                # a primary of another customer: adding them would make this tenant's second primary
+                raise ApiError(
+                    409,
+                    "primary_user_conflict",
+                    "The contact is already the primary user of another customer",
+                )
         name = " ".join(x for x in (contact.first_name, contact.last_name) if x)
         user_uid, ctx.user_created = await repo.create_user(
             tenant_uid,

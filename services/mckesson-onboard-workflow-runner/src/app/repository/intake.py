@@ -412,6 +412,27 @@ class IntakeRepository:
             {"t": str(tenant_uid)},
         )
 
+    async def lock_opportunity(self, opportunity_id: str) -> None:
+        """Serialise the start events of one opportunity until the transaction ends, so the second
+        sees the first's case and is ignored instead of being attached to it."""
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:o, 1))"), {"o": opportunity_id}
+        )
+
+    async def external_user_is_primary(self, email: str) -> tuple[uuid.UUID, bool] | None:
+        """The external user with this email (case-insensitive) and whether they are a primary."""
+        row = (
+            await self.session.execute(
+                text(
+                    'SELECT u.uid, COALESCE(a.is_primary, false) FROM onboard."user" u '
+                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE u.user_type = 'external' AND lower(u.email) = lower(:e)"
+                ),
+                {"e": email},
+            )
+        ).first()
+        return (row[0], bool(row[1])) if row else None
+
     async def primary_user_of_tenant(self, tenant_uid: uuid.UUID) -> uuid.UUID | None:
         """The external user of the tenant who is a primary (the first to join, if several)."""
         return (
@@ -451,7 +472,8 @@ class IntakeRepository:
             await self.session.execute(
                 text(
                     "SELECT u.email, (u.status = 'pending_approval' AND u.last_login_at IS NULL "
-                    'AND a.okta_user_id IS NULL) FROM onboard."user" u '
+                    "AND a.okta_user_id IS NULL AND (SELECT count(*) FROM onboard.user_tenant x "
+                    'WHERE x.user_uid = u.uid) <= 1) FROM onboard."user" u '
                     "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid WHERE u.uid = :u"
                 ),
                 {"u": user_uid},

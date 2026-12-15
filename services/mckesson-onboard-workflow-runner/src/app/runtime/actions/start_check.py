@@ -47,6 +47,7 @@ class CheckStartEvent(ActionExecutor):
         # has a case. The Salesforce payload (a flag? the account's other opportunities?) is not
         # confirmed, and whether a legacy customer outside this system counts is a product
         # question; see the MPL-1061 design, D1 and D2. Change this check, and only this, then.
+        await ctx.repo.lock_opportunity(event.subject.ident)
         existing = await ctx.repo.case_by_opportunity(event.subject.ident)
         if existing is not None:
             ctx.case_uid, ctx.tenant_uid = existing.uid, existing.tenant_uid

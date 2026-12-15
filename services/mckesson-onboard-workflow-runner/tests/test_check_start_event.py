@@ -36,8 +36,13 @@ class FakeRepo:
     def __init__(self, existing: CaseRef | None = None) -> None:
         self.existing = existing
         self.asked: list[str] = []
+        self.order: list[str] = []
+
+    async def lock_opportunity(self, opportunity_id: str) -> None:
+        self.order.append("lock")
 
     async def case_by_opportunity(self, opportunity_id: str) -> CaseRef | None:
+        self.order.append("lookup")
         self.asked.append(opportunity_id)
         return self.existing
 
@@ -128,3 +133,10 @@ def test_the_factory_builds_the_gate_from_its_action_type() -> None:
         EventActionType.CHECK_START_EVENT, {}, event_type="x", position=1
     )
     assert isinstance(built, CheckStartEvent)
+
+
+async def test_the_gate_locks_the_opportunity_before_it_looks_for_a_case() -> None:
+    """Two starts of one opportunity at once: the second waits, then sees the first's case."""
+    repo = FakeRepo()
+    await run(start(), repo)
+    assert repo.order == ["lock", "lookup"]

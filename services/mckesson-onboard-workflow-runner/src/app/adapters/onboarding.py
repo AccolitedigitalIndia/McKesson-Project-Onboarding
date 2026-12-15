@@ -269,7 +269,7 @@ class EntityOperation(AdapterOperation):
         return ""
 
     async def call(self, ctx: AdapterContext) -> AdapterResult:
-        params = self.inputs.params or self.default_params
+        params = {**self.default_params, **self.inputs.params}
         try:
             event = await self.client.make(self.executor, params, ctx, self.inputs.event_type)
         except ApiError as exc:
