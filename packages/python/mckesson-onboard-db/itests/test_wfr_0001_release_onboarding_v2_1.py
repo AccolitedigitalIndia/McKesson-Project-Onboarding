@@ -42,6 +42,9 @@ CURRENT = (
     "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid WHERE w.workflow_key = 'onboarding_v2'"
 )
 USERS = 'SELECT count(*) FROM onboard."user"'
+# These tests are about WFR_0001 itself: they upgrade to it, not to head, so a release after it
+# (WFR_0002 and later; see test_wfr_0002_release_onboarding_v2_2.py) does not change what they check.
+RELEASE = "WFR_0001"
 
 
 def _head() -> str:
@@ -89,7 +92,7 @@ async def _release_v1(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> N
     await _make_admin(engine)
     alembic("downgrade", revision_before("WFR_0001"))
     monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-    alembic("upgrade", "head")
+    alembic("upgrade", RELEASE)
 
 
 @pytest.mark.parametrize("flag", [None, "", "false", "0"])
@@ -103,7 +106,7 @@ async def test_it_does_nothing_unless_the_flag_is_true(
             monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         else:
             monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", flag)
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE)
         assert await _versions(engine) == []
         async with engine.connect() as c:
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
@@ -122,7 +125,7 @@ async def test_the_flag_loads_and_publishes_version_1_in_any_environment_without
             users_before = await scalar(c, USERS)
         alembic("downgrade", revision_before("WFR_0001"))
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE)
         rows = await _versions(engine)
         assert len(rows) == 1
         version_no, status, sha, approved_by = rows[0]
@@ -152,14 +155,14 @@ async def test_without_an_admin_the_release_is_skipped_and_a_retry_loads_it(
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")  # no error
+        alembic("upgrade", RELEASE)  # no error
         assert await _versions(engine) == []
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == _head()
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == RELEASE
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
         await _make_admin(engine)
         alembic("downgrade", before)
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(1, "published")]
     finally:
@@ -178,14 +181,14 @@ async def test_the_retry_job_path_stamps_back_and_upgrades_and_publishes_the_rel
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")  # no admin: skipped and recorded
+        alembic("upgrade", RELEASE)  # no admin: skipped and recorded
         assert await _versions(engine) == []
         await _make_admin(engine)
         alembic("stamp", before)  # moves the pointer only: no downgrade runs
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE)
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == _head()
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == RELEASE
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()
@@ -198,7 +201,7 @@ async def test_a_fresh_dev_database_creates_the_admin_and_publishes_the_release_
     try:
         await wipe_database()
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head", environment="dev", seed=True)
+        alembic("upgrade", RELEASE, environment="dev", seed=True)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(1, "published")]
         async with engine.connect() as c:
@@ -229,7 +232,7 @@ async def test_a_database_that_lost_the_system_user_gets_it_back_and_the_release
             )
             await c.execute(text('DELETE FROM onboard."user" WHERE uid = :u'), {"u": system_user})
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head", environment="dev", seed=True)
+        alembic("upgrade", RELEASE, environment="dev", seed=True)
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
             row = (
@@ -259,7 +262,7 @@ async def test_running_it_again_changes_nothing_and_a_downgrade_keeps_the_workfl
         first = await _versions(engine)
         alembic("downgrade", revision_before("WFR_0001"))  # does nothing to the data
         assert await _versions(engine) == first
-        alembic("upgrade", "head")  # already published: skipped, no error
+        alembic("upgrade", RELEASE)  # already published: skipped, no error
         assert await _versions(engine) == first
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
@@ -281,7 +284,7 @@ async def test_a_release_never_overwrites_reference_data_that_already_exists(
                 {"s": wr.SYSTEM_USER},
             )
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE)
         async with engine.connect() as c:
             assert (
                 await scalar(
@@ -360,6 +363,45 @@ async def test_a_fix_in_the_same_sprint_retires_the_old_snapshot_and_keeps_its_r
         assert rows[0][2:] == before[2:]  # the old snapshot is untouched: same hash, same approver
         async with engine.connect() as c:
             assert await scalar(c, CURRENT) == 2
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+# ---------------------------------------------------------------- WFR_0002 (Step 2 timers)
+S02_ACTIONS = (
+    "SELECT a->>'action_type', a->'params'->>'title', a->'params'->>'role' "
+    "FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid, "
+    "jsonb_array_elements(v.definition_snapshot->'steps') s, jsonb_array_elements(s->'actions') a "
+    "WHERE w.workflow_key = 'onboarding_v2' AND s->>'code' = 'S02' AND v.version_no = {version} "
+    "ORDER BY (a->>'position')::int"
+)
+TEAM_LEAD_TASKS = (
+    "48 hours, no sign-in: reach out to the customer",
+    "The invitation bounced: correct the address in Salesforce, then send it again",
+    "72 hours: the invitation link is locked out. Resend it, or terminate the case",
+)
+
+
+async def test_wfr_0002_publishes_version_2_with_team_lead_tasks_and_no_customer_email(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    try:
+        await _make_admin(engine)
+        alembic("downgrade", revision_before("WFR_0001"))
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        alembic("upgrade", "head")
+        assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "retired"), (2, "published")]
+        async with engine.connect() as c:
+            assert await scalar(c, CURRENT) == 2
+            v2 = [tuple(r) for r in (await c.execute(text(S02_ACTIONS.format(version=2)))).all()]
+            v1 = [tuple(r) for r in (await c.execute(text(S02_ACTIONS.format(version=1)))).all()]
+        assert "send_notice" not in [kind for kind, _, _ in v2]  # no email to the customer
+        roles = {title: role for kind, title, role in v2 if kind == "create_task"}
+        for title in TEAM_LEAD_TASKS:
+            assert roles[title] == "onboarding.team_lead", title
+        # the retired version keeps what it was: the email and the specialist's task
+        assert "send_notice" in [kind for kind, _, _ in v1]
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()

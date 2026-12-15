@@ -582,7 +582,7 @@ async def test_the_invitation_starts_the_48_and_72_hour_clocks(
     ]
 
 
-async def test_after_48_hours_the_customer_gets_a_reminder_and_the_specialist_a_task(
+async def test_after_48_hours_the_team_lead_gets_a_task_and_the_customer_no_email(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -591,9 +591,9 @@ async def test_after_48_hours_the_customer_gets_a_reminder_and_the_specialist_a_
     await pull_back(db, case, 49)
     assert await deliver(db, case) == 1
     await settle(db, case)
-    assert (await outbox_calls(db, case)).count("send_notice") == 1
+    assert (await outbox_calls(db, case)).count("send_notice") == 0  # in-app only, no email
     tasks = await open_tasks(db, case)
-    assert tasks["48 hours, no sign-in: reach out to the customer"] == "onboarding.specialist"
+    assert tasks["48 hours, no sign-in: reach out to the customer"] == "onboarding.team_lead"
     assert not titled(tasks, "72 hours")
 
 
@@ -663,7 +663,9 @@ async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_ag
     await pull_back(db, case, 73)
     assert await deliver(db, case) == 2
     await settle(db, case)
-    assert titled(await open_tasks(db, case), "72 hours")
+    lockout = await open_tasks(db, case)
+    assert titled(lockout, "72 hours")
+    assert lockout[titled(lockout, "72 hours")[0]] == "onboarding.team_lead"
     await age_events(db, case)
     assert (await answer(client, db, case, "72 hours", "resend")).status_code == 200
     await settle(db, case)
@@ -674,7 +676,7 @@ async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_ag
     assert not titled(await open_tasks(db, case), "72 hours")  # the old task is gone
 
 
-async def test_a_bounce_gives_the_specialist_a_task_and_correcting_it_restarts_step_2(
+async def test_a_bounce_gives_the_team_lead_a_task_and_correcting_it_restarts_step_2(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -685,7 +687,7 @@ async def test_a_bounce_gives_the_specialist_a_task_and_correcting_it_restarts_s
     await settle(db, case)
     tasks = await open_tasks(db, case)
     bounced = titled(tasks, "The invitation bounced")
-    assert bounced and tasks[bounced[0]] == "onboarding.specialist"
+    assert bounced and tasks[bounced[0]] == "onboarding.team_lead"
     await age_events(db, case)
     assert (
         await answer(client, db, case, "The invitation bounced", "corrected")
