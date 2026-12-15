@@ -1,0 +1,137 @@
+"""A recorded invitation bounce is passed to the workflow runner (AC6), which finds the cases."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+
+from .test_okta_events import (
+    BOUNCED_ADDRESS,
+    SECRET,
+    USER_SERVICE_TOKEN,
+    _email_delivery,
+    _post,
+    _RealAsyncClient,
+)
+
+RUNNER_TOKEN = "runner-event-source-key-for-tests"
+USER_UID = "0d5d2b0e-6f6e-4a3a-9a53-1c2f4f0f9a11"
+
+
+@pytest.fixture(autouse=True)
+def _hook_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OKTA_EVENT_HOOK_SECRET", SECRET)
+
+
+@pytest.fixture
+def services(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Script the user-service and the runner: ``user`` and ``runner`` are handlers, ``calls`` the
+    requests by host, ``clients`` the keyword arguments each client was built with."""
+    from app import email_bounces, workflow_runner
+
+    monkeypatch.setenv("USER_SERVICE_TOKEN", USER_SERVICE_TOKEN)
+    monkeypatch.setenv("USER_SERVICE_URL", "http://user-service.test")
+    monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://runner.test")
+    monkeypatch.setenv("WORKFLOW_RUNNER_EVENT_SOURCE_TOKEN", RUNNER_TOKEN)
+    state: dict[str, Any] = {
+        "calls": {"user-service.test": [], "runner.test": []},
+        "clients": [],
+        "user": lambda _: httpx.Response(200, json={"uid": USER_UID}),
+        "runner": lambda _: httpx.Response(200, json={"case_uids": ["c-1", "c-2"]}),
+    }
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        state["calls"][host].append(request)
+        response: httpx.Response = state["user" if host == "user-service.test" else "runner"](
+            request
+        )
+        return response
+
+    def build(**kw: Any) -> httpx.AsyncClient:
+        state["clients"].append(kw)
+        return _RealAsyncClient(transport=httpx.MockTransport(handle), **kw)
+
+    monkeypatch.setattr(email_bounces.httpx, "AsyncClient", build)
+    monkeypatch.setattr(workflow_runner.httpx, "AsyncClient", build)
+    return state
+
+
+def test_the_bounce_is_passed_to_the_runner_after_it_is_recorded(
+    services: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+
+    [call] = services["calls"]["runner.test"]
+    assert call.method == "POST"
+    assert str(call.url) == "http://runner.test/invitation-bounces"
+    assert call.headers["X-Service-Token"] == RUNNER_TOKEN
+    assert json.loads(call.content) == {
+        "user_uid": USER_UID,
+        "okta_event_id": "evt-bounce-1",
+        "occurred_at": "2026-11-30T14:26:04+00:00",
+    }
+    assert "bounce_forwarded" in caplog.text
+    assert "matched" in caplog.text
+    assert BOUNCED_ADDRESS not in caplog.text
+    assert RUNNER_TOKEN not in caplog.text
+
+
+def test_nothing_is_passed_when_no_invited_user_matches(services: dict[str, Any]) -> None:
+    services["user"] = lambda _: httpx.Response(404, json={"code": "no_invitation"})
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert services["calls"]["runner.test"] == []
+
+
+def test_without_a_runner_token_it_logs_and_does_not_call(
+    services: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.delenv("WORKFLOW_RUNNER_EVENT_SOURCE_TOKEN")
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert services["calls"]["runner.test"] == []
+    assert "bounce_not_forwarded" in caplog.text
+    assert "not_configured" in caplog.text
+
+
+def test_a_user_service_answer_without_a_uid_is_not_passed(
+    services: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    services["user"] = lambda _: httpx.Response(200, json={"other": 1})
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert services["calls"]["runner.test"] == []
+    assert "no_user_uid" in caplog.text
+
+
+def test_a_runner_error_is_logged_and_okta_still_gets_200(
+    services: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    services["runner"] = lambda _: httpx.Response(500)
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert "bounce_not_forwarded" in caplog.text
+    assert "bad_status" in caplog.text
+    assert BOUNCED_ADDRESS not in caplog.text
+
+
+def test_an_unreachable_runner_is_logged_and_okta_still_gets_200(
+    services: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    services["runner"] = refuse
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert "bounce_not_forwarded" in caplog.text
+    assert "unreachable" in caplog.text
+
+
+def test_the_runner_call_has_a_timeout(services: dict[str, Any]) -> None:
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    runner_client = services["clients"][-1]
+    assert isinstance(runner_client["timeout"], httpx.Timeout)
+    assert runner_client["timeout"].connect == 2.0
