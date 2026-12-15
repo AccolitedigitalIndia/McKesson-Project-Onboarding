@@ -31,6 +31,12 @@ OWNING_TENANT = str(PROVIDER_SOLUTIONS_TENANT_UID)
 
 
 @dataclass(frozen=True)
+class UserState:
+    email: str
+    untouched: bool  # still pending approval, never invited, never signed in
+
+
+@dataclass(frozen=True)
 class Definition:
     uid: uuid.UUID
     event_type: str
@@ -396,6 +402,88 @@ class IntakeRepository:
             {"u": user_uid, "t": tenant_uid, "sys": SYSTEM},
         )
         return user_uid, created
+
+    # ------------------------------------------------------------------ the primary user
+    async def lock_tenant_users(self, tenant_uid: uuid.UUID) -> None:
+        """Serialise the users of one tenant until the transaction ends. The tenant row may not be
+        lockable (a ``FOR UPDATE`` would block the foreign-key inserts of ``user_tenant``)."""
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:t AS text), 0))"),
+            {"t": str(tenant_uid)},
+        )
+
+    async def primary_user_of_tenant(self, tenant_uid: uuid.UUID) -> uuid.UUID | None:
+        """The external user of the tenant who is a primary (the first to join, if several)."""
+        return (
+            await self.session.execute(
+                text(
+                    "SELECT u.uid FROM onboard.user_tenant ut "
+                    'JOIN onboard."user" u ON u.uid = ut.user_uid '
+                    "JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE ut.tenant_uid = :t AND u.user_type = 'external' AND a.is_primary "
+                    "ORDER BY ut.created_at, u.uid LIMIT 1"
+                ),
+                {"t": tenant_uid},
+            )
+        ).scalar_one_or_none()
+
+    async def set_case_primary_user(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> None:
+        await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case SET primary_user_uid = :u, updated_by = :sys "
+                "WHERE uid = :c"
+            ),
+            {"u": user_uid, "c": case_uid, "sys": SYSTEM},
+        )
+
+    async def case_primary_user(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+        return (
+            await self.session.execute(
+                text("SELECT primary_user_uid FROM runtime.onboarding_case WHERE uid = :c"),
+                {"c": case_uid},
+            )
+        ).scalar_one_or_none()
+
+    async def user_state(self, user_uid: uuid.UUID) -> UserState:
+        """The user's email, and whether nothing has happened to them yet: still
+        ``pending_approval``, never invited (no Okta id) and never signed in."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT u.email, (u.status = 'pending_approval' AND u.last_login_at IS NULL "
+                    'AND a.okta_user_id IS NULL) FROM onboard."user" u '
+                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid WHERE u.uid = :u"
+                ),
+                {"u": user_uid},
+            )
+        ).one()
+        return UserState(email=row[0], untouched=bool(row[1]))
+
+    async def correct_user_email(self, user_uid: uuid.UUID, email: str) -> None:
+        """Change the email of a user who was never invited. 409 ``email_in_use`` when another
+        external user has it already."""
+        taken = (
+            await self.session.execute(
+                text(
+                    "SELECT 1 FROM onboard.\"user\" WHERE user_type = 'external' "
+                    "AND lower(email) = lower(:e) AND uid <> :u"
+                ),
+                {"e": email, "u": user_uid},
+            )
+        ).first()
+        if taken is not None:
+            raise ApiError(409, "email_in_use", "Another user has this email")
+        await self.session.execute(
+            text('UPDATE onboard."user" SET email = :e, updated_by = :sys WHERE uid = :u'),
+            {"e": email, "u": user_uid, "sys": SYSTEM},
+        )
+        await self.session.execute(
+            text(
+                "UPDATE onboard.user_addon_info SET okta_login = :e, updated_by = :sys "
+                "WHERE user_uid = :u"
+            ),
+            {"e": email, "u": user_uid, "sys": SYSTEM},
+        )
 
     # ------------------------------------------------------------------ the onboarding
     async def case_by_opportunity(self, opportunity_id: str) -> CaseRef | None:

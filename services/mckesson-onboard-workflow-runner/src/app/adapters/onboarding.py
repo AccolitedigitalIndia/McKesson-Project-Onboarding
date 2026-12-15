@@ -180,6 +180,24 @@ class InProcessOnboardService:
             t=tenant,
         ):
             problems.append("contact_user_missing")
+        # exactly one primary user in the tenant, and it is the one this onboarding made
+        primaries = [
+            r[0]
+            for r in await session.execute(
+                text(
+                    "SELECT u.uid FROM onboard.user_tenant ut "
+                    'JOIN onboard."user" u ON u.uid = ut.user_uid '
+                    "JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE ut.tenant_uid = :t AND u.user_type = 'external' AND a.is_primary"
+                ),
+                {"t": tenant},
+            )
+        ]
+        linked = await one(
+            "SELECT primary_user_uid FROM runtime.onboarding_case WHERE uid = :c", c=case
+        )
+        if len(primaries) != 1 or (linked is not None and linked not in primaries):
+            problems.append("primary_user_conflict")
         if not await one(
             "SELECT count(*) FROM runtime.onboarding_case_account "
             "WHERE onboarding_case_uid = :c AND parent_account_uid IS NULL",

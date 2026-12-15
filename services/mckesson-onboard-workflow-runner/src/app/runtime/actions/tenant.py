@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from mckesson_db.constants import UserStatus
 from mckesson_db.workflow_constants import EventActionType
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import DBAPIError
 
@@ -11,6 +12,8 @@ from app.errors import ApiError
 from app.repository.identifiers import TenantIdRepository
 from app.runtime.actions.base import ActionExecutor, Context, NoParams
 from app.tenant_code import tenant_code_for
+
+log = get_logger(__name__)
 
 
 class CreateTenant(ActionExecutor):
@@ -91,11 +94,57 @@ class CreateUser(ActionExecutor):
         contact = ctx.event.contact
         if contact is None:
             raise ApiError(422, "contact_required", "A start event needs contact.email")
+        email = contact.email.strip()
+        repo = ctx.repo
+        case_uid = ctx.case_uid
+        # one user at a time in a tenant: two onboardings of one customer cannot both be primary
+        await repo.lock_tenant_users(tenant_uid)
+        known = await repo.case_primary_user(case_uid) if case_uid is not None else None
+        if known is not None:
+            # a restart: this onboarding already made its user. Never a second one.
+            state = await repo.user_state(known)
+            if state.email.strip().lower() == email.lower():
+                return
+            if not state.untouched:
+                # invited or signed in: the person is real now, so staff decide, not this action
+                raise ApiError(
+                    409,
+                    "primary_user_already_invited",
+                    "The primary user was invited or signed in: the email cannot be corrected",
+                )
+            await repo.correct_user_email(known, email)
+            log.info(
+                "primary_user_corrected",
+                onboarding_case_uid=str(case_uid),
+                tenant_uid=str(tenant_uid),
+                user_uid=str(known),
+            )
+            return
+        existing_primary = await repo.primary_user_of_tenant(tenant_uid)
+        make_primary = self.params.is_primary and existing_primary is None
         name = " ".join(x for x in (contact.first_name, contact.last_name) if x)
-        _, ctx.user_created = await ctx.repo.create_user(
+        user_uid, ctx.user_created = await repo.create_user(
             tenant_uid,
-            contact.email,
-            name or contact.email.split("@", 1)[0],
-            self.params.is_primary,
+            email,
+            name or email.split("@", 1)[0],
+            make_primary,
             UserStatus.PENDING_APPROVAL.value,
         )
+        if make_primary:
+            if case_uid is not None:
+                await repo.set_case_primary_user(case_uid, user_uid)
+            log.info(
+                "primary_user_created",
+                onboarding_case_uid=str(case_uid) if case_uid else None,
+                tenant_uid=str(tenant_uid),
+                user_uid=str(user_uid),
+                user_created=ctx.user_created,
+            )
+        elif existing_primary is not None:
+            # a second opportunity of the same customer: its primary stays, the contact is a member
+            log.info(
+                "primary_user_exists",
+                onboarding_case_uid=str(case_uid) if case_uid else None,
+                tenant_uid=str(tenant_uid),
+                user_uid=str(user_uid),
+            )
