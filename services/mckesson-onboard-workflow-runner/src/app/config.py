@@ -64,6 +64,14 @@ class Settings:
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
     rules_mode: str = "off"
 
+    # The services the runner asks to make the tenant, the case and the records of an onboarding.
+    # Empty in a Settings built by hand (tests inject their own clients); get_settings() requires
+    # all four, so a deployed runner never starts without them.
+    case_service_url: str = ""
+    case_service_token: str = ""
+    user_service_url: str = ""
+    user_service_token: str = ""
+
     @property
     def listen_dsn(self) -> str:
         """The URL in the form asyncpg takes for the connection that listens for signals."""
@@ -133,6 +141,16 @@ def _service_tokens(raw: str) -> dict[str, str]:
     return tokens
 
 
+def _required(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(
+            f"{name} is required: the runner asks case-service and user-service to make the "
+            "tenant, the case and its records, and cannot take a start event without them"
+        )
+    return value
+
+
 def get_settings() -> Settings:
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url:
@@ -157,6 +175,10 @@ def get_settings() -> Settings:
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
         service_tokens=tokens,
+        case_service_url=_required("CASE_SERVICE_URL"),
+        case_service_token=_required("CASE_SERVICE_TOKEN"),
+        user_service_url=_required("USER_SERVICE_URL"),
+        user_service_token=_required("USER_SERVICE_TOKEN"),
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
         consumer_enabled=os.environ.get("WORKER_CONSUMER_ENABLED", "false").strip().lower()
         == "true",

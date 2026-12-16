@@ -1,0 +1,168 @@
+"""The clients of case-service and user-service: shapes, error mapping, no bodies in logs."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+import httpx
+import pytest
+
+from app.clients import CaseServiceClient, ServiceUnavailable, UserServiceClient
+from app.errors import ApiError
+
+TOKEN = "k" * 24
+TENANT, CASE, USER = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+
+def make(client_cls: Any, handler: Any) -> Any:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return client_cls("http://svc:8000/", TOKEN, http)
+
+
+async def test_create_tenant_sends_the_key_and_reads_the_result() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"tenant_uid": str(TENANT), "created": True})
+
+    client = make(UserServiceClient, handler)
+    result = await client.create_tenant(
+        tenant_code="OPP1", name="Patel", salesforce_account_id="001A"
+    )
+    assert (result.tenant_uid, result.created) == (TENANT, True)
+    request = seen[0]
+    assert (request.method, request.url.path) == ("POST", "/tenants")
+    assert request.headers["x-service-token"] == TOKEN
+    assert request.headers["x-actor-uid"]
+    assert json.loads(request.content) == {
+        "tenant_code": "OPP1",
+        "name": "Patel",
+        "salesforce_account_id": "001A",
+    }
+
+
+async def test_primary_contact_shape_and_result() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert (request.method, request.url.path) == ("PUT", f"/tenants/{TENANT}/primary-contact")
+        assert json.loads(request.content) == {
+            "email": "a@b.com",
+            "first_name": "A",
+            "current_user_uid": str(USER),
+        }
+        return httpx.Response(
+            200, json={"user_uid": str(USER), "outcome": "unchanged", "is_primary": True}
+        )
+
+    client = make(UserServiceClient, handler)
+    out = await client.primary_contact(
+        TENANT, email="a@b.com", first_name="A", current_user_uid=USER
+    )
+    assert (out.user_uid, out.outcome, out.is_primary) == (USER, "unchanged", True)
+
+
+async def test_primary_users_result() -> None:
+    client = make(
+        UserServiceClient,
+        lambda r: httpx.Response(200, json={"user_uids": [str(USER)], "member_count": 2}),
+    )
+    out = await client.primary_users(TENANT)
+    assert (out.user_uids, out.member_count) == ([USER], 2)
+
+
+async def test_a_409_passes_through_with_its_code() -> None:
+    client = make(
+        UserServiceClient,
+        lambda r: httpx.Response(409, json={"code": "tenant_code_taken", "message": "taken"}),
+    )
+    with pytest.raises(ApiError) as caught:
+        await client.create_tenant(tenant_code="X1", name="n", salesforce_account_id="1")
+    assert (caught.value.status_code, caught.value.code) == (409, "tenant_code_taken")
+
+
+async def test_an_envelope_shaped_refusal_is_read_too() -> None:
+    client = make(
+        CaseServiceClient,
+        lambda r: httpx.Response(
+            403, json={"error": {"code": "forbidden", "message": "no", "reference": "r"}}
+        ),
+    )
+    with pytest.raises(ApiError) as caught:
+        await client.start_workflow(CASE)
+    assert (caught.value.status_code, caught.value.code) == (403, "forbidden")
+
+
+async def test_a_5xx_a_timeout_and_no_connection_are_unavailable() -> None:
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow")
+
+    def refused(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    for handler in (lambda r: httpx.Response(503), timeout, refused):
+        client = make(CaseServiceClient, handler)
+        with pytest.raises(ServiceUnavailable) as caught:
+            await client.init_workflow(CASE)
+        assert caught.value.to_api_error().status_code == 503
+
+
+async def test_case_routes_and_paths() -> None:
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path.endswith("/records/validate"):
+            return httpx.Response(200, json={"problems": ["site_values_missing"]})
+        if request.method == "POST" and request.url.path == "/cases":
+            return httpx.Response(
+                201, json={"case_uid": str(CASE), "tenant_uid": str(TENANT), "created": True}
+            )
+        if "by-opportunity" in request.url.path:
+            return httpx.Response(404, json={"code": "case_not_found", "message": "none"})
+        return httpx.Response(204)
+
+    client = make(CaseServiceClient, handler)
+    ref = await client.create_case(tenant_uid=TENANT, opportunity_id="O1", customer_type="gpo")
+    assert (ref.case_uid, ref.created) == (CASE, True)
+    assert await client.case_by_opportunity("O1") is None
+    await client.set_primary_user(CASE, USER)
+    await client.put_accounts(CASE, {"accounts": []})
+    await client.put_start_values(CASE, {"values": {}})
+    await client.put_identifiers(CASE, {"identifiers": {}})
+    await client.put_external_refs(CASE, {"system": "salesforce", "id": "O1"})
+    await client.init_workflow(CASE)
+    await client.start_workflow(CASE)
+    assert await client.validate_records(CASE, {}) == ["site_values_missing"]
+    assert [m for m, _ in calls] == [
+        "POST",
+        "GET",
+        "PUT",
+        "PUT",
+        "PUT",
+        "PUT",
+        "PUT",
+        "POST",
+        "POST",
+        "POST",
+    ]
+    assert calls[3][1] == f"/cases/{CASE}/accounts"
+    assert calls[6][1] == f"/cases/{CASE}/external-refs"
+
+
+async def test_the_log_line_has_the_route_and_status_but_no_body() -> None:
+    from structlog.testing import capture_logs
+
+    client = make(
+        UserServiceClient,
+        lambda r: httpx.Response(201, json={"tenant_uid": str(TENANT), "created": True}),
+    )
+    with capture_logs() as logs:
+        await client.create_tenant(
+            tenant_code="OPP1", name="Secret Name", salesforce_account_id="001SECRET"
+        )
+    line = next(entry for entry in logs if entry["event"] == "service_call_done")
+    assert line["service"] == "user-service" and line["route"] == "create_tenant"
+    assert line["status_code"] == 201 and line["duration_ms"] >= 0
+    assert "Secret Name" not in json.dumps(logs) and "001SECRET" not in json.dumps(logs)
