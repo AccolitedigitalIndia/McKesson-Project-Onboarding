@@ -12,4 +12,5 @@ ingress:
   invitationService: { enabled: false } # its guard needs services.invitation-service, switched off below
 services:
   user-service: { enabled: false }
+  case-service: { enabled: false } # owned by the customer release (values-customer-okta-<env>.yaml)
   invitation-service: { enabled: false }

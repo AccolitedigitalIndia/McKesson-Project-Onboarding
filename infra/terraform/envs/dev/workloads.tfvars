@@ -28,6 +28,13 @@ workloads = {
     key_vault       = "secrets_user"
   }
 
+  # The case service: internal-only, called by the workflow runner. Part of the customer release (onboarding).
+  case-service = {
+    namespace       = "bounteous-mack-onboard-dev"
+    service_account = "case-service"
+    key_vault       = "secrets_user"
+  }
+
   # The rule service and the MCP server: one Helm release (onboarding-rules), a service account each.
   onboard-rules = {
     namespace       = "bounteous-mack-onboard-dev"

@@ -54,15 +54,21 @@ services:
       # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the
       # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
       WORKER_TEST_UI: "true"
+      # The services the runner calls over the cluster network (plain http, by Service name). The runner refuses to
+      # start without these four values, so the two secrets below must exist in the vault BEFORE this is deployed:
+      # infra/devops/docs/case-service-wiring.md, step 2.
+      CASE_SERVICE_URL: http://case-service:8006
+      USER_SERVICE_URL: http://user-service:8003
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL } # shared: same database
       # JSON {"bff-internal": "<key>"}: a key per calling service, each 24+ characters. The runner (formerly the
       # worker) no longer reads a single shared key (the first image, c350dca, read WORKFLOW_WORKER_TOKEN): it refuses
       # to start without this.
       - { objectName: dev-workflow-runner-tokens, envName: WORKFLOW_RUNNER_TOKENS }
-      # TODO(MPL-1061, before this image is deployed): the runner refuses to start without CASE_SERVICE_URL/TOKEN and
-      # USER_SERVICE_URL/TOKEN. Add config CASE_SERVICE_URL=http://case-service:8006 and USER_SERVICE_URL=http://user-service:8003,
-      # and secrets for the two tokens, once the Key Vault secrets exist and case-service is enabled (values.yaml).
+      # The runner's own keys at the two services it calls (one key per caller, 24+ characters). Each is the value of
+      # the "workflow-runner" entry in that service's token JSON: dev-user-service-tokens and dev-case-service-tokens.
+      - { objectName: dev-workflow-runner-user-service-token, envName: USER_SERVICE_TOKEN }
+      - { objectName: dev-workflow-runner-case-service-token, envName: CASE_SERVICE_TOKEN }
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }
