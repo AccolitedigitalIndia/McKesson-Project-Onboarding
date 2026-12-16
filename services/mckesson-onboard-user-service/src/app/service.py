@@ -105,6 +105,20 @@ class UserService:
             log.info("tenant_created", tenant_uid=tenant_uid, duration_ms=watch.ms)
         return tenant_uid
 
+    async def create_customer_tenant(
+        self, tenant_code: str, name: str, salesforce_account_id: str, actor: uuid.UUID | None
+    ) -> tuple[uuid.UUID, bool]:
+        watch = Stopwatch()
+        tenant_uid, created = await self._repo.create_customer_tenant(
+            tenant_code, name, salesforce_account_id, actor
+        )
+        log.info(
+            "customer_tenant_created" if created else "customer_tenant_found",
+            tenant_uid=tenant_uid,
+            duration_ms=watch.ms,
+        )
+        return tenant_uid, created
+
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
     ) -> User | None:

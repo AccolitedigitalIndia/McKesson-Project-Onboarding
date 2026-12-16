@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import NamedTuple
 
 from mckesson_db.constants import (
+    SYSTEM_USER_UID,
     OktaStatusEventOutcome,
     SyncState,
     TenantType,
@@ -16,7 +17,7 @@ from mckesson_db.constants import (
     UserType,
 )
 from mckesson_db.models import Tenant, User, UserAddonInfo, UserOktaStatusEvent, UserTenant
-from sqlalchemy import ColumnElement, Select, delete, func, or_, select
+from sqlalchemy import ColumnElement, Select, delete, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -328,6 +329,82 @@ class UserRepository:
                 raise
             return uid, False
         return tenant.uid, True
+
+    async def _tenant_of_number(self, id_value: str) -> uuid.UUID | None:
+        return await self._session.scalar(
+            text(
+                "SELECT tenant_uid FROM runtime.tenant_id "
+                "WHERE id_type = 'salesforce_account' AND id_value = :v "
+                "ORDER BY created_at LIMIT 1"
+            ),
+            {"v": id_value},
+        )
+
+    async def create_customer_tenant(
+        self, tenant_code: str, name: str, salesforce_account_id: str, actor: uuid.UUID | None
+    ) -> tuple[uuid.UUID, bool]:
+        """The customer tenant of this Salesforce Account, and whether this call created it.
+
+        One transaction: the tenant row and its number are written together or not at all.
+        A returning customer (the number is known) gets its tenant, whatever code is sent. A code
+        that already names a tenant with no number gets this number; a code that names a tenant
+        with another number, or an internal tenant, is a 409 `tenant_code_taken`. A request that
+        loses a race on the number or the code finds the winner's tenant.
+        """
+        known = await self._tenant_of_number(salesforce_account_id)
+        if known is not None:
+            return known, False
+        by = actor or SYSTEM_USER_UID
+        try:
+            async with self._session.begin_nested():
+                row = (
+                    await self._session.execute(
+                        text("SELECT uid, tenant_type FROM onboard.tenant WHERE tenant_code = :c"),
+                        {"c": tenant_code},
+                    )
+                ).first()
+                created = row is None
+                if row is None:
+                    tenant_uid = (
+                        await self._session.execute(
+                            text(
+                                "INSERT INTO onboard.tenant (tenant_code, tenant_type, name, "
+                                "created_by, updated_by) VALUES (:c, 'external', :n, :by, :by) "
+                                "RETURNING uid"
+                            ),
+                            {"c": tenant_code, "n": name, "by": by},
+                        )
+                    ).scalar_one()
+                else:
+                    tenant_uid = row[0]
+                    held = await self._session.scalar(
+                        text(
+                            "SELECT count(*) FROM runtime.tenant_id "
+                            "WHERE tenant_uid = :t AND id_type = 'salesforce_account'"
+                        ),
+                        {"t": tenant_uid},
+                    )
+                    if row[1] != "external" or held:
+                        raise ApiError(
+                            409, "tenant_code_taken", "That tenant code belongs to another customer"
+                        )
+                await self._session.execute(
+                    text(
+                        "INSERT INTO runtime.tenant_id (created_by, updated_by, tenant_uid, "
+                        "id_type, id_value, source, status) VALUES (:by, :by, :t, "
+                        "'salesforce_account', :v, 'salesforce', 'verified')"
+                    ),
+                    {"by": by, "t": tenant_uid, "v": salesforce_account_id},
+                )
+        except IntegrityError:
+            # A simultaneous request made the tenant or took the number first: use theirs.
+            winner = await self._tenant_of_number(salesforce_account_id)
+            if winner is None:
+                raise
+            await self._session.commit()
+            return winner, False
+        await self._session.commit()
+        return tenant_uid, created
 
     async def apply_okta_status_event(
         self,

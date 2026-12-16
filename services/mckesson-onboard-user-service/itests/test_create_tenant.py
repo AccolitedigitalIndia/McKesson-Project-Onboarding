@@ -1,0 +1,190 @@
+"""POST /tenants: the customer tenant of an onboarding, found or made by its Salesforce Account."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest_asyncio
+from mckesson_db import normalize_url
+from mckesson_db.constants import SYSTEM_USER_UID
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from app.main import create_app
+from testing.helpers import TEST_SERVICE_TOKEN, AsTheRouteCaller, make_settings
+
+
+def body(code: str | None = None, account: str | None = None) -> dict[str, str]:
+    suffix = uuid.uuid4().hex[:8].upper()
+    return {
+        "tenant_code": code or f"TC{suffix}",
+        "name": "Patel Ophthalmology",
+        "salesforce_account_id": account or f"001{suffix}",
+    }
+
+
+@pytest_asyncio.fixture
+async def engine(database_url: str, client: httpx.AsyncClient) -> AsyncIterator[AsyncEngine]:
+    """Also puts back the system user the service writes as: the shared fixtures wipe all users,
+    and the audit columns of the rows made here point at it."""
+    eng = create_async_engine(normalize_url(database_url))
+    async with eng.begin() as conn:
+        await conn.execute(
+            text(
+                'INSERT INTO onboard."user" (uid, user_type, email, display_name, status) '
+                "VALUES (:u, 'internal', 'workflow-engine@system.invalid', 'Workflow engine', "
+                "'disabled') ON CONFLICT DO NOTHING"
+            ),
+            {"u": SYSTEM_USER_UID},
+        )
+    yield eng
+    async with eng.begin() as conn:
+        await conn.execute(
+            text(
+                "DELETE FROM runtime.tenant_id WHERE tenant_uid IN "
+                "(SELECT uid FROM onboard.tenant WHERE tenant_code LIKE 'TC%')"
+            )
+        )
+        await conn.execute(text("DELETE FROM onboard.tenant WHERE tenant_code LIKE 'TC%'"))
+    await eng.dispose()
+
+
+async def numbers(engine: AsyncEngine, tenant_uid: str) -> list[tuple[str, str]]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text("SELECT id_type, id_value FROM runtime.tenant_id WHERE tenant_uid = :t"),
+            {"t": tenant_uid},
+        )
+        return [(r[0], r[1]) for r in rows]
+
+
+async def test_a_new_tenant_is_created_with_its_number(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    payload = body()
+    response = await client.post("/tenants", json=payload)
+    assert response.status_code == 201
+    out = response.json()
+    assert out["created"] is True
+    assert await numbers(engine, out["tenant_uid"]) == [
+        ("salesforce_account", payload["salesforce_account_id"])
+    ]
+
+
+async def test_the_same_account_again_finds_the_tenant(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    payload = body()
+    first = (await client.post("/tenants", json=payload)).json()
+    again = await client.post("/tenants", json=payload)
+    assert again.status_code == 200
+    assert again.json() == {"tenant_uid": first["tenant_uid"], "created": False}
+
+
+async def test_a_returning_customer_gets_its_tenant_whatever_the_code(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    payload = body()
+    first = (await client.post("/tenants", json=payload)).json()
+    again = await client.post("/tenants", json={**payload, "tenant_code": body()["tenant_code"]})
+    assert again.status_code == 200
+    assert again.json()["tenant_uid"] == first["tenant_uid"]
+
+
+async def test_a_code_held_by_another_customer_is_refused(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    first = body()
+    await client.post("/tenants", json=first)
+    other = body(code=first["tenant_code"])
+    response = await client.post("/tenants", json=other)
+    assert response.status_code == 409
+    assert response.json()["code"] == "tenant_code_taken"
+
+
+async def test_a_code_with_no_number_gets_the_number_attached(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    payload = body()
+    async with engine.begin() as conn:
+        uid = (
+            await conn.execute(
+                text(
+                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+                    "VALUES (:c, 'external', 'x') RETURNING uid"
+                ),
+                {"c": payload["tenant_code"]},
+            )
+        ).scalar_one()
+    response = await client.post("/tenants", json=payload)
+    assert response.status_code == 200
+    assert response.json() == {"tenant_uid": str(uid), "created": False}
+    assert await numbers(engine, str(uid)) == [
+        ("salesforce_account", payload["salesforce_account_id"])
+    ]
+
+
+async def test_two_simultaneous_requests_make_one_tenant(
+    database_url: str, engine: AsyncEngine
+) -> None:
+    payload = body()
+    app = create_app(make_settings(database_url))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
+        ) as c:
+            a, b = await asyncio.gather(
+                c.post("/tenants", json=payload), c.post("/tenants", json=payload)
+            )
+    assert sorted([a.status_code, b.status_code]) == [200, 201]
+    assert a.json()["tenant_uid"] == b.json()["tenant_uid"]
+
+
+async def test_two_simultaneous_requests_for_one_account_make_one_tenant_whatever_the_codes(
+    database_url: str, engine: AsyncEngine
+) -> None:
+    first = body()
+    second = body(account=first["salesforce_account_id"])
+    app = create_app(make_settings(database_url))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
+        ) as c:
+            a, b = await asyncio.gather(
+                c.post("/tenants", json=first), c.post("/tenants", json=second)
+            )
+    assert sorted([a.status_code, b.status_code]) == [200, 201]
+    assert a.json()["tenant_uid"] == b.json()["tenant_uid"]
+    async with engine.connect() as conn:
+        left = (
+            await conn.execute(
+                text("SELECT count(*) FROM onboard.tenant WHERE tenant_code IN (:a, :b)"),
+                {"a": first["tenant_code"], "b": second["tenant_code"]},
+            )
+        ).scalar_one()
+    assert left == 1  # the loser's tenant row was rolled back with its number
+
+
+async def test_missing_fields_are_422(client: httpx.AsyncClient) -> None:
+    for missing in ("tenant_code", "name", "salesforce_account_id"):
+        payload = body()
+        del payload[missing]
+        assert (await client.post("/tenants", json=payload)).status_code == 422
+    assert (
+        await client.post("/tenants", json={**body(), "tenant_code": "bad code"})
+    ).status_code == 422
+
+
+async def test_only_the_workflow_runner_may_call(
+    client: httpx.AsyncClient,
+) -> None:
+    # the admin service's key opens other routes, not this one
+    response = await client.post(
+        "/tenants", json=body(), headers={"x-service-token": TEST_SERVICE_TOKEN}
+    )
+    assert response.status_code == 403

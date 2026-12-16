@@ -289,3 +289,20 @@ class OktaStatusEventResult(BaseModel):
     # When this event's factor reset was done; None until bff-customer records it.
     factors_reset_at: AwareDatetime | None = None
     user: UserOut
+
+
+class TenantCreate(BaseModel):
+    """A customer tenant, found or made by its Salesforce Account (one tenant per customer)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_code: TenantCode
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    salesforce_account_id: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    ]
+
+
+class TenantOut(BaseModel):
+    tenant_uid: uuid.UUID
+    created: bool
