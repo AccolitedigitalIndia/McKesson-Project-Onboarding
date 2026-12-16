@@ -245,6 +245,8 @@ importers:
 
   services/mckesson-onboard-invitation-service: {}
 
+  services/mckesson-onboard-case-service: {}
+
   services/mckesson-onboard-mcp: {}
 
   services/mckesson-onboard-rules: {}

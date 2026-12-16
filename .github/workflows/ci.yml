@@ -72,6 +72,7 @@ jobs:
           - { module: bff-internal, run: "pnpm turbo run test --filter=@mckesson/bff-internal", projects: "apps/mckesson-onboard-bff-internal" }
           - { module: invitation-service, run: "pnpm turbo run test --filter=@mckesson/invitation-service", projects: "services/mckesson-onboard-invitation-service" }
           - { module: user-service, run: "pnpm turbo run test --filter=@mckesson/user-service", projects: "services/mckesson-onboard-user-service" }
+          - { module: case-service, run: "pnpm turbo run test --filter=@mckesson/case-service", projects: "services/mckesson-onboard-case-service" }
           - { module: workflow-runner, run: "pnpm turbo run test --filter=@mckesson/workflow-runner", projects: "services/mckesson-onboard-workflow-runner" }
           - { module: rules, run: "pnpm turbo run test --filter=@mckesson/onboard-rules", projects: "services/mckesson-onboard-rules" }
           - { module: mcp, run: "pnpm turbo run test --filter=@mckesson/onboard-mcp && pnpm test:mcp", projects: "services/mckesson-onboard-mcp" }
@@ -187,6 +188,7 @@ jobs:
           - { suite: bff-customer, run: pnpm turbo run test:int --filter=@mckesson/bff-customer, projects: "apps/mckesson-onboard-bff-customer,packages/python/mckesson-onboard-db" }
           - { suite: bff-internal, run: pnpm turbo run test:int --filter=@mckesson/bff-internal, projects: "apps/mckesson-onboard-bff-internal,packages/python/mckesson-onboard-db" }
           - { suite: user-service, run: pnpm turbo run test:int --filter=@mckesson/user-service, projects: "services/mckesson-onboard-user-service,packages/python/mckesson-onboard-db" }
+          - { suite: case-service, run: pnpm turbo run test:int --filter=@mckesson/case-service, projects: "services/mckesson-onboard-case-service,packages/python/mckesson-onboard-db" }
           - { suite: invitation-service, run: pnpm turbo run test:int --filter=@mckesson/invitation-service, projects: "services/mckesson-onboard-invitation-service,packages/python/mckesson-onboard-db" }
           - { suite: workflow-runner, run: pnpm turbo run test:int --filter=@mckesson/workflow-runner, projects: "services/mckesson-onboard-workflow-runner,packages/python/mckesson-onboard-db" }
           - { suite: session-core, run: pnpm test:session:int, projects: "packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-db" }

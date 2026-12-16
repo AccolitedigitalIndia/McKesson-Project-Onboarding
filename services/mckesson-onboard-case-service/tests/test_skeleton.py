@@ -1,0 +1,55 @@
+"""The service shell: health, readiness, deny by default, one key per calling service."""
+
+from __future__ import annotations
+
+import pytest
+from authz_core import AuthzConfigError, assert_routes_declared, trusted_service_for
+from fastapi.testclient import TestClient
+
+from app.callers import KNOWN_CALLERS, WORKFLOW_RUNNER
+from app.config import MIN_TOKEN_LENGTH, Settings
+from app.main import create_app
+from testing.helpers import SERVICE_HEADERS, make_settings
+
+
+def test_health_is_public_and_ready_is_503_without_a_database() -> None:
+    client = TestClient(create_app(make_settings()))
+    assert client.get("/health").json()["status"] == "ok"
+    ready = client.get("/ready")
+    assert ready.status_code == 503
+    assert ready.json()["code"] == "not_ready"
+
+
+def test_a_route_that_declares_nothing_stops_the_service_starting() -> None:
+    app = create_app(make_settings())
+    app.add_api_route("/forgotten", lambda: {}, methods=["GET"])
+    with pytest.raises(AuthzConfigError):
+        assert_routes_declared(app, docs_ok=False)
+
+
+def test_only_the_workflow_runner_is_a_known_caller() -> None:
+    assert KNOWN_CALLERS == {WORKFLOW_RUNNER}
+
+
+def test_settings_refuse_no_key_a_short_key_and_an_unknown_caller() -> None:
+    url = "postgresql://u:p@localhost:1/none"
+    with pytest.raises(RuntimeError, match="CASE_SERVICE_TOKENS"):
+        Settings(database_url=url, service_tokens={})
+    with pytest.raises(RuntimeError, match="at least"):
+        Settings(database_url=url, service_tokens={WORKFLOW_RUNNER: "x" * (MIN_TOKEN_LENGTH - 1)})
+    with pytest.raises(RuntimeError, match="unknown caller"):
+        Settings(database_url=url, service_tokens={"bff-internal": "x" * MIN_TOKEN_LENGTH})
+
+
+def test_the_app_refuses_calls_with_no_key_a_wrong_key_and_the_key_of_no_route() -> None:
+    app = create_app(make_settings())
+
+    @app.get("/probe")
+    @trusted_service_for(WORKFLOW_RUNNER)
+    async def probe() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    client = TestClient(app)
+    assert client.get("/probe").status_code == 401
+    assert client.get("/probe", headers={"x-service-token": "w" * 30}).status_code == 401
+    assert client.get("/probe", headers=SERVICE_HEADERS).status_code == 200

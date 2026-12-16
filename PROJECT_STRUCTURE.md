@@ -18,6 +18,7 @@ McKesson customer onboarding transformation: AI-assisted onboarding for pharmace
           |  internal HTTP (service tokens / X-API-Key)
           v
    +-- services/mckesson-onboard-user-service        users, tenants, roles, permissions (owns writes to onboard.user*)
+   +-- services/mckesson-onboard-case-service        onboarding cases: the case, its sites, start values, identifiers, workflow init/start (owns writes to runtime.onboarding_case*)
    +-- services/mckesson-onboard-invitation-service  invites a user via user-service + Okta (no DB of its own)
           |
           v
@@ -81,6 +82,7 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 | Service | Role |
 | --- | --- |
 | `mckesson-onboard-user-service` (port 8003) | CRUD for users, tenants (`onboard.user_tenant`), roles/permissions (`auth-groups`, `auth-permissions`, `user-groups`), staff access lookup, Okta linkage fields, soft delete. Runs no migrations. Has a Postman collection. |
+| `mckesson-onboard-case-service` (port 8006) | The onboarding case and what is recorded on it (`/cases...`), called by the workflow runner only. Same layering as user-service. |
 | `mckesson-onboard-workflow-runner` | Runs the workflow controller (`packages/python/mckesson-onboard-workflow-engine`) for each onboarding: inbox consumer, evaluation, timer poller, daily sweep, outbox executor. Structure only so far; no Dockerfile or manifest yet. |
 | `mckesson-onboard-invitation-service` | `POST /invitationService`: records an `invited` user via user-service, has Okta send the invitation email. No database; uses `okta-client`. |
 
@@ -140,7 +142,7 @@ pnpm check:test-layout  # test layout check (docs/testing-standard.md)
 
 Things on disk that CLAUDE.md's structure section does not mention (or mentions differently):
 
-- Not listed: `services/mckesson-onboard-user-service`, `services/mckesson-onboard-invitation-service`, `packages/js/{auth,design-tokens,ui}`, `packages/python/{auth-core,okta-client}`, `docs/`.
+- Not listed: `services/mckesson-onboard-user-service`, `services/mckesson-onboard-case-service`, `services/mckesson-onboard-invitation-service`, `packages/js/{auth,design-tokens,ui}`, `packages/python/{auth-core,okta-client}`, `docs/`.
 - CLAUDE.md lists `knowledge/context/poc-scope.md`, `knowledge/implementation-plans/poc-task-breakdown.md`, and ADRs 0001/0004, but only ADRs 0005 and 0006 and `context/invitation-demo-gaps.md` exist in `knowledge/`.
 - `bff-customer` has grown beyond the "onboarding" description: Okta IDX sign-in, activation/recovery, Okta event hook, legal pages, and a workflow engine (`workflows/`).
 - `pnpm lint:python` does not cover `services/*` or `okta-client`.

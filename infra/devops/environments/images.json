@@ -21,6 +21,12 @@
     "service": "user-service"
   },
   {
+    "image": "case-service",
+    "dockerfile": "services/mckesson-onboard-case-service/Dockerfile",
+    "context": ".",
+    "service": "case-service"
+  },
+  {
     "image": "invitation-service",
     "dockerfile": "services/mckesson-onboard-invitation-service/Dockerfile",
     "context": ".",
