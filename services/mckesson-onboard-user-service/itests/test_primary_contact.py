@@ -180,3 +180,26 @@ async def test_two_simultaneous_contacts_make_one_primary(
     assert a.status_code == b.status_code == 200
     assert sorted([a.json()["is_primary"], b.json()["is_primary"]]) == [False, True]
     assert len(listed["user_uids"]) == 1 and listed["member_count"] == 2
+
+
+async def test_current_user_uid_must_be_a_user_of_the_tenant(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    here, elsewhere = await new_tenant(), await new_tenant()
+    other = (await put(client, elsewhere, contact("someone.else@example.com"))).json()
+    response = await put(
+        client, here, contact("new.address@example.com", current_user_uid=other["user_uid"])
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "current_user_not_in_tenant"
+
+
+async def test_a_disabled_user_is_not_linked_in_as_the_contact(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    first, second = await new_tenant(), await new_tenant()
+    made = (await put(client, first, contact("gone.away@example.com"))).json()
+    disabled = await client.delete(f"/users/{made['user_uid']}")
+    assert disabled.status_code in (200, 204)
+    response = await put(client, second, contact("gone.away@example.com"))
+    assert response.status_code == 409 and response.json()["code"] == "user_disabled"

@@ -15,9 +15,10 @@ from datetime import UTC, datetime
 from mckesson_db.constants import SUPER_TENANT_UID, UserStatus, UserType
 from mckesson_db.models import User
 from mckesson_logging import get_logger
+from sqlalchemy.exc import IntegrityError
 
 from app.audit import Stopwatch, changed_fields
-from app.errors import InactiveDaysRequiredError
+from app.errors import InactiveDaysRequiredError, map_integrity_error
 from app.repository import BounceOutcome, OktaEventResult, UserRepository
 from app.schemas import InactiveUserReport, InactiveUserReportItem, UserCreate, UserOut
 
@@ -129,13 +130,23 @@ class UserService:
         actor: uuid.UUID | None,
     ) -> tuple[uuid.UUID, str, bool]:
         watch = Stopwatch()
-        user_uid, outcome, is_primary = await self._repo.put_primary_contact(
-            tenant_uid,
-            email=email,
-            display_name=display_name,
-            current_user_uid=current_user_uid,
-            actor=actor,
-        )
+        for attempt in (1, 2):
+            try:
+                user_uid, outcome, is_primary = await self._repo.put_primary_contact(
+                    tenant_uid,
+                    email=email,
+                    display_name=display_name,
+                    current_user_uid=current_user_uid,
+                    actor=actor,
+                )
+                break
+            except IntegrityError as exc:
+                # the same address was made by a request for another tenant a moment ago (the
+                # lock is per tenant): the second look finds that user and links it
+                await self._repo.rollback()
+                if attempt == 2:
+                    raise map_integrity_error(exc) from exc
+
         log.info(
             "primary_contact_put",
             tenant_uid=tenant_uid,

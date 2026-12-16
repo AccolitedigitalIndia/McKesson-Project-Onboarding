@@ -32,7 +32,11 @@ class CaseService:
     def __init__(self, repo: CaseRepository) -> None:
         self._repo = repo
 
-    async def _case(self, case_uid: uuid.UUID) -> CaseRow:
+    async def _case(self, case_uid: uuid.UUID, *, lock: bool = False) -> CaseRow:
+        """The case; ``lock`` also takes the case's write lock (until commit), for a route that
+        writes its records."""
+        if lock:
+            await self._repo.lock_case(case_uid)
         case = await self._repo.case_by_uid(case_uid)
         if case is None:
             raise ApiError(404, "case_not_found", "No onboarding case has that uid")
@@ -78,7 +82,11 @@ class CaseService:
 
     async def set_primary_user(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> None:
         watch = Stopwatch()
-        case = await self._case(case_uid)
+        case = await self._case(case_uid, lock=True)
+        if not await self._repo.user_in_tenant(user_uid, case.tenant_uid):
+            raise ApiError(
+                422, "user_not_in_tenant", "The user is not a member of the case's tenant"
+            )
         await self._repo.set_case_primary_user(case.uid, user_uid)
         await self._repo.commit()
         log.info(
@@ -96,7 +104,7 @@ class CaseService:
         ``external_ref`` and the site's own values kept against it. The same request again finds
         what it made. Nothing is made if a Salesforce id belongs to another onboarding."""
         watch = Stopwatch()
-        row = await self._case(case_uid)
+        row = await self._case(case_uid, lock=True)
         case = CaseRef(row.uid, row.tenant_uid)
         parent = next(a for a in accounts if a.parent is None)  # the schema guarantees one
         for entry in accounts:  # check them all first: nothing is made if one is taken
@@ -168,7 +176,7 @@ class CaseService:
         """The start event's values as version 1 (a baseline: a field that has a value is left
         alone). Every key must be a data field and every value of its type, or none is written."""
         watch = Stopwatch()
-        row = await self._case(case_uid)
+        row = await self._case(case_uid, lock=True)
         case = CaseRef(row.uid, row.tenant_uid)
         fields = await self._repo.data_fields(list(values))
         unknown = sorted(set(values) - set(fields))
@@ -206,7 +214,7 @@ class CaseService:
         the tenant of the onboarding, kept after the onboarding ends. The same value again
         changes nothing, unless it was unverified and this verifies it."""
         watch = Stopwatch()
-        row = await self._case(case_uid)
+        row = await self._case(case_uid, lock=True)
         if outside := sorted(set(identifiers) - START_IDENTIFIER_TYPES):
             raise ApiError(
                 422,
@@ -233,7 +241,12 @@ class CaseService:
     async def put_external_ref(self, case_uid: uuid.UUID, system: str, external_id: str) -> None:
         """The opportunity's id in another system, so later events from it find the onboarding."""
         watch = Stopwatch()
-        row = await self._case(case_uid)
+        row = await self._case(case_uid, lock=True)
+        owner = await self._repo.external_ref_owner(system, external_id)
+        if owner is not None and owner != row.uid:
+            raise ApiError(
+                409, "external_ref_in_use", "That id already belongs to another onboarding"
+            )
         await self._repo.add_external_ref(CaseRef(row.uid, row.tenant_uid), system, external_id)
         await self._repo.commit()
         log.info(
@@ -248,7 +261,7 @@ class CaseService:
         """What the framework needs to run the onboarding: its parent account, which every
         account-scope step runs for. Created from the tenant if no accounts were put."""
         watch = Stopwatch()
-        row = await self._case(case_uid)
+        row = await self._case(case_uid, lock=True)
         await self._repo.parent_account(row.uid, row.tenant_uid)
         await self._repo.commit()
         log.info("case_workflow_initialised", onboarding_case_uid=row.uid, duration_ms=watch.ms)

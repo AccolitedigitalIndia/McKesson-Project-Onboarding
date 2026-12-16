@@ -197,6 +197,17 @@ async def test_the_parameters_of_the_action_can_be_set_by_the_step() -> None:
     assert service.case.calls[0][1]["source"] == "employee"
 
 
+async def test_add_external_ref_takes_the_system_from_its_parameters_else_the_source() -> None:
+    op, service = operation("onboard.add_external_ref")
+    await op.call(CTX)
+    assert service.case.calls[0][1]["system"] == "salesforce"
+    op, service = operation(
+        "onboard.add_external_ref", {"params": {"system": "sap"}, "event_type": "x.y"}
+    )
+    await op.call(CTX)
+    assert service.case.calls[0][1]["system"] == "sap"
+
+
 async def test_a_refused_entity_is_a_failure_that_trying_again_cannot_mend() -> None:
     op, service = operation("onboard.create_account")
     service.case.refuse = ApiError(409, "salesforce_id_in_use", "taken")

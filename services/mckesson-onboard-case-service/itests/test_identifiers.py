@@ -67,6 +67,17 @@ async def test_the_opportunity_id_is_kept_against_the_case(
     assert found == [(case, None)]
 
 
+async def test_an_id_that_belongs_to_another_onboarding_is_a_409_not_a_silent_204(
+    client: httpx.AsyncClient, tenant: uuid.UUID
+) -> None:
+    first = (await make_case(client, tenant))["case_uid"]
+    second = (await make_case(client, tenant))["case_uid"]
+    body = {"system": "docusign", "id": sf_id()}
+    assert (await client.put(f"/cases/{first}/external-refs", json=body)).status_code == 204
+    clash = await client.put(f"/cases/{second}/external-refs", json=body)
+    assert clash.status_code == 409 and clash.json()["code"] == "external_ref_in_use"
+
+
 async def test_an_external_ref_needs_a_case_and_a_system(
     client: httpx.AsyncClient, tenant: uuid.UUID
 ) -> None:

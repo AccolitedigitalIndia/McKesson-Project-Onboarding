@@ -86,12 +86,51 @@ async def test_an_envelope_shaped_refusal_is_read_too() -> None:
     client = make(
         CaseServiceClient,
         lambda r: httpx.Response(
-            403, json={"error": {"code": "forbidden", "message": "no", "reference": "r"}}
+            422, json={"error": {"code": "invalid_values", "message": "no", "reference": "r"}}
         ),
     )
     with pytest.raises(ApiError) as caught:
         await client.start_workflow(CASE)
-    assert (caught.value.status_code, caught.value.code) == (403, "forbidden")
+    assert (caught.value.status_code, caught.value.code) == (422, "invalid_values")
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+async def test_a_refusal_about_our_own_setup_is_an_outage_not_the_senders_error(
+    status: int,
+) -> None:
+    client = make(
+        CaseServiceClient, lambda r: httpx.Response(status, json={"code": "unauthorized"})
+    )
+    with pytest.raises(ServiceUnavailable):
+        await client.init_workflow(CASE)
+
+
+async def test_only_the_case_not_found_answer_means_no_case() -> None:
+    missing = make(
+        CaseServiceClient, lambda r: httpx.Response(404, json={"code": "case_not_found"})
+    )
+    assert await missing.case_by_opportunity("006-1") is None
+    wrong_route = make(CaseServiceClient, lambda r: httpx.Response(404, json={"detail": "x"}))
+    with pytest.raises(ServiceUnavailable):
+        await wrong_route.case_by_opportunity("006-1")
+
+
+async def test_an_opportunity_id_cannot_change_the_path() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(404, json={"code": "case_not_found"})
+
+    client = make(CaseServiceClient, handler)
+    for ident in ("006/../x", "006?x=1", "006#f", "50%"):
+        await client.case_by_opportunity(ident)
+    assert seen == [
+        "/cases/by-opportunity/006%2F..%2Fx",
+        "/cases/by-opportunity/006%3Fx%3D1",
+        "/cases/by-opportunity/006%23f",
+        "/cases/by-opportunity/50%25",
+    ]
 
 
 async def test_a_5xx_a_timeout_and_no_connection_are_unavailable() -> None:

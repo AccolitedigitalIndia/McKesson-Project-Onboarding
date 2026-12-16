@@ -104,7 +104,33 @@ async def test_the_primary_user_is_linked_and_the_link_can_be_repeated(
     case = await make_case(client, tenant)
     engine = create_async_engine(normalize_url(seeded_database))
     async with engine.connect() as conn:
-        user = (await conn.execute(text('SELECT uid FROM onboard."user" LIMIT 1'))).scalar_one()
+        user = (
+            await conn.execute(
+                text(
+                    'INSERT INTO onboard."user" (user_type, email, display_name, status, '
+                    "created_by, updated_by) VALUES ('external', :e, 'Amit', 'pending_approval', "
+                    "'ffffffff-ffff-ffff-ffff-ffffffffffff', "
+                    "'ffffffff-ffff-ffff-ffff-ffffffffffff') "
+                    "RETURNING uid"
+                ),
+                {"e": f"amit.{uuid.uuid4().hex[:8]}@example.com"},
+            )
+        ).scalar_one()
+        await conn.commit()
+    await engine.dispose()
+    stranger = await client.put(
+        f"/cases/{case['case_uid']}/primary-user", json={"user_uid": str(user)}
+    )
+    assert stranger.status_code == 422 and stranger.json()["code"] == "user_not_in_tenant"
+    engine = create_async_engine(normalize_url(seeded_database))
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO onboard.user_tenant (user_uid, tenant_uid, created_by, updated_by) "
+                "VALUES (:u, :t, :u, :u)"
+            ),
+            {"u": user, "t": tenant},
+        )
     await engine.dispose()
     for _ in range(2):
         response = await client.put(
@@ -115,7 +141,6 @@ async def test_the_primary_user_is_linked_and_the_link_can_be_repeated(
     missing = await client.put(
         f"/cases/{case['case_uid']}/primary-user", json={"user_uid": str(uuid.uuid4())}
     )
-    assert missing.status_code == 422
-    assert missing.json()["code"] == "user_not_found"
+    assert missing.status_code == 422  # not a member of the tenant (and no such user)
     absent = await client.put(f"/cases/{uuid.uuid4()}/primary-user", json={"user_uid": str(user)})
     assert absent.status_code == 404

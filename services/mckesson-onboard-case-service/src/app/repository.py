@@ -214,12 +214,33 @@ class CaseRepository:
             {"u": user_uid, "c": case_uid, "sys": SYSTEM},
         )
 
+    async def lock_case(self, case_uid: uuid.UUID) -> None:
+        """Serialise the writers of one onboarding's records until the transaction ends, so a retry
+        that arrives while the first attempt still runs waits instead of racing it."""
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:c AS text), 2))"),
+            {"c": str(case_uid)},
+        )
+
+    async def user_in_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+        return bool(
+            (
+                await self.session.execute(
+                    text(
+                        "SELECT 1 FROM onboard.user_tenant WHERE user_uid = :u AND tenant_uid = :t"
+                    ),
+                    {"u": user_uid, "t": tenant_uid},
+                )
+            ).first()
+        )
+
     async def start_case(self, case_uid: uuid.UUID) -> None:
-        """The workflow starts now, not when the (empty) onboarding was created at intake."""
+        """The workflow starts now, not when the (empty) onboarding was created at intake. The
+        first start counts: the same call again keeps the time."""
         await self.session.execute(
             text(
-                "UPDATE runtime.onboarding_case SET started_at = now(), updated_by = :sys "
-                "WHERE uid = :c"
+                "UPDATE runtime.onboarding_case SET started_at = COALESCE(started_at, now()), "
+                "updated_by = :sys WHERE uid = :c AND started_at IS NULL"
             ),
             {"sys": SYSTEM, "c": case_uid},
         )
@@ -271,7 +292,23 @@ class CaseRepository:
         parent_uid: uuid.UUID | None,
     ) -> tuple[uuid.UUID, bool]:
         """An account of the onboarding, and whether this call created it. The same key again
-        finds the account it made."""
+        finds the account it made. An onboarding has one parent: an earlier ``init`` (or an earlier
+        event) may have made it under another key, and then it takes this key and name."""
+        if parent_uid is None:
+            adopted = (
+                await self.session.execute(
+                    text(
+                        "UPDATE runtime.onboarding_case_account SET account_key = :k, name = :n, "
+                        "updated_by = :sys WHERE onboarding_case_uid = :c "
+                        "AND parent_account_uid IS NULL AND account_key <> :k "
+                        "AND NOT EXISTS (SELECT 1 FROM runtime.onboarding_case_account x "
+                        "WHERE x.onboarding_case_uid = :c AND x.account_key = :k) RETURNING uid"
+                    ),
+                    {"sys": SYSTEM, "c": case.uid, "k": key, "n": name},
+                )
+            ).scalar_one_or_none()
+            if adopted is not None:
+                return adopted, False
         created = (
             await self.session.execute(
                 text(

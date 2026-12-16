@@ -331,7 +331,7 @@ class UserRepository:
         return tenant.uid, True
 
     async def _tenant_of_number(self, id_value: str) -> uuid.UUID | None:
-        return await self._session.scalar(
+        found: uuid.UUID | None = await self._session.scalar(
             text(
                 "SELECT tenant_uid FROM runtime.tenant_id "
                 "WHERE id_type = 'salesforce_account' AND id_value = :v "
@@ -339,6 +339,7 @@ class UserRepository:
             ),
             {"v": id_value},
         )
+        return found
 
     async def create_customer_tenant(
         self, tenant_code: str, name: str, salesforce_account_id: str, actor: uuid.UUID | None
@@ -492,6 +493,15 @@ class UserRepository:
             raise ApiError(404, "not_found", "User not found")
         return row[0], bool(row[1]), bool(row[2])
 
+    async def rollback(self) -> None:
+        await self._session.rollback()
+
+    async def _is_disabled(self, user_uid: uuid.UUID) -> bool:
+        status = await self._session.scalar(
+            text('SELECT status FROM onboard."user" WHERE uid = :u'), {"u": user_uid}
+        )
+        return bool(status == "disabled")
+
     async def put_primary_contact(
         self,
         tenant_uid: uuid.UUID,
@@ -511,6 +521,12 @@ class UserRepository:
         by = actor or SYSTEM_USER_UID
         await self._lock_tenant_users(tenant_uid)
         if current_user_uid is not None:
+            if not await self._is_member(current_user_uid, tenant_uid):
+                raise ApiError(
+                    422,
+                    "current_user_not_in_tenant",
+                    "current_user_uid is not a user of the tenant",
+                )
             current_email, current_primary, untouched = await self._untouched(current_user_uid)
             if current_email.strip().lower() == email.lower():
                 await self._session.commit()
@@ -542,6 +558,8 @@ class UserRepository:
         known = await self._user_by_email(email)
         if known is not None:
             user_uid, user_is_primary = known
+            if await self._is_disabled(user_uid):
+                raise ApiError(409, "user_disabled", "The contact's account is disabled")
             if existing_primary is not None and user_is_primary and user_uid != existing_primary:
                 raise ApiError(
                     409,

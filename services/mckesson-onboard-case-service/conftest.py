@@ -109,6 +109,7 @@ async def tenant(seeded_database: str) -> AsyncIterator[uuid.UUID]:
             text("DELETE FROM runtime.onboarding_case_account WHERE tenant_uid = :t"), p
         )
         await conn.execute(text("DELETE FROM runtime.onboarding_case WHERE tenant_uid = :t"), p)
+        await conn.execute(text("DELETE FROM onboard.user_tenant WHERE tenant_uid = :t"), p)
         await conn.execute(text("DELETE FROM onboard.tenant WHERE uid = :t"), p)
     await engine.dispose()
 

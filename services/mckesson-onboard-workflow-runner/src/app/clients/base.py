@@ -14,6 +14,20 @@ log = get_logger(__name__)
 SYSTEM_ACTOR = "ffffffff-ffff-ffff-ffff-ffffffffffff"  # who the runner acts as (SYSTEM_USER_UID)
 
 
+# a service answering these says something about the runner's own setup, not about the event
+_OUR_FAULT = frozenset({401, 403, 408, 429})
+
+
+def _error_code(response: httpx.Response) -> str | None:
+    """The ``code`` of a service's error body, if it has one."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    code = body.get("code") if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None
+
+
 class ServiceClient:
     """Base of the clients. ``http`` is an ``httpx.AsyncClient`` (tests pass one on a mock
     transport); the base URL and key are set on it by the caller that builds it."""
@@ -56,9 +70,22 @@ class ServiceClient:
         if response.status_code >= 500:
             self._log(name, "unavailable", response.status_code, started)
             raise ServiceUnavailable(self.service, f"status {response.status_code}")
-        if response.status_code == 404 and ok_404:
+        if response.status_code == 404 and ok_404 and _error_code(response) == "case_not_found":
             self._log(name, "not_found", 404, started)
             return None
+        if response.status_code in _OUR_FAULT or (
+            response.status_code == 404 and _error_code(response) is None
+        ):
+            # our token is wrong, we are not allowed, or the route is not there (a wrong base
+            # URL): the sender did nothing wrong, so it is an outage, not a refusal to relay
+            self._log(name, "misconfigured", response.status_code, started)
+            log.error(
+                "service_call_misconfigured",
+                service=self.service,
+                route=name,
+                status_code=response.status_code,
+            )
+            raise ServiceUnavailable(self.service, f"status {response.status_code}")
         if response.status_code >= 400:
             self._log(name, "refused", response.status_code, started)
             raise to_api_error(response)

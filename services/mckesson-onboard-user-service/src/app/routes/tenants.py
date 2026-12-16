@@ -61,7 +61,7 @@ async def put_primary_contact(
         current_user_uid=body.current_user_uid,
         actor=actor,
     )
-    return PrimaryContactOut(user_uid=user_uid, outcome=outcome, is_primary=is_primary)  # type: ignore[arg-type]
+    return PrimaryContactOut(user_uid=user_uid, outcome=outcome, is_primary=is_primary)
 
 
 @router.get("/{tenant_uid}/primary-users", response_model=PrimaryUsersOut)

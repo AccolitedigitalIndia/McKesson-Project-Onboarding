@@ -67,6 +67,40 @@ async def test_start_stamps_the_start_time_and_can_be_repeated(
     assert found == [(True,)]
 
 
+async def test_a_repeated_start_keeps_the_first_start_time(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    case = (await make_case(client, tenant))["case_uid"]
+    await client.post(f"/cases/{case}/workflow/start")
+    first = await rows(
+        seeded_database, "SELECT started_at FROM runtime.onboarding_case WHERE uid=:c", c=case
+    )
+    await client.post(f"/cases/{case}/workflow/start")
+    again = await rows(
+        seeded_database, "SELECT started_at FROM runtime.onboarding_case WHERE uid=:c", c=case
+    )
+    assert first == again and first[0][0] is not None
+
+
+async def test_accounts_after_init_adopt_the_parent_init_made(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    """A start event with no accounts, then one with accounts (S01 restarted): one parent."""
+    case = (await make_case(client, tenant))["case_uid"]
+    await client.post(f"/cases/{case}/workflow/init")
+    body = {"accounts": [{**parent(), "key": "main"}, {**site(), "parent": "main"}]}
+    assert (await client.put(f"/cases/{case}/accounts", json=body)).status_code == 200
+    found = await rows(
+        seeded_database,
+        "SELECT account_key, parent_account_uid IS NULL FROM runtime.onboarding_case_account "
+        "WHERE onboarding_case_uid = :c ORDER BY 2 DESC, 1",
+        c=case,
+    )
+    assert found == [("main", True), ("site_1", False)]
+    await client.post(f"/cases/{case}/workflow/init")  # still finds exactly that parent
+    assert (await validate(client, case))[:1] != ["parent_account_missing"]
+
+
 async def test_a_case_with_nothing_recorded_lists_what_is_missing(
     client: httpx.AsyncClient, tenant: uuid.UUID
 ) -> None:

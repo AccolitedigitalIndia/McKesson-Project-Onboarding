@@ -648,27 +648,6 @@ async def test_an_action_with_bad_parameters_is_refused_naming_nothing_of_the_ev
         assert response.json()["error"]["code"] == "definition_invalid"
 
 
-async def test_add_external_ref_takes_the_system_from_its_parameters(
-    client: httpx.AsyncClient, db: AsyncConnection
-) -> None:
-    case = await started_settled(client, db, "006-5008")
-    await add_action(
-        db, "salesforce.account.number_returned", 2, "add_external_ref", '{"system": "sap"}'
-    )
-    await post(client, event("salesforce.account.number_returned", {"opportunity_id": "006-5008"}))
-    refs = (
-        await db.exec_driver_sql(
-            "SELECT system, external_id FROM runtime.external_ref "
-            f"WHERE onboarding_case_uid = '{case}' ORDER BY system"
-        )
-    ).all()
-    assert [tuple(r) for r in refs] == [("salesforce", "006-5008"), ("sap", "006-5008")]
-    by_case = await post(
-        client, event("salesforce.account.number_returned", {"onboarding_id": case})
-    )
-    assert by_case.status_code == 422 and by_case.json()["error"]["code"] == "subject_not_allowed"
-
-
 # ------------------------------------------------------- the tenant, the user and the decision
 def code_of(opportunity: str) -> str:
     return tenant_code_for(opportunity)

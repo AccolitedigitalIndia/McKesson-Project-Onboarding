@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 from app.clients.base import ServiceClient
 
@@ -54,7 +55,7 @@ class CaseServiceClient(ServiceClient):
         response = await self._call(
             "case_by_opportunity",
             "GET",
-            f"/cases/by-opportunity/{opportunity_id}",
+            f"/cases/by-opportunity/{quote(opportunity_id, safe='')}",
             ok_404=True,
         )
         return _ref(response.json()) if response is not None else None

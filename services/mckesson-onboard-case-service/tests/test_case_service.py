@@ -26,6 +26,12 @@ class FakeRepo:
     committed: int = 0
     written: list[str] = field(default_factory=list)
 
+    async def lock_case(self, case_uid: uuid.UUID) -> None:
+        return None
+
+    async def user_in_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+        return True
+
     async def customer_type_uid(self, key: str) -> uuid.UUID | None:
         return self.customer_type
 

@@ -189,7 +189,10 @@ class CreateAccountOperation(EntityOperation):
         if not event.accounts:
             return  # an event with no accounts makes none
         accounts = [a.model_dump(mode="json", exclude_none=True) for a in event.accounts]
-        await self.client.clients.case.put_accounts(ctx.onboarding_case_uid, {"accounts": accounts})
+        await self.client.clients.case.put_accounts(
+            ctx.onboarding_case_uid,
+            {"accounts": accounts, "source_system": params["source_system"]},
+        )
 
     def note(self, event: EventIn) -> str:
         sites = sum(1 for a in event.accounts if a.parent is not None)
