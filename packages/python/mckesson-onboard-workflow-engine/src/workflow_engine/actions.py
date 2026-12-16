@@ -26,7 +26,12 @@ action type               params                                       payload
                           role key: the task is given to the person of
                           that role who was given a task least
                           recently; ``role`` is who it is for when
-                          nobody holds that role)
+                          nobody holds that role), ``auto_assign_owner``
+                          (a role key: the task asks a person to pick the
+                          case owner; the person of that role who owns
+                          the fewest open cases is made the owner
+                          instead, and the task is made only if nobody
+                          holds the role)
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
 ``invite_user``           (none)                                       ``what``, ``goes_to``
@@ -112,6 +117,7 @@ _ALLOWED = {
         "answers",
         "open_question",
         "assign_round_robin",
+        "auto_assign_owner",
         "only_if",
         "when",
         "rule",
@@ -226,6 +232,15 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
             problems.append(
                 "assign_round_robin is a role key such as 'onboarding.specialist': the person of "
                 "that role who was given a task least recently gets this one"
+            )
+        owner_pool = action.params.get("auto_assign_owner")
+        if owner_pool is not None and not (
+            isinstance(owner_pool, str) and _ROLE_KEY.match(owner_pool)
+        ):
+            problems.append(
+                "auto_assign_owner is a role key such as 'onboarding.specialist': the person of "
+                "that role who owns the fewest open cases becomes the owner, and the task is only "
+                "needed when nobody holds the role"
             )
     for marker in ("rule", "part"):
         if marker in action.params and not isinstance(action.params[marker], str):
@@ -430,6 +445,8 @@ def plan_actions(
                 payload["assign_round_robin"] = current_role(
                     str(action.params["assign_round_robin"])
                 )
+            if action.params.get("auto_assign_owner"):
+                payload["auto_assign_owner"] = current_role(str(action.params["auto_assign_owner"]))
         elif action.action_type == "invite_user":
             # the person is the onboarding's primary contact: the sender finds them, so the
             # payload holds no email

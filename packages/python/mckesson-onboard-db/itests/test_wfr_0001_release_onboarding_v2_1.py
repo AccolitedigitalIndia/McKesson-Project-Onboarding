@@ -464,3 +464,39 @@ async def test_wfr_0003_gives_the_invitation_tasks_round_robin_and_keeps_version
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()
+
+
+# ---------------------------------------------------------------- WFR_0004 (the case owner)
+OWNER_PICK = (
+    "SELECT a->'params'->>'role', a->'params'->>'auto_assign_owner' "
+    "FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid, "
+    "jsonb_array_elements(v.definition_snapshot->'steps') s, jsonb_array_elements(s->'actions') a "
+    "WHERE w.workflow_key = 'onboarding_v2' AND s->>'code' = 'S02' AND v.version_no = {version} "
+    "AND a->>'action_type' = 'create_task' AND a->'params'->>'title' LIKE 'Assign the case%'"
+)
+
+
+async def test_wfr_0004_lets_the_system_pick_the_case_owner_and_keeps_version_3(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    try:
+        await _make_admin(engine)
+        alembic("downgrade", revision_before("WFR_0001"))
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        alembic("upgrade", "WFR_0004")
+        assert [(r[0], r[1]) for r in await _versions(engine)] == [
+            (1, "retired"),
+            (2, "retired"),
+            (3, "retired"),
+            (4, "published"),
+        ]
+        async with engine.connect() as c:
+            assert await scalar(c, CURRENT) == 4
+            v4 = (await c.execute(text(OWNER_PICK.format(version=4)))).one()
+            v3 = (await c.execute(text(OWNER_PICK.format(version=3)))).one()
+        # the Team Lead is who picks when nobody holds the Onboarding Specialist role
+        assert tuple(v4) == ("onboarding.team_lead", "onboarding.specialist")
+        assert tuple(v3) == ("onboarding.team_lead", None), "version 3 is as it was released"
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()

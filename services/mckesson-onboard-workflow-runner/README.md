@@ -354,8 +354,16 @@ at once go to two people. The person is stored in `runtime.task.for_user_uid` (m
 `assigned_to` and `assigned_to_name`; the role stays on the task as its fallback address, so if nobody holds the role the
 task goes to the role as any other (`task_assignment_fell_back_to_role` is logged). Release `onboarding_v2` version 3
 (`WFR_0003`) uses it for the four invitation tasks of Step 2 (48-hour reach-out, invitation failed, bounce, 72-hour
-lock-out): round robin over `onboarding.specialist`, fallback `onboarding.team_lead`. "Assign the case" and the shell account
-are not round robin. Not built: skipping a person who is away, or weighting by open work.
+lock-out): round robin over `onboarding.specialist`, fallback `onboarding.team_lead`.
+
+**The case owner, picked by the system (`auto_assign_owner`).** The task "Assign the case: pick the Onboarding Specialist
+who owns it" carries `"auto_assign_owner": "onboarding.specialist"` (release version 4, `WFR_0004`). When its row runs, the
+sender picks the owner instead of a person: the same people as above, the one who owns the fewest open cases (active, on
+hold or postponed) first, ties to who was given a case longest ago, then by name (`StaffRepository.next_owner`, under a
+lock). The owner is set through the event `command_center.case.assigned`, the event and checks a person's answer would
+use, inside a savepoint; the task is kept in the history as done with the outcome `auto_assigned`. If nobody holds the
+role, or the owner is refused, the task is made as before and the Team Lead picks (`case_owner_left_to_a_person` is
+logged); a case that already has an owner gets no task. The shell account task is not round robin. Not built: skipping a person who is away, or weighting by open work.
 
 **Step 2 settings (`app/step2_settings.py`, Configurator routes `/configurator/step2-settings`).** The reach-out
 (48 hours) and lock-out (72 hours) timers of step S02 are `schedule_event` actions, so they are part of the workflow

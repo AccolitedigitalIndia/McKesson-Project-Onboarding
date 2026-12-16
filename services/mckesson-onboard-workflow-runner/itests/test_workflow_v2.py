@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 import pytest
+import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.executor.base import PermanentFailure
@@ -48,6 +49,29 @@ OWNER = (
     "00000000-0000-0000-0002-000000000101"  # the test Onboarding Specialist (006_staff_users.sql)
 )
 TEAM_LEAD = "00000000-0000-0000-0002-000000000102"
+
+
+SPECIALISTS = (
+    "SELECT ug.user_uid FROM onboard.user_group ug JOIN onboard.auth_group g "
+    "ON g.uid = ug.group_uid WHERE g.group_name = 'onboarding.specialist'"
+)
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def a_person_picks_the_owner(db: AsyncConnection) -> None:  # noqa: F811
+    """The tests of this module walk the manual path of "Assign the case": nobody holds the
+    Onboarding Specialist role, so the system picks no owner and the Team Lead gets the task.
+    ``answer`` brings OWNER back when a test names him. (The automatic pick has its own tests in
+    ``test_auto_assign_owner.py``.) Rolled back with the test."""
+    await db.exec_driver_sql(
+        f"UPDATE onboard.\"user\" SET status = 'disabled' WHERE uid IN ({SPECIALISTS})"
+    )
+
+
+async def bring_back_specialists(db: AsyncConnection) -> None:  # noqa: F811
+    await db.exec_driver_sql(
+        f"UPDATE onboard.\"user\" SET status = 'active' WHERE uid IN ({SPECIALISTS})"
+    )
 
 
 # ---------------------------------------------------------------- helpers
@@ -110,6 +134,10 @@ async def answer(
     **body: Any,
 ) -> httpx.Response:
     task = await task_id(db, case, title_start)
+    if body.get("owner_user_uid") == OWNER:
+        await db.exec_driver_sql(
+            f"UPDATE onboard.\"user\" SET status = 'active' WHERE uid = '{OWNER}'"
+        )
     return await client.post(
         f"/tasks/{task}/approve", json={"actor": "a.shah", "answer": status, **body}
     )
@@ -517,6 +545,7 @@ async def test_the_assign_task_names_the_role_and_the_staff_list_offers_its_user
     (assign,) = [t for t in listed if t["title"].startswith(ASSIGN)]
     (option,) = assign["answer_options"]
     assert option["ask_owner"] is True and option["owner_role"] == "onboarding.specialist"
+    await bring_back_specialists(db)
     staff = await client.get("/staff", params={"role": option["owner_role"]})
     assert staff.status_code == 200
     assert [s["user_id"] for s in staff.json()] == [OWNER]  # one test user for the role
@@ -527,6 +556,7 @@ async def test_the_assign_task_names_the_role_and_the_staff_list_offers_its_user
 async def test_there_is_a_test_user_for_each_internal_role(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
+    await bring_back_specialists(db)
     roles = await rows(
         db,
         "SELECT g.group_name FROM onboard.auth_group g WHERE g.role_type = 'internal' "
@@ -605,6 +635,18 @@ async def test_the_four_invitation_tasks_go_round_the_specialists_with_the_team_
     assert [t for t, (_, pool) in by_title.items() if pool is None] == [
         t for t in by_title if t.startswith(("Assign the case", "Create the shell account"))
     ]
+    # "Assign the case" has the system pick the owner, and falls back to the Team Lead's pick
+    (owner_pool,) = (
+        await db.exec_driver_sql(
+            "SELECT a.params->>'auto_assign_owner' FROM config.workflow_step_action a "
+            "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+            "JOIN config.workflow_version v ON v.uid = s.workflow_version_uid "
+            "JOIN config.workflow w ON w.uid = v.workflow_uid "
+            "WHERE w.workflow_key = 'onboarding_v2' AND v.status = 'published' "
+            "AND s.code = 'S02' AND a.params->>'title' LIKE 'Assign the case%'"
+        )
+    ).one()
+    assert owner_pool == "onboarding.specialist"
 
 
 async def test_after_48_hours_the_team_lead_gets_a_task_and_the_customer_no_email(

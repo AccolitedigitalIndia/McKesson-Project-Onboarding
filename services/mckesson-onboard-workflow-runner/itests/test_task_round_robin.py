@@ -61,6 +61,10 @@ async def people(world: World) -> AsyncIterator[list[uuid.UUID]]:
     async with world.engine.begin() as conn:
         ids = ", ".join(f"'{u}'" for u in made) or "NULL"
         await conn.exec_driver_sql(f"DELETE FROM runtime.task WHERE for_user_uid IN ({ids})")
+        await conn.exec_driver_sql(
+            "UPDATE runtime.onboarding_case SET owner_user_uid = NULL "
+            f"WHERE owner_user_uid IN ({ids})"
+        )
         await conn.exec_driver_sql(f"DELETE FROM onboard.user_group WHERE user_uid IN ({ids})")
         await conn.exec_driver_sql(f"DELETE FROM onboard.user_tenant WHERE user_uid IN ({ids})")
         await conn.exec_driver_sql(f'DELETE FROM onboard."user" WHERE uid IN ({ids})')
