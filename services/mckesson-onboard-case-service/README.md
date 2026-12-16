@@ -34,7 +34,6 @@ route is idempotent. Errors are `{"code", "message"}` (a validation failure is 4
 | `POST /cases/{uid}/workflow/start` | - | `204` (stamps `started_at`) | 404 `case_not_found` |
 | `POST /cases/{uid}/records/validate` | `{"required_values": [KEY], "required_identifiers": [KEY]}` (both default `[]`) | `200` `{"problems": [code]}` in this order: `parent_account_missing`, `site_salesforce_id_missing`, `<key>_missing` for each missing value, then for each missing identifier. Read-only. The user checks (`contact_user_missing`, `primary_user_conflict`) are the runner's, from user-service | 404 `case_not_found` |
 
-Design: `docs/superpowers/specs/2026-12-16-case-service-design.md`.
 
 ```bash
 pnpm --filter @mckesson/case-service test        # unit tests
