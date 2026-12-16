@@ -56,7 +56,7 @@ from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
 from app.runtime.scheduled import run_scheduler
 from app.temporal.runner_activities import Activities
-from app.temporal.worker import run_worker as run_temporal_worker
+from app.temporal.service import run_temporal
 from app.testui import routes as testui_routes
 
 configure_logging()
@@ -152,7 +152,7 @@ def create_app(
                 send_timeout_seconds=resolved.executor_send_timeout_seconds,
             )
             temporal = asyncio.create_task(
-                run_temporal_worker(resolved, stop, activities=activities.all()),
+                run_temporal(resolved, stop, sessions, activities.all()),
                 name="temporal-worker",
             )
         log.info(

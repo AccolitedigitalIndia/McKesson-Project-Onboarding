@@ -29,6 +29,8 @@ MODULES = [
     "app.runtime.inbox_signal",
     "app.temporal",
     "app.temporal.activities",
+    "app.temporal.bridge",
+    "app.temporal.service",
     "app.temporal.client",
     "app.temporal.models",
     "app.temporal.runner_activities",
