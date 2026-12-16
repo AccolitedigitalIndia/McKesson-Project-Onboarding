@@ -11,6 +11,8 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from integration_core import AuditConfig, Timeouts
+
 from app.callers import KNOWN_CALLERS
 
 MIN_TOKEN_LENGTH = 24
@@ -18,6 +20,9 @@ MIN_TOKEN_LENGTH = 24
 RUNNER_ENVIRONMENTS = ("local", "dev", "qa")
 DEFAULT_MAX_PAYLOAD_BYTES = 1_000_000
 DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
+
+
+NPI_DEFAULT_TIMEOUTS = Timeouts(connect=3.0, request=10.0, response=5.0, total=8.0)
 
 
 @dataclass(frozen=True)
@@ -31,11 +36,10 @@ class NpiSettings:
     mode: str = ""
     base_url: str = "https://npiregistry.cms.hhs.gov/api/"
     api_version: str = "2.1"
+    # connect / request / response / whole attempt, from NPI_TIMEOUT_*, then INTEGRATION_TIMEOUT_*.
     # The total is per attempt. All attempts (1 + max_retries) plus the retry waits (up to 5 s)
     # must fit in the catalog timeout of npi.lookup (30 s): 3 * 8 + 5 = 29.
-    connect_timeout_seconds: float = 3.0
-    read_timeout_seconds: float = 5.0
-    total_timeout_seconds: float = 8.0
+    timeouts: Timeouts = NPI_DEFAULT_TIMEOUTS
     # the standard limit per runner process; with several replicas the registry sees the sum
     rate_per_second: float = 5.0
     rate_burst: int = 10
@@ -90,6 +94,8 @@ class Settings:
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
     rules_mode: str = "off"
     npi: NpiSettings = field(default_factory=NpiSettings)
+    # What is archived of each call to an outside system (INTEGRATION_AUDIT_*). Off by default.
+    audit: AuditConfig = field(default_factory=AuditConfig)
 
     @property
     def listen_dsn(self) -> str:
@@ -126,6 +132,25 @@ def _seconds(name: str, default: float) -> float:
     return value
 
 
+def _timeouts(vendor: str, defaults: Timeouts) -> Timeouts:
+    env = dict(os.environ)
+    # NPI_TIMEOUT_READ_SECONDS was the name before the framework split request and response
+    legacy = env.get(f"{vendor}_TIMEOUT_READ_SECONDS")
+    if legacy is not None:
+        env.setdefault(f"{vendor}_TIMEOUT_RESPONSE_SECONDS", legacy)
+    try:
+        return Timeouts.from_env(vendor, env, defaults)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+
+
+def _audit_config() -> AuditConfig:
+    try:
+        return AuditConfig.from_env()
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+
+
 def _npi_settings() -> NpiSettings:
     defaults = NpiSettings()
     url = os.environ.get("NPI_BASE_URL", defaults.base_url).strip()
@@ -136,9 +161,7 @@ def _npi_settings() -> NpiSettings:
         mode=_choice("NPI_MODE", "", ("", "live")),
         base_url=url,
         api_version=os.environ.get("NPI_API_VERSION", defaults.api_version).strip(),
-        connect_timeout_seconds=_seconds("NPI_TIMEOUT_CONNECT_SECONDS", 3.0),
-        read_timeout_seconds=_seconds("NPI_TIMEOUT_READ_SECONDS", 5.0),
-        total_timeout_seconds=_seconds("NPI_TIMEOUT_TOTAL_SECONDS", 8.0),
+        timeouts=_timeouts("NPI", NPI_DEFAULT_TIMEOUTS),
         rate_per_second=_seconds("NPI_RATE_LIMIT_PER_SECOND", 5.0),
         rate_burst=_whole_number("NPI_RATE_LIMIT_BURST", "10"),
         max_retries=_whole_number("NPI_MAX_RETRIES", "2", minimum=0),
@@ -230,4 +253,5 @@ def get_settings() -> Settings:
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
         npi=_npi_settings(),
+        audit=_audit_config(),
     )

@@ -115,13 +115,18 @@ def create_app(
         live = LiveAdapters()
         if resolved.npi.live and adapter_factory is None:
             live_http = httpx.AsyncClient(follow_redirects=False)
-            live = LiveAdapters(npi=build_npi_connector(resolved.npi, live_http))
+            live = LiveAdapters(
+                npi=build_npi_connector(resolved.npi, live_http, audit=resolved.audit)
+            )
             log.info(
                 "live_adapter_enabled",
                 adapter="npi",
                 host=urlsplit(resolved.npi.base_url).hostname,
                 api_version=resolved.npi.api_version,
             )
+            if resolved.audit.enabled:
+                # no archive sink is built yet (ADR-0010 D8): the settings load, nothing is stored
+                log.warning("exchange_audit_enabled_without_sink", adapter="npi")
         services = ExecutorServices(
             adapters=adapter_factory or default_adapters(resolved.adapters_mode, live),
             event_actions=app.state.action_factory,

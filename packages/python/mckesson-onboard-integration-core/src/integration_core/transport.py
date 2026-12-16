@@ -2,12 +2,13 @@
 
 ``HttpTransport.request`` sends one request and handles what is the same for every vendor:
 
-* timeouts (connect, read, and a hard ceiling for one attempt);
+* timeouts (connect, request, response and a hard ceiling for one attempt: ``config.Timeouts``);
 * a short retry for a blip, with ``Retry-After`` and jitter (``retry.py``);
 * the split between "the request never left" (always safe to repeat) and "the request may have
   been processed" (repeated only when the operation is idempotent);
 * the shared error classes (``errors.py``), so the runner never reads a vendor's status code;
-* the correlation id, an optional idempotency key, and one ``ExchangeRecord`` per attempt.
+* the correlation id, an optional idempotency key, and one ``ExchangeRecord`` per attempt
+  when the audit (``config.AuditConfig``) is enabled and a sink is given.
 
 It does not read the body. A vendor may answer 200 with an error inside (the NPI registry does),
 a 404 may be a normal "not found", and only the connector knows which. The transport raises for
@@ -23,12 +24,12 @@ import asyncio
 import random
 import time
 from collections.abc import Awaitable, Callable, Container, Mapping
-from dataclasses import dataclass
 from typing import Any
 
 import httpx
 from mckesson_logging import correlation_headers, get_logger
 
+from integration_core.config import AuditConfig, Timeouts
 from integration_core.errors import (
     AuthError,
     IntegrationError,
@@ -59,20 +60,6 @@ _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout)
 _MAYBE_SENT = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, TimeoutError)
 
 
-@dataclass(frozen=True)
-class Timeouts:
-    """Seconds. ``total`` is the ceiling of one attempt, including a slow trickle of bytes that
-    the per-read timeout would never catch."""
-
-    connect: float = 3.0
-    read: float = 10.0
-    total: float = 30.0
-
-    def __post_init__(self) -> None:
-        if min(self.connect, self.read, self.total) <= 0:
-            raise ValueError("timeouts must be positive")
-
-
 class HttpTransport:
     def __init__(
         self,
@@ -82,6 +69,7 @@ class HttpTransport:
         retry: RetryPolicy | None = None,
         timeouts: Timeouts | None = None,
         sink: ExchangeSink | None = None,
+        audit: AuditConfig | None = None,
         limiter: RateLimiter | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
         rng: random.Random | None = None,
@@ -92,6 +80,7 @@ class HttpTransport:
         self._retry = retry or RetryPolicy()
         self._timeouts = timeouts or Timeouts()
         self._sink = sink
+        self._audit = audit or AuditConfig()
         self._limiter = limiter
         # The last three exist so tests can run the retry logic without really waiting.
         self._sleep = sleep or asyncio.sleep
@@ -131,7 +120,10 @@ class HttpTransport:
             json=json,
             content=content,
             timeout=httpx.Timeout(
-                self._timeouts.total, connect=self._timeouts.connect, read=self._timeouts.read
+                self._timeouts.total,
+                connect=self._timeouts.connect,
+                read=self._timeouts.response,
+                write=self._timeouts.request,
             ),
         )
         waited = 0.0
@@ -250,7 +242,7 @@ class HttpTransport:
         request_id: str | None,
         idempotency_key: str | None,
     ) -> None:
-        if self._sink is None:
+        if self._sink is None or not self._audit.enabled:
             return
         record = ExchangeRecord(
             adapter=self._adapter,
@@ -259,9 +251,19 @@ class HttpTransport:
             url=strip_url_secrets(str(request.url)),
             attempt=attempt,
             request_headers=strip_secret_headers(dict(request.headers)),
-            request_body=capture_body(request.content),
+            request_body=capture_body(
+                request.content,
+                max_bytes=self._audit.max_body_bytes,
+                store=self._audit.store_bodies,
+            ),
             status_code=response.status_code if response is not None else None,
-            response_body=capture_body(response.content) if response is not None else None,
+            response_body=capture_body(
+                response.content,
+                max_bytes=self._audit.max_body_bytes,
+                store=self._audit.store_bodies,
+            )
+            if response is not None
+            else None,
             error=type(failure).__name__ if failure is not None else None,
             duration_ms=round((time.monotonic() - began) * 1000, 2),
             request_id=request_id,

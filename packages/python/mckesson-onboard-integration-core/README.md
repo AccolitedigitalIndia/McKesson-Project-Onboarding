@@ -122,7 +122,8 @@ Say the vendor is `acme` and the operation is `acme.lookup`, answering into `acm
 | Is the operation known, may it be repeated, how long may it take | `config.adapter`, `config.adapter_operation` (`idempotent`, `default_timeout`) | `npi` / `lookup`, true, 30 s |
 | Mode (live or follow `WORKER_ADAPTERS`) | `<VENDOR>_MODE` | `NPI_MODE=live` |
 | Address and API version | `<VENDOR>_BASE_URL`, `<VENDOR>_API_VERSION` | `https://npiregistry.cms.hhs.gov/api/`, `2.1` |
-| Timeouts | `<VENDOR>_TIMEOUT_CONNECT_SECONDS`, `_READ_`, `_TOTAL_` | 3, 10, 30 |
+| Timeouts: connect, request (sending), response (waiting for the answer), whole attempt | `<VENDOR>_TIMEOUT_CONNECT_SECONDS`, `_REQUEST_`, `_RESPONSE_`, `_TOTAL_`, falling back to the framework-wide `INTEGRATION_TIMEOUT_<PART>_SECONDS`, then to 3, 10, 10, 30 (`Timeouts.from_env("<VENDOR>")`; the runner reads them for NPI, and `NPI_TIMEOUT_READ_SECONDS` still works as the response timeout) | 3, 10, 10, 30 |
+| Audit of every request and response (off by default) | `INTEGRATION_AUDIT_ENABLED`, `_STORE_BODIES`, `_MAX_BODY_BYTES`, `_CONTAINER`, `_PATH_PREFIX`, `_HOT_DAYS`, `_COLD_TIER` (`cool`/`cold`/`archive`), `_DELETE_AFTER_DAYS` (`AuditConfig.from_env()`); `AuditConfig.lifecycle_rule()` is the storage policy infrastructure applies | false, true, 65536, `integration-audit`, `exchanges`, 30, `cold`, 2555 |
 | Rate limit (per runner process) | `<VENDOR>_RATE_LIMIT_PER_SECOND`, `<VENDOR>_RATE_LIMIT_BURST` | 5, 10 |
 | Short in-call retries | `<VENDOR>_MAX_RETRIES` | 2 |
 | Retries over minutes (the outbox) | `config.config_parameter`: `outbox_max_attempts`, `outbox_retry_base_seconds` | 5, 30 |
@@ -193,11 +194,11 @@ something other than the registry's JSON.
 
 ## Not built yet
 
-- The **Azure Blob archive of every request and response** (ADR-0010 D8). The transport already builds an
-  `ExchangeRecord` for each attempt, with credential headers and secret query values stripped, and hands it to a
-  sink. No sink writes it yet, so nothing is stored today. Once built, the archive is written once by the
-  transport for every vendor (a connector does nothing for it), and who can read it, how long it is kept and how it
-  is encrypted are set in Azure (RBAC, a lifecycle policy), not in the application.
+- The sink that stores the audit. The settings (`AuditConfig`) and the storage policy exist, and with a sink and
+  `INTEGRATION_AUDIT_ENABLED=true` the transport hands it redacted records (secret-named fields of JSON and form
+  bodies masked; any other body is not kept), but no Blob sink is written yet, so nothing is stored. Once built, it is written once by the
+  transport for every vendor (a connector does nothing for it); who can read it and how it is encrypted are set in
+  Azure (RBAC), and how long it is kept is `AuditConfig` and its lifecycle rule.
 - A circuit breaker and a start-up health call.
 - Real connectors for LexisNexis and HIBCC; they are still simulated.
 - Answers that arrive later, by webhook or by polling (ADR-0010 D9).

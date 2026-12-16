@@ -12,6 +12,7 @@ import pytest
 import structlog
 
 from integration_core import (
+    AuditConfig,
     AuthError,
     ExchangeRecord,
     HttpTransport,
@@ -61,6 +62,7 @@ class Fixture:
             adapter="npi",
             retry=kwargs.pop("retry", POLICY),
             sink=sink,
+            audit=kwargs.pop("audit", AuditConfig(enabled=True)),
             sleep=sleep,
             rng=random.Random(1),
             clock=lambda: 1_000_000.0,
@@ -166,7 +168,7 @@ async def test_a_vendor_that_never_answers_hits_the_total_timeout() -> None:
         return httpx.Response(200)
 
     sink = Sink()
-    fx = Fixture(slow, sink, timeouts=Timeouts(connect=1, read=1, total=0.05))
+    fx = Fixture(slow, sink, timeouts=Timeouts(connect=1, response=1, total=0.05))
     with pytest.raises(OutcomeUnknownError):
         await fx.get(idempotent=False)
     assert sink.records[0].status_code is None and sink.records[0].error == "TimeoutError"
@@ -226,12 +228,12 @@ async def test_a_failing_sink_does_not_fail_the_call() -> None:
 
 async def test_a_json_body_is_recorded() -> None:
     sink = Sink()
-    fx = Fixture(sequence(httpx.Response(200, text="done")), sink)
+    fx = Fixture(sequence(httpx.Response(200, json={"id": "done"})), sink)
     await fx.transport.request(
         "POST", URL, operation="x.create", idempotent=False, json={"name": "a"}
     )
     assert "name" in (sink.records[0].request_body or "")
-    assert sink.records[0].response_body == "done"
+    assert sink.records[0].response_body == '{"id":"done"}'
 
 
 def test_check_status() -> None:

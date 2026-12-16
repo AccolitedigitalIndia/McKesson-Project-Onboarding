@@ -2,20 +2,21 @@
 
 The transport builds an ``ExchangeRecord`` for every attempt, retries included, and gives it to the
 sink it was constructed with. The archive is to be written to Azure Blob (ADR-0010 D8); no sink
-does that yet, so with no sink the records are built and dropped and nothing is stored.
-Secrets (credential headers, secret-looking query parameters) are removed here, before any sink
-sees the record; request and response bodies are kept, size-capped, because they belong to the case.
-Bodies are NOT redacted: a vendor that puts a credential in a body (an OAuth token response) needs
-body redaction added here before the Blob sink is turned on.
+does that yet, so nothing is stored. What is kept, and for how long, is ``AuditConfig``
+(``config.py``).
+Secrets are removed here, before any sink sees the record: credential headers, secret-looking
+query parameters and secret-named fields of a JSON or form body. A body that is neither is not
+kept. Bodies are size-capped, or left out entirely when the audit says so.
 
 A sink must never raise; the transport also guards it, so a failed write cannot fail a vendor call.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 MASK = "***"
@@ -61,13 +62,47 @@ def strip_url_secrets(url: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(pairs, safe="*")))
 
 
-def capture_body(content: bytes | None) -> str | None:
-    """The body as text, capped at ``MAX_BODY_BYTES``. None when there is no body."""
-    if not content:
+_OMITTED = "[body omitted: not JSON or form data]"
+
+
+def _mask_fields(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            k: (MASK if isinstance(k, str) and is_secret_name(k) else _mask_fields(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_mask_fields(v) for v in value]
+    return value
+
+
+def redact_body(text: str) -> str:
+    """The body with every secret-named field masked. JSON and form-encoded bodies are read; any
+    other body cannot be checked, so it is replaced by a marker rather than kept."""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        pairs = parse_qsl(text, keep_blank_values=True)
+        if not pairs or "=" not in text or text.lstrip().startswith(("<", "{", "[")):
+            return _OMITTED
+        return urlencode([(k, MASK if is_secret_name(k) else v) for k, v in pairs], safe="*")
+    if not isinstance(parsed, dict | list):
+        return text
+    return json.dumps(_mask_fields(parsed), separators=(",", ":"), ensure_ascii=False)
+
+
+def capture_body(
+    content: bytes | None, *, max_bytes: int = MAX_BODY_BYTES, store: bool = True
+) -> str | None:
+    """The redacted body as text, capped at ``max_bytes``. None when there is no body or the audit
+    does not keep bodies."""
+    if not content or not store:
         return None
-    if len(content) > MAX_BODY_BYTES:
-        return content[:MAX_BODY_BYTES].decode("utf-8", "replace") + _TRUNCATED
-    return content.decode("utf-8", "replace")
+    text = redact_body(content.decode("utf-8", "replace"))
+    encoded = text.encode("utf-8")
+    if len(encoded) > max_bytes:
+        return encoded[:max_bytes].decode("utf-8", "replace") + _TRUNCATED
+    return text
 
 
 @dataclass(frozen=True)

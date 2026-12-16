@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from integration_core import Timeouts
 
 from app.config import get_settings
 
@@ -19,6 +20,11 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
         "NPI_API_VERSION",
         "NPI_TIMEOUT_CONNECT_SECONDS",
         "NPI_TIMEOUT_READ_SECONDS",
+        "NPI_TIMEOUT_REQUEST_SECONDS",
+        "NPI_TIMEOUT_RESPONSE_SECONDS",
+        "INTEGRATION_TIMEOUT_RESPONSE_SECONDS",
+        "INTEGRATION_AUDIT_ENABLED",
+        "INTEGRATION_AUDIT_COLD_TIER",
         "NPI_TIMEOUT_TOTAL_SECONDS",
         "NPI_RATE_LIMIT_PER_SECOND",
         "NPI_RATE_LIMIT_BURST",
@@ -32,8 +38,7 @@ def test_the_defaults_are_the_simulated_lookup_and_the_standard_limits() -> None
     npi = get_settings().npi
     assert npi.live is False and npi.mode == ""
     assert npi.base_url == "https://npiregistry.cms.hhs.gov/api/" and npi.api_version == "2.1"
-    assert (npi.connect_timeout_seconds, npi.read_timeout_seconds) == (3.0, 5.0)
-    assert npi.total_timeout_seconds == 8.0
+    assert npi.timeouts == Timeouts(connect=3.0, request=10.0, response=5.0, total=8.0)
     assert (npi.rate_per_second, npi.rate_burst, npi.max_retries) == (5.0, 10, 2)
 
 
@@ -51,7 +56,7 @@ def test_every_setting_can_be_changed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NPI_MAX_RETRIES", "0")
     npi = get_settings().npi
     assert (npi.base_url, npi.api_version) == ("https://registry.example/v3/", "3.0")
-    assert (npi.total_timeout_seconds, npi.rate_per_second) == (12.5, 2.0)
+    assert (npi.timeouts.total, npi.rate_per_second) == (12.5, 2.0)
     assert (npi.rate_burst, npi.max_retries) == (4, 0)
 
 
@@ -62,7 +67,9 @@ def test_every_setting_can_be_changed(monkeypatch: pytest.MonkeyPatch) -> None:
         ("NPI_MODE", "yes", "NPI_MODE must be one of"),
         ("NPI_BASE_URL", "http://registry.example/", "must be an https"),
         ("NPI_BASE_URL", "registry.example", "must be an https"),
-        ("NPI_TIMEOUT_READ_SECONDS", "0", "must be more than 0"),
+        ("NPI_TIMEOUT_RESPONSE_SECONDS", "0", "timeouts must be positive"),
+        ("NPI_TIMEOUT_READ_SECONDS", "0", "timeouts must be positive"),
+        ("INTEGRATION_AUDIT_COLD_TIER", "freezer", "COLD_TIER"),
         ("NPI_RATE_LIMIT_PER_SECOND", "fast", "number of seconds"),
         ("NPI_RATE_LIMIT_BURST", "0", "at least 1"),
         ("NPI_MAX_RETRIES", "-1", "at least 0"),
@@ -80,3 +87,25 @@ def test_plain_http_is_allowed_only_locally(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("NPI_BASE_URL", "http://localhost:9000/api/")
     monkeypatch.setenv("ENVIRONMENT", "local")
     assert get_settings().npi.base_url == "http://localhost:9000/api/"
+
+
+def test_the_framework_timeouts_apply_unless_the_vendor_sets_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INTEGRATION_TIMEOUT_RESPONSE_SECONDS", "6")
+    monkeypatch.setenv("NPI_TIMEOUT_REQUEST_SECONDS", "4")
+    timeouts = get_settings().npi.timeouts
+    assert (timeouts.response, timeouts.request) == (6.0, 4.0)
+
+
+def test_the_old_read_timeout_name_still_sets_the_response_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NPI_TIMEOUT_READ_SECONDS", "7")
+    assert get_settings().npi.timeouts.response == 7.0
+
+
+def test_the_audit_is_off_unless_switched_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert get_settings().audit.enabled is False
+    monkeypatch.setenv("INTEGRATION_AUDIT_ENABLED", "true")
+    assert get_settings().audit.enabled is True

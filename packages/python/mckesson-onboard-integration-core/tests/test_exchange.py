@@ -41,10 +41,34 @@ def test_no_body_is_none() -> None:
 
 
 def test_a_body_is_kept_as_text() -> None:
-    assert capture_body('{"a": "é"}'.encode()) == '{"a": "é"}'
+    assert capture_body('{"a": "é"}'.encode()) == '{"a":"é"}'
 
 
 def test_a_large_body_is_cut_and_marked() -> None:
-    out = capture_body(b"x" * (MAX_BODY_BYTES + 10))
+    out = capture_body(b'{"a":"' + b"x" * (MAX_BODY_BYTES + 10) + b'"}')
     assert out is not None and out.endswith("[truncated]")
     assert len(out) < MAX_BODY_BYTES + 50
+
+
+def test_secret_fields_of_a_json_body_are_masked_at_any_depth() -> None:
+    body = (
+        b'{"access_token":"t0k","data":{"client_secret":"s","name":"x"},"items":[{"password":"p"}]}'
+    )
+    out = capture_body(body) or ""
+    assert "t0k" not in out and '"s"' not in out and '"p"' not in out
+    assert '"name":"x"' in out
+
+
+def test_secret_fields_of_a_form_body_are_masked() -> None:
+    out = capture_body(b"grant_type=client_credentials&client_secret=s3cret") or ""
+    assert "s3cret" not in out and "grant_type=client_credentials" in out
+
+
+def test_a_body_that_cannot_be_checked_is_not_kept() -> None:
+    assert "secret" not in (capture_body(b"<xml><secret>s</secret></xml>") or "")
+
+
+def test_bodies_can_be_left_out_and_capped_by_the_audit_settings() -> None:
+    assert capture_body(b'{"a":1}', store=False) is None
+    out = capture_body(b'{"a":"' + b"x" * 100 + b'"}', max_bytes=10) or ""
+    assert out.endswith("...[truncated]") and len(out) < 40

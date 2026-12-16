@@ -12,10 +12,11 @@ from __future__ import annotations
 from typing import Any
 
 from integration_core import (
+    AuditConfig,
+    ExchangeSink,
     HttpTransport,
     RateLimiter,
     RetryPolicy,
-    Timeouts,
     UnexpectedResponseError,
     check_status,
 )
@@ -56,9 +57,16 @@ class NpiConnector:
         return self._parser(body)
 
 
-def build_npi_connector(settings: NpiSettings, http: Any) -> NpiConnector:
+def build_npi_connector(
+    settings: NpiSettings,
+    http: Any,
+    *,
+    audit: AuditConfig | None = None,
+    sink: ExchangeSink | None = None,
+) -> NpiConnector:
     """The connector for the settings. ``http`` is the ``httpx.AsyncClient`` the app owns and
-    closes. Refuses to start (``RuntimeError``) for an API version it has no parser for."""
+    closes. ``audit`` and ``sink`` say what is archived of each exchange (nothing without both).
+    Refuses to start (``RuntimeError``) for an API version it has no parser for."""
     parser = PARSERS.get(settings.api_version)
     if parser is None:
         raise RuntimeError(
@@ -68,11 +76,9 @@ def build_npi_connector(settings: NpiSettings, http: Any) -> NpiConnector:
         http,
         adapter=ADAPTER,
         retry=RetryPolicy(max_retries=settings.max_retries),
-        timeouts=Timeouts(
-            connect=settings.connect_timeout_seconds,
-            read=settings.read_timeout_seconds,
-            total=settings.total_timeout_seconds,
-        ),
+        timeouts=settings.timeouts,
+        audit=audit,
+        sink=sink,
         limiter=RateLimiter(settings.rate_per_second, settings.rate_burst),
     )
     return NpiConnector(
