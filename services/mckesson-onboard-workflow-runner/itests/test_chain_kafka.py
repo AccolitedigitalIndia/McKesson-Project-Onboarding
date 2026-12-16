@@ -57,6 +57,7 @@ async def test_a_secure_voc_message_makes_the_tenant_case_user_and_records_end_t
     opportunity = f"006-chain-{uuid.uuid4().hex[:6]}"
     message = start_message(opportunity_id=opportunity, account_id="001-" + opportunity[-6:])
     message["data"]["contact"] = CONTACT
+    message["data"]["npi"] = "1467949560"
     await publish(kafka, topics[0], message)
 
     async with build_client(db, caller=EVENT_SOURCE, scope=None) as runner:
@@ -99,15 +100,22 @@ async def test_a_secure_voc_message_makes_the_tenant_case_user_and_records_end_t
         "SELECT system, external_id FROM runtime.external_ref "
         f"WHERE onboarding_case_uid = '{case}'",
     ) == [("salesforce", opportunity)]
-    # S01's operations all went through (none failed or dead-lettered), and the lookups started.
-    # S01 itself ends on Sales' review, which waits for the NPI lookup: the Kafka message has no
-    # NPI yet (a gap in the message contract, not in this chain).
+    # the NPI travelled with the message: recorded against the tenant, verified by the S02 lookup
+    assert await rows(
+        db,
+        "SELECT id_type, id_value, status FROM runtime.tenant_id "
+        f"WHERE tenant_uid = '{tenant}' AND id_type = 'npi'",
+    ) == [("npi", "1467949560", "verified")]
+    # every action went through, and S01 waits on Sales' review of what the lookups found
     states = {
         r[0]
         for r in await rows(
-            db,
-            f"SELECT status FROM runtime.outbox_action WHERE onboarding_case_uid = '{case}'",
+            db, f"SELECT status FROM runtime.outbox_action WHERE onboarding_case_uid = '{case}'"
         )
     }
     assert states == {"done"}, states
-    assert (await step_status(db, case)).get("S01") == "started"
+    tasks = await rows(
+        db,
+        f"SELECT title FROM runtime.task WHERE onboarding_case_uid = '{case}' AND status = 'open'",
+    )
+    assert any(t[0].startswith("Sales review") for t in tasks), tasks
