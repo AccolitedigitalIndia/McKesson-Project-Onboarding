@@ -27,8 +27,15 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from app.executor.factory import SenderFactory
-from app.executor.outbox import claim_one, execute_one, worker_name
+from app.executor.outbox import (
+    DEFAULT_MAX_ATTEMPTS,
+    DEFAULT_RETRY_BASE_SECONDS,
+    claim_one,
+    execute_one,
+    worker_name,
+)
 from app.executor.services import ExecutorServices
+from app.repository.parameters import whole_number
 from app.runtime.inbox import Handler, evaluate_case
 from app.temporal.models import EVALUATE_ACTIVITY, EXECUTE_ACTIVITY, EvaluationResult
 
@@ -82,7 +89,18 @@ class Activities:
             status = await session.scalar(
                 text("SELECT status FROM runtime.onboarding_case WHERE uid = :c"), {"c": case}
             )
-        return EvaluationResult(actions=[str(a) for a in actions], closed=status in CLOSED_STATUSES)
+            max_attempts = await whole_number(
+                session, "outbox_max_attempts", case, DEFAULT_MAX_ATTEMPTS
+            )
+            base = await whole_number(
+                session, "outbox_retry_base_seconds", case, DEFAULT_RETRY_BASE_SECONDS
+            )
+        return EvaluationResult(
+            actions=[str(a) for a in actions],
+            closed=status in CLOSED_STATUSES,
+            max_attempts=max_attempts,
+            retry_base_seconds=base,
+        )
 
     async def _due_actions(self, session: AsyncSession, case: uuid.UUID) -> list[uuid.UUID]:
         """The rows of this case that are waiting to be sent: the ones the Decision just queued, and

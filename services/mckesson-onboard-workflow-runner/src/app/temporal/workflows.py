@@ -32,12 +32,20 @@ EVALUATE_FAILURE_PAUSE = timedelta(seconds=5)
 # execute_action: back-off 1 s to 5 min, at most 5 tries. The activity itself dead-letters the
 # row on the last try; this policy stops Temporal retrying beyond that.
 EXECUTE_TIMEOUT = timedelta(seconds=150)  # longer than the claim of a row (2 x the send timeout)
-EXECUTE_RETRY = RetryPolicy(
-    initial_interval=timedelta(seconds=1),
-    backoff_coefficient=2.0,
-    maximum_interval=timedelta(minutes=5),
-    maximum_attempts=5,
-)
+MAX_BACKOFF = timedelta(minutes=5)
+
+
+def execute_retry(result: EvaluationResult) -> RetryPolicy:
+    """The retry rule of a case's sends, from its configuration (phase 4): the parameters
+    ``outbox_max_attempts`` and ``outbox_retry_base_seconds``, the same ones the executor uses."""
+    return RetryPolicy(
+        initial_interval=timedelta(seconds=max(1, result.retry_base_seconds)),
+        backoff_coefficient=2.0,
+        maximum_interval=MAX_BACKOFF,
+        maximum_attempts=max(1, result.max_attempts),
+    )
+
+
 # Start a fresh run (carrying nothing: the state is in PostgreSQL) well before history gets large.
 MAX_TURNS_PER_RUN = 500
 
@@ -94,7 +102,7 @@ class OnboardingWorkflow:
                             EXECUTE_ACTIVITY,
                             action_id,
                             start_to_close_timeout=EXECUTE_TIMEOUT,
-                            retry_policy=EXECUTE_RETRY,
+                            retry_policy=execute_retry(result),
                         )
                         for action_id in result.actions
                     ),

@@ -26,3 +26,7 @@ class EvaluationResult:
 
     actions: list[str] = field(default_factory=list)
     closed: bool = False
+    # the retry rule of this case's sends, read from config.config_parameter (outbox_max_attempts,
+    # outbox_retry_base_seconds): the defaults are the ones the executor uses when none is set
+    max_attempts: int = 5
+    retry_base_seconds: int = 1

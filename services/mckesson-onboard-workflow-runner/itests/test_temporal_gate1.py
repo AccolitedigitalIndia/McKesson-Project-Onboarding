@@ -118,11 +118,11 @@ class Rig:
             self.sessions, handler, default_factory(), services, send_timeout_seconds=15
         )
 
-    async def start_case(self, opportunity: str) -> str:
+    async def start_case(self, opportunity: str, legal_name: str = "Patel Ophthalmology") -> str:
         body = start_event(opportunity, identifiers={"npi": "1234567893"})
         body["values"] = {
             **body["values"],
-            "legal_name": "Patel Ophthalmology",
+            "legal_name": legal_name,
             "address": {"city": "Austin", "state": "TX"},
         }
         response = await self.door.post("/events", json=body)
