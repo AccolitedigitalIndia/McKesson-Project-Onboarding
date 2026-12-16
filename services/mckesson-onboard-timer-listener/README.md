@@ -60,8 +60,36 @@ Every dead letter is logged at ERROR (`timer_dead_lettered`, with `reason`: `mes
 
 One message at a time. That is enough for timers. After a backlog, run a second replica: the key makes two replicas safe.
 
+## Azure setup (for DevOps)
+
+Create these for dev and QA, and mirror them in Terraform. Some can not be changed afterwards.
+
+**The queue**
+- **Tier:** Standard or Premium. Basic does not support scheduled messages, and the runner schedules every timer.
+- **Duplicate detection: on, set when the queue is created. It can not be turned on later.** The runner publishes with the dedupe key as the message id, so a repeat publish (the runner retries a send that failed after its row was saved, and the cut-over republish) is dropped by Service Bus. The runner's door counts a key once as well, so this is a second guard, not the only one. Use the default window of 10 minutes or longer.
+- **Lock duration:** at least 60 seconds, and more than `RUNNER_TIMEOUT_SECONDS` (10 by default): the listener holds the lock while it calls the runner.
+- **Max delivery count:** the default (10) is fine. A timer that fails is not abandoned: the listener puts a copy back on the queue for later (30 s, 60 s, 120 s ... at most 15 min, 20 attempts) and completes the original, so a runner outage does not use up the delivery count.
+- **Dead-letter sub-queue:** keep it, and alert on messages in it (see "Dead letters" above).
+
+**Identities and access** (managed identities; no connection strings outside `ENVIRONMENT=local`). Give each only what it needs, scoped to this one queue:
+- **The workflow runner:** `Azure Service Bus Data Sender`. It only publishes.
+- **The timer-listener:** `Azure Service Bus Data Receiver` and `Azure Service Bus Data Sender`. It receives, and it sends the retry copy.
+- Nobody else gets access to the queue. Whoever can write to it can only deliver timers the runner recorded (the runner refuses any other), but it can still flood the runner with retries.
+
+**Runner settings**
+- `WORKER_TIMER_CARRIER=servicebus`, `WORKER_SERVICEBUS_NAMESPACE` (fully qualified), `WORKER_SERVICEBUS_QUEUE`.
+- In `WORKFLOW_RUNNER_TOKENS`, add the caller `timer-listener` with its own key (at least 24 characters, different from the others).
+- Cut-over only: start once with `WORKER_TIMER_REPUBLISH_ON_START=true`, then switch it off (see the runner README). With Service Bus carrying the timers the polling scheduler is off by default.
+
+**Listener deployment (Helm values)**
+- Image built from the repo root (see the header of the `Dockerfile`); container port **8009**.
+- Probes: liveness `GET /livez`, readiness `GET /health`.
+- Environment: `RUNNER_URL` (for example `http://workflow-runner:8004`), `SERVICEBUS_NAMESPACE`, `SERVICEBUS_QUEUE`, `ENVIRONMENT` (never `local` outside a laptop).
+- Secret: `RUNNER_TIMER_KEY`, the same value as the runner's `timer-listener` entry in `WORKFLOW_RUNNER_TOKENS`.
+- No database and no other secrets. One replica is enough; a second is safe if a backlog builds up.
+
 ## Not done
 
-* Deployment (Helm values, pipeline, secrets), and the Azure queue itself: created by DevOps.
+* The deployment itself (Helm values file, pipeline, secrets) and the Azure queue: created by DevOps from "Azure setup" above.
 * A check against a real queue in CI (the Service Bus emulator would cover it). The tests use fakes for Service Bus and for the runner; the ordering of publish and commit was tried by hand against a real queue.
 * An image-build check in CI (no service has one yet).
