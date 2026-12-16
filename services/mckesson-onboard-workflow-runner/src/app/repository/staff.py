@@ -32,8 +32,8 @@ class StaffRepository:
                 'SELECT DISTINCT u.uid, u.display_name FROM onboard."user" u '
                 "JOIN onboard.user_group ug ON ug.user_uid = u.uid "
                 "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
-                "WHERE g.group_name = :r AND g.is_active AND ug.is_active AND u.user_type = 'internal' "
-                "AND u.status = 'active' "
+                "WHERE g.group_name = :r AND g.is_active AND ug.is_active "
+                "AND u.user_type = 'internal' AND u.status = 'active' "
                 + (
                     "AND EXISTS (SELECT 1 FROM onboard.user_tenant ut "
                     "WHERE ut.user_uid = u.uid AND ut.tenant_uid = ANY(:t)) "
