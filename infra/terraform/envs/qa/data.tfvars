@@ -36,7 +36,7 @@ storage_archive = {
 
   # No app in QA uses a container yet. invitation-service's Okta archive needs one
   # (OKTA_ARCHIVE_CONTAINER) when it is deployed here.
-  containers = []
+  containers = ["3-party-api-logs"] # the archive of third-party API calls (workflow-runner, ADR-0010 D8)
 }
 
 communication = {

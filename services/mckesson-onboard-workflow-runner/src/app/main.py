@@ -16,6 +16,7 @@ import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -112,11 +113,18 @@ def create_app(
         senders = sender_factory or default_senders()
         # the systems called for real: one HTTP client, owned here and closed at shutdown
         live_http: httpx.AsyncClient | None = None
+        archive: Any = None  # the Blob sink of the exchange archive (ADR-0010 D8), when on
         live = LiveAdapters()
         if resolved.npi.live and adapter_factory is None:
             live_http = httpx.AsyncClient(follow_redirects=False)
+            if resolved.audit.enabled:
+                # imported here: the Azure SDK is only needed when the archive is on
+                from integration_storage import BlobExchangeSink
+
+                archive = BlobExchangeSink(resolved.audit)
+                archive.start()
             live = LiveAdapters(
-                npi=build_npi_connector(resolved.npi, live_http, audit=resolved.audit)
+                npi=build_npi_connector(resolved.npi, live_http, audit=resolved.audit, sink=archive)
             )
             log.info(
                 "live_adapter_enabled",
@@ -124,9 +132,6 @@ def create_app(
                 host=urlsplit(resolved.npi.base_url).hostname,
                 api_version=resolved.npi.api_version,
             )
-            if resolved.audit.enabled:
-                # no archive sink is built yet (ADR-0010 D8): the settings load, nothing is stored
-                log.warning("exchange_audit_enabled_without_sink", adapter="npi")
         services = ExecutorServices(
             adapters=adapter_factory or default_adapters(resolved.adapters_mode, live),
             event_actions=app.state.action_factory,
@@ -206,6 +211,8 @@ def create_app(
                 await signal.close()
             if live_http is not None:
                 await live_http.aclose()
+            if archive is not None:
+                await archive.aclose()
             await engine.dispose()
             log.info("worker_stopped")
 

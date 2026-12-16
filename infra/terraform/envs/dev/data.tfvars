@@ -35,7 +35,9 @@ storage_archive = {
   network_bypass    = ["AzureServices"]
   allowed_ip_ranges = []
   allowed_subnets   = []
-  containers        = []
+  # 3-party-api-logs: the archive of third-party API calls (workflow-runner, ADR-0010 D8). Review the plan first:
+  # the list above was not read, so confirm it only creates this container.
+  containers = ["3-party-api-logs"]
 }
 
 communication = {

@@ -119,7 +119,7 @@ class AuditConfig:
     store_bodies: bool = True
     max_body_bytes: int = MAX_BODY_BYTES
     account_url: str = ""  # https://<account>.blob.core.windows.net; required when enabled
-    container: str = "integration-audit"
+    container: str = "3-party-api-logs"
     path_prefix: str = "exchanges"
     hot_days: int = 30
     cold_tier: str = "cold"

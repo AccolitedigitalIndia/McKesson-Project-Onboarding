@@ -88,7 +88,7 @@ def test_lifecycle_rule_moves_to_the_cold_tier_then_deletes() -> None:
     base = rule["definition"]["actions"]["baseBlob"]
     assert base["tierToCold"] == {"daysAfterModificationGreaterThan": 30}
     assert base["delete"] == {"daysAfterModificationGreaterThan": 400}
-    assert rule["definition"]["filters"]["prefixMatch"] == ["integration-audit/exchanges/"]
+    assert rule["definition"]["filters"]["prefixMatch"] == ["3-party-api-logs/exchanges/"]
 
 
 def test_blob_path_is_by_day_adapter_and_operation() -> None:

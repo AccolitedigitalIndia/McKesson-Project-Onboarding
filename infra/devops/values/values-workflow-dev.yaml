@@ -54,6 +54,15 @@ services:
       # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the
       # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
       WORKER_TEST_UI: "true"
+      # Archive of every third-party API call (request and response, secrets removed and bodies redacted) to Azure
+      # Blob cold storage (ADR-0010 D8; packages/python/blob-storage). Off until Terraform has created the container and
+      # given id-workflow-runner-dev "Storage Blob Data Contributor" on it (infra/terraform/envs/dev); then "true".
+      # It has no effect while NPI_MODE is not live: no call is made, so nothing is archived.
+      INTEGRATION_AUDIT_ENABLED: "false"
+      INTEGRATION_AUDIT_ACCOUNT_URL: https://stmckessondev01.blob.core.windows.net
+      INTEGRATION_AUDIT_CONTAINER: 3-party-api-logs
+      INTEGRATION_AUDIT_COLD_TIER: cold
+      INTEGRATION_AUDIT_HOT_DAYS: "30"
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL } # shared: same database
       # JSON {"bff-internal": "<key>"}: a key per calling service, each 24+ characters. The runner (formerly the
