@@ -24,6 +24,7 @@ from app.errors import ApiError
 from app.permissions import RUNNER
 from app.repository.view import ViewRepository
 from app.runtime.scheduled import deliver_due
+from app.temporal.client import wake_case
 from app.tenant_code import tenant_code_for
 from app.testui import service
 from app.testui.schemas import (
@@ -72,9 +73,11 @@ async def workflows(session: Session, trashed: bool = False) -> list[WorkflowIte
 @trusted_service_for(BFF_INTERNAL)
 async def workflow(onboarding_id: uuid.UUID, session: Session, request: Request) -> WorkflowDetail:
     """Where the onboarding stands (each step) and which events it is waiting for."""
-    return await service.workflow_detail(
+    detail = await service.workflow_detail(
         ViewRepository(session), onboarding_id, request.app.state.rules
     )
+    detail.temporal_url = request.app.state.temporal_run_url(str(onboarding_id))
+    return detail
 
 
 @api.post("/workflows/{onboarding_id}/trash")
@@ -112,6 +115,10 @@ async def move_time(
     delivered = await deliver_due(
         request.app.state.session_factory, request.app.state.action_factory, case_uid=onboarding_id
     )
+    client = request.app.state.temporal_client
+    if client is not None and moved:
+        # the workflow keeps a timer for each event at its old time: have it look again now
+        await wake_case(client, request.app.state.temporal_settings, str(onboarding_id))
     return {"events_moved": moved, "events_delivered": delivered}
 
 

@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from temporalio.client import Client
 
 from app.config import Settings
 from app.runtime.inbox_signal import InboxSignal
@@ -21,10 +22,13 @@ async def run_temporal(
     stop: asyncio.Event,
     sessions: async_sessionmaker[AsyncSession],
     activities: Sequence[Callable[..., Any]],
+    on_client: Callable[[Client], None] | None = None,
 ) -> None:
     """Run until ``stop`` is set. The bridge listens on the inbox channel, so an event stored by
     the event door (or raised inside the runner) wakes its case's workflow."""
     client = await connect(settings)
+    if on_client is not None:
+        on_client(client)  # for the routes that wake a case by hand (the dev move-time)
     signal = InboxSignal(settings.listen_dsn)
     await signal.start()
     bridge = asyncio.create_task(

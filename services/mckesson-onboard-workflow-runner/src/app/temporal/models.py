@@ -15,6 +15,13 @@ DELIVER_ACTIVITY = "deliver_scheduled_event"
 WAKE_SIGNAL = "wake"
 
 
+def run_url(ui_url: str, namespace: str, case_uid: str) -> str | None:
+    """The page of a case's workflow in the Temporal web UI, or None if no UI is configured."""
+    if not ui_url:
+        return None
+    return f"{ui_url}/namespaces/{namespace}/workflows/{workflow_id(case_uid)}"
+
+
 def workflow_id(case_uid: str) -> str:
     """One workflow per onboarding case: the id is how the event door finds a running one."""
     return f"case-{case_uid}"

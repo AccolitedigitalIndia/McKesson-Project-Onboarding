@@ -69,6 +69,8 @@ class Settings:
     temporal_address: str = "localhost:7233"
     temporal_namespace: str = "default"
     temporal_task_queue: str = "onboarding"
+    # The web UI of the Temporal server, for the link on the runner page (empty: no link).
+    temporal_ui_url: str = ""
 
     @property
     def listen_dsn(self) -> str:
@@ -201,4 +203,5 @@ def get_settings() -> Settings:
         temporal_address=_text("TEMPORAL_ADDRESS", "localhost:7233"),
         temporal_namespace=_text("TEMPORAL_NAMESPACE", "default"),
         temporal_task_queue=_text("TEMPORAL_TASK_QUEUE", "onboarding"),
+        temporal_ui_url=os.environ.get("TEMPORAL_UI_URL", "").strip().rstrip("/"),
     )

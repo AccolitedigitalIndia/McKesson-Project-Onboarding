@@ -164,6 +164,8 @@ class RequiredDocumentOut(BaseModel):
 
 class WorkflowDetail(BaseModel):
     onboarding_id: uuid.UUID
+    # the case's run in the Temporal web UI (only when the runner is driven by Temporal)
+    temporal_url: str | None = None
     opportunity_id: str
     tenant_code: str
     status: str

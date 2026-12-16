@@ -55,6 +55,7 @@ from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
 from app.runtime.scheduled import run_scheduler
+from app.temporal.models import run_url
 from app.temporal.runner_activities import Activities
 from app.temporal.service import run_temporal
 from app.testui import routes as testui_routes
@@ -152,7 +153,13 @@ def create_app(
                 send_timeout_seconds=resolved.executor_send_timeout_seconds,
             )
             temporal = asyncio.create_task(
-                run_temporal(resolved, stop, sessions, activities.all()),
+                run_temporal(
+                    resolved,
+                    stop,
+                    sessions,
+                    activities.all(),
+                    on_client=lambda c: setattr(app.state, "temporal_client", c),
+                ),
                 name="temporal-worker",
             )
         log.info(
@@ -229,6 +236,13 @@ def create_app(
     app.state.max_payload_bytes = resolved.max_payload_bytes
     app.state.action_factory = action_factory or default_factory()
     app.state.rules = rules
+    app.state.temporal_client = None  # set once the Temporal worker has connected
+    app.state.temporal_settings = resolved
+    app.state.temporal_run_url = (
+        partial(run_url, resolved.temporal_ui_url, resolved.temporal_namespace)
+        if resolved.temporal_enabled
+        else (lambda _case: None)
+    )
     app.add_middleware(CorrelationMiddleware)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set
     register_error_handlers(app)
