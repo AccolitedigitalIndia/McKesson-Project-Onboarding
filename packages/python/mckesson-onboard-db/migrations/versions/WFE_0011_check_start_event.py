@@ -21,13 +21,13 @@ There is no WFE_0010 (an earlier version of this change had one and it was dropp
 E01 with the old creation rows already disabled at positions 13 to 17, so nothing has to move them.
 
 Revision ID: WFE_0011
-Revises: WFE_0009
+Revises: PWLOGIN_0003
 """
 
 from alembic import op
 
 revision = "WFE_0011"
-down_revision = "WFE_0009"
+down_revision = "PWLOGIN_0003"
 branch_labels = None
 depends_on = None
 
