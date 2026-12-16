@@ -27,9 +27,11 @@ with workflow.unsafe.imports_passed_through():
 # evaluate_and_apply is safe to run again (one transaction, row lock); three tries cover a blip.
 EVALUATE_TIMEOUT = timedelta(seconds=60)
 EVALUATE_RETRY = RetryPolicy(maximum_attempts=3)
+# an evaluation that failed for good (its events stay new): wait, then look again
+EVALUATE_FAILURE_PAUSE = timedelta(seconds=5)
 # execute_action: back-off 1 s to 5 min, at most 5 tries. The activity itself dead-letters the
 # row on the last try; this policy stops Temporal retrying beyond that.
-EXECUTE_TIMEOUT = timedelta(seconds=120)
+EXECUTE_TIMEOUT = timedelta(seconds=150)  # longer than the claim of a row (2 x the send timeout)
 EXECUTE_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     backoff_coefficient=2.0,
@@ -71,13 +73,20 @@ class OnboardingWorkflow:
             await workflow.wait_condition(lambda: self._wake)
             self._wake = False
             turns += 1
-            result = await workflow.execute_activity(
-                EVALUATE_ACTIVITY,
-                case_uid,
-                result_type=EvaluationResult,
-                start_to_close_timeout=EVALUATE_TIMEOUT,
-                retry_policy=EVALUATE_RETRY,
-            )
+            try:
+                result = await workflow.execute_activity(
+                    EVALUATE_ACTIVITY,
+                    case_uid,
+                    result_type=EvaluationResult,
+                    start_to_close_timeout=EVALUATE_TIMEOUT,
+                    retry_policy=EVALUATE_RETRY,
+                )
+            except ActivityError:
+                # the events stay new in PostgreSQL: pause (a durable timer), then look again
+                workflow.logger.warning("evaluation_failed case_uid=%s", case_uid)
+                await workflow.sleep(EVALUATE_FAILURE_PAUSE)
+                self._wake = True
+                continue
             if result.actions:
                 outcomes = await asyncio.gather(
                     *(
@@ -100,6 +109,8 @@ class OnboardingWorkflow:
                         )
                     elif isinstance(outcome, BaseException):
                         raise outcome
+                # what an action did (an answer event, a failure event) is read at the next look
+                self._wake = True
             if result.closed:
                 return "closed"
             if turns >= MAX_TURNS_PER_RUN and not self._wake:

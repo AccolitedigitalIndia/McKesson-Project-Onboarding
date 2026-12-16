@@ -55,6 +55,7 @@ from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
 from app.runtime.scheduled import run_scheduler
+from app.temporal.runner_activities import Activities
 from app.temporal.worker import run_worker as run_temporal_worker
 from app.testui import routes as testui_routes
 
@@ -141,8 +142,18 @@ def create_app(
             )
         temporal: asyncio.Task[None] | None = None
         if resolved.temporal_enabled:
+            # Temporal runs the evaluation and the sends, so the consumer, the executor and the
+            # scheduler stay off (ADR-0010): the same code, driven by the workflow instead
+            activities = Activities(
+                sessions,
+                handler,
+                senders,
+                services,
+                send_timeout_seconds=resolved.executor_send_timeout_seconds,
+            )
             temporal = asyncio.create_task(
-                run_temporal_worker(resolved, stop), name="temporal-worker"
+                run_temporal_worker(resolved, stop, activities=activities.all()),
+                name="temporal-worker",
             )
         log.info(
             "worker_started",

@@ -37,6 +37,7 @@ class Fakes:
         self.script: list[EvaluationResult] = []
         self.hold_first: asyncio.Event | None = None
         self.fail: set[str] = set()
+        self.fail_evaluations = 0
 
     def activities(self) -> list[Callable[..., Any]]:
         fakes = self
@@ -44,6 +45,8 @@ class Fakes:
         @activity.defn(name=EVALUATE_ACTIVITY)
         async def evaluate_and_apply(case_uid: str) -> EvaluationResult:
             fakes.evaluations.append(case_uid)
+            if len(fakes.evaluations) <= fakes.fail_evaluations:
+                raise ApplicationError("the evaluation failed")
             if len(fakes.evaluations) == 1 and fakes.hold_first is not None:
                 await fakes.hold_first.wait()
             return fakes.script.pop(0) if fakes.script else EvaluationResult()
@@ -134,10 +137,22 @@ async def test_an_action_that_gives_up_does_not_end_the_case(env: WorkflowEnviro
     ]
     async with build_worker(env.client, settings, fakes.activities()):
         handle = await wake_case(env.client, settings, "case-d")
-        await _until(lambda: fakes.executions == ["ob-ok"])
-        assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
-        await wake_case(env.client, settings, "case-d")  # the controller looks again
+        # the case looks again by itself after the actions: it reads what they did
         assert await handle.result() == "closed"
+    assert fakes.executions == ["ob-ok"]
+    assert len(fakes.evaluations) == 2
+
+
+async def test_an_evaluation_that_fails_is_tried_again_after_a_pause(
+    env: WorkflowEnvironment,
+) -> None:
+    settings, fakes = _settings(), Fakes()
+    fakes.script = [EvaluationResult(closed=True)]
+    fakes.fail_evaluations = 3  # every try of the first look fails (Temporal tries three times)
+    async with build_worker(env.client, settings, fakes.activities()):
+        handle = await wake_case(env.client, settings, "case-g")
+        assert await handle.result() == "closed"
+    assert len(fakes.evaluations) == 4  # three failed tries, then the look after the pause
 
 
 async def test_a_wake_up_sent_while_no_worker_is_running_is_kept(env: WorkflowEnvironment) -> None:

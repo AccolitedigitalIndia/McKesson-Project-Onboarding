@@ -137,6 +137,39 @@ async def claim_next(
     return OutboxItem(row[0], row[1], row[2], row[3], row[4], payload, row[6], row[7])
 
 
+async def claim_one(
+    session: AsyncSession, uid: uuid.UUID, worker: str, claim_timeout_seconds: int
+) -> OutboxItem | None:
+    """Take this one row, for the Temporal ``execute_action`` activity, or None if it cannot be
+    taken (it is gone, already finished, or being sent by someone whose claim has not expired).
+
+    Unlike ``claim_next`` it does not look at ``next_attempt_at``: when Temporal runs the action it
+    decides when (its retry back-off), not the row. Commits nothing."""
+    row = (
+        await session.execute(
+            text(
+                "SELECT uid, tenant_uid, onboarding_case_uid, workflow_step_instance_uid, "
+                "action_type, payload, retry_count, idempotency_key FROM runtime.outbox_action "
+                "WHERE uid = :u AND (status IN ('pending', 'failed') OR (status = 'processing' "
+                "AND claimed_at < now() - make_interval(secs => :stale))) "
+                "FOR UPDATE SKIP LOCKED"
+            ),
+            {"u": uid, "stale": claim_timeout_seconds},
+        )
+    ).first()
+    if row is None:
+        return None
+    await session.execute(
+        text(
+            "UPDATE runtime.outbox_action SET status = 'processing', claimed_at = now(), "
+            "claimed_by = :w, updated_by = :sys WHERE uid = :u"
+        ),
+        {"w": worker, "sys": SYSTEM, "u": uid},
+    )
+    payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
+    return OutboxItem(row[0], row[1], row[2], row[3], row[4], payload, row[6], row[7])
+
+
 async def _mark_done(session: AsyncSession, uid: uuid.UUID) -> None:
     await session.execute(
         text(

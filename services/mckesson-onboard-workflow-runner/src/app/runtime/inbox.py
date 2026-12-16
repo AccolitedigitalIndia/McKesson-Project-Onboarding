@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.repository.intake import SYSTEM
 from app.repository.parameters import whole_number
-from app.runtime.claim import PendingEvent, claim_next, notify_pending, pending_events
+from app.runtime.claim import PendingEvent, claim, claim_next, notify_pending, pending_events
 from app.runtime.inbox_signal import InboxSignal
 
 log = get_logger(__name__)
@@ -154,6 +154,44 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
             duration_ms=round((time.monotonic() - began) * 1000, 2),
         )
     return result
+
+
+async def evaluate_case(sessions: Sessions, case_uid: uuid.UUID, handler: Handler) -> int | None:
+    """Evaluate one named onboarding, the way ``scan_inbox`` does for each one it claims.
+
+    For the Temporal ``evaluate_and_apply`` activity. Returns how many events the evaluation
+    processed, or None if another evaluation holds the onboarding (the caller tries again). A
+    failure is recorded on the events (same attempts rule) and raised again."""
+    began = time.monotonic()
+    async with sessions() as session:
+        if not await claim(session, case_uid):
+            return None
+        events = await pending_events(session, case_uid)
+        event_uids = [e.inbox_uid for e in events]
+        try:
+            await handler(session, case_uid, events)
+            if await unfinished(session, event_uids):
+                raise HandlerLeftWork
+            await session.commit()
+        except Exception as exc:
+            await session.rollback()
+            gave_up = await record_failure(sessions, case_uid, event_uids, type(exc).__name__)
+            log.error(
+                "onboarding_evaluation_failed",
+                onboarding_case_uid=str(case_uid),
+                events=len(events),
+                error_type=type(exc).__name__,
+                events_failed_for_good=gave_up,
+                exc_info=not isinstance(exc, HandlerLeftWork),
+            )
+            raise
+    log.info(
+        "onboarding_evaluated",
+        onboarding_case_uid=str(case_uid),
+        events=len(events),
+        duration_ms=round((time.monotonic() - began) * 1000, 2),
+    )
+    return len(events)
 
 
 async def run_consumer(

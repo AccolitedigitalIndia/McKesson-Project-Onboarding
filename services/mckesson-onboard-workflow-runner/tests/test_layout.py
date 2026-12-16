@@ -31,6 +31,7 @@ MODULES = [
     "app.temporal.activities",
     "app.temporal.client",
     "app.temporal.models",
+    "app.temporal.runner_activities",
     "app.temporal.workflows",
     "app.temporal.worker",
     "app.runtime.intake",

@@ -37,7 +37,12 @@ def build_worker(
     )
 
 
-async def run_worker(settings: Settings, stop: asyncio.Event, client: Client | None = None) -> None:
+async def run_worker(
+    settings: Settings,
+    stop: asyncio.Event,
+    client: Client | None = None,
+    activities: Sequence[Callable[..., Any]] | None = None,
+) -> None:
     """Connect, run the worker until ``stop`` is set, then shut it down (running activities are
     given time to finish). A failure to connect ends the task with the error: the caller logs it."""
     if client is None:
@@ -49,7 +54,7 @@ async def run_worker(settings: Settings, stop: asyncio.Event, client: Client | N
                 "temporal_connect_failed", namespace=settings.temporal_namespace, exc_info=True
             )
             raise
-    worker = build_worker(client, settings)
+    worker = build_worker(client, settings, activities)
     async with worker:
         log.info(
             "temporal_worker_started",
