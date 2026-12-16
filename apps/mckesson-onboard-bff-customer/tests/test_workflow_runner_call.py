@@ -135,3 +135,98 @@ def test_the_runner_call_has_a_timeout(services: dict[str, Any]) -> None:
     runner_client = services["clients"][-1]
     assert isinstance(runner_client["timeout"], httpx.Timeout)
     assert runner_client["timeout"].connect == 2.0
+
+
+@pytest.fixture
+def slept(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """No real waiting between tries: the delays are recorded."""
+    from app import workflow_runner
+
+    delays: list[float] = []
+
+    async def record(seconds: float) -> None:
+        delays.append(seconds)
+
+    monkeypatch.setattr(workflow_runner.asyncio, "sleep", record)
+    return delays
+
+
+def test_a_runner_that_is_down_for_a_moment_gets_the_bounce_on_a_later_try(
+    services: dict[str, Any], slept: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    answers = iter([httpx.Response(503), httpx.Response(502), httpx.Response(200, json={})])
+    services["runner"] = lambda _: next(answers)
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert len(services["calls"]["runner.test"]) == 3
+    assert slept == [0.5, 1.0]
+    assert "bounce_forwarded" in caplog.text
+    assert "bounce_not_forwarded" not in caplog.text
+
+
+def test_a_connection_error_is_tried_again(
+    services: dict[str, Any], slept: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    calls = {"n": 0}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"case_uids": []})
+
+    services["runner"] = flaky
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert calls["n"] == 2
+    assert "bounce_forwarded" in caplog.text
+
+
+def test_it_gives_up_after_four_tries_and_logs_the_event_id(
+    services: dict[str, Any], slept: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    services["runner"] = lambda _: httpx.Response(503)
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert len(services["calls"]["runner.test"]) == 4
+    assert slept == [0.5, 1.0, 2.0]
+    [line] = [r for r in caplog.records if "bounce_not_forwarded" in r.getMessage()]
+    assert "evt-bounce-1" in caplog.text
+    assert "attempts" in caplog.text
+
+
+def test_a_refusal_by_the_runner_is_not_tried_again(
+    services: dict[str, Any], slept: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    services["runner"] = lambda _: httpx.Response(403)
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert len(services["calls"]["runner.test"]) == 1
+    assert slept == []
+    assert "bad_status" in caplog.text
+
+
+def test_a_bounce_without_a_time_is_not_passed(
+    services: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    import asyncio
+
+    from app import workflow_runner
+
+    asyncio.run(workflow_runner.forward_invitation_bounce(USER_UID, "evt-1", None))
+    assert services["calls"]["runner.test"] == []
+    assert "no_occurred_at" in caplog.text
+
+
+def test_startup_says_so_when_the_runner_is_not_configured(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app import workflow_runner
+
+    monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN", raising=False)
+    workflow_runner.check_configured()
+    assert "bounce_forwarding_not_configured" in caplog.text
+
+    caplog.clear()
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", RUNNER_TOKEN)
+    monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://runner.test")
+    workflow_runner.check_configured()
+    assert "bounce_forwarding_not_configured" not in caplog.text

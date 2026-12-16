@@ -25,6 +25,7 @@ from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
 from app.routes.validation import router as validation_router
 from app.signin import install_signin
+from app.workflow_runner import check_configured as check_runner_configured
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
 from authz_core import assert_routes_declared, mark_public
 from fastapi import Depends, FastAPI
@@ -64,6 +65,7 @@ _SESSION_LOGIN_PATHS = (
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     log.info("startup", version="0.1.0")
+    check_runner_configured()
     # Server-side Okta login (cookie session). A no-op when no OKTA_* variables are
     # set, so Bearer-only deployments (the Supabase bridge) are unaffected.
     await init_session_login(app)

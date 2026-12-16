@@ -153,12 +153,15 @@ async def bounce(
     key: str = "okta-evt-1",
     *,
     caller: str = BFF_CUSTOMER,
-    occurred_at: str | None = None,
+    occurred_at: str = "2999-01-01T00:00:00Z",
 ) -> httpx.Response:
-    """What the customer BFF sends once it has recorded a bounce: its own key."""
-    body: dict[str, str] = {"user_uid": str(user), "okta_event_id": key}
-    if occurred_at is not None:
-        body["occurred_at"] = occurred_at
+    """What the customer BFF sends once it has recorded a bounce: its own key. The time is
+    required; the default is after every run of the step, so the bounce is never "too old"."""
+    body: dict[str, str] = {
+        "user_uid": str(user),
+        "okta_event_id": key,
+        "occurred_at": occurred_at,
+    }
     async with build_client(db, caller=caller) as source:
         return await source.post("/invitation-bounces", json=body)
 
@@ -333,3 +336,24 @@ async def test_correcting_the_address_restarts_step_2(
     await settle(db, case)
     assert await run_no(db, case, "S02") == 2
     assert not titled(await open_tasks(db, case), BOUNCE_TASK)
+
+
+async def test_the_invitation_step_is_the_step_that_sends_the_invitation(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """``INVITATION_STEP_CODE`` is how a bounce finds its cases. If the workflow renumbers its steps
+    this fails, instead of the match going quiet."""
+    from sqlalchemy import text
+
+    from app.repository.intake import INVITATION_STEP_CODE
+
+    found = await db.execute(
+        text(
+            "SELECT DISTINCT s.code FROM config.workflow_step_action a "
+            "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+            "JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid "
+            "JOIN config.workflow w ON w.uid = wv.workflow_uid "
+            "WHERE a.action_type = 'invite_user' AND w.workflow_key = 'onboarding_v2'"
+        )
+    )
+    assert [row[0] for row in found] == [INVITATION_STEP_CODE]

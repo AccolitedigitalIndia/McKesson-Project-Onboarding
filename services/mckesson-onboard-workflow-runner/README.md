@@ -208,7 +208,7 @@ are already keyed by data field, and what happens for an event is the prerequisi
 
 Okta reports that an invitation email bounced. The report names an address, not a case, so the
 customer BFF records it on the user (user-service) and then calls this route with the **user's
-id** and Okta's event id (`user_uid`, `okta_event_id`, optional `occurred_at`). The runner finds
+id** and Okta's event id (`user_uid`, `okta_event_id` up to 160 characters, `occurred_at` with a timezone: Okta's `published`; all three required). The runner finds
 the cases that wait on that person and gives each one `okta.invitation.bounced` through the same
 `accept_event` as `POST /events`:
 
@@ -221,10 +221,14 @@ the cases that wait on that person and gives each one `okta.invitation.bounced` 
   reaches both, and the same webhook sent twice changes nothing.
 - **Answer:** `200 {"case_uids": [...]}`; an empty list when no case waits (nothing is stored).
 - **Caller:** only `bff-customer`, with a key of its own that opens no other route (the customer
-  BFF is internet-facing: its key must not open `POST /events`). The staff BFF, the `event-source`
+  BFF is internet-facing: its key must not open `POST /events`; a leaked key can raise bounce
+  tasks on waiting Step 2 cases, so rotate it with the others). The staff BFF, the `event-source`
   key and people get a 403.
-- **Late bounces:** when `occurred_at` is sent, a case whose current run of Step 2 began after it is
+- **Late bounces:** a case whose current run of Step 2 began after it is
   skipped: a late hook for an address that was corrected and invited again is not a new bounce.
+- **The BFF retries:** a connection error or a 5xx is tried again (4 tries in all, 0.5 s, 1 s, 2 s
+  apart; safe because of the per-case key). It stops there: it logs `bounce_not_forwarded` with the
+  Okta event id, and nothing is kept for later (a durable outbox can follow).
 - What follows is the workflow's: the bounce task, and "address corrected" restarts Step 2.
 
 A bounce names an address, not a case. The invitation is sent once per person, so the case is found

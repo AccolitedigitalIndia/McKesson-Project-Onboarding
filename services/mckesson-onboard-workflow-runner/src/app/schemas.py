@@ -30,7 +30,7 @@ from datetime import datetime
 from typing import Any, Literal, Self
 
 from mckesson_db.workflow_constants import TenantIdType
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 KEY = r"^[a-z0-9_]+$"
 
@@ -209,9 +209,12 @@ class InvitationBounceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     user_uid: uuid.UUID
-    # The source's own id of the bounce (Okta's event uuid): with the case, the event's dedupe key.
-    okta_event_id: str = Field(min_length=1, max_length=200)
-    occurred_at: datetime | None = None
+    # The source's own id of the bounce (Okta's event uuid): with the case, the event's dedupe key
+    # "<id>:<case uuid>" (37 more characters), which EventIn caps at 200: so 160 here.
+    okta_event_id: str = Field(min_length=1, max_length=160)
+    # When Okta published the bounce. Required: without it a late hook for an address that has
+    # been corrected since would raise a task. Must carry a timezone.
+    occurred_at: AwareDatetime
 
 
 class InvitationBounceOut(BaseModel):
