@@ -133,6 +133,11 @@ class Rig:
         async with self.engine.connect() as conn:
             return (await conn.exec_driver_sql(sql)).scalar_one_or_none()
 
+    async def write(self, sql: str) -> Any:
+        """Run a statement that changes data, committed."""
+        async with self.engine.begin() as conn:
+            return (await conn.exec_driver_sql(sql)).scalar_one_or_none()
+
     async def open_task(self, case: str, title_start: str) -> str | None:
         found = await self.scalar(
             "SELECT uid FROM runtime.task WHERE onboarding_case_uid = "
@@ -211,15 +216,13 @@ async def rig(fresh_workflow_schema: str) -> AsyncIterator[Rig]:
         await conn.exec_driver_sql(f"DELETE FROM onboard.\"user\" WHERE email = '{EMAIL}'")
         await conn.exec_driver_sql(
             "DELETE FROM onboard.user_group WHERE tenant_uid IN "
-            "(SELECT uid FROM onboard.tenant WHERE tenant_code LIKE 'OPP\\_GATE1\\_%')"
+            "(SELECT uid FROM onboard.tenant WHERE tenant_code LIKE 'OPP\\_%')"
         )
         await conn.exec_driver_sql(
             "DELETE FROM onboard.user_tenant WHERE tenant_uid IN "
-            "(SELECT uid FROM onboard.tenant WHERE tenant_code LIKE 'OPP\\_GATE1\\_%')"
+            "(SELECT uid FROM onboard.tenant WHERE tenant_code LIKE 'OPP\\_%')"
         )
-        await conn.exec_driver_sql(
-            "DELETE FROM onboard.tenant WHERE tenant_code LIKE 'OPP\\_GATE1\\_%'"
-        )
+        await conn.exec_driver_sql("DELETE FROM onboard.tenant WHERE tenant_code LIKE 'OPP\\_%'")
     await engine.dispose()
     _alembic(url, "downgrade", "MTIS_0001")
     _alembic(url, "upgrade", "head")

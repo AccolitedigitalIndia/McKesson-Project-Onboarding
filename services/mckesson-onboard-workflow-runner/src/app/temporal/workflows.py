@@ -18,10 +18,12 @@ from temporalio.exceptions import ActivityError
 with workflow.unsafe.imports_passed_through():
     from app.temporal.activities import say_hello
     from app.temporal.models import (
+        DELIVER_ACTIVITY,
         EVALUATE_ACTIVITY,
         EXECUTE_ACTIVITY,
         WAKE_SIGNAL,
         EvaluationResult,
+        TimerSpec,
     )
 
 # evaluate_and_apply is safe to run again (one transaction, row lock); three tries cover a blip.
@@ -67,12 +69,47 @@ class OnboardingWorkflow:
         # a run always starts by evaluating, so a plain start and a start with a wake-up agree,
         # and a run started by continue-as-new cannot lose a wake-up that arrived meanwhile
         self._wake = True
+        # one timer per scheduled event, by (id, due time): a moved one is a new timer
+        self._timers: dict[tuple[str, str], asyncio.Task[None]] = {}
 
     @workflow.signal(name=WAKE_SIGNAL)
     def wake(self) -> None:
         """Something changed for this case (an event is stored). Carries nothing: several wake-ups
         that arrive while a turn runs are merged into one more look."""
         self._wake = True
+
+    def _sync_timers(self, specs: list[TimerSpec]) -> None:
+        """Keep exactly the timers the case has open: start new ones, drop those whose event was
+        cancelled or moved (a hold, a cancel)."""
+        wanted = {(t.id, t.due_at): t for t in specs}
+        for key in [k for k in self._timers if k not in wanted]:
+            self._timers.pop(key).cancel()
+        for key, spec in wanted.items():
+            if key not in self._timers:
+                self._timers[key] = asyncio.ensure_future(self._fire(key, spec))
+
+    async def _fire(self, key: tuple[str, str], spec: TimerSpec) -> None:
+        """Sleep until the event is due, have it delivered, then look at the case again."""
+        try:
+            wait = spec.seconds
+            while True:
+                if wait > 0:
+                    await workflow.sleep(timedelta(seconds=wait))
+                wait = await workflow.execute_activity(
+                    DELIVER_ACTIVITY,
+                    spec.id,
+                    start_to_close_timeout=EVALUATE_TIMEOUT,
+                    retry_policy=EVALUATE_RETRY,
+                )
+                if wait <= 0:
+                    break
+            self._wake = True
+        except ActivityError:
+            # delivery gave up (the activity itself sets a bad event aside): look at the case again
+            workflow.logger.warning("timer_delivery_failed scheduled_event_id=%s", spec.id)
+            self._wake = True
+        finally:
+            self._timers.pop(key, None)
 
     @workflow.run
     async def run(self, case_uid: str) -> str:
@@ -95,6 +132,7 @@ class OnboardingWorkflow:
                 await workflow.sleep(EVALUATE_FAILURE_PAUSE)
                 self._wake = True
                 continue
+            self._sync_timers(result.timers)
             if result.actions:
                 outcomes = await asyncio.gather(
                     *(
@@ -120,6 +158,7 @@ class OnboardingWorkflow:
                 # what an action did (an answer event, a failure event) is read at the next look
                 self._wake = True
             if result.closed:
+                self._sync_timers([])
                 return "closed"
             if turns >= MAX_TURNS_PER_RUN and not self._wake:
                 workflow.continue_as_new(case_uid)

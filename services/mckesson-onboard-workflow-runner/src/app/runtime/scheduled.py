@@ -96,6 +96,52 @@ async def deliver_due(
         log.info("scheduled_event_delivered", event_type=event_type, onboarding_case_uid=str(case))
 
 
+async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID) -> float:
+    """Raise one scheduled event if it is due (for a timer that Temporal kept). Returns the seconds
+    still to wait: 0 when it was delivered now, or is gone (delivered, cancelled, failed)."""
+    async with sessions() as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT onboarding_case_uid, event_type, dedupe_key, "
+                    "extract(epoch FROM due_at - now()) FROM runtime.scheduled_event "
+                    "WHERE uid = :u AND status = 'scheduled' FOR UPDATE SKIP LOCKED"
+                ),
+                {"u": uid},
+            )
+        ).first()
+        if row is None:
+            return 0.0
+        case, event_type, dedupe_key, left = row
+        if left is not None and float(left) > 0:
+            return float(left)  # moved later (a hold) or the clocks differ a little: wait again
+        try:
+            await _raise(session, factory, case, event_type, dedupe_key)
+            await session.execute(
+                text(
+                    "UPDATE runtime.scheduled_event SET status = 'delivered', "
+                    "delivered_at = now() WHERE uid = :u"
+                ),
+                {"u": uid},
+            )
+            await session.commit()
+        except Exception as exc:
+            # as ``deliver_due`` does: set the one event aside (an alert shows it), never retry it
+            await session.rollback()
+            log.error(
+                "scheduled_event_failed",
+                scheduled_event_uid=str(uid),
+                event_type=event_type,
+                onboarding_case_uid=str(case),
+                error_type=type(exc).__name__,
+                exc_info=True,
+            )
+            await _set_aside(sessions, uid, type(exc).__name__)
+            return 0.0
+    log.info("scheduled_event_delivered", event_type=event_type, onboarding_case_uid=str(case))
+    return 0.0
+
+
 async def _set_aside(sessions: Sessions, uid: uuid.UUID, error_type: str) -> None:
     """Mark the event ``failed`` in its own transaction. Never raises: if even this fails, the row
     stays ``scheduled`` and is only skipped for the rest of this call (it is logged either way)."""

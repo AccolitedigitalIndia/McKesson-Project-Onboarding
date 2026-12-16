@@ -37,7 +37,14 @@ from app.executor.outbox import (
 from app.executor.services import ExecutorServices
 from app.repository.parameters import whole_number
 from app.runtime.inbox import Handler, evaluate_case
-from app.temporal.models import EVALUATE_ACTIVITY, EXECUTE_ACTIVITY, EvaluationResult
+from app.runtime.scheduled import deliver_one
+from app.temporal.models import (
+    DELIVER_ACTIVITY,
+    EVALUATE_ACTIVITY,
+    EXECUTE_ACTIVITY,
+    EvaluationResult,
+    TimerSpec,
+)
 
 log = get_logger(__name__)
 
@@ -70,7 +77,7 @@ class Activities:
         self._claim_timeout = int(2 * send_timeout_seconds)
 
     def all(self) -> Sequence[Callable[..., Any]]:
-        return [self.evaluate_and_apply, self.execute_action]
+        return [self.evaluate_and_apply, self.execute_action, self.deliver_scheduled_event]
 
     @activity.defn(name=EVALUATE_ACTIVITY)
     async def evaluate_and_apply(self, case_uid: str) -> EvaluationResult:
@@ -89,6 +96,7 @@ class Activities:
             status = await session.scalar(
                 text("SELECT status FROM runtime.onboarding_case WHERE uid = :c"), {"c": case}
             )
+            timers = await self._timers(session, case)
             max_attempts = await whole_number(
                 session, "outbox_max_attempts", case, DEFAULT_MAX_ATTEMPTS
             )
@@ -98,9 +106,22 @@ class Activities:
         return EvaluationResult(
             actions=[str(a) for a in actions],
             closed=status in CLOSED_STATUSES,
+            timers=timers,
             max_attempts=max_attempts,
             retry_base_seconds=base,
         )
+
+    async def _timers(self, session: AsyncSession, case: uuid.UUID) -> list[TimerSpec]:
+        """The case's scheduled events that have not arrived: one timer each in the workflow."""
+        rows = await session.execute(
+            text(
+                "SELECT uid, due_at::text, greatest(0, extract(epoch FROM due_at - now())) "
+                "FROM runtime.scheduled_event WHERE onboarding_case_uid = :c "
+                "AND status = 'scheduled' ORDER BY due_at, uid"
+            ),
+            {"c": case},
+        )
+        return [TimerSpec(str(r[0]), str(r[1]), float(r[2])) for r in rows]
 
     async def _due_actions(self, session: AsyncSession, case: uuid.UUID) -> list[uuid.UUID]:
         """The rows of this case that are waiting to be sent: the ones the Decision just queued, and
@@ -145,3 +166,11 @@ class Activities:
         if outcome == "failed":
             raise ApplicationError("action_failed", type="ActionFailed")
         return outcome
+
+    @activity.defn(name=DELIVER_ACTIVITY)
+    async def deliver_scheduled_event(self, scheduled_event_id: str) -> float:
+        """Raise a scheduled event when its timer has run out. Returns the seconds still to wait
+        (0 once it is delivered or gone). The event's dedupe key makes a repeat harmless."""
+        return await deliver_one(
+            self._sessions, self._services.event_actions, uuid.UUID(scheduled_event_id)
+        )

@@ -11,12 +11,24 @@ from dataclasses import dataclass, field
 # (or a test) can register any function under that name.
 EVALUATE_ACTIVITY = "evaluate_and_apply"
 EXECUTE_ACTIVITY = "execute_action"
+DELIVER_ACTIVITY = "deliver_scheduled_event"
 WAKE_SIGNAL = "wake"
 
 
 def workflow_id(case_uid: str) -> str:
     """One workflow per onboarding case: the id is how the event door finds a running one."""
     return f"case-{case_uid}"
+
+
+@dataclass
+class TimerSpec:
+    """One event scheduled for later (a ``runtime.scheduled_event`` row): its id, its due time (a
+    string, only to tell a moved timer from the old one) and the seconds left, by the database
+    clock. The workflow sleeps that long, then asks for the event to be delivered."""
+
+    id: str
+    due_at: str
+    seconds: float
 
 
 @dataclass
@@ -28,5 +40,7 @@ class EvaluationResult:
     closed: bool = False
     # the retry rule of this case's sends, read from config.config_parameter (outbox_max_attempts,
     # outbox_retry_base_seconds): the defaults are the ones the executor uses when none is set
+    # the case's open scheduled events: the workflow keeps one timer for each
+    timers: list[TimerSpec] = field(default_factory=list)
     max_attempts: int = 5
     retry_base_seconds: int = 1
