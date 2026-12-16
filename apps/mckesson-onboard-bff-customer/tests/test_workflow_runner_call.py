@@ -216,17 +216,43 @@ def test_a_bounce_without_a_time_is_not_passed(
     assert "no_occurred_at" in caplog.text
 
 
-def test_startup_says_so_when_the_runner_is_not_configured(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("environment", ["production", "dev", ""])
+def test_a_deployed_app_refuses_to_start_without_the_runner_settings(
+    monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
-    from app import workflow_runner
+    from app.boot_checks import assert_bounce_forwarding_configured
 
-    monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN", raising=False)
-    workflow_runner.check_configured()
-    assert "bounce_forwarding_not_configured" in caplog.text
-
-    caplog.clear()
-    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", RUNNER_TOKEN)
+    monkeypatch.setenv("ENVIRONMENT", environment)
     monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://runner.test")
-    workflow_runner.check_configured()
-    assert "bounce_forwarding_not_configured" not in caplog.text
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", RUNNER_TOKEN)
+    assert_bounce_forwarding_configured()
+
+    monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN")
+    with pytest.raises(RuntimeError, match="WORKFLOW_RUNNER_TOKEN"):
+        assert_bounce_forwarding_configured()
+
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", RUNNER_TOKEN)
+    monkeypatch.setenv("WORKFLOW_RUNNER_URL", "  ")
+    with pytest.raises(RuntimeError, match="WORKFLOW_RUNNER_URL"):
+        assert_bounce_forwarding_configured()
+
+
+def test_local_starts_without_the_runner_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.boot_checks import assert_bounce_forwarding_configured
+
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN", raising=False)
+    monkeypatch.delenv("WORKFLOW_RUNNER_URL", raising=False)
+    assert_bounce_forwarding_configured()
+
+
+def test_create_app_refuses_in_production_without_the_runner_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.main import create_app
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@127.0.0.1:1/none")
+    monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN", raising=False)
+    with pytest.raises(RuntimeError, match="WORKFLOW_RUNNER"):
+        create_app()

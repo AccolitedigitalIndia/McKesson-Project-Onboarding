@@ -31,20 +31,6 @@ _TIMEOUT = httpx.Timeout(5.0, connect=2.0)
 _DELAYS = (0.5, 1.0, 2.0)
 
 
-def check_configured() -> None:
-    """Say at start-up when a bounce could not be passed on: the token is missing, or (outside
-    local) the runner's address is not set and would default to localhost. Logs only: the BFF
-    must still start, because customers sign in through it."""
-    token = os.getenv("WORKFLOW_RUNNER_TOKEN", "").strip()
-    local = os.getenv("ENVIRONMENT", "").strip().lower() == "local"
-    if not token or (not local and not os.getenv("WORKFLOW_RUNNER_URL", "").strip()):
-        log.error(
-            "bounce_forwarding_not_configured",
-            token_set=bool(token),
-            url_set=bool(os.getenv("WORKFLOW_RUNNER_URL", "").strip()),
-        )
-
-
 def workflow_runner_url() -> str:
     return os.getenv("WORKFLOW_RUNNER_URL", "http://localhost:8004").rstrip("/")
 

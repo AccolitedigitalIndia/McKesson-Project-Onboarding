@@ -283,6 +283,9 @@ def user_service(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setenv("USER_SERVICE_TOKEN", USER_SERVICE_TOKEN)
     monkeypatch.setenv("USER_SERVICE_URL", "http://user-service.test")
+    # These tests are about the user-service call: the runner call has its own file
+    # (test_workflow_runner_call.py), so here it is not configured and is skipped.
+    monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN", raising=False)
     state: dict[str, Any] = {
         "calls": [],
         "handler": lambda _: httpx.Response(200, json={"uid": "u-123"}),
