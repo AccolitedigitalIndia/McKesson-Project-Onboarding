@@ -6,6 +6,7 @@ import type { QueueTab } from "@mckesson/api-types";
 export const QUEUE = {
   heroLabel: "Command Center summary",
   welcome: (name: string) => `Welcome, ${name}`,
+  viewAs: "Dashboard for",
   tabsLabel: "Queue views",
   tableLabel: (tab: string) => `${tab} cases`,
   loading: "Loading your queue…",

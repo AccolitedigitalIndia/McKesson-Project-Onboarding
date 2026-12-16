@@ -10,18 +10,22 @@ import {
   HeroMetric,
   HeroPanel,
   HeroStatusRow,
+  SegmentedControl,
   Skeleton,
   Tag,
 } from "@mckesson/ui";
 import { QUEUE } from "../../content/queueCopy";
 import { longDate } from "./format";
-import type { FilterApply, HeroModel } from "./roles";
+import type { FilterApply, HeroModel, QueueRole } from "./roles";
 
 // The dashboard hero (Figma "UI – Dashboard" Hero, 2237:36072), filled from the role's hero model.
 
 interface QueueHeroProps {
   name: string;
   role: StaffRole;
+  /** The queue roles this user holds; the switch shows when there is more than one. */
+  queueRoles: QueueRole[];
+  onRoleChange: (role: QueueRole) => void;
   /** Null while the queue loads (or when there is no queue). */
   hero: HeroModel | null;
   loading?: boolean;
@@ -30,7 +34,16 @@ interface QueueHeroProps {
   onApply: (apply: FilterApply) => void;
 }
 
-export function QueueHero({ name, role, hero, loading, showBanner, onApply }: QueueHeroProps) {
+export function QueueHero({
+  name,
+  role,
+  queueRoles,
+  onRoleChange,
+  hero,
+  loading,
+  showBanner,
+  onApply,
+}: QueueHeroProps) {
   return (
     <HeroPanel label={QUEUE.heroLabel}>
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -44,6 +57,15 @@ export function QueueHero({ name, role, hero, loading, showBanner, onApply }: Qu
         </div>
         <div className="flex flex-col items-end gap-3">
           <HeroText tone="date">{longDate(new Date())}</HeroText>
+          {queueRoles.length > 1 && (
+            <SegmentedControl
+              tone="onDark"
+              label={QUEUE.viewAs}
+              value={role as QueueRole}
+              onChange={onRoleChange}
+              options={queueRoles.map((r) => ({ value: r, label: STAFF_ROLE_LABELS[r] }))}
+            />
+          )}
         </div>
       </div>
 

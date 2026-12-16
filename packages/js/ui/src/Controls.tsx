@@ -11,13 +11,7 @@
 // Values from the --icon-button-*, --search-* and --segmented-* tokens.
 
 import { createLink } from "@tanstack/react-router";
-import {
-  useRef,
-  useState,
-  type ComponentPropsWithRef,
-  type ComponentType,
-  type ReactNode,
-} from "react";
+import { useState, type ComponentPropsWithRef, type ComponentType, type ReactNode } from "react";
 import { cx } from "./cx";
 import { CloseGlyph, SearchGlyph } from "./glyphs";
 import type { IconProps } from "./icons";
@@ -137,20 +131,22 @@ export function SearchField({
   className,
   ...rest
 }: SearchFieldProps) {
-  const filled = String(rest.value ?? "") !== "";
+  // Filled follows `value` when the field is controlled, and what has been typed when it is not.
+  const controlled = rest.value !== undefined;
+  const [typed, setTyped] = useState(String(rest.defaultValue ?? "") !== "");
+  const filled = controlled ? String(rest.value) !== "" : typed;
   const [focused, setFocused] = useState(false);
-  const pointer = useRef(false);
-  const state = !focused ? "idle" : pointer.current || filled ? "active" : "focus";
+  // State, not a ref: a click on a field that already has keyboard focus must re-render it as active.
+  const [pointer, setPointer] = useState(false);
+  const state = !focused ? "idle" : pointer || filled ? "active" : "focus";
   return (
     <label
       data-filled={filled}
       data-state={state}
-      onPointerDownCapture={() => {
-        pointer.current = true;
-      }}
+      onPointerDownCapture={() => setPointer(true)}
       onFocus={() => setFocused(true)}
       onBlur={() => {
-        pointer.current = false;
+        setPointer(false);
         setFocused(false);
       }}
       className={cx(
@@ -169,14 +165,21 @@ export function SearchField({
         aria-label={label}
         className="text-(--search-text) placeholder:text-(--search-placeholder) min-w-0 flex-1 bg-transparent text-sm leading-6 outline-none [&::-webkit-search-cancel-button]:hidden"
         {...rest}
+        onChange={(e) => {
+          setTyped(e.target.value !== "");
+          rest.onChange?.(e);
+        }}
       />
       {filled && onClear && (
         <button
           type="button"
           aria-label={clearLabel}
           onClick={(e) => {
+            const input = e.currentTarget.closest("label")?.querySelector("input");
             onClear();
-            e.currentTarget.closest("label")?.querySelector("input")?.focus();
+            // An uncontrolled field is emptied by its owner; read it back once that has happened.
+            if (!controlled) queueMicrotask(() => setTyped((input?.value ?? "") !== ""));
+            input?.focus();
           }}
           className="text-(--search-icon) focus-visible:outline-(--link-focus-ring) flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2"
         >

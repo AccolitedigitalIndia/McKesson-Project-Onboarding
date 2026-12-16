@@ -64,7 +64,8 @@ What the workflow design (WF v2.1, `WF_V2_Flow 10.html`) settles, and these rule
 - **Enrichment differences do not block the release.** Sales sees them highlighted (the Issues to
   review column, `release_issue_count`) and decides.
 - **Credit's SLA clock stops** while Credit waits on Onboarding for more information: in Credit's
-  queue the case shows "SLA paused" and is not counted as late (`rules.sla_paused`).
+  queue the case is "SLA paused" (`rules.sla_paused`; the dashboard labels it "On Hold") and is not
+  counted as late.
 - **MDM work is assigned automatically** to the designated MDM person (pilot), as is the work of
   Credit, GPO, Technology and Customer Success. Nobody picks it up, so the MDM queue holds only
   the cases assigned to the caller (`mdm.owner_id`), and MDM has no dashboard action.

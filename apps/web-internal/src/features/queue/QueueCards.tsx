@@ -19,7 +19,11 @@ import { rowCallToAction, type CaseActionHandlers } from "./CaseActions";
 // its own ("Start Onboarding", "Pick up") has it under the fields.
 
 /** A card shows six fields on three rows, in this order (Figma "Card View", 2577:45198). Tenure
- * ("age") is the one left out when a role's table has more. */
+ * ("age") is the one left out when a role's table has more.
+ *
+ * Note for a new role: a card never shows more than six fields. Tenure goes first; if the table
+ * still has more than six after that, the ones not named in CARD_ORDER come last and are the
+ * ones dropped. Add a new column's key to CARD_ORDER to keep it on the card. */
 const CARD_ORDER = ["priority", "goLive", "sla", "progress", "blocker", "next"];
 const CARD_FIELD_LIMIT = 6;
 const FIRST_TO_DROP = "age";

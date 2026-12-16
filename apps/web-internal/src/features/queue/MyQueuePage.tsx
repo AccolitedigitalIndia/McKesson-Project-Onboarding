@@ -84,6 +84,7 @@ function RoleQueuePage() {
   const navigate = useNavigate();
   const panel = useRef<HTMLDivElement>(null);
 
+  const queueRoles = queueRolesOf(access);
   const here = { to: "/internal/dashboard/$role", params: { role: roleSlug(role) } } as const;
 
   const query = useRoleQueue(role);
@@ -306,6 +307,10 @@ function RoleQueuePage() {
         <QueueHero
           name={name}
           role={role}
+          queueRoles={queueRoles}
+          onRoleChange={(r) =>
+            void navigate({ to: "/internal/dashboard/$role", params: { role: roleSlug(r) } })
+          }
           hero={hero}
           loading={query.isPending}
           showBanner={!!data && data.tab(firstTab.id).length > 0}
@@ -557,6 +562,8 @@ export function NoQueuePage() {
         <QueueHero
           name={access.name}
           role="portal.admin"
+          queueRoles={[]}
+          onRoleChange={() => {}}
           hero={null}
           showBanner={false}
           onApply={() => {}}

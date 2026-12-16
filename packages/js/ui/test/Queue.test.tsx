@@ -3,9 +3,9 @@
 // Behaviour of the work-queue components: Tabs, Toggletip, DataTable, Drawer, RadioList,
 // SegmentedControl and FilterChip.
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { placeToggletip } from "../src/Toggletip";
 import {
   DataTable,
@@ -14,6 +14,7 @@ import {
   Pagination,
   ProgressBar,
   RadioList,
+  SearchField,
   SegmentedControl,
   Tabs,
   Toggletip,
@@ -158,6 +159,15 @@ describe("Drawer", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("starts with focus on the title, not on the close button", () => {
+    render(
+      <Drawer open onClose={() => {}} title="Filters">
+        Body
+      </Drawer>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Filters" }));
+  });
+
   it("stops the page behind from scrolling while it is open, and gives it back", () => {
     const { rerender, unmount } = render(
       <Drawer open={false} onClose={() => {}} title="Filters" />,
@@ -274,5 +284,73 @@ describe("Toggletip placement", () => {
   it("is kept inside the sides of the viewport", () => {
     expect(placeToggletip(at(100, 0), note, viewport).left).toBe(8);
     expect(placeToggletip(at(100, 780), note, viewport).left).toBe(800 - 280 - 8);
+  });
+});
+
+// A mouse "hovers"; jsdom's events do not carry `pointerType`, so it is set by hand.
+function mouse(el: Element, type: "pointerOver" | "pointerOut") {
+  const event = createEvent[type](el);
+  Object.defineProperty(event, "pointerType", { value: "mouse" });
+  fireEvent(el, event);
+}
+const visibleNote = () => document.querySelector("[aria-hidden='true'].fixed");
+
+describe("Toggletip hover", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("opens on hover and stays open while the pointer is over the note (WCAG 1.4.13)", () => {
+    vi.useFakeTimers();
+    render(<Toggletip text="Note" />);
+    const button = screen.getByRole("button", { name: "More information" });
+    mouse(button, "pointerOver");
+    expect(visibleNote()).toBeTruthy();
+    // Off the button and across the gap to the note, inside the grace period.
+    mouse(button, "pointerOut");
+    act(() => vi.advanceTimersByTime(100));
+    mouse(visibleNote()!, "pointerOver");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(visibleNote()).toBeTruthy();
+    // Away from both: it closes after the delay, not before.
+    mouse(visibleNote()!, "pointerOut");
+    act(() => vi.advanceTimersByTime(100));
+    expect(visibleNote()).toBeTruthy();
+    act(() => vi.advanceTimersByTime(200));
+    expect(visibleNote()).toBeNull();
+  });
+
+  it("closes on Escape at once, and a hover alone does not mark the button expanded", () => {
+    render(<Toggletip text="Note" />);
+    const button = screen.getByRole("button", { name: "More information" });
+    mouse(button, "pointerOver");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(visibleNote()).toBeNull();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("SearchField state", () => {
+  const stateOf = (input: HTMLElement) => input.closest("label")!.getAttribute("data-state");
+
+  it("tells a click from a Tab, even on a field that already has keyboard focus", () => {
+    render(<SearchField label="Search" />);
+    const input = screen.getByRole("searchbox", { name: "Search" });
+    expect(stateOf(input)).toBe("idle");
+    fireEvent.focus(input);
+    expect(stateOf(input)).toBe("focus");
+    fireEvent.pointerDown(input);
+    expect(stateOf(input)).toBe("active");
+    fireEvent.blur(input);
+    expect(stateOf(input)).toBe("idle");
+  });
+
+  it("counts typed text as filled when the field is not controlled", () => {
+    render(<SearchField label="Search" onClear={() => {}} />);
+    const input = screen.getByRole("searchbox", { name: "Search" });
+    expect(input.closest("label")!.getAttribute("data-filled")).toBe("false");
+    fireEvent.change(input, { target: { value: "reeves" } });
+    expect(input.closest("label")!.getAttribute("data-filled")).toBe("true");
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeTruthy();
   });
 });
