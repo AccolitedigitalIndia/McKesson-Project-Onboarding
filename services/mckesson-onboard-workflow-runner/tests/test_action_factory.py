@@ -45,7 +45,7 @@ WRITTEN = {
     EventActionType.ASSIGN_OWNER,
 }
 # create_user, create_account and add_external_ref moved to case-service and user-service: the
-# runner no longer has a class for them (their rows are disabled, WFE_0010)
+# runner no longer has a class for them (their rows are disabled in the release)
 MOVED = {
     EventActionType.CREATE_USER,
     EventActionType.CREATE_ACCOUNT,

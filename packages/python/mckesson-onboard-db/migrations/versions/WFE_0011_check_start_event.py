@@ -18,13 +18,13 @@ Downgrade removes the check row, puts the two rows back at 1 and 2, drops the co
 check. The primary users it forgets are still the users of the tenant.
 
 Revision ID: WFE_0011
-Revises: WFE_0010
+Revises: WFE_0009
 """
 
 from alembic import op
 
 revision = "WFE_0011"
-down_revision = "WFE_0010"
+down_revision = "WFE_0009"
 branch_labels = None
 depends_on = None
 
@@ -48,7 +48,7 @@ UPGRADE = [
     "ALTER TABLE config.event_prerequisite_action DROP CONSTRAINT IF EXISTS event_prerequisite_action_action_type_ck",
     f"ALTER TABLE config.event_prerequisite_action ADD CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ({_NEW}))",
     'ALTER TABLE runtime.onboarding_case ADD COLUMN IF NOT EXISTS primary_user_uid uuid REFERENCES onboard."user" (uid)',
-    # last first: position 3 is free (WFE_0010 moved the creations away), then 2
+    # last first: position 3 is free (the release puts the old creation rows at 13 to 17), then 2
     _move("create_onboarding", 2, 3, only_without_check=True),
     _move("create_tenant", 1, 2, only_without_check=True),
     f"""INSERT INTO config.event_prerequisite_action

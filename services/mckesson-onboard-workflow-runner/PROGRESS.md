@@ -83,7 +83,7 @@ The engine: `cd packages/python/mckesson-onboard-workflow-engine; poetry run pyt
 
 ## Left to do
 
-1. ~~**The cut-over.**~~ Done (MPL-1061, `WFE_0010`/`WFE_0011`): E01 runs `check_start_event`, `create_tenant`, `create_onboarding`; S01's
+1. ~~**The cut-over.**~~ Done (MPL-1061, `WFE_0011` and the release SQL): E01 runs `check_start_event`, `create_tenant`, `create_onboarding`; S01's
    `onboard.*` operations create the records, and a bad request fails there as a staff task. The five old rows are disabled (13 to 17).
 2. **Update the design page** `Event_Driven_Workflow_Model.html`: S01's eight actions, the `onboard.*` events, the restart, S21's new name and
    done condition, the child's plain S01. It is the master copy (the generators in `workflow-engine-arch/_generators` are out of date).

@@ -101,7 +101,7 @@ ON CONFLICT (event_type) DO UPDATE SET
 --   2 create_tenant       the customer's new tenant, external, its code made from the opportunity id (one tenant for each onboarding)
 --   3 create_onboarding   the onboarding for the opportunity, in that tenant, on the published workflow of the customer type
 -- The records of the onboarding (the values, the opportunity id, the contact's user, the numbers, the accounts) are made by
--- step S01 (onboard.* operations), not here: the cut-over of MPL-1061 (WFE_0010). The old rows stay, DISABLED, at positions
+-- step S01 (onboard.* operations), not here: the cut-over of MPL-1061. The old rows stay, DISABLED, at positions
 -- 13 to 17, so setting enabled back restores the old behaviour with no deployment:
 --   13 record_values       the envelope's values, as version 1 of the onboarding's values, from Sales
 --   14 add_external_ref    the opportunity id against the onboarding, so later events from Salesforce find it

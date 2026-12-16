@@ -99,7 +99,7 @@ ON CONFLICT (event_type) DO NOTHING;
 -- The same value or decision sent again changes nothing, and a different one becomes the next version.
 INSERT INTO config.event_prerequisite_action
   (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, a.position, a.action_type, a.params::jsonb, true, 'approved', '__RELEASE_APPROVER__', now()
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, a.position, a.action_type, a.params::jsonb, (a.position < 10), 'approved', '__RELEASE_APPROVER__', now()
 FROM (VALUES
   ('portal.document.uploaded', 1, 'record_document', '{"mode": "uploaded"}'),
   ('document_ai.document.checked', 1, 'record_document', '{"mode": "checked"}'),
@@ -108,11 +108,11 @@ FROM (VALUES
   ('manufacturer.declaration.responded', 1, 'record_document', '{"mode": "received", "document_type": "manufacturer_response"}'),
   ('salesforce.opportunity.secure_voc', 1, 'create_tenant', '{}'),
   ('salesforce.opportunity.secure_voc', 2, 'create_onboarding', '{}'),
-  ('salesforce.opportunity.secure_voc', 3, 'record_values', '{"source": "sales"}'),
-  ('salesforce.opportunity.secure_voc', 4, 'add_external_ref', '{}'),
-  ('salesforce.opportunity.secure_voc', 5, 'create_user', '{"is_primary": true}'),
-  ('salesforce.opportunity.secure_voc', 6, 'record_identifier', '{"types": ["npi"], "status": "unverified"}'),
-  ('salesforce.opportunity.secure_voc', 7, 'create_account', '{}'),
+  ('salesforce.opportunity.secure_voc', 13, 'record_values', '{"source": "sales"}'),
+  ('salesforce.opportunity.secure_voc', 14, 'add_external_ref', '{}'),
+  ('salesforce.opportunity.secure_voc', 15, 'create_user', '{"is_primary": true}'),
+  ('salesforce.opportunity.secure_voc', 16, 'record_identifier', '{"types": ["npi"], "status": "unverified"}'),
+  ('salesforce.opportunity.secure_voc', 17, 'create_account', '{}'),
   ('salesforce.account.number_returned', 1, 'record_values', '{"source": "system", "fields": ["sap_account_number"]}'),
   ('command_center.contact.decided', 1, 'record_decision', '{"kind": "contact_approval", "outcome_from": "status"}'),
   ('command_center.launch.confirmed', 1, 'record_decision', '{"kind": "launch", "outcome": "confirmed"}'),

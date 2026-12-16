@@ -217,7 +217,7 @@ async def test_an_edited_row_in_the_way_stops_the_upgrade_instead_of_leaving_e01
 ) -> None:
     alembic("downgrade", revision_before("WFE_0011"))
     await seed_before(engine)
-    async with engine.begin() as c:  # an edited creation row WFE_0010 left enabled at position 3
+    async with engine.begin() as c:  # an edited row left at position 3
         await c.execute(
             text(
                 "INSERT INTO config.event_prerequisite_action (created_by, updated_by, "

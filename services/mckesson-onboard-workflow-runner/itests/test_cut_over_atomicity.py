@@ -169,7 +169,7 @@ async def test_replay_completes_s01_and_s02_starts(
 async def test_the_seeded_start_event_rows_are_the_ones_wfe_0011_migrates_to(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    """The rows the seed loads are the end state of WFE_0010 + WFE_0011 (db package test)."""
+    """The rows the seed loads are the end state of the release plus WFE_0011 (db package test)."""
     assert await rows(
         db,
         "SELECT a.position, a.action_type, a.enabled FROM config.event_prerequisite_action a "
