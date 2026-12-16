@@ -5,9 +5,13 @@ import logging
 import uuid
 from typing import Annotated
 
-from fastapi import Header, Request
+from fastapi import Depends, Header, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import get_session
 from app.errors import ApiError
+from app.repository import CaseRepository
+from app.service import CaseService
 
 logger = logging.getLogger("case_service")
 
@@ -19,6 +23,16 @@ def get_actor_uid(x_actor_uid: Annotated[uuid.UUID | None, Header()] = None) -> 
     means NULL. To be replaced by the caller's real identity when authentication is added.
     """
     return x_actor_uid
+
+
+def get_case_repository(session: Annotated[AsyncSession, Depends(get_session)]) -> CaseRepository:
+    return CaseRepository(session)
+
+
+def get_case_service(
+    repo: Annotated[CaseRepository, Depends(get_case_repository)],
+) -> CaseService:
+    return CaseService(repo)
 
 
 def require_service_token(

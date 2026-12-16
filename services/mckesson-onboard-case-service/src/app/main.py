@@ -18,6 +18,7 @@ from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.errors import register_error_handlers
 from app.guard import build_interceptor
+from app.routes import cases
 
 VERSION = "0.1.0"
 
@@ -60,6 +61,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The interceptor runs before every route and refuses one that declared nothing. It is added
     # before any route, because a router copies the app's dependencies when a route is added.
     app.router.dependencies.append(Depends(build_interceptor(app, resolved)))
+
+    app.include_router(cases.router)
 
     @app.get("/ready")
     @public

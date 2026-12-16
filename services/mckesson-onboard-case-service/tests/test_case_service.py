@@ -1,0 +1,161 @@
+"""Rules of the case service with the repository replaced by a fake: no database."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+
+from app.errors import ApiError
+from app.repository import CaseRef, CaseRow, DataField
+from app.schemas import AccountIn, AccountsPut, IdentifiersPut
+from app.service import CaseService
+
+CASE = uuid.uuid4()
+TENANT = uuid.uuid4()
+
+
+@dataclass
+class FakeRepo:
+    customer_type: uuid.UUID | None = field(default_factory=uuid.uuid4)
+    version: uuid.UUID | None = field(default_factory=uuid.uuid4)
+    owners: dict[str, uuid.UUID] = field(default_factory=dict)
+    fields: dict[str, DataField] = field(default_factory=dict)
+    committed: int = 0
+    written: list[str] = field(default_factory=list)
+
+    async def customer_type_uid(self, key: str) -> uuid.UUID | None:
+        return self.customer_type
+
+    async def current_version_uid(self, ct: uuid.UUID) -> uuid.UUID | None:
+        return self.version
+
+    async def case_by_uid(self, uid: uuid.UUID) -> CaseRow | None:
+        return CaseRow(CASE, TENANT, "006X", None, "active") if uid == CASE else None
+
+    async def external_ref_owner(self, system: str, ext: str) -> uuid.UUID | None:
+        return self.owners.get(ext)
+
+    async def create_account(self, case: CaseRef, key: str, name: str, parent: Any) -> Any:
+        self.written.append(f"account:{key}")
+        return uuid.uuid4(), True
+
+    async def add_external_ref(self, *a: Any, **k: Any) -> None:
+        self.written.append("ref")
+
+    async def data_fields(self, keys: list[str]) -> dict[str, DataField]:
+        return {k: v for k, v in self.fields.items() if k in keys}
+
+    async def record_value(self, *a: Any, **k: Any) -> bool:
+        self.written.append("value")
+        return True
+
+    async def create_case(self, *a: Any) -> tuple[CaseRef, bool]:
+        return CaseRef(CASE, TENANT), True
+
+    async def commit(self) -> None:
+        self.committed += 1
+
+
+def service(repo: FakeRepo) -> CaseService:
+    return CaseService(repo)  # type: ignore[arg-type]
+
+
+async def test_no_published_workflow_for_the_type_is_409() -> None:
+    with pytest.raises(ApiError) as exc:
+        await service(FakeRepo(version=None)).create_case(TENANT, "006X", "gpo")
+    assert (exc.value.status_code, exc.value.code) == (409, "no_workflow")
+
+
+async def test_an_unknown_customer_type_is_422() -> None:
+    with pytest.raises(ApiError) as exc:
+        await service(FakeRepo(customer_type=None)).create_case(TENANT, "006X", "zzz")
+    assert (exc.value.status_code, exc.value.code) == (422, "unknown_customer_type")
+
+
+async def test_a_taken_salesforce_id_refuses_before_anything_is_made() -> None:
+    repo = FakeRepo(owners={"001TAKEN": uuid.uuid4()})
+    accounts = [
+        AccountIn(key="parent", name="P", salesforce_id="001OK"),
+        AccountIn(key="site_1", name="S", parent="parent", salesforce_id="001TAKEN"),
+    ]
+    with pytest.raises(ApiError) as exc:
+        await service(repo).put_accounts(CASE, accounts, "salesforce")
+    assert (exc.value.status_code, exc.value.code) == (409, "salesforce_id_in_use")
+    assert repo.written == [] and repo.committed == 0
+
+
+async def test_the_id_this_case_already_holds_is_not_taken() -> None:
+    repo = FakeRepo(owners={"001OK": CASE})
+    made, total = await service(repo).put_accounts(
+        CASE, [AccountIn(key="parent", name="P", salesforce_id="001OK")], "salesforce"
+    )
+    assert (made, total) == (1, 1) and repo.committed == 1
+
+
+async def test_an_invalid_site_value_names_the_site_and_the_key_only() -> None:
+    repo = FakeRepo(fields={"dea_number": DataField(uuid.uuid4(), "numeric")})
+    accounts = [
+        AccountIn(key="parent", name="P"),
+        AccountIn(key="site_1", name="S", parent="parent", dea_number="not-a-number"),
+    ]
+    with pytest.raises(ApiError) as exc:
+        await service(repo).put_accounts(CASE, accounts, "salesforce")
+    assert exc.value.code == "invalid_site_value"
+    assert "site_1" in exc.value.message and "dea_number" in exc.value.message
+    assert "not-a-number" not in exc.value.message and repo.committed == 0
+
+
+async def test_values_with_an_unknown_or_mistyped_key_write_nothing_and_name_keys_only() -> None:
+    repo = FakeRepo(fields={"legal_name": DataField(uuid.uuid4(), "boolean")})
+    with pytest.raises(ApiError) as exc:
+        await service(repo).put_start_values(
+            CASE, {"legal_name": "Secret Name", "nope": 1}, "sales", "salesforce"
+        )
+    assert exc.value.code == "invalid_values"
+    assert "Unknown: nope" in exc.value.message and "Wrong type: legal_name" in exc.value.message
+    assert "Secret Name" not in exc.value.message and repo.written == []
+
+
+async def test_only_the_npi_is_recorded_on_the_identifiers_route() -> None:
+    with pytest.raises(ApiError) as exc:
+        await service(FakeRepo()).put_identifiers(CASE, {"hin": "123"}, "salesforce", "unverified")
+    assert (exc.value.status_code, exc.value.code) == (422, "identifier_not_allowed")
+
+
+async def test_an_unknown_case_is_404_on_every_write() -> None:
+    svc = service(FakeRepo())
+    other = uuid.uuid4()
+    for call in (
+        svc.put_start_values(other, {}, "sales", "salesforce"),
+        svc.put_identifiers(other, {}, "salesforce", "unverified"),
+        svc.put_external_ref(other, "salesforce", "x"),
+        svc.init_workflow(other),
+        svc.start_workflow(other),
+        svc.validate_records(other, [], []),
+    ):
+        with pytest.raises(ApiError) as exc:
+            await call
+        assert (exc.value.status_code, exc.value.code) == (404, "case_not_found")
+
+
+def test_the_account_list_needs_exactly_one_parent_and_unique_keys() -> None:
+    with pytest.raises(ValueError, match="exactly one parent"):
+        AccountsPut(accounts=[AccountIn(key="a", name="A", parent="b")])
+    with pytest.raises(ValueError, match="different"):
+        AccountsPut(accounts=[AccountIn(key="a", name="A"), AccountIn(key="a", name="B")])
+    with pytest.raises(ValueError, match="parent account"):
+        AccountsPut(
+            accounts=[
+                AccountIn(key="a", name="A"),
+                AccountIn(key="b", name="B", parent="a"),
+                AccountIn(key="c", name="C", parent="b"),
+            ]
+        )
+
+
+def test_an_identifier_of_an_unknown_type_is_refused_by_the_schema() -> None:
+    with pytest.raises(ValueError, match="known type"):
+        IdentifiersPut(identifiers={"passport": "1"})

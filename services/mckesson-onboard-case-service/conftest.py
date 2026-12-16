@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
@@ -13,10 +14,14 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 import pytest_asyncio
+from mckesson_db import normalize_url
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 from structlog.testing import capture_logs
 
 from app.main import create_app
 from testing.helpers import AsTheRouteCaller, make_settings
+from testing.sql_files import scripts, statements, v2_scripts
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = REPO_ROOT / "packages" / "python" / "mckesson-onboard-db"
@@ -56,10 +61,62 @@ def database_url() -> Iterator[str]:
     yield url
 
 
+@pytest_asyncio.fixture(scope="session")
+async def seeded_database(database_url: str) -> str:
+    """The throwaway database with the reference data and the V2 workflow published, COMMITTED
+    (the service commits its own writes, so a rolled-back seed would not be seen). Seeded once
+    and kept: an approved workflow cannot be changed or deleted, so a later run finds it there."""
+    engine = create_async_engine(normalize_url(database_url))
+    async with engine.begin() as conn:
+        published = (
+            await conn.execute(text("SELECT count(*) FROM config.workflow_current_version"))
+        ).scalar_one()
+        if not published:
+            for path in [*scripts(), *v2_scripts()]:
+                for statement in statements(path.read_text(encoding="utf-8")):
+                    await conn.exec_driver_sql(statement)
+    await engine.dispose()
+    return database_url
+
+
 @pytest_asyncio.fixture
-async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
+async def tenant(seeded_database: str) -> AsyncIterator[uuid.UUID]:
+    """An external customer tenant; it and the cases made in it are removed after the test."""
+    engine = create_async_engine(normalize_url(seeded_database))
+    code = "CS" + uuid.uuid4().hex[:10].upper()
+    async with engine.begin() as conn:
+        uid = (
+            await conn.execute(
+                text(
+                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+                    "VALUES (:c, 'external', 'Patel Ophthalmology') RETURNING uid"
+                ),
+                {"c": code},
+            )
+        ).scalar_one()
+    yield uid
+    async with engine.begin() as conn:
+        p = {"t": uid}
+        await conn.execute(
+            text("DELETE FROM runtime.onboarding_case_value WHERE tenant_uid = :t"), p
+        )
+        await conn.execute(text("DELETE FROM runtime.external_ref WHERE tenant_uid = :t"), p)
+        await conn.execute(text("DELETE FROM runtime.tenant_id WHERE tenant_uid = :t"), p)
+        await conn.execute(
+            text("DELETE FROM runtime.onboarding_status_history WHERE tenant_uid = :t"), p
+        )
+        await conn.execute(
+            text("DELETE FROM runtime.onboarding_case_account WHERE tenant_uid = :t"), p
+        )
+        await conn.execute(text("DELETE FROM runtime.onboarding_case WHERE tenant_uid = :t"), p)
+        await conn.execute(text("DELETE FROM onboard.tenant WHERE uid = :t"), p)
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def client(seeded_database: str) -> AsyncIterator[httpx.AsyncClient]:
     """The service app on the throwaway database, signed in as the workflow runner."""
-    app = create_app(make_settings(database_url))
+    app = create_app(make_settings(seeded_database))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(

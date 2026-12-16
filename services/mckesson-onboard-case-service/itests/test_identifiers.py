@@ -1,0 +1,79 @@
+"""PUT /cases/{uid}/identifiers and /external-refs."""
+
+from __future__ import annotations
+
+import uuid
+
+import httpx
+
+from itests.helpers import make_case, sf_id
+from itests.test_accounts import rows
+
+
+async def test_the_npi_is_recorded_unverified_for_the_tenant_once(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    case = (await make_case(client, tenant))["case_uid"]
+    body = {"identifiers": {"npi": "1234567890"}}
+    first = await client.put(f"/cases/{case}/identifiers", json=body)
+    again = await client.put(f"/cases/{case}/identifiers", json=body)
+    assert first.status_code == 200 and first.json() == {"identifiers_recorded": 1}
+    assert again.json() == {"identifiers_recorded": 0}
+    found = await rows(
+        seeded_database,
+        "SELECT id_type, id_value, status, source, onboarding_case_uid::text "
+        "FROM runtime.tenant_id WHERE tenant_uid = :t",
+        t=tenant,
+    )
+    assert found == [("npi", "1234567890", "unverified", "salesforce", case)]
+
+
+async def test_another_type_is_refused_on_this_route(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    case = (await make_case(client, tenant))["case_uid"]
+    response = await client.put(
+        f"/cases/{case}/identifiers", json={"identifiers": {"npi": "1", "hin": "2"}}
+    )
+    assert response.status_code == 422 and response.json()["code"] == "identifier_not_allowed"
+    assert (
+        await rows(seeded_database, "SELECT 1 FROM runtime.tenant_id WHERE tenant_uid=:t", t=tenant)
+        == []
+    )
+
+
+async def test_an_unknown_identifier_type_is_422(
+    client: httpx.AsyncClient, tenant: uuid.UUID
+) -> None:
+    case = (await make_case(client, tenant))["case_uid"]
+    response = await client.put(f"/cases/{case}/identifiers", json={"identifiers": {"x": "1"}})
+    assert response.status_code == 422
+
+
+async def test_the_opportunity_id_is_kept_against_the_case(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    case = (await make_case(client, tenant))["case_uid"]
+    ext = sf_id()
+    body = {"system": "salesforce", "id": ext}
+    assert (await client.put(f"/cases/{case}/external-refs", json=body)).status_code == 204
+    assert (await client.put(f"/cases/{case}/external-refs", json=body)).status_code == 204
+    found = await rows(
+        seeded_database,
+        "SELECT onboarding_case_uid::text, onboarding_case_account_uid FROM runtime.external_ref "
+        "WHERE system='salesforce' AND external_id=:e",
+        e=ext,
+    )
+    assert found == [(case, None)]
+
+
+async def test_an_external_ref_needs_a_case_and_a_system(
+    client: httpx.AsyncClient, tenant: uuid.UUID
+) -> None:
+    case = (await make_case(client, tenant))["case_uid"]
+    missing = await client.put(
+        f"/cases/{uuid.uuid4()}/external-refs", json={"system": "s", "id": "1"}
+    )
+    assert missing.status_code == 404
+    bad = await client.put(f"/cases/{case}/external-refs", json={"system": "Bad System", "id": "1"})
+    assert bad.status_code == 422
