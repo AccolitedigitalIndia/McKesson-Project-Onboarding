@@ -22,7 +22,14 @@ It is a Helm service of the `onboarding-workflow` release (`workflow-ingest` in 
 | ACLs | Kafka platform team | **The ingest identity** (`dev-kafka-ingest-*`): READ on the source topic and its consumer group `workflow-runner-ingest`, WRITE on the dead-letter topic. Nothing else: it cannot read dead letters or write the source topic. **The replay identity** (a second SASL user, `dev-kafka-replay-*`, held by the on-call group, not by the pod): DESCRIBE and READ on the dead-letter topic, WRITE on the source topic. **The dead-letter topic holds the same data as the source topic** (names, emails, addresses), unredacted, because a replay needs it: only the ingest writes it, only the replay identity reads it |
 | A SASL user for the ingest, and one for replay | Kafka platform team | The ingest's: Key Vault secrets `dev-kafka-ingest-username` and `dev-kafka-ingest-password` (the pod). The replay user's are **not** mounted in the pod (see Replay) |
 | `id-workflow-ingest-dev` identity with Key Vault read access | Contributor + an admin | Same steps as `id-workflow-runner-dev` in `workflow-runner-dev.md`; put its client id in the values |
+| The event definitions the ingest sends (`salesforce.opportunity.secure_voc` and the customer types) are seeded in the runner's database | You | The workflow release has been applied (`APPLY_WORKFLOW_RELEASES`). Before that the runner answers 422 `unknown_event_type` and **every message is dead-lettered**; replay them once it is seeded (see below) |
+| Alert rules exist on the events listed under "Alert on these log events" | Platform / on-call | **Not built yet** (health-check alerting, AC4). A 5xx, a 401 or a wrong URL is retried without limit and blocks the whole partition: until alerts exist, an ERROR log line is the only signal |
 | The runner's `event-source` key as its own secret | You | `dev-workflow-ingest-runner-token` = the value of the `event-source` entry of `dev-workflow-runner-tokens`. They must match or every call is a 401 and the ingest retries for ever (and logs `ingest_message_stuck`) |
+
+**The chart guard.** `internal-services.yaml` now refuses to render any **enabled** internal service whose
+`workloadIdentityClientId` is the zero identity or whose `config` has a value containing `TODO`. Not just this one:
+every internal service goes through it. None of the enabled ones has such a value today (a `# TODO` comment does not
+count), and a disabled service is not checked, which is why `workflow-ingest` can keep its placeholders until it is enabled.
 
 ## Run, check, replay
 
@@ -44,7 +51,7 @@ A message is dead-lettered (with the header `dead_letter_reason`) only when it c
 
 | `dead_letter_reason` | Meaning | Usual fix |
 | --- | --- | --- |
-| `invalid_message` | Not JSON, or not the wrapper (`id`, `type`, `schema_version`, `data`) | The sender (MuleSoft) |
+| `invalid_message` | Not JSON, or not the wrapper (`type`, `schema_version`, `data`; `id` is optional and ignored) | The sender (MuleSoft) |
 | `processing_error` | The message broke the reader itself (for example JSON nested far too deep) | Look at the `ingest_message_unprocessable` log line (`error_type`); a bug if it is a mapper |
 | `unsupported_type` | An event type step 1 does not map | Add the mapping, then replay |
 | `invalid_data` | `data` does not match the contract (`ingest_message_unmappable` names the fields) | The sender, or the contract |
@@ -55,7 +62,7 @@ Everything else (a wrong key, a runner that is down, a wrong URL) is retried for
 
 After fixing the cause, replay with the **replay identity**, from a machine of the on-call group, not from the pod
 (the pod's identity cannot read the dead-letter topic, by design). Counts only without `--yes`; the runner's
-`dedupe_key` stops a message that was already handled from being handled twice:
+`dedupe_key` stops a message that was already handled from being handled twice (for E01 it is the opportunity: one onboarding starts for an opportunity, so a second message for the same one is the same event, whatever its id **or content**: a *corrected* message for the same opportunity is dropped, with `event_duplicate_ignored` in the runner's log as the only trace. Send a correction straight to the runner's `POST /events` with a new key):
 
 ```powershell
 cd services/mckesson-onboard-workflow-runner

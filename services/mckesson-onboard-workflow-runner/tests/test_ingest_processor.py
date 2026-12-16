@@ -15,7 +15,7 @@ from app.ingest.forwarder import Forwarder
 from app.ingest.health import Health
 from app.ingest.processor import RetryPolicy, process, run
 from testing.ingest_fakes import FakeSource
-from testing.ingest_helpers import raw, start_message
+from testing.ingest_helpers import DEDUPE_KEY, raw, start_message
 from testing.ingest_runner import Runner, error
 
 FAST = RetryPolicy(base_seconds=0.001, cap_seconds=0.002, max_conflict_attempts=3, escalate_every=2)
@@ -70,7 +70,7 @@ async def test_a_start_message_is_posted_with_the_key_and_committed() -> None:
     assert request.headers["x-request-id"].startswith("ingest-")
     body = json.loads(request.content)
     assert body["event_type"] == "salesforce.opportunity.secure_voc"
-    assert body["dedupe_key"] == "salesforce:evt-90611"
+    assert body["dedupe_key"] == DEDUPE_KEY
     assert len(source.committed) == 1 and source.dead_lettered == []
     assert (source.starts, source.stops) == (1, 1), "opened once, closed once"
     assert h.ready
@@ -80,10 +80,18 @@ async def test_the_same_message_twice_is_one_accepted_event() -> None:
     source = FakeSource([raw(start_message(), 0), raw(start_message(), 1)])
     runner = Runner()
     await handle(source, runner)
-    assert {json.loads(r.content)["dedupe_key"] for r in runner.requests} == {
-        "salesforce:evt-90611"
-    }
+    assert {json.loads(r.content)["dedupe_key"] for r in runner.requests} == {DEDUPE_KEY}
     assert len(source.committed) == 2 and source.dead_lettered == []  # 202, then 200: both done
+
+
+async def test_messages_with_other_ids_for_one_opportunity_are_one_event() -> None:
+    source = FakeSource(
+        [raw(start_message("a"), 0), raw(start_message("b"), 1), raw(start_message(), 2)]
+    )
+    runner = Runner()
+    await handle(source, runner)
+    assert {json.loads(r.content)["dedupe_key"] for r in runner.requests} == {DEDUPE_KEY}
+    assert len(source.committed) == 3 and source.dead_lettered == []
 
 
 # ------------------------------------------------------------------ messages that can never work
@@ -238,8 +246,9 @@ async def test_no_log_line_carries_a_value_from_the_message(logs: Recorder) -> N
     ]
     await handle(FakeSource(messages), Runner(error(503)))
     text = json.dumps([c[2] for c in logs.calls], default=str)
-    for value in ("Patel", "dr.patel", "example.invalid", "100 Main", "006-4411"):
+    for value in ("Patel", "dr.patel", "example.invalid", "100 Main"):
         assert value not in text
+    assert "006-4411" in text, "the opportunity id is logged: an id, not personal data"
 
 
 # ------------------------------------------------------------------ the retry delay

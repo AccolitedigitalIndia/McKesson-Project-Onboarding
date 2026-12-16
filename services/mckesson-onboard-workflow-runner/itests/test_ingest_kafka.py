@@ -21,7 +21,7 @@ from mckesson_kafka import KafkaPublisher, KafkaSettings, KafkaSource
 from app.ingest.forwarder import Forwarder
 from app.ingest.health import Health
 from app.ingest.processor import RetryPolicy, run
-from testing.ingest_helpers import start_message
+from testing.ingest_helpers import DEDUPE_KEY, start_message
 from testing.ingest_runner import Runner, error
 
 pytestmark = pytest.mark.integration
@@ -110,7 +110,7 @@ async def test_a_start_message_reaches_the_runner_and_is_not_delivered_again(
     await ingest_until(kafka, topics, group, runner, lambda: len(runner.requests) >= 1)
     body = json.loads(runner.requests[0].content)
     assert body["event_type"] == "salesforce.opportunity.secure_voc"
-    assert body["dedupe_key"] == "salesforce:evt-90611"
+    assert body["dedupe_key"] == DEDUPE_KEY
     assert body["subject"] == {"opportunity_id": "006-4411"}
 
     again = Runner()  # a restart in the same group: the offset was committed
@@ -130,7 +130,7 @@ async def test_messages_that_cannot_work_are_set_aside_and_the_ones_after_them_s
     await ingest_until(
         kafka, topics, f"g-{uuid.uuid4().hex[:8]}", runner, lambda: len(runner.requests) >= 1
     )
-    assert json.loads(runner.requests[0].content)["dedupe_key"] == "salesforce:after"
+    assert json.loads(runner.requests[0].content)["dedupe_key"] == DEDUPE_KEY
 
     kept = await dead_letters(kafka, topics[1], 2)
     assert [dict(r.headers)["dead_letter_reason"] for r in kept] == [

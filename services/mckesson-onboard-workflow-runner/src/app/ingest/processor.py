@@ -41,6 +41,10 @@ SLICE_SECONDS = 5.0  # a wait is cut into slices so the health beat and a stop r
 
 @dataclass(frozen=True)
 class RetryPolicy:
+    # 409 and 404 onboarding_not_found share max_conflict_attempts (up to about 15 s of waiting with
+    # these delays, plus the calls).
+    # Intended for step 1: E01 creates its onboarding, so it never meets a 404. When an event that
+    # can arrive before its onboarding is mapped, give not-found its own, longer, time budget.
     base_seconds: float = 1.0
     cap_seconds: float = 60.0
     max_conflict_attempts: int = 5
@@ -78,7 +82,12 @@ async def _commit(source: MessageSource, message: RawMessage) -> None:
 
 
 async def _dead_letter(
-    source: MessageSource, health: Health, policy: RetryPolicy, message: RawMessage, reason: str
+    source: MessageSource,
+    health: Health,
+    policy: RetryPolicy,
+    message: RawMessage,
+    reason: str,
+    opportunity_id: str | None = None,
 ) -> bool:
     """Keep the message in the dead-letter topic, then commit. A dead letter that cannot be written
     is retried until it can: committing past it would lose the message. False: stopped first."""
@@ -98,7 +107,9 @@ async def _dead_letter(
             )
             if await _wait(source, health, policy.delay(attempt)):
                 return False
-    log.error("ingest_message_dead_lettered", reason=reason, **_coordinates(message))
+    # the opportunity (an id) lets on-call find the case from the alert; known once mapped
+    extra = {} if opportunity_id is None else {"opportunity_id": opportunity_id}
+    log.error("ingest_message_dead_lettered", reason=reason, **extra, **_coordinates(message))
     await _commit(source, message)
     return True
 
@@ -134,7 +145,7 @@ async def process(
         reason = PROCESSING_ERROR if parsed == PROCESSING_ERROR else "invalid_message"
         await _dead_letter(source, health, policy, message, reason)
         return
-    context = {"message_id": parsed.id, **where}
+    context: dict[str, object] = dict(where)  # the opportunity is added once the message is mapped
     try:
         event = map_message(parsed)
     except UnmappableMessage as exc:
@@ -160,6 +171,7 @@ async def process(
         await _dead_letter(source, health, policy, message, PROCESSING_ERROR)
         return
 
+    context["opportunity_id"] = event.subject.ident  # an id, not personal data (ADR-0005)
     conflicts = unavailable = 0
     while True:
         health.beat()
@@ -169,13 +181,13 @@ async def process(
             return
         if outcome.verdict is Verdict.PERMANENT:
             reason = f"runner_{outcome.status}" + (f"_{outcome.code}" if outcome.code else "")
-            await _dead_letter(source, health, policy, message, reason)
+            await _dead_letter(source, health, policy, message, reason, event.subject.ident)
             return
         if outcome.verdict is Verdict.RETRY_CONFLICT:
             conflicts += 1
             if conflicts >= policy.max_conflict_attempts:
                 reason = f"retries_exhausted_{outcome.code or outcome.status}"
-                await _dead_letter(source, health, policy, message, reason)
+                await _dead_letter(source, health, policy, message, reason, event.subject.ident)
                 return
             attempt = conflicts
         else:

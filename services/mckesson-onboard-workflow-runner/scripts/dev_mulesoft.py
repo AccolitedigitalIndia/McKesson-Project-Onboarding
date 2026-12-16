@@ -16,10 +16,11 @@ It publishes whatever it is sent, with no sign-in, so it refuses to start unless
     POST /api/messages                                     # any wrapper as it is (a bad message)
     GET  /health
 
-The body of the first is the ``data`` of the contract (``SecureVocData``). ``event_id`` (a query
-parameter) is the message id: the same id twice is one event (try the duplicate case). Messages are
-keyed by opportunity, so all the events of one opportunity go to one partition, in order: the
-real MuleSoft flow must do the same.
+The body of the first is the ``data`` of the contract (``SecureVocData``). The message has no id:
+two messages for the same opportunity are one event (try the duplicate case: send the same body
+twice), and one for another ``opportunity_id`` is a new one. Messages are keyed by opportunity, so
+all the events of one opportunity go to one partition, in order: the real MuleSoft flow must do
+the same.
 """
 
 from __future__ import annotations
@@ -27,7 +28,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -45,7 +45,7 @@ for _src in (
     sys.path.insert(0, str(_src))
 
 import uvicorn  # noqa: E402
-from fastapi import FastAPI, Query  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
 from mckesson_kafka import KafkaPublisher, KafkaSettings  # noqa: E402
 
 from app.ingest.contract import SecureVocData  # noqa: E402
@@ -74,7 +74,6 @@ async def publish(message: dict[str, Any], key: str) -> dict[str, Any]:
         TOPIC, json.dumps(message).encode(), key=key.encode()
     )
     return {
-        "message_id": message.get("id"),
         "topic": TOPIC,
         "partition": partition,
         "offset": offset,
@@ -87,11 +86,8 @@ async def health() -> dict[str, str]:
 
 
 @app.post("/api/salesforce/opportunities/secure-voc", status_code=202)
-async def secure_voc(
-    body: SecureVocData, event_id: str | None = Query(default=None, max_length=150)
-) -> dict[str, Any]:
+async def secure_voc(body: SecureVocData) -> dict[str, Any]:
     message = {
-        "id": event_id or f"sf-{uuid.uuid4()}",
         "type": "salesforce.opportunity.secure_voc",
         "schema_version": 1,
         "occurred_at": datetime.now(UTC).isoformat(),
@@ -103,7 +99,7 @@ async def secure_voc(
 @app.post("/api/messages", status_code=202)
 async def raw_message(body: dict[str, Any]) -> dict[str, Any]:
     data = body.get("data")
-    key = str(data.get("opportunity_id")) if isinstance(data, dict) else str(body.get("id", ""))
+    key = str(data.get("opportunity_id", "")) if isinstance(data, dict) else ""
     return await publish(body, key=key)
 
 

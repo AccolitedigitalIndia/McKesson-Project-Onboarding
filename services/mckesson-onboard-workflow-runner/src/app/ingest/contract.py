@@ -5,11 +5,17 @@ ours (``mapper.py``), so a new field is a change here, not in MuleSoft. PROVISIO
 field names inside ``data`` are not agreed with the integration team yet. Change them here, in
 ``SecureVocData``, and in the mapper, and nowhere else.
 
+Two messages are "the same event" by a rule of their type, in ``mapper.py``, not by an id the sender
+makes up: MuleSoft is not known to send one. For E01 it is the opportunity: one onboarding starts
+for an opportunity, so a MuleSoft retry, a Kafka redelivery and a Salesforce flow that fires again
+are one event. Do not derive a key from the Kafka topic, partition or offset: a replay from the
+dead-letter topic writes new offsets.
+
 ::
 
     {
-      "id": "00U5g0000012ABC",                  # the source's own id for this event: the dedupe key
-                                                # (unique per event: two events with one id are one)
+      "id": "00U5g0000012ABC",                  # optional, never read: the dedupe key is built from
+                                                # the business attributes (see ``mapper.py``)
       "type": "salesforce.opportunity.secure_voc",   # a config.event_definition
       "schema_version": 1,
       "occurred_at": "2026-11-28T09:30:00Z",
@@ -20,9 +26,9 @@ field names inside ``data`` are not agreed with the integration team yet. Change
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 SUPPORTED_SCHEMA_VERSION = 1
 
@@ -33,7 +39,8 @@ class SourceMessage(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    id: str = Field(min_length=1, max_length=150)
+    # accepted (the model forbids unknown fields) and ignored: see the module note
+    id: str | None = Field(default=None, max_length=150)
     type: str = Field(pattern=r"^[a-z0-9_]+(\.[a-z0-9_]+){1,3}$", max_length=120)
     schema_version: Literal[1]
     occurred_at: datetime | None = None
@@ -68,7 +75,11 @@ class SecureVocData(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    opportunity_id: str = Field(min_length=1)
+    # part of the dedupe key, which the runner limits to 200 characters
+    # trimmed: a blank id is no id, and ' 006-4411' must not be another event
+    opportunity_id: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    ]
     account_id: str | None = None
     account_name: str = Field(min_length=1)
     customer_type: str = Field(min_length=1)

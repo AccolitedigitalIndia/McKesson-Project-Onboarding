@@ -6,7 +6,7 @@ import pytest
 
 from app.ingest.contract import SourceMessage
 from app.ingest.mapper import UnmappableMessage, map_message, supported_types
-from testing.ingest_helpers import start_message
+from testing.ingest_helpers import DEDUPE_KEY, start_message
 
 
 def parsed(**overrides: object) -> SourceMessage:
@@ -38,12 +38,40 @@ def test_the_start_message_maps_to_the_start_event() -> None:
 
 
 def test_the_same_message_gives_the_same_dedupe_key() -> None:
-    assert (
-        map_message(parsed()).dedupe_key
-        == map_message(parsed()).dedupe_key
-        == ("salesforce:evt-90611")
+    assert map_message(parsed()).dedupe_key == map_message(parsed()).dedupe_key == DEDUPE_KEY
+
+
+def test_the_key_is_the_opportunity_not_an_id_the_sender_made_up() -> None:
+    """A MuleSoft retry or a flow that fires again is one event, whatever it carries as an id,
+    and a message with no id at all is a message."""
+    assert "id" not in start_message()
+    assert map_message(parsed()).dedupe_key == DEDUPE_KEY
+    assert map_message(parsed(id="evt-2")).dedupe_key == DEDUPE_KEY
+    assert map_message(parsed(id="evt-3", occurred_at="2026-12-01T00:00:00Z")).dedupe_key == (
+        DEDUPE_KEY
     )
-    assert map_message(parsed(id="evt-2")).dedupe_key == "salesforce:evt-2"
+
+
+def test_the_opportunity_id_is_trimmed_and_a_blank_one_is_refused() -> None:
+    padded = {**start_message()["data"], "opportunity_id": " 006-4411 "}
+    assert map_message(parsed(data=padded)).dedupe_key == DEDUPE_KEY
+    blank = {**start_message()["data"], "opportunity_id": "   "}
+    with pytest.raises(UnmappableMessage) as caught:
+        map_message(parsed(data=blank))
+    assert caught.value.code == "invalid_data"
+
+
+def test_another_opportunity_is_another_event() -> None:
+    data = {**start_message()["data"], "opportunity_id": "006-9999"}
+    assert map_message(parsed(data=data)).dedupe_key != DEDUPE_KEY
+
+
+def test_the_key_carries_no_personal_data_and_fits_the_runner_limit() -> None:
+    key = map_message(parsed()).dedupe_key
+    for value in ("Patel", "dr.patel", "example.invalid", "100 Main"):
+        assert value not in key
+    longest = {**start_message()["data"], "opportunity_id": "o" * 64}
+    assert len(map_message(parsed(data=longest)).dedupe_key) <= 200
 
 
 def test_a_value_that_is_missing_is_left_out_not_sent_as_null() -> None:
@@ -90,7 +118,8 @@ def test_step_one_maps_only_the_start_event() -> None:
     "bad",
     [
         {"schema_version": 2},
-        {"id": ""},
+        {"id": "x" * 151},
+        {"id": 5},
         {"type": "Not A Type"},
         {"unexpected": True},
     ],

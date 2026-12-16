@@ -43,7 +43,7 @@ The format is also in the OpenAPI document (`/openapi.json`, schema `EventIn`).
 ```json
 {
   "event_type": "salesforce.opportunity.secure_voc",
-  "dedupe_key": "salesforce:evt-90611",
+  "dedupe_key": "salesforce:salesforce.opportunity.secure_voc:006-4411",
   "occurred_at": "2026-11-28T09:30:00Z",
   "subject": {"opportunity_id": "006-4411"},
   "customer_type": "independent_pharmacy",
@@ -206,17 +206,19 @@ in `app/ingest/` is only what is the ingest's own:
 
 | Part | |
 |---|---|
-| `contract.py` | the wrapper MuleSoft publishes (`id`, `type`, `schema_version`, `occurred_at`, `data`) and E01's `data`. **Provisional**: the Salesforce field names are not agreed yet. The five fields S01 requires (`legal_name`, `address`, contact email, `specialty`, `location_count`) are all in it |
-| `mapper.py` | message to `EventIn`, pure. `dedupe_key` is `salesforce:<message id>`, so a redelivery is one event. A missing `legal_name` or `address` is **not** filled in from another field: S01 then asks Sales, which is what it is for. Add an event by adding a mapper to `_MAPPERS` |
+| `contract.py` | the wrapper MuleSoft publishes (`type`, `schema_version`, `occurred_at`, `data`, and an optional `id` that nothing reads) and E01's `data`. **Provisional**: the Salesforce field names are not agreed yet. The five fields S01 requires (`legal_name`, `address`, contact email, `specialty`, `location_count`) are all in it |
+| `mapper.py` | message to `EventIn`, pure. `dedupe_key` is built per event type from business attributes (`Rule.key`; for E01 `salesforce:<type>:<opportunity id>`), never from a sender id or the Kafka offset: one onboarding starts for an opportunity, so a MuleSoft retry, a redelivery and a flow that fires again are one event. A new event type brings its own rule (a status change needs the new status and the source time in its key). A missing `legal_name` or `address` is **not** filled in from another field: S01 then asks Sales, which is what it is for. Add an event by adding a rule to `_RULES` |
 | `forwarder.py` | the HTTP call and how the answer is read (below). Redirects are never followed |
 | `processor.py` | one message: map, forward, retry, commit or dead-letter. The offset is committed only after the runner answered |
 | `health.py` | `/health` and `/ready` on `INGEST_HEALTH_PORT` (8008): the loop's heartbeat, since the process has no API |
 | `settings.py` | the environment, refusing anything missing or unsafe |
 | `replay.py` | `python -m app.ingest.replay`: put dead letters back on the topic, on purpose |
 
+The source reads **one message at a time** (`max_records=1`): one round trip to the runner per message, in order, with the offset committed after each. That is deliberate (the simplest commit and retry), and the throughput limit; batching comes only if the volume needs it.
+
 What the runner's answer does: **200, 202** delivered, commit. **400, 413, 422**, and only these (the event itself
 is refused): dead-letter as `runner_<status>_<code>`, commit. **409**, or **404 `onboarding_not_found`**: retry, then
-dead-letter as `retries_exhausted_<code>` after `INGEST_MAX_CONFLICT_ATTEMPTS`. **Everything else** (401, 403, other
+dead-letter as `retries_exhausted_<code>` after `INGEST_MAX_CONFLICT_ATTEMPTS` (5 tries with delays of 1, 2, 4 and 8 s: up to about 15 s of waiting, plus the calls). That is enough for E01, which makes its own onboarding and so never gets `onboarding_not_found`; an event type that can arrive before its onboarding needs its own, longer budget when it is mapped. **Everything else** (401, 403, other
 404, 3xx, 408, 429, 5xx, a timeout, no connection): the runner or our setup is the problem, not the message: retry
 without limit, never dead-letter. A message that is not JSON, not the wrapper, has bad `data` or a type with no
 mapper is dead-lettered (`invalid_message`, `invalid_data`, `unsupported_type`), and so is a message that breaks the
@@ -255,7 +257,7 @@ PYTHONPATH=src poetry run python -m app.ingest.replay                           
 PYTHONPATH=src poetry run python -m app.ingest.replay --reason invalid_data --limit 10 --yes
 ```
 
-Logging (ADR-0005), with topic, partition, offset, message id and `duration_ms`, never the message:
+Logging (ADR-0005), with topic, partition, offset, the opportunity id (an id, not personal data) and `duration_ms`, never the message:
 `ingest_message_received`, `ingest_event_forwarded`, `ingest_forward_failed`, `ingest_retry_scheduled`,
 `ingest_message_unreadable`, `ingest_message_unmappable`, `ingest_started`, `ingest_stopped`, and at **ERROR**, the
 ones to alert on: `ingest_message_dead_lettered`, `ingest_message_stuck`, `ingest_commit_failed`,
@@ -841,7 +843,8 @@ adapter mode.
 **Invalid records.** `validate_records` fails for good with the codes of the problems (`ValidationFailed`, never values), and
 staff get the task **"The onboarding details need correcting"** (queue `onboarding_specialist`). That is the chance to
 correct the details and restart S01: send the corrected request for the opportunity again (the actions read the latest start
-event), then **complete the task**. Completing it raises `onboard.setup.restarted`, whose prerequisite action `restart_step`
+event), then **complete the task**. Send it straight to `POST /events` with a **new** `dedupe_key`: through the Kafka ingest a
+message for the same opportunity has the same key, so the runner answers 200 `event_duplicate_ignored` and the correction never arrives. Completing it raises `onboard.setup.restarted`, whose prerequisite action `restart_step`
 bumps S01's run number (the database allows one instance of a step for each scope; the actions carry the run number in
 their key, so they are queued again) and the `onboard.*` events of the earlier run stop counting, so the actions wait for each other again in order.
 The records the first run created stay: the actions are idempotent, a corrected value becomes the next version, but a corrected

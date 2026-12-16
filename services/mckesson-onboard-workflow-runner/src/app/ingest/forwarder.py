@@ -63,7 +63,7 @@ class Forwarder:
         self._token = token
 
     async def forward(self, event: EventIn, **context: Any) -> Outcome:
-        """``context``: fields added to the log lines (the message id, its Kafka coordinates)."""
+        """``context``: fields added to the log lines (the opportunity id, Kafka coordinates)."""
         began = time.monotonic()
         rid = request_id(event)
         try:

@@ -8,10 +8,13 @@ from typing import Any
 from mckesson_kafka import RawMessage
 
 START = "salesforce.opportunity.secure_voc"
+# E01 for the hero opportunity: one event for an opportunity, whatever id the sender put on it
+DEDUPE_KEY = "salesforce:salesforce.opportunity.secure_voc:006-4411"
 
 
-def start_message(message_id: str = "evt-90611", **data: Any) -> dict[str, Any]:
-    """The hero customer's E01 message, in the wrapper MuleSoft publishes."""
+def start_message(message_id: str | None = None, **data: Any) -> dict[str, Any]:
+    """The hero customer's E01 message, in the wrapper MuleSoft publishes. It has no ``id`` unless
+    one is given: the sender is not known to send one, and nothing reads it."""
     body: dict[str, Any] = {
         "opportunity_id": "006-4411",
         "account_id": "001-4411",
@@ -31,13 +34,15 @@ def start_message(message_id: str = "evt-90611", **data: Any) -> dict[str, Any]:
         "existing_customer": False,
     }
     body.update(data)
-    return {
-        "id": message_id,
+    message: dict[str, Any] = {
         "type": START,
         "schema_version": 1,
         "occurred_at": "2026-11-28T09:30:00Z",
         "data": body,
     }
+    if message_id is not None:
+        message["id"] = message_id
+    return message
 
 
 def raw(payload: dict[str, Any] | bytes, offset: int = 0) -> RawMessage:
