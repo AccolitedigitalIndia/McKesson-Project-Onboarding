@@ -63,6 +63,9 @@ class TaskOut(BaseModel):
     # who the task is for: a role key, and "internal" or "external"
     role: str | None = None
     user_type: str | None = None
+    # the person it was given to (round robin), when there is one: then it is theirs
+    assigned_to: uuid.UUID | None = None
+    assigned_to_name: str | None = None
     # True for a task that stands in for an outside system (it is for ``ADAPTER_ROLE``): not a
     # workflow task. In production the system answers by itself and none exist.
     simulated: bool = False
@@ -188,6 +191,8 @@ def _out(
         step=t.step_code,
         role=t.for_role,
         user_type=t.for_user_type,
+        assigned_to=t.for_user_uid,
+        assigned_to_name=t.for_user_name,
         simulated=t.for_role == ADAPTER_ROLE,
         title=t.title,
         context={k: v for k, v in t.context.items() if k != OPEN_QUESTION_KEY},

@@ -304,8 +304,9 @@ def _local_scripts_for_version_2(tmp_path: Path) -> Path:
     shutil.copytree(wr.DEFAULT_SOURCE, source, ignore=shutil.ignore_patterns("__pycache__"))
     script = next((source / "v2").glob("100_*.sql"))
     sql = script.read_text(encoding="utf-8")
-    sql = re.sub(r"version_no\s*=\s*1\b", "version_no = 2", sql)
-    sql = sql.replace("w.uid, 1, 'draft'", "w.uid, 2, 'draft'")
+    # whatever version the scripts build now (they move on with each release), as version 2
+    sql = re.sub(r"version_no\s*=\s*\d+\b", "version_no = 2", sql)
+    sql = re.sub(r"w\.uid, \d+, 'draft'", "w.uid, 2, 'draft'", sql)
     script.write_text(sql, encoding="utf-8", newline="\n")
     return source
 
@@ -390,7 +391,7 @@ async def test_wfr_0002_publishes_version_2_with_team_lead_tasks_and_no_customer
         await _make_admin(engine)
         alembic("downgrade", revision_before("WFR_0001"))
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0002")  # its own revision: a later release does not change this
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "retired"), (2, "published")]
         async with engine.connect() as c:
             assert await scalar(c, CURRENT) == 2
@@ -402,6 +403,64 @@ async def test_wfr_0002_publishes_version_2_with_team_lead_tasks_and_no_customer
             assert roles[title] == "onboarding.team_lead", title
         # the retired version keeps what it was: the email and the specialist's task
         assert "send_notice" in [kind for kind, _, _ in v1]
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+# ---------------------------------------------------------------- WFR_0003 (round robin)
+ROUND_ROBIN = (
+    "SELECT a->'params'->>'title', a->'params'->>'role', a->'params'->>'assign_round_robin' "
+    "FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid, "
+    "jsonb_array_elements(v.definition_snapshot->'steps') s, jsonb_array_elements(s->'actions') a "
+    "WHERE w.workflow_key = 'onboarding_v2' AND s->>'code' = 'S02' AND v.version_no = {version} "
+    "AND a->>'action_type' = 'create_task'"
+)
+ROUND_ROBIN_TASKS = (
+    "48 hours, no sign-in: reach out to the customer",
+    "The invitation call failed: retry it, or terminate the case",
+    "The invitation bounced: correct the address in Salesforce, then send it again",
+    "72 hours: the invitation link is locked out. Resend it, or terminate the case",
+)
+
+
+async def test_wfr_0003_gives_the_invitation_tasks_round_robin_and_keeps_version_2(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    try:
+        await _make_admin(engine)
+        alembic("downgrade", revision_before("WFR_0001"))
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        alembic("upgrade", "WFR_0003")
+        assert [(r[0], r[1]) for r in await _versions(engine)] == [
+            (1, "retired"),
+            (2, "retired"),
+            (3, "published"),
+        ]
+        async with engine.connect() as c:
+            assert await scalar(c, CURRENT) == 3
+            v3 = {
+                t: (r, p)
+                for t, r, p in (await c.execute(text(ROUND_ROBIN.format(version=3)))).all()
+            }
+            v2 = {
+                t: (r, p)
+                for t, r, p in (await c.execute(text(ROUND_ROBIN.format(version=2)))).all()
+            }
+        for title in ROUND_ROBIN_TASKS:
+            # the Team Lead is who it goes to when nobody holds the Onboarding Specialist role
+            assert v3[title] == ("onboarding.team_lead", "onboarding.specialist"), title
+        assert all(pool is None for _, pool in v2.values()), "version 2 is as it was released"
+        # the column a task is given to a person in exists once the release has run
+        async with engine.connect() as c:
+            assert (
+                await scalar(
+                    c,
+                    "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'runtime' "
+                    "AND table_name = 'task' AND column_name = 'for_user_uid'",
+                )
+                == 1
+            )
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()

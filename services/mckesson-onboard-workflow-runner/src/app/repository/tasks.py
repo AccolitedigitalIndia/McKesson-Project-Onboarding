@@ -54,6 +54,10 @@ class TaskRow:
     for_user_type: str | None = None
     # The choices the task is completed with, when its action named them (retry, ignore ...).
     answers: list[dict[str, Any]] | None = None
+    # The person the task was given to (round robin), when there is one: then it is theirs, and
+    # ``for_role`` is only who it would have gone to. None: everyone who holds the role.
+    for_user_uid: uuid.UUID | None = None
+    for_user_name: str | None = None
 
 
 _SELECT = (
@@ -61,8 +65,9 @@ _SELECT = (
     "t.title, t.context, t.status, t.priority, t.due_at, t.completion_event_type, t.outcome, "
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
     "t.completion_event_data, t.outbox_action_uid, c.owning_tenant_uid, t.for_role, "
-    "t.for_user_type, t.answers FROM runtime.task t "
+    "t.for_user_type, t.answers, t.for_user_uid, au.display_name FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
+    'LEFT JOIN onboard."user" au ON au.uid = t.for_user_uid '
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
     "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
 )
@@ -93,6 +98,8 @@ def _row(r: Any) -> TaskRow:
         for_role=r[19],
         for_user_type=r[20],
         answers=json.loads(r[21]) if isinstance(r[21], str) else r[21],
+        for_user_uid=r[22],
+        for_user_name=r[23],
     )
 
 
@@ -116,9 +123,11 @@ class TaskRepository:
         completion_event_data: dict[str, Any] | None = None,
         due_at: datetime | None = None,
         answers: list[dict[str, Any]] | None = None,
+        for_user_uid: uuid.UUID | None = None,
     ) -> uuid.UUID:
         """A task for an onboarding, addressed to a role and a kind of user (``internal`` or
-        ``external``), with a priority (higher is more urgent). The tenant is the onboarding's.
+        ``external``), with a priority (higher is more urgent), and given to one person when
+        ``for_user_uid`` is set. The tenant is the onboarding's.
         Raises ``LookupError`` if the onboarding does not exist."""
         row = (
             await self.session.execute(
@@ -133,10 +142,11 @@ class TaskRepository:
                 "INSERT INTO runtime.task (created_by, updated_by, tenant_uid, "
                 "onboarding_case_uid, workflow_step_instance_uid, outbox_action_uid, "
                 "title, context, completion_event_type, completion_event_status, "
-                "completion_event_data, priority, due_at, for_role, for_user_type, answers) "
+                "completion_event_data, priority, due_at, for_role, for_user_type, answers, "
+                "for_user_uid) "
                 "VALUES (:sys, :sys, :t, :c, :i, :o, "
                 ":title, CAST(:ctx AS jsonb), :ev, :evs, CAST(:evd AS jsonb), :p, :due, "
-                ":role, :utype, CAST(:answers AS jsonb)) "
+                ":role, :utype, CAST(:answers AS jsonb), :foruser) "
                 "RETURNING uid"
             ),
             {
@@ -155,6 +165,7 @@ class TaskRepository:
                 "role": role,
                 "utype": user_type,
                 "answers": json.dumps(answers) if answers else None,
+                "foruser": for_user_uid,
             },
         )
         uid: uuid.UUID = created.scalar_one()

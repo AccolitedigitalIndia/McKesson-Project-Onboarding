@@ -193,6 +193,19 @@ def test_a_task_may_carry_an_open_question() -> None:
             parse_snapshot(raw)
 
 
+def test_a_task_may_ask_to_be_given_round_robin_to_the_people_of_a_role() -> None:
+    params = {"title": "Do it", "assign_round_robin": "onboarding.specialist"}
+    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
+    assert planned.payload["assign_round_robin"] == "onboarding.specialist"
+    (plain,) = plan(snapshot_with(action("create_task", 1, {"title": "Do it"}, queue="q")))
+    assert "assign_round_robin" not in plain.payload  # left out: addressed to the role only
+    for bad in (3, "", "Onboarding Specialist"):
+        raw = snapshot_with(action("create_task", 1, {"assign_round_robin": bad}, queue="q"))
+        with pytest.raises(SnapshotError) as caught:
+            parse_snapshot(raw)
+        assert any("assign_round_robin" in p for p in caught.value.problems), bad
+
+
 def test_a_task_for_a_person_carries_the_role_and_the_kind_of_user() -> None:
     internal = {"role": "onboarding.specialist", "user_type": "internal"}
     external = {"role": "primary", "user_type": "external"}

@@ -346,6 +346,17 @@ event arriving (the moment the reminder task is made). An SLA clock that a step 
 `workflow.sla.<clock>.warning` and `.breach` (a step can watch for them; none does yet). Event types are registered in
 `config.event_definition` like any other.
 
+**Round-robin tasks (`assign_round_robin`).** A `create_task` action may carry `"assign_round_robin": "<role key>"`.
+The task sender then gives the task to one person: the active internal user who holds that role, belongs to the internal
+tenant that works the case, and was given a task least recently (someone never given one goes first; ties go to who holds
+fewer tasks, then by name). The turn is read under an advisory lock held to the end of the transaction, so two tasks made
+at once go to two people. The person is stored in `runtime.task.for_user_uid` (migration `WFE_0010`) and returned as
+`assigned_to` and `assigned_to_name`; the role stays on the task as its fallback address, so if nobody holds the role the
+task goes to the role as any other (`task_assignment_fell_back_to_role` is logged). Release `onboarding_v2` version 3
+(`WFR_0003`) uses it for the four invitation tasks of Step 2 (48-hour reach-out, invitation failed, bounce, 72-hour
+lock-out): round robin over `onboarding.specialist`, fallback `onboarding.team_lead`. "Assign the case" and the shell account
+are not round robin. Not built: skipping a person who is away, or weighting by open work.
+
 **Step 2 settings (`app/step2_settings.py`, Configurator routes `/configurator/step2-settings`).** The reach-out
 (48 hours) and lock-out (72 hours) timers of step S02 are `schedule_event` actions, so they are part of the workflow
 version: `PUT .../timers` writes them into the open draft (one is made if there is none), approve and publish make them

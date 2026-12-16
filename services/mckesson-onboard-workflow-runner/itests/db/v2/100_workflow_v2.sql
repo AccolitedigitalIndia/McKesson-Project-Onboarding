@@ -37,7 +37,7 @@ VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-fffffff
 ON CONFLICT (workflow_key) DO NOTHING;
 
 INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no, status)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 2, 'draft'
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 3, 'draft'
 FROM config.workflow w WHERE w.workflow_key = 'onboarding_v2'
 ON CONFLICT (workflow_uid, version_no) DO NOTHING;
 
@@ -162,7 +162,7 @@ ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDE
 -- ---------------------------------------------------------------- facts
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -244,7 +244,7 @@ INSERT INTO config.milestone
   (created_by, updated_by, workflow_version_uid, function_key, function_label, function_position, position, milestone_key, label, fact_key)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, m.function_key, m.function_label, m.function_position, m.position, m.milestone_key, m.label, m.fact_key
 FROM (SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2) v
+      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3) v
 CROSS JOIN (VALUES
   ('credit', 'Credit', 1, 1, 'intake_complete', 'Customer intake complete', 'milestone_intake_complete'),
   ('credit', 'Credit', 1, 2, 'credit_documents_received', 'Credit documents received', 'milestone_credit_documents_received'),
@@ -270,17 +270,17 @@ ON CONFLICT (workflow_version_uid, function_key, milestone_key) DO UPDATE SET
 DELETE FROM config.dependency_fact WHERE dependency_uid IN (
   SELECT d.uid FROM config.dependency d JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
   JOIN config.workflow_version v ON v.uid = s.workflow_version_uid JOIN config.workflow w ON w.uid = v.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
+  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 3);
 DELETE FROM config.dependency WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 3);
 DELETE FROM config.workflow_step_action WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 3);
 
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
 )
 INSERT INTO config.workflow_step
   (created_by, updated_by, workflow_version_uid, step_key, code, name, scope, who, done_when, group_label, position, description, documents)
@@ -317,7 +317,7 @@ WITH d AS (
     ('step_6', 'Step 5 is done', '{"fact": "step5_done"}', 'step5_done'),
     ('step_7', 'Step 6 is done', '{"fact": "step6_done"}', 'step6_done')
   ) AS x(step_key, label, condition, fact_key) ON x.step_key = s.step_key
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
   RETURNING uid, workflow_step_uid, label
 )
 INSERT INTO config.dependency_fact (created_by, updated_by, dependency_uid, fact_definition_uid)
@@ -373,7 +373,7 @@ LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
 LEFT JOIN config.queue q ON q.queue_key = x.queue_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S01';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S01';
 
 -- ---------------------------------------------------------------- the actions of S02 (the invitation)
 INSERT INTO config.notification_template (created_by, updated_by, template_key, channel, language, subject, body)
@@ -395,14 +395,14 @@ JOIN (VALUES
   (2, 'schedule_event', NULL, NULL, '{"event": "workflow.timer.s02_reminder.due", "after": "48 hours", "when": {"fact": "invitation_sent"}}'),
   (3, 'schedule_event', NULL, NULL, '{"event": "workflow.timer.s02_lockout.due", "after": "72 hours", "when": {"fact": "invitation_sent"}}'),
   (5, 'create_task', NULL, NULL,
-   '{"title": "48 hours, no sign-in: reach out to the customer", "when": {"all": [{"fact": "reminder_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "contacted", "label": "Customer contacted"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
+   '{"title": "48 hours, no sign-in: reach out to the customer", "when": {"all": [{"fact": "reminder_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "contacted", "label": "Customer contacted"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal", "assign_round_robin": "onboarding.specialist"}'),
   -- 3. the invitation did not go out (a dead letter), bounced, or the link is locked out
   (6, 'create_task', NULL, NULL,
-   '{"title": "The invitation call failed: retry it, or terminate the case", "when": {"all": [{"fact": "invitation_failed"}, {"not": {"fact": "invitation_sent"}}]}, "answers": [{"status": "retry", "label": "Retry the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.specialist", "user_type": "internal"}'),
+   '{"title": "The invitation call failed: retry it, or terminate the case", "when": {"all": [{"fact": "invitation_failed"}, {"not": {"fact": "invitation_sent"}}]}, "answers": [{"status": "retry", "label": "Retry the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal", "assign_round_robin": "onboarding.specialist"}'),
   (7, 'create_task', NULL, NULL,
-   '{"title": "The invitation bounced: correct the address in Salesforce, then send it again", "when": {"all": [{"fact": "invitation_bounced"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "corrected", "label": "Address corrected: send the invitation again", "event": "command_center.invitation.resend_requested"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
+   '{"title": "The invitation bounced: correct the address in Salesforce, then send it again", "when": {"all": [{"fact": "invitation_bounced"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "corrected", "label": "Address corrected: send the invitation again", "event": "command_center.invitation.resend_requested"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal", "assign_round_robin": "onboarding.specialist"}'),
   (8, 'create_task', NULL, NULL,
-   '{"title": "72 hours: the invitation link is locked out. Resend it, or terminate the case", "when": {"all": [{"fact": "lockout_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "resend", "label": "Resend the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
+   '{"title": "72 hours: the invitation link is locked out. Resend it, or terminate the case", "when": {"all": [{"fact": "lockout_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "resend", "label": "Resend the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal", "assign_round_robin": "onboarding.specialist"}'),
   -- 4. at the release, at the same time: who owns the case, and the shell account. Nothing waits for them
   (9, 'create_task', NULL, NULL,
    '{"title": "Assign the case: pick the Onboarding Specialist who owns it", "when": {"all": [{"fact": "step1_complete"}, {"not": {"fact": "owner_assigned"}}]}, "answers": [{"status": "assign", "label": "Assign an Onboarding Specialist as the case owner", "event": "command_center.case.assigned", "ask_owner": true, "owner_role": "onboarding.specialist"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
@@ -411,7 +411,7 @@ JOIN (VALUES
 ) AS x(position, action_type, template_key, audience_key, params) ON true
 LEFT JOIN config.notification_template t ON t.template_key = x.template_key AND t.channel = 'email' AND t.language = 'en'
 LEFT JOIN config.notification_audience au ON au.audience_key = x.audience_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S02';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S02';
 
 -- ---------------------------------------------------------------- the actions of S03 (customer setup: the intake)
 INSERT INTO config.workflow_step_action
@@ -436,7 +436,7 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S03';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S03';
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type

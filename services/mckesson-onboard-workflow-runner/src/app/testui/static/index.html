@@ -628,7 +628,7 @@ function taskRow(d, k) {
     } } }, "Approve");
     return el("div", { class: "fire" },
       k.open_question ? el("div", { class: "alert-open" }, el("b", {}, "NOT DECIDED YET: "), k.open_question) : "",
-      el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag" }, "outside system (simulated)") : "", el("span", { class: "tag", style: "font-weight:600" }, "Role code: " + (k.role || "none") + (k.user_type ? " (" + k.user_type + ")" : "")), k.step ? el("span", { class: "tag" }, k.step) : "",
+      el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag" }, "outside system (simulated)") : "", el("span", { class: "tag", style: "font-weight:600" }, "Role code: " + (k.role || "none") + (k.user_type ? " (" + k.user_type + ")" : "")), k.assigned_to_name ? el("span", { class: "tag", style: "font-weight:600" }, "Given to: " + k.assigned_to_name + " (round robin)") : "", k.step ? el("span", { class: "tag" }, k.step) : "",
         el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
         el("div", { class: "mute" }, ...(isUpload ? ["Uploading completes this task"] : options.length
           ? (isSimTask(k) ? ["Stands in for an outside system (set WORKER_ADAPTERS=simulated for it to answer itself). Your answer raises ", evt(k.completion_event_type)] : ["Choose what to do: the choice decides what happens next."])

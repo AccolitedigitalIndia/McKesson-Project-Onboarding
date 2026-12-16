@@ -22,7 +22,11 @@ action type               params                                       payload
                           ``priority`` (a number, 1 or more: higher    ``on_complete``
                           is more urgent, default 1), ``on_complete``
                           ({"event": type, and optionally "status"
-                          and "data"})
+                          and "data"}), ``assign_round_robin`` (a
+                          role key: the task is given to the person of
+                          that role who was given a task least
+                          recently; ``role`` is who it is for when
+                          nobody holds that role)
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
 ``invite_user``           (none)                                       ``what``, ``goes_to``
@@ -107,6 +111,7 @@ _ALLOWED = {
         "priority",
         "answers",
         "open_question",
+        "assign_round_robin",
         "only_if",
         "when",
         "rule",
@@ -216,6 +221,12 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
         question = action.params.get("open_question")
         if question is not None and (not isinstance(question, str) or not question.strip()):
             problems.append("open_question is text: what is not decided about this task")
+        pool = action.params.get("assign_round_robin")
+        if pool is not None and not (isinstance(pool, str) and _ROLE_KEY.match(pool)):
+            problems.append(
+                "assign_round_robin is a role key such as 'onboarding.specialist': the person of "
+                "that role who was given a task least recently gets this one"
+            )
     for marker in ("rule", "part"):
         if marker in action.params and not isinstance(action.params[marker], str):
             problems.append(f"{marker} must be text")
@@ -415,6 +426,10 @@ def plan_actions(
                 payload["answers"] = action.params["answers"]
             if action.params.get("open_question"):
                 payload["open_question"] = action.params["open_question"]
+            if action.params.get("assign_round_robin"):
+                payload["assign_round_robin"] = current_role(
+                    str(action.params["assign_round_robin"])
+                )
         elif action.action_type == "invite_user":
             # the person is the onboarding's primary contact: the sender finds them, so the
             # payload holds no email

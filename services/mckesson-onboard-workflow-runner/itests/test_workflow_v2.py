@@ -582,6 +582,31 @@ async def test_the_invitation_starts_the_48_and_72_hour_clocks(
     ]
 
 
+async def test_the_four_invitation_tasks_go_round_the_specialists_with_the_team_lead_as_fallback(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """The reach-out, failed, bounced and lock-out tasks of Step 2 ask for round robin over the
+    Onboarding Specialists and are addressed to the Team Lead when nobody holds that role. The
+    others of the step (assign the case, the shell account) are not given round robin."""
+    found = (
+        await db.exec_driver_sql(
+            "SELECT a.params->>'title', a.params->>'role', a.params->>'assign_round_robin' "
+            "FROM config.workflow_step_action a JOIN config.workflow_step s "
+            "ON s.uid = a.workflow_step_uid JOIN config.workflow_version v "
+            "ON v.uid = s.workflow_version_uid JOIN config.workflow w ON w.uid = v.workflow_uid "
+            "WHERE w.workflow_key = 'onboarding_v2' AND v.status = 'published' "
+            "AND s.code = 'S02' AND a.action_type = 'create_task' ORDER BY a.position"
+        )
+    ).all()
+    by_title = {str(t): (str(role), pool) for t, role, pool in found}
+    for start in ("48 hours", "The invitation call failed", "The invitation bounced", "72 hours"):
+        title = next(t for t in by_title if t.startswith(start))
+        assert by_title[title] == ("onboarding.team_lead", "onboarding.specialist"), title
+    assert [t for t, (_, pool) in by_title.items() if pool is None] == [
+        t for t in by_title if t.startswith(("Assign the case", "Create the shell account"))
+    ]
+
+
 async def test_after_48_hours_the_team_lead_gets_a_task_and_the_customer_no_email(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811

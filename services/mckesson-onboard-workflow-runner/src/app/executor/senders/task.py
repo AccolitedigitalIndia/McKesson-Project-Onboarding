@@ -13,10 +13,14 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from mckesson_db.workflow_constants import ActionType
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.executor.base import ActionSender, PermanentFailure, SendContext
+from app.repository.staff import StaffRepository
 from app.repository.tasks import TaskRepository
+
+log = get_logger(__name__)
 
 
 class OnComplete(BaseModel):
@@ -45,6 +49,8 @@ class CreateTaskPayload(BaseModel):
     answers: list[dict[str, Any]] | None = None
     # what is not decided about this task: shown as a red alert next to it (kept in the context)
     open_question: str | None = None
+    # a role key: give the task to the person of that role whose turn it is (round robin)
+    assign_round_robin: str | None = None
 
 
 class CreateTaskSender(ActionSender):
@@ -57,6 +63,24 @@ class CreateTaskSender(ActionSender):
         repo = TaskRepository(ctx.session)
         if await repo.for_outbox(ctx.item.uid) is not None:
             return  # a retry: the task is there already
+        # TODO: round robin is the first way to pick the person for a task. The rule for choosing
+        # may change (skip people who are away, weigh by open work, follow the case owner, ...):
+        # change it in ``StaffRepository.next_round_robin`` and keep this call the one place.
+        # If nobody is found the task stays addressed to ``payload.role`` (the Team Lead for the
+        # Step 2 tasks), so it is never lost.
+        person = None
+        if self.payload.assign_round_robin:
+            person = await StaffRepository(ctx.session).next_round_robin(
+                self.payload.assign_round_robin, ctx.item.onboarding_case_uid
+            )
+            if person is None:
+                log.info(
+                    "task_assignment_fell_back_to_role",
+                    reason="nobody_holds_the_role",
+                    pool_role=self.payload.assign_round_robin,
+                    role=self.payload.role,
+                    onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                )
         try:
             task_uid = await repo.create(
                 ctx.item.onboarding_case_uid,
@@ -65,6 +89,7 @@ class CreateTaskSender(ActionSender):
                 user_type=self.payload.user_type,
                 priority=self.payload.priority,
                 answers=self.payload.answers,
+                for_user_uid=person.user_uid if person else None,
                 context={
                     **self.payload.context,
                     **(
@@ -89,3 +114,11 @@ class CreateTaskSender(ActionSender):
             raise PermanentFailure("the onboarding does not exist") from None
         if ctx.item.workflow_step_instance_uid is not None:
             await repo.link_to_step(ctx.item.workflow_step_instance_uid, task_uid)
+        if person is not None:
+            log.info(
+                "task_assigned_round_robin",
+                task_uid=str(task_uid),
+                assigned_user_uid=str(person.user_uid),
+                pool_role=self.payload.assign_round_robin,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            )
