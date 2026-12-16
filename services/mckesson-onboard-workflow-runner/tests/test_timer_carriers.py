@@ -231,3 +231,12 @@ def test_republishing_on_start_can_be_switched_on(monkeypatch: pytest.MonkeyPatc
         WORKER_TIMER_REPUBLISH_ON_START="true",
     )
     assert get_settings().timer_republish_on_start is True
+
+
+def test_republishing_without_the_service_bus_carrier_refuses_to_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The flag does nothing without the carrier: a forgotten carrier must not look like success."""
+    _env(monkeypatch, WORKER_TIMER_REPUBLISH_ON_START="true")
+    with pytest.raises(RuntimeError, match="WORKER_TIMER_CARRIER=servicebus"):
+        get_settings()

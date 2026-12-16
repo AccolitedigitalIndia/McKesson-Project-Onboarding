@@ -26,19 +26,23 @@ def _settings() -> Settings:
     )
 
 
-def _client(status: int | Exception, seen: list[httpx.Request]) -> httpx.AsyncClient:
+def _client(
+    status: int | Exception, seen: list[httpx.Request], answer: dict[str, Any] | None = None
+) -> httpx.AsyncClient:
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         if isinstance(status, Exception):
             raise status
-        return httpx.Response(status, json={})
+        return httpx.Response(status, json=answer or {})
 
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-async def _outcome(status: int | Exception, body: Any = BODY) -> tuple[str, list[httpx.Request]]:
+async def _outcome(
+    status: int | Exception, body: Any = BODY, answer: dict[str, Any] | None = None
+) -> tuple[str, list[httpx.Request]]:
     seen: list[httpx.Request] = []
-    async with _client(status, seen) as http:
+    async with _client(status, seen, answer) as http:
         return await deliver(body, http=http, settings=_settings()), seen
 
 
@@ -108,3 +112,25 @@ async def test_a_message_that_is_not_valid_is_logged_at_error(
     await _outcome(202, ["not", "an", "object"])
     levels = [r.levelname for r in caplog.records if "timer_dead_lettered" in r.getMessage()]
     assert levels == ["ERROR"]
+
+
+@pytest.mark.parametrize(
+    ("status", "answer", "duplicate", "ignored"),
+    [
+        (202, {"status": "accepted"}, False, False),
+        (200, {"status": "duplicate"}, True, False),
+        (200, {"status": "ignored"}, False, True),
+    ],
+)
+async def test_the_log_tells_a_duplicate_from_an_ignored_timer(
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+    answer: dict[str, Any],
+    duplicate: bool,
+    ignored: bool,
+) -> None:
+    assert (await _outcome(status, answer=answer))[0] == "complete"
+    [record] = [r for r in caplog.records if "timer_forwarded" in r.getMessage()]
+    message = record.getMessage()
+    assert f"'duplicate': {duplicate}" in message
+    assert f"'ignored': {ignored}" in message

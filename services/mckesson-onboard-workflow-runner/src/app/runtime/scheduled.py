@@ -134,15 +134,31 @@ async def _raise(
     )
 
 
+REPUBLISH_DEADLINE_SECONDS = 60.0  # the whole pass: it runs at start, before the app serves
+REPUBLISH_CALL_SECONDS = 10.0  # one publish
+REPUBLISH_MAX_FAILURES_IN_A_ROW = 5  # Service Bus is down: stop, do not try every row
+
+
 async def republish_scheduled(
-    sessions: Sessions, timers: TimerCarrier, *, case_uid: uuid.UUID | None = None
+    sessions: Sessions,
+    timers: TimerCarrier,
+    *,
+    case_uid: uuid.UUID | None = None,
+    deadline_seconds: float = REPUBLISH_DEADLINE_SECONDS,
+    per_call_seconds: float = REPUBLISH_CALL_SECONDS,
+    max_consecutive_failures: int = REPUBLISH_MAX_FAILURES_IN_A_ROW,
 ) -> int:
     """Hand every row still ``scheduled`` to the carrier once. For the cut-over to Service Bus
     (``WORKER_TIMER_REPUBLISH_ON_START=true``): rows saved while no carrier was set were never
     published and, with the poller off, nothing would ever deliver them. Repeating it is harmless:
     the dedupe key is the message id, the door delivers a key once, and a timer for a row
-    that is no longer ``scheduled`` is not sent. One timer the carrier refuses is logged and the
-    rest go on. Returns how many were sent."""
+    that is no longer ``scheduled`` is not sent.
+
+    It runs before the app serves, so it is bounded: one publish may take ``per_call_seconds``,
+    the whole pass ``deadline_seconds``, and it gives up after ``max_consecutive_failures`` failures
+    in a row (Service Bus is down: one line says so, not one traceback per row). Whatever was not
+    sent stays ``scheduled``: start again with the flag on, or let the overdue alert show it.
+    Returns how many were sent."""
     async with sessions() as session:
         due = (
             await session.execute(
@@ -156,28 +172,50 @@ async def republish_scheduled(
                 {"case": case_uid},
             )
         ).all()
+    began = time.monotonic()
     sent = 0
+    failed = 0
+    in_a_row = 0
+    stopped_because: str | None = None
     for case, event_type, dedupe_key, due_at in due:
+        if time.monotonic() - began >= deadline_seconds:
+            stopped_because = "deadline"
+            break
         try:
-            await timers.schedule(
-                ScheduledTimer(
-                    event_type=event_type,
-                    onboarding_case_uid=case,
-                    dedupe_key=dedupe_key,
-                    due_at=due_at,
+            async with asyncio.timeout(per_call_seconds):
+                await timers.schedule(
+                    ScheduledTimer(
+                        event_type=event_type,
+                        onboarding_case_uid=case,
+                        dedupe_key=dedupe_key,
+                        due_at=due_at,
+                    )
                 )
-            )
         except Exception as exc:
-            log.error(
+            failed += 1
+            in_a_row += 1
+            log.warning(
                 "timer_republish_failed",
                 event_type=event_type,
                 onboarding_case_uid=str(case),
                 error_type=type(exc).__name__,
-                exc_info=True,
             )
+            if in_a_row >= max_consecutive_failures:
+                stopped_because = "failures_in_a_row"
+                break
             continue
+        in_a_row = 0
         sent += 1
-    log.info("timers_republished", found=len(due), sent=sent)
+    if stopped_because is not None:
+        log.error(
+            "timer_republish_stopped",
+            reason=stopped_because,
+            found=len(due),
+            sent=sent,
+            failed=failed,
+            not_tried=len(due) - sent - failed,
+        )
+    log.info("timers_republished", found=len(due), sent=sent, failed=failed)
     return sent
 
 

@@ -174,6 +174,17 @@ def get_settings() -> Settings:
             "WORKER_SERVICEBUS_CONNECTION_STRING is accepted only with ENVIRONMENT=local: "
             "a deployed worker signs in to Service Bus with its managed identity"
         )
+    republish = os.environ.get("WORKER_TIMER_REPUBLISH_ON_START", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    if republish and carrier != "servicebus":
+        raise RuntimeError(
+            "WORKER_TIMER_REPUBLISH_ON_START=true needs WORKER_TIMER_CARRIER=servicebus: "
+            "with no carrier there is nothing to publish to"
+        )
     if carrier == "servicebus":
         if not sb_queue:
             raise RuntimeError("WORKER_TIMER_CARRIER=servicebus needs WORKER_SERVICEBUS_QUEUE")
@@ -216,10 +227,7 @@ def get_settings() -> Settings:
         servicebus_namespace=sb_namespace,
         servicebus_queue=sb_queue,
         servicebus_connection_string=sb_connection,
-        timer_republish_on_start=os.environ.get("WORKER_TIMER_REPUBLISH_ON_START", "false")
-        .strip()
-        .lower()
-        in ("1", "true", "yes", "on"),
+        timer_republish_on_start=republish,
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
     )

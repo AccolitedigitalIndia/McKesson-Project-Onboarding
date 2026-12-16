@@ -65,7 +65,7 @@ One message at a time. That is enough for timers. After a backlog, run a second 
 Create these for dev and QA, and mirror them in Terraform. Some can not be changed afterwards.
 
 **The queue**
-- **Tier:** Standard or Premium. Basic does not support scheduled messages, and the runner schedules every timer.
+- **Tier:** Standard (or Premium). Azure's pricing page lists scheduled messages for every tier, Basic included, so that is not the reason; Basic has queues only, and DevOps should confirm that the features this setup relies on (duplicate detection below) are in the tier chosen before creating the queue.
 - **Duplicate detection: on, set when the queue is created. It can not be turned on later.** The runner publishes with the dedupe key as the message id, so a repeat publish (the runner retries a send that failed after its row was saved, and the cut-over republish) is dropped by Service Bus. The runner's door counts a key once as well, so this is a second guard, not the only one. Use the default window of 10 minutes or longer.
 - **Lock duration:** at least 60 seconds, and more than `RUNNER_TIMEOUT_SECONDS` (10 by default): the listener holds the lock while it calls the runner.
 - **Max delivery count:** the default (10) is fine. A timer that fails is not abandoned: the listener puts a copy back on the queue for later (30 s, 60 s, 120 s ... at most 15 min, 20 attempts) and completes the original, so a runner outage does not use up the delivery count.

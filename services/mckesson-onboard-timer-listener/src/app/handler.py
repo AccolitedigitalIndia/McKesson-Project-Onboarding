@@ -85,12 +85,18 @@ async def deliver(body: Any, *, http: httpx.AsyncClient, settings: Settings) -> 
     status = response.status_code
     duration_ms = round((time.perf_counter() - started) * 1000, 2)
     if status in (200, 202):
+        # what the runner did with it: "accepted", "duplicate", or "ignored" (a cancelled timer)
+        try:
+            answered = response.json().get("status")
+        except (ValueError, AttributeError):
+            answered = None
         log.info(
             "timer_forwarded",
             event_type=event_type,
             onboarding_id=onboarding_id,
             status=status,
-            duplicate=status == 200,
+            duplicate=answered == "duplicate",
+            ignored=answered == "ignored",
             duration_ms=duration_ms,
         )
         return "complete"

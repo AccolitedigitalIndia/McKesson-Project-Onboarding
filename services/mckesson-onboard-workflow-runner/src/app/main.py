@@ -108,8 +108,6 @@ def create_app(
         executor: asyncio.Task[None] | None = None
         senders = sender_factory or default_senders()
         timers, close_timers = await open_carrier(resolved)
-        if resolved.timer_carrier != "none" and resolved.timer_republish_on_start:
-            await republish_scheduled(sessions, timers)
         services = ExecutorServices(
             adapters=adapter_factory or default_adapters(resolved.adapters_mode),
             event_actions=app.state.action_factory,
@@ -164,6 +162,9 @@ def create_app(
             scheduler=scheduler is not None,
         )
         try:
+            if resolved.timer_republish_on_start:
+                # inside the try, so a failure still closes the carrier and the engine; bounded
+                await republish_scheduled(sessions, timers)
             yield
         finally:
             stop.set()

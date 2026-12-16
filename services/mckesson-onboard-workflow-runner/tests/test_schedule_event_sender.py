@@ -95,3 +95,20 @@ def test_a_due_time_without_a_timezone_is_refused() -> None:
         ScheduleEventPayload(
             event_type="workflow.timer.s02_reminder.due", due_at=datetime(2026, 12, 20, 9, 0)
         )
+
+
+def test_the_engines_due_time_is_accepted() -> None:
+    """``workflow_engine`` writes ``due.isoformat()`` of an aware time (timers.py): offset kept."""
+    payload = ScheduleEventPayload(
+        event_type="workflow.timer.s02_reminder.due",
+        due_at="2026-12-20T09:00:00+00:00",  # type: ignore[arg-type]
+    )
+    assert payload.due_at.utcoffset() is not None
+
+
+def test_a_due_time_string_without_an_offset_is_refused() -> None:
+    with pytest.raises(ValueError, match="timezone"):
+        ScheduleEventPayload(
+            event_type="workflow.timer.s02_reminder.due",
+            due_at="2026-12-20T09:00:00",  # type: ignore[arg-type]
+        )

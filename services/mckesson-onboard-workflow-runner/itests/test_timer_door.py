@@ -6,10 +6,13 @@ Runs on the V2 workflow like ``test_workflow_v2.py`` and uses its helpers.
 
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.callers import EVENT_SOURCE, TIMER_LISTENER
@@ -187,3 +190,74 @@ async def test_republishing_goes_on_after_one_timer_cannot_be_sent(
     sent = await republish_scheduled(sessions(db), carrier, case_uid=uuid.UUID(case))
     assert sent == 1  # the first failed, the second was sent
     assert len(carrier.scheduled) == 1
+
+
+class _DownCarrier:
+    """Service Bus is unreachable: every call fails."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def schedule(self, timer: object) -> None:
+        self.calls += 1
+        raise ConnectionError("service bus unreachable")
+
+
+class _SlowCarrier:
+    """Every call takes longer than the time allowed for one."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def schedule(self, timer: object) -> None:
+        self.calls += 1
+        await asyncio.sleep(5)
+
+
+async def test_republishing_stops_after_a_run_of_failures_and_logs_once(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Service Bus down at the cut-over: the pass gives up after a few failures in a row instead of
+    trying every row, and says so once (not one traceback per row)."""
+    for n in range(3):
+        await released(client, db, f"td-9{n}")
+    carrier = _DownCarrier()
+    sent = await republish_scheduled(sessions(db), carrier, max_consecutive_failures=2)  # type: ignore[arg-type]
+    assert sent == 0
+    assert carrier.calls == 2  # 6 rows are waiting; it stopped after two failures in a row
+    stopped = [r for r in caplog.records if "timer_republish_stopped" in r.getMessage()]
+    assert len(stopped) == 1
+    assert not [r for r in caplog.records if r.exc_info and "timer_republish" in r.getMessage()]
+
+
+async def test_republishing_gives_up_on_a_call_that_takes_too_long(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    await released(client, db, "td-10")
+    carrier = _SlowCarrier()
+    began = time.monotonic()
+    sent = await republish_scheduled(
+        sessions(db),  # noqa: F811
+        carrier,  # type: ignore[arg-type]
+        per_call_seconds=0.2,
+        max_consecutive_failures=1,
+    )
+    assert sent == 0
+    assert carrier.calls == 1
+    assert time.monotonic() - began < 2
+
+
+async def test_republishing_stops_at_its_deadline(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    await released(client, db, "td-11")
+    carrier = RecordingCarrier()
+    sent = await republish_scheduled(sessions(db), carrier, deadline_seconds=0)
+    assert sent == 0 and carrier.scheduled == []
