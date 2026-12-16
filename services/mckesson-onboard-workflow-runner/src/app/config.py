@@ -63,6 +63,12 @@ class Settings:
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
     rules_mode: str = "off"
+    # Temporal (ADR-0010, spike): the worker that runs the workflows and activities, in this
+    # process. Off by default: nothing runs on Temporal yet, and a worker needs a server.
+    temporal_enabled: bool = False
+    temporal_address: str = "localhost:7233"
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "onboarding"
 
     @property
     def listen_dsn(self) -> str:
@@ -85,6 +91,13 @@ def _choice(name: str, default: str, allowed: tuple[str, ...]) -> str:
     value = os.environ.get(name, default).strip().lower()
     if value not in allowed:
         raise RuntimeError(f"{name} must be one of: {', '.join(allowed)}")
+    return value
+
+
+def _text(name: str, default: str) -> str:
+    value = os.environ.get(name, default).strip()
+    if not value:
+        raise RuntimeError(f"{name} must not be empty")
     return value
 
 
@@ -183,4 +196,9 @@ def get_settings() -> Settings:
         scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        temporal_enabled=os.environ.get("WORKER_TEMPORAL_ENABLED", "false").strip().lower()
+        == "true",
+        temporal_address=_text("TEMPORAL_ADDRESS", "localhost:7233"),
+        temporal_namespace=_text("TEMPORAL_NAMESPACE", "default"),
+        temporal_task_queue=_text("TEMPORAL_TASK_QUEUE", "onboarding"),
     )

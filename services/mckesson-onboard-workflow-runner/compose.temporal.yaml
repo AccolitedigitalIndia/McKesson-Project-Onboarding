@@ -1,0 +1,14 @@
+# A local Temporal dev server for the workflow runner (ADR-0010, spike). Development only: it keeps
+# its data in memory and has no authentication.
+#   docker compose -f services/mckesson-onboard-workflow-runner/compose.temporal.yaml up
+# gRPC on localhost:7233 (TEMPORAL_ADDRESS), the web UI on http://localhost:8233.
+name: mckesson-temporal-dev
+
+services:
+  temporal:
+    # TODO: pin a version once one is chosen (not checked: the spike has not run this image yet).
+    image: temporalio/temporal:latest
+    command: ["server", "start-dev", "--ip", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:8233:8233"

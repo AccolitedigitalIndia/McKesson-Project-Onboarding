@@ -55,6 +55,7 @@ from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
 from app.runtime.scheduled import run_scheduler
+from app.temporal.worker import run_worker as run_temporal_worker
 from app.testui import routes as testui_routes
 
 configure_logging()
@@ -138,17 +139,34 @@ def create_app(
                 ),
                 name="event-scheduler",
             )
+        temporal: asyncio.Task[None] | None = None
+        if resolved.temporal_enabled:
+            temporal = asyncio.create_task(
+                run_temporal_worker(resolved, stop), name="temporal-worker"
+            )
         log.info(
             "worker_started",
             version=__version__,
             consumer=consumer is not None,
             executor=executor is not None,
             scheduler=scheduler is not None,
+            temporal=temporal is not None,
         )
         try:
             yield
         finally:
             stop.set()
+            if temporal is not None:
+                try:
+                    await asyncio.wait_for(temporal, CONSUMER_STOP_TIMEOUT)
+                except TimeoutError:
+                    log.warning("temporal_worker_stop_timeout")
+                    temporal.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await temporal
+                except Exception:
+                    # a worker that never connected ends with its error: the app still stops
+                    log.exception("temporal_worker_failed")
             if signal is not None:
                 signal.wake()  # the consumer is waiting on it: let it see the stop flag
             if out_signal is not None:

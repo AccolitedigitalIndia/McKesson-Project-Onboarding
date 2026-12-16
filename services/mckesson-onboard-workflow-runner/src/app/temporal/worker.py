@@ -1,0 +1,62 @@
+"""The Temporal worker: runs the workflows and activities of the runner.
+
+It runs inside the runner process when ``WORKER_TEMPORAL_ENABLED=true`` (see ``app.main``), like
+the consumer, the executor and the scheduler. ``python -m app.temporal.worker`` runs it on its own.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+from mckesson_logging import configure_logging, get_logger
+from temporalio.client import Client
+from temporalio.worker import Worker
+
+from app.config import Settings, get_settings
+from app.temporal.activities import say_hello
+from app.temporal.client import connect
+from app.temporal.workflows import HelloWorkflow
+
+log = get_logger(__name__)
+
+
+def build_worker(client: Client, settings: Settings) -> Worker:
+    return Worker(
+        client,
+        task_queue=settings.temporal_task_queue,
+        workflows=[HelloWorkflow],
+        activities=[say_hello],
+    )
+
+
+async def run_worker(settings: Settings, stop: asyncio.Event, client: Client | None = None) -> None:
+    """Connect, run the worker until ``stop`` is set, then shut it down (running activities are
+    given time to finish). A failure to connect ends the task with the error: the caller logs it."""
+    if client is None:
+        try:
+            client = await connect(settings)
+        except Exception:
+            # no server to talk to: say so now, not only when the app stops
+            log.error(
+                "temporal_connect_failed", namespace=settings.temporal_namespace, exc_info=True
+            )
+            raise
+    worker = build_worker(client, settings)
+    async with worker:
+        log.info(
+            "temporal_worker_started",
+            namespace=settings.temporal_namespace,
+            task_queue=settings.temporal_task_queue,
+        )
+        await stop.wait()
+    log.info("temporal_worker_stopped", task_queue=settings.temporal_task_queue)
+
+
+async def _main() -> None:
+    stop = asyncio.Event()
+    await run_worker(get_settings(), stop)
+
+
+if __name__ == "__main__":
+    configure_logging()
+    asyncio.run(_main())
