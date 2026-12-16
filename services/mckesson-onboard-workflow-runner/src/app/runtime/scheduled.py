@@ -22,12 +22,14 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
 from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import DEFAULT_ORPHAN_CASE_AGE_SECONDS
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.inbox import Sessions
@@ -161,6 +163,58 @@ async def alert_overdue(sessions: Sessions, grace_seconds: float) -> tuple[int, 
     return int(overdue), int(failed)
 
 
+# A case with no event attached is one whose start event never committed (the case is made by
+# case-service on its own; the inbox row follows). Old enough, it is not one still being started.
+_ORPHANS = """
+    SELECT c.uid, extract(epoch FROM now() - c.created_at) AS age_seconds,
+           count(*) OVER () AS total
+    FROM runtime.onboarding_case c
+    WHERE c.created_at < now() - make_interval(secs => :age)
+      AND NOT EXISTS (
+        SELECT 1 FROM runtime.event_inbox i
+        WHERE i.onboarding_case_uid = c.uid AND i.status <> 'ignored'
+      )
+    ORDER BY c.created_at, c.uid
+    LIMIT :sample
+"""
+
+ORPHAN_SAMPLE = 10
+
+
+@dataclass(frozen=True)
+class OrphanCases:
+    count: int
+    case_uids: list[uuid.UUID]  # the oldest ``sample`` of them
+    oldest_seconds: float
+
+
+async def alert_orphan_cases(
+    sessions: Sessions, age_seconds: float, *, sample: int = ORPHAN_SAMPLE
+) -> OrphanCases:
+    """Find the cases older than ``age_seconds`` that have no event in the inbox, and log a warning
+    with their number, the age of the oldest and a sample of ids (never a name or a value).
+
+    Nothing is deleted: the tenant may be shared, the case may still be wanted, and a corrected
+    re-send of the start event completes it. Whoever watches the warning
+    ``onboarding_cases_without_start_event`` decides (see the runner README)."""
+    async with sessions() as session:
+        rows = (await session.execute(text(_ORPHANS), {"age": age_seconds, "sample": sample})).all()
+    found = OrphanCases(
+        count=int(rows[0][2]) if rows else 0,
+        case_uids=[r[0] for r in rows],
+        oldest_seconds=float(rows[0][1]) if rows else 0.0,
+    )
+    if found.count:
+        log.warning(
+            "onboarding_cases_without_start_event",
+            count=found.count,
+            older_than_seconds=age_seconds,
+            oldest_seconds=round(found.oldest_seconds),
+            onboarding_case_uids=[str(u) for u in found.case_uids],
+        )
+    return found
+
+
 async def run_scheduler(
     sessions: Sessions,
     factory: ActionFactory,
@@ -168,6 +222,7 @@ async def run_scheduler(
     interval_seconds: float = DEFAULT_SCHEDULER_INTERVAL_SECONDS,
     overdue_grace_seconds: float = DEFAULT_OVERDUE_GRACE_SECONDS,
     alert_every_seconds: float = DEFAULT_ALERT_EVERY_SECONDS,
+    orphan_case_age_seconds: float = DEFAULT_ORPHAN_CASE_AGE_SECONDS,
     stop: asyncio.Event,
 ) -> None:
     """The carrier: deliver what is due, check for what is overdue or failed, wait, repeat until
@@ -182,6 +237,7 @@ async def run_scheduler(
             # nothing retries or clears a ``failed`` row, so the alert repeats on its own clock
             if last_alert is None or began - last_alert >= alert_every_seconds:
                 await alert_overdue(sessions, overdue_grace_seconds)
+                await alert_orphan_cases(sessions, orphan_case_age_seconds)
                 last_alert = began
         except Exception:
             log.exception("scheduler_pass_failed")  # the database is unreachable, most likely

@@ -138,6 +138,7 @@ def create_app(
                     interval_seconds=resolved.scheduler_interval_seconds,
                     overdue_grace_seconds=resolved.scheduler_overdue_grace_seconds,
                     alert_every_seconds=resolved.scheduler_alert_seconds,
+                    orphan_case_age_seconds=resolved.orphan_case_age_seconds,
                     stop=stop,
                 ),
                 name="event-scheduler",
@@ -203,6 +204,8 @@ def create_app(
     app.state.test_ui_enabled = resolved.test_ui_enabled
     app.state.permission_loader = staff_permissions  # tests replace it
     app.state.max_payload_bytes = resolved.max_payload_bytes
+    app.state.intake_slots = asyncio.Semaphore(resolved.intake_slots)
+    app.state.intake_wait_seconds = resolved.intake_wait_seconds
     app.state.action_factory = action_factory or default_factory(clients)
     app.state.rules = rules
     app.add_middleware(CorrelationMiddleware)

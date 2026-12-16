@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import httpx
+
 from app.clients.case_service import CaseServiceClient
 from app.clients.errors import ServiceUnavailable
 from app.clients.user_service import UserServiceClient
@@ -28,14 +30,20 @@ class ServiceClients:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ServiceClients:
+        def http() -> httpx.AsyncClient:  # one per service: each has its own connections
+            limit = settings.service_timeout_seconds
+            return httpx.AsyncClient(timeout=httpx.Timeout(limit, connect=min(2.0, limit)))
+
         return cls(
             CaseServiceClient(
                 settings.case_service_url or "http://case-service.invalid",
                 settings.case_service_token,
+                http(),
             ),
             UserServiceClient(
                 settings.user_service_url or "http://user-service.invalid",
                 settings.user_service_token,
+                http(),
             ),
         )
 

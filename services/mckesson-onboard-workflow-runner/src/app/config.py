@@ -18,6 +18,9 @@ MIN_TOKEN_LENGTH = 24
 RUNNER_ENVIRONMENTS = ("local", "dev", "qa")
 DEFAULT_MAX_PAYLOAD_BYTES = 1_000_000
 DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
+DEFAULT_SERVICE_TIMEOUT_SECONDS = 5.0
+DEFAULT_INTAKE_WAIT_SECONDS = 5.0
+DEFAULT_ORPHAN_CASE_AGE_SECONDS = 3600.0
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,9 @@ class Settings:
     scheduler_enabled: bool = False
     scheduler_interval_seconds: float = 30.0
     scheduler_overdue_grace_seconds: float = 300.0
+    # A case with no start event in the inbox after this long is reported (PR 89 review, item 5):
+    # its intake failed after case-service committed it, and no re-send may be coming.
+    orphan_case_age_seconds: float = DEFAULT_ORPHAN_CASE_AGE_SECONDS
     scheduler_alert_seconds: float = 900.0
     # Which adapters the executor can call. ``off``: none, so every call_adapter row waits.
     # ``simulated``: the lookups, answered by a simulation (development only: no real system is
@@ -71,6 +77,20 @@ class Settings:
     case_service_token: str = ""
     user_service_url: str = ""
     user_service_token: str = ""
+    # How long one call to either service may take. Intake makes the calls while it holds a database
+    # connection (and, for a start event, the opportunity lock), so a service that never answers
+    # holds them for this long, per call. Short on purpose: the sender and the Kafka ingest retry a
+    # 503.
+    service_timeout_seconds: float = DEFAULT_SERVICE_TIMEOUT_SECONDS
+    # How many events POST /events works on at once. ``None``: the pool size, which leaves the
+    # overflow connections for /ready, the consumer and the executor. One more waits up to
+    # ``intake_wait_seconds`` for a slot and is then turned away with a 503 ``runner_busy``.
+    intake_concurrency: int | None = None
+    intake_wait_seconds: float = DEFAULT_INTAKE_WAIT_SECONDS
+
+    @property
+    def intake_slots(self) -> int:
+        return self.intake_concurrency or self.pool_size
 
     @property
     def listen_dsn(self) -> str:
@@ -179,6 +199,13 @@ def get_settings() -> Settings:
         case_service_token=_required("CASE_SERVICE_TOKEN"),
         user_service_url=_required("USER_SERVICE_URL"),
         user_service_token=_required("USER_SERVICE_TOKEN"),
+        service_timeout_seconds=_seconds(
+            "SERVICE_TIMEOUT_SECONDS", DEFAULT_SERVICE_TIMEOUT_SECONDS
+        ),
+        intake_concurrency=(
+            _whole_number("INTAKE_CONCURRENCY", "1") if "INTAKE_CONCURRENCY" in os.environ else None
+        ),
+        intake_wait_seconds=_seconds("INTAKE_WAIT_SECONDS", DEFAULT_INTAKE_WAIT_SECONDS),
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
         consumer_enabled=os.environ.get("WORKER_CONSUMER_ENABLED", "false").strip().lower()
         == "true",
@@ -203,6 +230,9 @@ def get_settings() -> Settings:
         scheduler_interval_seconds=_seconds("SCHEDULER_INTERVAL_SECONDS", 30.0),
         scheduler_overdue_grace_seconds=_seconds("SCHEDULER_OVERDUE_GRACE_SECONDS", 300.0),
         scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
+        orphan_case_age_seconds=_seconds(
+            "ORPHAN_CASE_AGE_SECONDS", DEFAULT_ORPHAN_CASE_AGE_SECONDS
+        ),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
     )

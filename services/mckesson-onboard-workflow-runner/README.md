@@ -116,7 +116,10 @@ controller sets. They never arrive here.
 | `CASE_SERVICE_URL`, `CASE_SERVICE_TOKEN` | required: where case-service is and the runner's key in its `CASE_SERVICE_TOKENS` (`{"workflow-runner": "<key>"}`). The runner no longer writes the case, accounts, values, identifiers or external refs itself: it calls case-service. A 5xx, a timeout, or a 401/403/404 without a service error body is a 503 at intake (and a retry in S01); a 409/422 is the sender's refusal (a dead letter in S01) |
 | `USER_SERVICE_URL`, `USER_SERVICE_TOKEN` | required: where user-service is and the runner's key in its `USER_SERVICE_TOKENS` (the caller name is `workflow-runner`). The tenant (`POST /tenant`) and the primary contact are made there |
 | `WORKER_ENABLE_DOCS` | `true` serves FastAPI's `/docs`, `/redoc` and `/openapi.json` (open to anyone, so off by default) |
-| `DB_POOL_SIZE` | default 5 |
+| `DB_POOL_SIZE` | default 5 (plus 5 overflow) |
+| `ORPHAN_CASE_AGE_SECONDS` | default 3600 (N): a case with no start event in the inbox after this long is logged as the warning `onboarding_cases_without_start_event` (count, age of the oldest, a sample of ids), on the scheduler's alert clock (`SCHEDULER_ALERT_SECONDS`, 15 minutes). Nothing is deleted: a corrected re-send of the start event completes the case. The scheduler must be on (`WORKER_SCHEDULER_ENABLED`, on in every deployed environment). Alert on that event name; whoever owns the runner's alerts decides what to do with the cases |
+| `SERVICE_TIMEOUT_SECONDS` | default 5: how long one call to case-service or user-service may take. Intake makes the calls while it holds a database connection, so a service that never answers holds one for this long per call; the result is a 503 and nothing is kept |
+| `INTAKE_CONCURRENCY`, `INTAKE_WAIT_SECONDS` | default the pool size, and 5: how many `POST /events` work at once, and how long one more waits for a slot before a 503 `runner_busy` (the sender and the Kafka ingest retry). Keeps `/ready`, the consumer and the executor from waiting for a connection behind slow services |
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
 
 ```bash

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.callers import BFF_INTERNAL, EVENT_SOURCE
 from app.db import get_session
-from app.deps import event_scope, needs_any
+from app.deps import event_scope, intake_slot, needs_any
 from app.errors import ApiError
 from app.permissions import RUNNER
 from app.repository.intake import IntakeRepository
@@ -91,6 +91,7 @@ async def post_event(
     body: EventIn,
     request: Request,
     response: Response,
+    _slot: Annotated[None, Depends(intake_slot)],  # before the session: waiting holds no connection
     session: Annotated[AsyncSession, Depends(get_session)],
     scope: Annotated[TenantScope | None, Depends(event_scope)],
 ) -> EventAccepted:
