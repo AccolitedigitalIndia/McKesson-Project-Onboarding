@@ -7,6 +7,8 @@ the consumer, the executor and the scheduler. ``python -m app.temporal.worker`` 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from mckesson_logging import configure_logging, get_logger
 from temporalio.client import Client
@@ -15,17 +17,23 @@ from temporalio.worker import Worker
 from app.config import Settings, get_settings
 from app.temporal.activities import say_hello
 from app.temporal.client import connect
-from app.temporal.workflows import HelloWorkflow
+from app.temporal.workflows import HelloWorkflow, OnboardingWorkflow
 
 log = get_logger(__name__)
 
 
-def build_worker(client: Client, settings: Settings) -> Worker:
+def build_worker(
+    client: Client,
+    settings: Settings,
+    activities: Sequence[Callable[..., Any]] | None = None,
+) -> Worker:
+    """The worker. ``activities`` replaces the default list (the tests register fakes under the
+    real names; evaluate_and_apply and execute_action arrive in phase 1, part B)."""
     return Worker(
         client,
         task_queue=settings.temporal_task_queue,
-        workflows=[HelloWorkflow],
-        activities=[say_hello],
+        workflows=[HelloWorkflow, OnboardingWorkflow],
+        activities=list(activities) if activities is not None else [say_hello],
     )
 
 

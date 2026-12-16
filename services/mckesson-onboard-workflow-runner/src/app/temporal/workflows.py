@@ -1,13 +1,43 @@
-"""Workflows. Phase 0 has only a hello workflow: it proves worker, workflow and activity connect."""
+"""Workflows.
+
+``HelloWorkflow`` proves the wiring (phase 0). ``OnboardingWorkflow`` is the loop of phase 1: one
+per onboarding case, with nothing but the case id as input. It decides nothing about the case
+itself: it waits for a wake-up, asks the ``evaluate_and_apply`` activity what to do (which reads the
+case from PostgreSQL), runs the actions it returns, and goes back to waiting.
+"""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 
 from temporalio import workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     from app.temporal.activities import say_hello
+    from app.temporal.models import (
+        EVALUATE_ACTIVITY,
+        EXECUTE_ACTIVITY,
+        WAKE_SIGNAL,
+        EvaluationResult,
+    )
+
+# evaluate_and_apply is safe to run again (one transaction, row lock); three tries cover a blip.
+EVALUATE_TIMEOUT = timedelta(seconds=60)
+EVALUATE_RETRY = RetryPolicy(maximum_attempts=3)
+# execute_action: back-off 1 s to 5 min, at most 5 tries. The activity itself dead-letters the
+# row on the last try; this policy stops Temporal retrying beyond that.
+EXECUTE_TIMEOUT = timedelta(seconds=120)
+EXECUTE_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=1),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(minutes=5),
+    maximum_attempts=5,
+)
+# Start a fresh run (carrying nothing: the state is in PostgreSQL) well before history gets large.
+MAX_TURNS_PER_RUN = 500
 
 
 @workflow.defn
@@ -17,3 +47,60 @@ class HelloWorkflow:
         return await workflow.execute_activity(
             say_hello, name, start_to_close_timeout=timedelta(seconds=10)
         )
+
+
+@workflow.defn
+class OnboardingWorkflow:
+    """The loop of one onboarding case: wait, evaluate, act."""
+
+    def __init__(self) -> None:
+        # a run always starts by evaluating, so a plain start and a start with a wake-up agree,
+        # and a run started by continue-as-new cannot lose a wake-up that arrived meanwhile
+        self._wake = True
+
+    @workflow.signal(name=WAKE_SIGNAL)
+    def wake(self) -> None:
+        """Something changed for this case (an event is stored). Carries nothing: several wake-ups
+        that arrive while a turn runs are merged into one more look."""
+        self._wake = True
+
+    @workflow.run
+    async def run(self, case_uid: str) -> str:
+        turns = 0
+        while True:
+            await workflow.wait_condition(lambda: self._wake)
+            self._wake = False
+            turns += 1
+            result = await workflow.execute_activity(
+                EVALUATE_ACTIVITY,
+                case_uid,
+                result_type=EvaluationResult,
+                start_to_close_timeout=EVALUATE_TIMEOUT,
+                retry_policy=EVALUATE_RETRY,
+            )
+            if result.actions:
+                outcomes = await asyncio.gather(
+                    *(
+                        workflow.execute_activity(
+                            EXECUTE_ACTIVITY,
+                            action_id,
+                            start_to_close_timeout=EXECUTE_TIMEOUT,
+                            retry_policy=EXECUTE_RETRY,
+                        )
+                        for action_id in result.actions
+                    ),
+                    return_exceptions=True,
+                )
+                for action_id, outcome in zip(result.actions, outcomes, strict=True):
+                    if isinstance(outcome, ActivityError):
+                        # a send that gave up must not end the case: the controller sees the
+                        # failure (an event) at the next look and decides
+                        workflow.logger.warning(
+                            "action_gave_up case_uid=%s action_id=%s", case_uid, action_id
+                        )
+                    elif isinstance(outcome, BaseException):
+                        raise outcome
+            if result.closed:
+                return "closed"
+            if turns >= MAX_TURNS_PER_RUN and not self._wake:
+                workflow.continue_as_new(case_uid)
