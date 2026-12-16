@@ -136,7 +136,8 @@ class Rig:
     async def write(self, sql: str) -> Any:
         """Run a statement that changes data, committed."""
         async with self.engine.begin() as conn:
-            return (await conn.exec_driver_sql(sql)).scalar_one_or_none()
+            result = await conn.exec_driver_sql(sql)
+            return result.scalar_one_or_none() if result.returns_rows else None
 
     async def open_task(self, case: str, title_start: str) -> str | None:
         found = await self.scalar(

@@ -14,10 +14,10 @@
 services:
   workflow-runner:
     config:
-      WORKER_TEMPORAL_ENABLED: "true"
-      WORKER_CONSUMER_ENABLED: "false"
-      WORKER_EXECUTOR_ENABLED: "false"
-      WORKER_SCHEDULER_ENABLED: "false"
+      # The cut-over switch: `temporal` forces the inbox consumer, the executor and the scheduler off (even
+      # if the base values turn them on) and, at start, wakes every open case so each gets its workflow.
+      # Rolling back is one line: WORKER_ENGINE: legacy (the cases' state is in PostgreSQL either way).
+      WORKER_ENGINE: temporal
       # One namespace per environment (the namespace is the isolation boundary: histories, quotas, access).
       TEMPORAL_NAMESPACE: onboard-dev
       TEMPORAL_TASK_QUEUE: onboarding

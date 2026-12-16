@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 
 from app.runtime.inbox_signal import InboxSignal
-from app.temporal.bridge import due_cases, run_bridge
+from app.temporal.bridge import due_cases, open_cases, run_bridge
 from app.temporal.worker import build_worker
 from itests.test_temporal_gate1 import (  # noqa: F401, F811  (rig is a fixture)
     Rig,
@@ -69,3 +69,40 @@ async def test_the_bridge_finds_an_event_stored_while_nothing_was_listening(rig:
             await until(lambda: _review_is_open(rig, case), "the Sales review task")
         finally:
             await _stop(rig, stop, bridge)
+
+
+async def test_adoption_starts_a_workflow_for_an_open_case_with_nothing_new(rig: Rig) -> None:
+    """Cut-over: a case the legacy loops were driving has no new event, but must get a workflow."""
+    case = await rig.start_case("adopt-a")
+    await rig.write("UPDATE runtime.event_inbox SET status = 'processed'")
+    assert await due_cases(rig.sessions) == []
+    assert [str(c) for c in await open_cases(rig.sessions)] == [case]
+    stop = asyncio.Event()
+    signal = InboxSignal(rig.settings.listen_dsn)
+    await signal.start()
+    task = asyncio.create_task(
+        run_bridge(
+            signal,
+            rig.env.client,
+            rig.settings,
+            rig.sessions,
+            fallback_seconds=30.0,
+            stop=stop,
+            adopt_on_start=True,
+        )
+    )
+    try:
+
+        async def started() -> bool:
+            handle = rig.env.client.get_workflow_handle(f"case-{case}")
+            try:
+                return (await handle.describe()).status is not None
+            except Exception:
+                return False
+
+        await until(started, "the adopted case's workflow to exist", seconds=20)
+    finally:
+        stop.set()
+        signal.wake()
+        await asyncio.wait_for(task, 10)
+        await signal.close()

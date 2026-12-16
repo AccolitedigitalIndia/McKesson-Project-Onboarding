@@ -39,6 +39,7 @@ async def run_temporal(
             sessions,
             fallback_seconds=settings.fallback_scan_seconds,
             stop=stop,
+            adopt_on_start=settings.temporal_adopt_on_start,
         ),
         name="temporal-bridge",
     )

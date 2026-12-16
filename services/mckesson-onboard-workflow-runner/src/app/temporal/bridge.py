@@ -45,12 +45,27 @@ async def due_cases(sessions: Sessions) -> list[uuid.UUID]:
         return [r[0] for r in rows]
 
 
-async def wake_due(client: Client, settings: Settings, sessions: Sessions) -> int:
+async def open_cases(sessions: Sessions) -> list[uuid.UUID]:
+    """Every case that is not over and not in the trash: the ones to adopt at cut-over."""
+    async with sessions() as session:
+        rows = await session.execute(
+            text(
+                "SELECT uid FROM runtime.onboarding_case "
+                "WHERE status NOT IN ('cancelled', 'complete') AND trashed_at IS NULL "
+                "ORDER BY started_at"
+            )
+        )
+        return [r[0] for r in rows]
+
+
+async def wake_due(
+    client: Client, settings: Settings, sessions: Sessions, *, adopt: bool = False
+) -> int:
     """Wake the workflow of every case with a new event. Returns how many were woken.
 
     A case that cannot be woken (the server is away) is logged and left for the next pass."""
     began = time.monotonic()
-    cases = await due_cases(sessions)
+    cases = await (open_cases(sessions) if adopt else due_cases(sessions))
     woken = 0
     gate = asyncio.Semaphore(WAKE_PARALLELISM)
 
@@ -70,7 +85,7 @@ async def wake_due(client: Client, settings: Settings, sessions: Sessions) -> in
     await asyncio.gather(*(one(c) for c in cases))
     if cases:
         log.info(
-            "inbox_bridged",
+            "cases_adopted" if adopt else "inbox_bridged",
             cases=len(cases),
             woken=woken,
             duration_ms=round((time.monotonic() - began) * 1000, 2),
@@ -86,13 +101,16 @@ async def run_bridge(
     *,
     fallback_seconds: float,
     stop: asyncio.Event,
+    adopt_on_start: bool = False,
 ) -> None:
     """Wake the due cases at start, on each signal and on the fallback timer, until ``stop``."""
     log.info("inbox_bridge_started", fallback_seconds=fallback_seconds)
+    first = True
     while not stop.is_set():
         try:
-            await wake_due(client, settings, sessions)
+            await wake_due(client, settings, sessions, adopt=first and adopt_on_start)
         except Exception:
             log.exception("inbox_bridge_failed")  # the database is away: the next pass retries
+        first = False
         await signal.wait(fallback_seconds)
     log.info("inbox_bridge_stopped")

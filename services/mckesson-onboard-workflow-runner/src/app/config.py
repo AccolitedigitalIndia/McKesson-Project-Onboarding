@@ -71,6 +71,10 @@ class Settings:
     temporal_task_queue: str = "onboarding"
     # The web UI of the Temporal server, for the link on the runner page (empty: no link).
     temporal_ui_url: str = ""
+    # On start, wake every open case so each has a workflow (cut-over: state is in PostgreSQL, so
+    # adopting a case is starting its workflow). Harmless to leave on: a workflow that is running
+    # just gets a wake-up.
+    temporal_adopt_on_start: bool = True
     # How to reach a server that is not the local dev one (phase 8). ``temporal_tls``: connect over
     # TLS; with a client certificate and key it is mutual TLS (a self-hosted server), with
     # ``temporal_api_key`` it is Temporal Cloud. The key is a secret: it comes from the environment
@@ -157,6 +161,10 @@ def _service_tokens(raw: str) -> dict[str, str]:
     return tokens
 
 
+def _flag(name: str, default: str = "false") -> bool:
+    return os.environ.get(name, default).strip().lower() == "true"
+
+
 def get_settings() -> Settings:
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url:
@@ -177,42 +185,47 @@ def get_settings() -> Settings:
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Runner must never run where real customers are"
         )
+    # WORKER_ENGINE picks who drives the cases: ``legacy`` (the inbox consumer, the executor and the
+    # scheduler, each switched on by its own flag) or ``temporal`` (the workflows; the three legacy
+    # loops are forced off, because the same code driven twice would send an action twice). Unset:
+    # the flags as they are, and WORKER_TEMPORAL_ENABLED turns Temporal on.
+    engine = os.environ.get("WORKER_ENGINE", "").strip().lower()
+    if engine not in ("", "legacy", "temporal"):
+        raise RuntimeError("WORKER_ENGINE must be one of: legacy, temporal")
+    if engine == "legacy" and _flag("WORKER_TEMPORAL_ENABLED"):
+        raise RuntimeError("WORKER_ENGINE=legacy and WORKER_TEMPORAL_ENABLED=true contradict")
+    on_temporal = engine == "temporal" or (engine == "" and _flag("WORKER_TEMPORAL_ENABLED"))
+    scheduler_default = (
+        "false" if os.environ.get("ENVIRONMENT", "").strip().lower() == "local" else "true"
+    )
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
         service_tokens=tokens,
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
-        consumer_enabled=os.environ.get("WORKER_CONSUMER_ENABLED", "false").strip().lower()
-        == "true",
+        consumer_enabled=_flag("WORKER_CONSUMER_ENABLED") and not on_temporal,
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",
         test_ui_enabled=test_ui,
-        executor_enabled=os.environ.get("WORKER_EXECUTOR_ENABLED", "false").strip().lower()
-        == "true",
+        executor_enabled=_flag("WORKER_EXECUTOR_ENABLED") and not on_temporal,
         executor_fallback_scan_seconds=_seconds(
             "EXECUTOR_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS
         ),
         executor_claim_timeout_seconds=_whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300"),
         executor_send_timeout_seconds=send_timeout,
         # On unless local: a deployed worker that forgot it would never fire a reminder or expiry
-        scheduler_enabled=os.environ.get(
-            "WORKER_SCHEDULER_ENABLED",
-            "false" if os.environ.get("ENVIRONMENT", "").strip().lower() == "local" else "true",
-        )
-        .strip()
-        .lower()
-        == "true",
+        scheduler_enabled=_flag("WORKER_SCHEDULER_ENABLED", scheduler_default) and not on_temporal,
         scheduler_interval_seconds=_seconds("SCHEDULER_INTERVAL_SECONDS", 30.0),
         scheduler_overdue_grace_seconds=_seconds("SCHEDULER_OVERDUE_GRACE_SECONDS", 300.0),
         scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
-        temporal_enabled=os.environ.get("WORKER_TEMPORAL_ENABLED", "false").strip().lower()
-        == "true",
+        temporal_enabled=on_temporal,
         temporal_address=_text("TEMPORAL_ADDRESS", "localhost:7233"),
         temporal_namespace=_text("TEMPORAL_NAMESPACE", "default"),
         temporal_task_queue=_text("TEMPORAL_TASK_QUEUE", "onboarding"),
         temporal_ui_url=os.environ.get("TEMPORAL_UI_URL", "").strip().rstrip("/"),
+        temporal_adopt_on_start=_flag("TEMPORAL_ADOPT_ON_START", "true"),
         temporal_tls=os.environ.get("TEMPORAL_TLS", "false").strip().lower() == "true",
         temporal_tls_ca_file=os.environ.get("TEMPORAL_TLS_CA_FILE", "").strip(),
         temporal_tls_cert_file=os.environ.get("TEMPORAL_TLS_CERT_FILE", "").strip(),
