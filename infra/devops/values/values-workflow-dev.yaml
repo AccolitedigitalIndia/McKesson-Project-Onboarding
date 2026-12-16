@@ -45,8 +45,9 @@ services:
       LOG_FORMAT: json
       SERVICE_NAME: workflow-runner
       # An Admin runs a workflow end to end from the staff app's /wf-runner (bff-internal WF_RUNNER_UI), so the
-      # controller and the executor are on. Nothing leaves the cluster: the adapters are "manual" (an action waits
-      # for a person in the runner to complete it) and the business rules are the built-in mocks.
+      # controller and the executor are on. The adapters are "manual" (an action waits for a person in the runner to
+      # complete it) and the business rules are the built-in mocks; the one call that leaves the cluster is the NPI
+      # registry lookup (NPI_MODE below).
       WORKER_CONSUMER_ENABLED: "true"
       WORKER_EXECUTOR_ENABLED: "true"
       WORKER_ADAPTERS: manual
@@ -54,11 +55,15 @@ services:
       # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the
       # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
       WORKER_TEST_UI: "true"
+      # The NPI registry lookup is real: the runner calls npiregistry.cms.hhs.gov (public, no credentials; ADR-0010).
+      # The cluster's egress must allow it on port 443; check from the pod first.
+      NPI_MODE: live
       # Archive of every third-party API call (request and response, secrets removed and bodies redacted) to Azure
-      # Blob cold storage (ADR-0010 D8; packages/python/blob-storage). Off until Terraform has created the container and
-      # given id-workflow-runner-dev "Storage Blob Data Contributor" on it (infra/terraform/envs/dev); then "true".
-      # It has no effect while NPI_MODE is not live: no call is made, so nothing is archived.
-      INTEGRATION_AUDIT_ENABLED: "false"
+      # Blob cold storage (ADR-0010 D8; packages/python/blob-storage), container 3-party-api-logs. Needs the
+      # container and "Storage Blob Data Contributor" for id-workflow-runner-dev on it, both from Terraform
+      # (infra/terraform/envs/dev): apply that first, or every upload fails (logged as integration_archive_write_failed;
+      # the lookup itself is not affected).
+      INTEGRATION_AUDIT_ENABLED: "true"
       INTEGRATION_AUDIT_ACCOUNT_URL: https://stmckessondev01.blob.core.windows.net
       INTEGRATION_AUDIT_CONTAINER: 3-party-api-logs
       INTEGRATION_AUDIT_COLD_TIER: cold
