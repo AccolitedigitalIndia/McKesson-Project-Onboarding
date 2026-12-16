@@ -206,7 +206,7 @@ in `app/ingest/` is only what is the ingest's own:
 
 | Part | |
 |---|---|
-| `contract.py` | the wrapper MuleSoft publishes (`type`, `schema_version`, `occurred_at`, `data`, and an optional `id` that nothing reads) and E01's `data`. **Provisional**: the Salesforce field names are not agreed yet. The five fields S01 requires (`legal_name`, `address`, contact email, `specialty`, `location_count`) are all in it |
+| `contract.py` | the wrapper MuleSoft publishes (`type`, `schema_version`, `occurred_at`, `data`, and an optional `id` that nothing reads) and E01's `data`. **Provisional**: the Salesforce field names are not agreed yet. The five fields S01 requires (`legal_name`, `address`, contact email, `specialty`, `location_count`) are all in it, and so is the organization `npi` (sent on as the unverified `npi` identifier: step S02 looks the organization up by it and cannot finish without it) |
 | `mapper.py` | message to `EventIn`, pure. `dedupe_key` is built per event type from business attributes (`Rule.key`; for E01 `salesforce:<type>:<opportunity id>`), never from a sender id or the Kafka offset: one onboarding starts for an opportunity, so a MuleSoft retry, a redelivery and a flow that fires again are one event. A new event type brings its own rule (a status change needs the new status and the source time in its key). A missing `legal_name` or `address` is **not** filled in from another field: S01 then asks Sales, which is what it is for. Add an event by adding a rule to `_RULES` |
 | `forwarder.py` | the HTTP call and how the answer is read (below). Redirects are never followed |
 | `processor.py` | one message: map, forward, retry, commit or dead-letter. The offset is committed only after the runner answered |

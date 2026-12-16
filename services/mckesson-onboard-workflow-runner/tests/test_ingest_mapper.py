@@ -35,6 +35,16 @@ def test_the_start_message_maps_to_the_start_event() -> None:
         "existing_customer": False,
         "primary_contact_email": "dr.patel@example.invalid",
     }
+    assert event.identifiers == {"npi": "1234567893"}
+
+
+def test_the_npi_is_trimmed_and_a_blank_or_missing_one_is_no_identifier() -> None:
+    for npi, expected in ((" 1234567893 ", {"npi": "1234567893"}), ("  ", {}), (None, {})):
+        data = {**start_message()["data"], "npi": npi}
+        assert map_message(parsed(data=data)).identifiers == expected
+    data = start_message()["data"]
+    del data["npi"]
+    assert map_message(parsed(data=data)).identifiers == {}
 
 
 def test_the_same_message_gives_the_same_dedupe_key() -> None:

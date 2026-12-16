@@ -28,7 +28,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 SUPPORTED_SCHEMA_VERSION = 1
 
@@ -95,3 +95,14 @@ class SecureVocData(BaseModel):
     services: list[str] | None = None
     location_count: int | None = None
     existing_customer: bool | None = None
+    # The organization's NPI. Step S02 looks the organization up by it and cannot finish without it.
+    # Kept as typed (no format check here: the NPI registry lookup is the check); a blank one is no
+    # NPI. Recorded unverified until S02 looks it up. PROVISIONAL name, like the rest of ``data``.
+    npi: str | None = Field(default=None, max_length=100)
+
+    @field_validator("npi", mode="before")
+    @classmethod
+    def _blank_npi_is_none(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value

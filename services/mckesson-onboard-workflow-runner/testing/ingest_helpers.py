@@ -32,6 +32,7 @@ def start_message(message_id: str | None = None, **data: Any) -> dict[str, Any]:
         "services": ["technology"],
         "location_count": 3,
         "existing_customer": False,
+        "npi": "1234567893",
     }
     body.update(data)
     message: dict[str, Any] = {

@@ -56,12 +56,15 @@ def _secure_voc(message: SourceMessage) -> dict[str, Any]:
         "first_name": data.contact.first_name,
         "last_name": data.contact.last_name,
     }
+    # the customer's identifiers (type -> value), kept unverified until step S02 looks them up
+    identifiers = {"npi": data.npi} if data.npi else {}
     return {
         "subject": {"opportunity_id": data.opportunity_id},
         "customer_type": data.customer_type,
         "tenant": tenant,
         "contact": {k: v for k, v in contact.items() if v is not None},
         "values": {k: v for k, v in values.items() if v is not None},
+        "identifiers": identifiers,
     }
 
 
