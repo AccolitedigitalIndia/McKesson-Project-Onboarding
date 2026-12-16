@@ -362,7 +362,7 @@ class AccessRepository:
         limit: int,
         offset: int,
     ) -> tuple[list[UserGroup], int]:
-        conditions: list[ColumnElement[bool]] = [UserGroup.is_active]
+        conditions: list[ColumnElement[bool]] = [UserGroup.is_active.is_(True)]
         if user_uids is not None:
             conditions.append(UserGroup.user_uid.in_(user_uids))
         if group_uid is not None:
