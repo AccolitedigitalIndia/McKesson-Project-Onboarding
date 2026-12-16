@@ -15,7 +15,6 @@ from typing import Any
 
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SYSTEM_USER_UID
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels import INBOX_CHANNEL
@@ -28,12 +27,6 @@ INVITATION_STEP_CODE = "S02"
 # TODO: phase 1 has one internal tenant that works every case, Provider Solutions. Take the owner
 # from a rule (the customer type, a queue) once another internal group takes cases (ADR-0008).
 OWNING_TENANT = str(PROVIDER_SOLUTIONS_TENANT_UID)
-
-
-@dataclass(frozen=True)
-class UserState:
-    email: str
-    untouched: bool  # still pending approval, never invited, never signed in
 
 
 @dataclass(frozen=True)
@@ -147,40 +140,6 @@ class IntakeRepository:
             ConfiguredAction(r[0], r[1], r[2] if isinstance(r[2], dict) else json.loads(r[2]))
             for r in rows
         ]
-
-    async def customer_type_uid(self, key: str) -> uuid.UUID | None:
-        return (
-            await self.session.execute(
-                text("SELECT uid FROM config.customer_type WHERE customer_type_key = :k"),
-                {"k": key},
-            )
-        ).scalar_one_or_none()
-
-    async def current_version_uid(
-        self, customer_type_uid: uuid.UUID, *, for_child: bool = False
-    ) -> uuid.UUID | None:
-        """The published version a new onboarding of this customer type starts on.
-
-        The assignment for the type itself wins over the default (no customer type); only an
-        approved or published assignment that is valid now counts, and only a published version.
-        ``for_child`` picks the assignments for child onboardings (child-only workflows): a root
-        onboarding is never given one, and a child never gets a parent workflow.
-        """
-        return (
-            await self.session.execute(
-                text(
-                    "SELECT cv.workflow_version_uid FROM config.workflow_for_customer_type a "
-                    "JOIN config.workflow_current_version cv ON cv.workflow_uid = a.workflow_uid "
-                    "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid "
-                    "WHERE a.status IN ('approved', 'published') AND v.status = 'published' "
-                    "AND a.for_child = :child "
-                    "AND (a.customer_type_uid = :ct OR a.customer_type_uid IS NULL) "
-                    "AND a.valid_from <= now() AND (a.valid_to IS NULL OR a.valid_to > now()) "
-                    "ORDER BY (a.customer_type_uid IS NULL), a.valid_from DESC LIMIT 1"
-                ),
-                {"ct": customer_type_uid, "child": for_child},
-            )
-        ).scalar_one_or_none()
 
     async def data_fields(self, keys: list[str]) -> dict[str, DataField]:
         if not keys:
@@ -308,216 +267,14 @@ class IntakeRepository:
         )
 
     # ------------------------------------------------------------------ the tenant and the contact
-    async def create_tenant(self, code: str, name: str) -> tuple[uuid.UUID, bool]:
-        """The customer tenant with this code, and whether this call created it.
-
-        A customer tenant is always external. The code comes from the opportunity, so the same
-        event sent again finds the tenant it made.
-        """
-        try:
-            created = (
-                await self.session.execute(
-                    text(
-                        "INSERT INTO onboard.tenant (tenant_code, tenant_type, name, created_by, "
-                        "updated_by) VALUES (:code, 'external', :name, :sys, :sys) "
-                        "ON CONFLICT (tenant_code) DO NOTHING RETURNING uid"
-                    ),
-                    {"code": code, "name": name, "sys": SYSTEM},
-                )
-            ).scalar_one_or_none()
-        except DBAPIError as exc:
-            # The worker does not check a tenant code, but the table does (its format and its
-            # length). Say so, instead of a 500 that tells the person nothing.
-            if "tenant_code_format_ck" in str(exc.orig) or "value too long" in str(exc.orig):
-                raise ApiError(
-                    422,
-                    "tenant_code_rejected",
-                    "The database does not accept this tenant code: it takes capital letters, "
-                    "digits and _, starting with a letter, up to 25 characters",
-                ) from None
-            raise
-        if created is not None:
-            return created, True
-        existing = (
-            await self.session.execute(
-                text(
-                    "SELECT uid FROM onboard.tenant "
-                    "WHERE tenant_code = :code AND tenant_type = 'external'"
-                ),
-                {"code": code},
-            )
-        ).scalar_one_or_none()
-        if existing is None:
-            # the code is an internal tenant's: never a customer's
-            raise ApiError(
-                409, "tenant_code_taken", "This tenant code already belongs to another tenant"
-            )
-        return existing, False
-
-    async def case_opportunities(self, tenant_uid: uuid.UUID) -> list[str]:
-        """The opportunities of the onboardings that are in this tenant (none for a tenant that is
-        not a customer's onboarding)."""
-        rows = await self.session.execute(
-            text("SELECT opportunity_id FROM runtime.onboarding_case WHERE tenant_uid = :t"),
-            {"t": tenant_uid},
-        )
-        return [r[0] for r in rows]
-
-    async def create_user(
-        self,
-        tenant_uid: uuid.UUID,
-        email: str,
-        display_name: str,
-        is_primary: bool,
-        status: str,
-    ) -> tuple[uuid.UUID, bool]:
-        """The external user for this email in the tenant, and whether this call created the user.
-
-        There is one external user per email (a database rule), so a person who is already a user,
-        for another customer, is not made again: they are added to this tenant. A new user gets the
-        given status, with no invitation sent: the invitation is the workflow's step.
-        """
-        existing = (
-            await self.session.execute(
-                text(
-                    'SELECT uid FROM onboard."user" '
-                    "WHERE user_type = 'external' AND lower(email) = lower(:e)"
-                ),
-                {"e": email},
-            )
-        ).scalar_one_or_none()
-        created = existing is None
-        user_uid = existing
-        if user_uid is None:
-            user_uid = (
-                await self.session.execute(
-                    text(
-                        'INSERT INTO onboard."user" (user_type, email, display_name, status, '
-                        "created_by, updated_by) VALUES ('external', :e, :n, :s, :sys, :sys) "
-                        "RETURNING uid"
-                    ),
-                    {"e": email, "n": display_name, "s": status, "sys": SYSTEM},
-                )
-            ).scalar_one()
-            await self.session.execute(
-                text(
-                    "INSERT INTO onboard.user_addon_info (user_uid, user_type, okta_login, "
-                    "is_primary, created_by, updated_by) "
-                    "VALUES (:u, 'external', :e, :p, :sys, :sys)"
-                ),
-                {"u": user_uid, "e": email, "p": is_primary, "sys": SYSTEM},
-            )
-        await self.session.execute(
-            text(
-                "INSERT INTO onboard.user_tenant (user_uid, tenant_uid, created_by, updated_by) "
-                "VALUES (:u, :t, :sys, :sys) ON CONFLICT (user_uid, tenant_uid) DO NOTHING"
-            ),
-            {"u": user_uid, "t": tenant_uid, "sys": SYSTEM},
-        )
-        return user_uid, created
 
     # ------------------------------------------------------------------ the primary user
-    async def lock_tenant_users(self, tenant_uid: uuid.UUID) -> None:
-        """Serialise the users of one tenant until the transaction ends. The tenant row may not be
-        lockable (a ``FOR UPDATE`` would block the foreign-key inserts of ``user_tenant``)."""
-        await self.session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:t AS text), 0))"),
-            {"t": str(tenant_uid)},
-        )
 
     async def lock_opportunity(self, opportunity_id: str) -> None:
         """Serialise the start events of one opportunity until the transaction ends, so the second
         sees the first's case and is ignored instead of being attached to it."""
         await self.session.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:o, 1))"), {"o": opportunity_id}
-        )
-
-    async def external_user_is_primary(self, email: str) -> tuple[uuid.UUID, bool] | None:
-        """The external user with this email (case-insensitive) and whether they are a primary."""
-        row = (
-            await self.session.execute(
-                text(
-                    'SELECT u.uid, COALESCE(a.is_primary, false) FROM onboard."user" u '
-                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
-                    "WHERE u.user_type = 'external' AND lower(u.email) = lower(:e)"
-                ),
-                {"e": email},
-            )
-        ).first()
-        return (row[0], bool(row[1])) if row else None
-
-    async def primary_user_of_tenant(self, tenant_uid: uuid.UUID) -> uuid.UUID | None:
-        """The external user of the tenant who is a primary (the first to join, if several)."""
-        return (
-            await self.session.execute(
-                text(
-                    "SELECT u.uid FROM onboard.user_tenant ut "
-                    'JOIN onboard."user" u ON u.uid = ut.user_uid '
-                    "JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
-                    "WHERE ut.tenant_uid = :t AND u.user_type = 'external' AND a.is_primary "
-                    "ORDER BY ut.created_at, u.uid LIMIT 1"
-                ),
-                {"t": tenant_uid},
-            )
-        ).scalar_one_or_none()
-
-    async def set_case_primary_user(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> None:
-        await self.session.execute(
-            text(
-                "UPDATE runtime.onboarding_case SET primary_user_uid = :u, updated_by = :sys "
-                "WHERE uid = :c"
-            ),
-            {"u": user_uid, "c": case_uid, "sys": SYSTEM},
-        )
-
-    async def case_primary_user(self, case_uid: uuid.UUID) -> uuid.UUID | None:
-        return (
-            await self.session.execute(
-                text("SELECT primary_user_uid FROM runtime.onboarding_case WHERE uid = :c"),
-                {"c": case_uid},
-            )
-        ).scalar_one_or_none()
-
-    async def user_state(self, user_uid: uuid.UUID) -> UserState:
-        """The user's email, and whether nothing has happened to them yet: still
-        ``pending_approval``, never invited (no Okta id) and never signed in."""
-        row = (
-            await self.session.execute(
-                text(
-                    "SELECT u.email, (u.status = 'pending_approval' AND u.last_login_at IS NULL "
-                    "AND a.okta_user_id IS NULL AND (SELECT count(*) FROM onboard.user_tenant x "
-                    'WHERE x.user_uid = u.uid) <= 1) FROM onboard."user" u '
-                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid WHERE u.uid = :u"
-                ),
-                {"u": user_uid},
-            )
-        ).one()
-        return UserState(email=row[0], untouched=bool(row[1]))
-
-    async def correct_user_email(self, user_uid: uuid.UUID, email: str) -> None:
-        """Change the email of a user who was never invited. 409 ``email_in_use`` when another
-        external user has it already."""
-        taken = (
-            await self.session.execute(
-                text(
-                    "SELECT 1 FROM onboard.\"user\" WHERE user_type = 'external' "
-                    "AND lower(email) = lower(:e) AND uid <> :u"
-                ),
-                {"e": email, "u": user_uid},
-            )
-        ).first()
-        if taken is not None:
-            raise ApiError(409, "email_in_use", "Another user has this email")
-        await self.session.execute(
-            text('UPDATE onboard."user" SET email = :e, updated_by = :sys WHERE uid = :u'),
-            {"e": email, "u": user_uid, "sys": SYSTEM},
-        )
-        await self.session.execute(
-            text(
-                "UPDATE onboard.user_addon_info SET okta_login = :e, updated_by = :sys "
-                "WHERE user_uid = :u"
-            ),
-            {"e": email, "u": user_uid, "sys": SYSTEM},
         )
 
     # ------------------------------------------------------------------ the onboarding
@@ -561,46 +318,6 @@ class IntakeRepository:
             )
         ).first()
         return CaseRef(row[0], row[1]) if row else None
-
-    async def create_case(
-        self,
-        tenant_uid: uuid.UUID,
-        opportunity_id: str,
-        customer_type_uid: uuid.UUID,
-        version_uid: uuid.UUID,
-    ) -> tuple[CaseRef, bool]:
-        """The onboarding for this opportunity, and whether this call created it."""
-        created = (
-            await self.session.execute(
-                text(
-                    "INSERT INTO runtime.onboarding_case (created_by, updated_by, tenant_uid, "
-                    "owning_tenant_uid, opportunity_id, customer_type_uid, workflow_version_uid) "
-                    "VALUES (:sys, :sys, :t, :own, :o, :ct, :v) "
-                    "ON CONFLICT (opportunity_id) DO NOTHING RETURNING uid"
-                ),
-                {
-                    "sys": SYSTEM,
-                    "t": tenant_uid,
-                    "own": OWNING_TENANT,
-                    "o": opportunity_id,
-                    "ct": customer_type_uid,
-                    "v": version_uid,
-                },
-            )
-        ).scalar_one_or_none()
-        if created is None:
-            existing = await self.case_by_opportunity(opportunity_id)
-            assert existing is not None  # the conflict proves it exists
-            return existing, False
-        await self.session.execute(
-            text(
-                "INSERT INTO runtime.onboarding_status_history "
-                "(created_by, tenant_uid, onboarding_case_uid, from_status, to_status, changed_by) "
-                "VALUES (:sys, :t, :c, NULL, 'active', 'system')"
-            ),
-            {"sys": SYSTEM, "t": tenant_uid, "c": created},
-        )
-        return CaseRef(created, tenant_uid), True
 
     async def restart_step(self, case: CaseRef, step_code: str) -> bool:
         """A new run of the step: its one instance (the database allows one for each scope) goes
@@ -695,85 +412,6 @@ class IntakeRepository:
             {"u": user_uid, "sys": SYSTEM, "c": case.uid},
         )
         return previous
-
-    async def add_external_ref(
-        self,
-        case: CaseRef,
-        system: str,
-        external_id: str,
-        account_uid: uuid.UUID | None = None,
-    ) -> None:
-        """Record an id of another system against the onboarding (or one of its accounts), so
-        later events can find it."""
-        await self.session.execute(
-            text(
-                "INSERT INTO runtime.external_ref (created_by, updated_by, tenant_uid, "
-                "onboarding_case_uid, onboarding_case_account_uid, system, external_id) "
-                "VALUES (:sys, :sys, :t, :c, :a, :s, :e) "
-                "ON CONFLICT (system, external_id) DO NOTHING"
-            ),
-            {
-                "sys": SYSTEM,
-                "t": case.tenant_uid,
-                "c": case.uid,
-                "a": account_uid,
-                "s": system,
-                "e": external_id,
-            },
-        )
-
-    async def salesforce_id_owner(self, external_id: str) -> uuid.UUID | None:
-        """The onboarding that already holds this Salesforce id against one of its accounts."""
-        return (
-            await self.session.execute(
-                text(
-                    "SELECT onboarding_case_uid FROM runtime.external_ref "
-                    "WHERE system = 'salesforce' AND external_id = :e"
-                ),
-                {"e": external_id},
-            )
-        ).scalar_one_or_none()
-
-    async def create_account(
-        self,
-        case: CaseRef,
-        key: str,
-        name: str,
-        parent_uid: uuid.UUID | None,
-    ) -> tuple[uuid.UUID, bool]:
-        """An account of the onboarding, and whether this call created it. The same key again
-        finds the account it made."""
-        created = (
-            await self.session.execute(
-                text(
-                    "INSERT INTO runtime.onboarding_case_account (created_by, updated_by, "
-                    "tenant_uid, "
-                    "onboarding_case_uid, account_key, name, parent_account_uid) "
-                    "VALUES (:sys, :sys, :t, :c, :k, :n, :p) "
-                    "ON CONFLICT (onboarding_case_uid, account_key) DO NOTHING RETURNING uid"
-                ),
-                {
-                    "sys": SYSTEM,
-                    "t": case.tenant_uid,
-                    "c": case.uid,
-                    "k": key,
-                    "n": name,
-                    "p": parent_uid,
-                },
-            )
-        ).scalar_one_or_none()
-        if created is not None:
-            return created, True
-        existing = (
-            await self.session.execute(
-                text(
-                    "SELECT uid FROM runtime.onboarding_case_account "
-                    "WHERE onboarding_case_uid = :c AND account_key = :k"
-                ),
-                {"c": case.uid, "k": key},
-            )
-        ).scalar_one()
-        return existing, False
 
     async def record_value(
         self,
