@@ -11,5 +11,6 @@ BFF_INTERNAL = "bff-internal"  # the staff app's pass-through: acts for a person
 EVENT_SOURCE = "event-source"  # Salesforce, Okta, adapters: system events, no person behind them
 
 TIMER_LISTENER = "timer-listener"  # delivers a timer the runner recorded: no other event
+BFF_CUSTOMER = "bff-customer"  # the customer app's BFF: reports an invitation bounce, nothing else
 
-KNOWN_CALLERS = frozenset({BFF_INTERNAL, EVENT_SOURCE, TIMER_LISTENER})
+KNOWN_CALLERS = frozenset({BFF_INTERNAL, EVENT_SOURCE, TIMER_LISTENER, BFF_CUSTOMER})

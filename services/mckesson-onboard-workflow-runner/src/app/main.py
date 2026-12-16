@@ -46,6 +46,7 @@ from app.routes import (
     documents,
     events,
     health,
+    invitation_bounces,
     milestones,
     outbox,
     staff,
@@ -242,6 +243,7 @@ def create_app(
     app.router.dependencies.append(Depends(build_interceptor()))
     app.include_router(events.router)
     app.include_router(timer_events.router)
+    app.include_router(invitation_bounces.router)
     app.include_router(tasks.router)
     app.include_router(staff.router)
     app.include_router(outbox.router)

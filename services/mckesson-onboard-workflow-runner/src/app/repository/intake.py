@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -22,6 +22,9 @@ from app.channels import INBOX_CHANNEL
 from app.errors import ApiError
 
 SYSTEM = str(SYSTEM_USER_UID)
+# The step that invites the customer's primary contact and waits for the sign-in: the one place
+# that names it. A bounced invitation only matters to a case whose instance of this step is started.
+INVITATION_STEP_CODE = "S02"
 # TODO: phase 1 has one internal tenant that works every case, Provider Solutions. Take the owner
 # from a rule (the customer type, a queue) once another internal group takes cases (ADR-0008).
 OWNING_TENANT = str(PROVIDER_SOLUTIONS_TENANT_UID)
@@ -287,6 +290,33 @@ class IntakeRepository:
             {"k": dedupe_key, "sys": SYSTEM, "c": case_uid, "t": event_type},
         )
         return result.first() is not None
+
+    async def cases_awaiting_invitation(
+        self, user_uid: uuid.UUID, occurred_at: datetime | None = None
+    ) -> list[uuid.UUID]:
+        """The cases that wait on this person's invitation: a tenant the person belongs to, where
+        they are the primary contact, and the invitation step is started (so the customer has not
+        signed in: that ends the step). A held case counts (its events wait for the resume); a
+        cancelled or finished one does not. A bounce is about an address, so every such case is
+        affected. Nothing records which invitation went to which case: this is the inference.
+        ``occurred_at``, when given, drops a case whose current run of the step began after the
+        bounce (a late hook for an address that has been corrected since)."""
+        found = await self.session.execute(
+            text(
+                "SELECT DISTINCT c.uid FROM runtime.onboarding_case c "
+                "JOIN onboard.user_tenant ut ON ut.tenant_uid = c.tenant_uid AND ut.user_uid = :u "
+                "JOIN onboard.user_addon_info a ON a.user_uid = ut.user_uid AND a.is_primary "
+                "JOIN runtime.workflow_step_instance i ON i.onboarding_case_uid = c.uid "
+                "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+                "WHERE c.status IN ('active', 'on_hold') AND s.code = :step "
+                "AND i.status = 'started' "
+                "AND (CAST(:at AS timestamptz) IS NULL "
+                "OR i.started_at <= CAST(:at AS timestamptz)) "
+                "ORDER BY c.uid"
+            ),
+            {"u": user_uid, "step": INVITATION_STEP_CODE, "at": occurred_at},
+        )
+        return [row[0] for row in found]
 
     async def notify(self, inbox_uid: uuid.UUID) -> None:
         """Wake the consumer. Delivered at commit, so never for an event that was rolled back."""

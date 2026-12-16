@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.adapters.factory import default_adapters
-from app.callers import BFF_INTERNAL, EVENT_SOURCE, TIMER_LISTENER
+from app.callers import BFF_CUSTOMER, BFF_INTERNAL, EVENT_SOURCE, TIMER_LISTENER
 from app.config import Settings
 from app.db import get_session
 from app.executor.factory import default_factory
@@ -76,8 +76,14 @@ def event(event_type: str, subject: dict[str, Any], **extra: Any) -> dict[str, A
 TEST_TOKEN = "test-service-token-0123456789"  # the staff BFF's key, sent by build_client
 EVENT_TOKEN = "test-event-source-key-0123456789"  # the system callers' key
 TIMER_TOKEN = "test-timer-listener-key-0123456789"  # the timer-listener's key
-CALLER_KEYS = {BFF_INTERNAL: TEST_TOKEN, EVENT_SOURCE: EVENT_TOKEN, TIMER_LISTENER: TIMER_TOKEN}
-SYSTEM_CALLERS = (EVENT_SOURCE, TIMER_LISTENER)  # no person behind them: no actor header
+CUSTOMER_TOKEN = "test-bff-customer-key-0123456789"  # the customer BFF's key
+CALLER_KEYS = {
+    BFF_INTERNAL: TEST_TOKEN,
+    EVENT_SOURCE: EVENT_TOKEN,
+    TIMER_LISTENER: TIMER_TOKEN,
+    BFF_CUSTOMER: CUSTOMER_TOKEN,
+}
+SYSTEM_CALLERS = (EVENT_SOURCE, TIMER_LISTENER, BFF_CUSTOMER)  # no person: no actor header
 TEST_ACTOR = "00000000-0000-0000-0002-000000000001"  # the seeded dev user: the person the BFF names
 ALL_PERMISSIONS = frozenset(
     {*VIEW, *ACT, *RETRY, *CONFIGURATOR, *RUNNER}
