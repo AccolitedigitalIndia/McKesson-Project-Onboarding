@@ -244,7 +244,8 @@ class IntakeRepository:
 
     async def is_cancelled_timer(self, dedupe_key: str, event_type: str) -> bool:
         """The key names a scheduled event that was cancelled (its step finished or restarted).
-        Service Bus cannot take a message back, so such a timer still arrives; it is not stored,
+        Such a timer still arrives (the runner does not cancel the Service Bus message: that needs
+        its sequence number kept on the row, which is not built); it is answered and not stored,
         or it would count as an event of the new run."""
         result = await self.session.execute(
             text(
@@ -252,6 +253,21 @@ class IntakeRepository:
                 "WHERE dedupe_key = :k AND event_type = :t AND status = 'cancelled'"
             ),
             {"k": dedupe_key, "t": event_type},
+        )
+        return result.first() is not None
+
+    async def timer_is_recorded(
+        self, dedupe_key: str, event_type: str, case_uid: uuid.UUID
+    ) -> bool:
+        """A ``scheduled_event`` row with this key, event type and case exists, whatever its status
+        (a delivered or cancelled one is answered by ``accept_event``). A key nobody scheduled, or
+        one of another case or event type, is not a timer the runner can deliver."""
+        result = await self.session.execute(
+            text(
+                "SELECT 1 FROM runtime.scheduled_event WHERE dedupe_key = :k "
+                "AND event_type = :t AND onboarding_case_uid = :c"
+            ),
+            {"k": dedupe_key, "t": event_type, "c": case_uid},
         )
         return result.first() is not None
 

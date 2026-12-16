@@ -64,6 +64,9 @@ class Settings:
     servicebus_namespace: str | None = None
     servicebus_queue: str | None = None
     servicebus_connection_string: str | None = field(default=None, repr=False)
+    # Once, at start: publish every row still ``scheduled`` (the cut-over to Service Bus: rows saved
+    # while ``timer_carrier`` was ``none`` were never published). Off after the cut-over.
+    timer_republish_on_start: bool = False
     # Which adapters the executor can call. ``off``: none, so every call_adapter row waits.
     # ``simulated``: the lookups, answered by a simulation (development only: no real system is
     # called). Real adapters are new modes, as they are written.
@@ -199,6 +202,17 @@ def get_settings() -> Settings:
             "WORKER_SERVICEBUS_CONNECTION_STRING is accepted only with ENVIRONMENT=local: "
             "a deployed worker signs in to Service Bus with its managed identity"
         )
+    republish = os.environ.get("WORKER_TIMER_REPUBLISH_ON_START", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    if republish and carrier != "servicebus":
+        raise RuntimeError(
+            "WORKER_TIMER_REPUBLISH_ON_START=true needs WORKER_TIMER_CARRIER=servicebus: "
+            "with no carrier there is nothing to publish to"
+        )
     if carrier == "servicebus":
         if not sb_queue:
             raise RuntimeError("WORKER_TIMER_CARRIER=servicebus needs WORKER_SERVICEBUS_QUEUE")
@@ -258,6 +272,7 @@ def get_settings() -> Settings:
         servicebus_namespace=sb_namespace,
         servicebus_queue=sb_queue,
         servicebus_connection_string=sb_connection,
+        timer_republish_on_start=republish,
         adapters_mode=adapters,
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
         invitation_service_url=invitation_url,

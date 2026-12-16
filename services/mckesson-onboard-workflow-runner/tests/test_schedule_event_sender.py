@@ -87,3 +87,28 @@ async def test_a_retry_after_a_failed_publish_publishes_again_though_the_row_exi
     await _sender().send(_context(session, carrier))  # the executor retries the same row
     assert len(session.rows) == 1  # still one row
     assert len(carrier.scheduled) == 1  # and now one timer
+
+
+def test_a_due_time_without_a_timezone_is_refused() -> None:
+    """Service Bus would read a naive time in some zone of its own: refuse it before sending."""
+    with pytest.raises(ValueError, match="timezone"):
+        ScheduleEventPayload(
+            event_type="workflow.timer.s02_reminder.due", due_at=datetime(2026, 12, 20, 9, 0)
+        )
+
+
+def test_the_engines_due_time_is_accepted() -> None:
+    """``workflow_engine`` writes ``due.isoformat()`` of an aware time (timers.py): offset kept."""
+    payload = ScheduleEventPayload(
+        event_type="workflow.timer.s02_reminder.due",
+        due_at="2026-12-20T09:00:00+00:00",  # type: ignore[arg-type]
+    )
+    assert payload.due_at.utcoffset() is not None
+
+
+def test_a_due_time_string_without_an_offset_is_refused() -> None:
+    with pytest.raises(ValueError, match="timezone"):
+        ScheduleEventPayload(
+            event_type="workflow.timer.s02_reminder.due",
+            due_at="2026-12-20T09:00:00",  # type: ignore[arg-type]
+        )

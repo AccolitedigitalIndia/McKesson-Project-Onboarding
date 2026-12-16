@@ -103,7 +103,7 @@ async def _process(
         raw = _raw(message)
         body = json.loads(raw)
     except Exception:  # not JSON, or a body that is not bytes (an AMQP value body)
-        log.warning("timer_dead_lettered", reason="body_not_json")
+        log.error("timer_dead_lettered", reason="body_not_json")
         await _settle(receiver, message, "dead_letter")
         return
     try:

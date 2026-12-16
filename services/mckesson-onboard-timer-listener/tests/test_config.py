@@ -10,7 +10,7 @@ KEY = "k" * 24
 def _settings(**over: object) -> Settings:
     base: dict[str, object] = {
         "runner_url": "http://runner:8004",
-        "runner_event_source_key": KEY,
+        "runner_timer_key": KEY,
         "servicebus_namespace": "x.servicebus.windows.net",
         "servicebus_queue": "timers",
     }
@@ -41,7 +41,7 @@ def test_a_connection_string_is_accepted_locally() -> None:
 
 def test_a_short_runner_key_is_refused() -> None:
     with pytest.raises(ValidationError, match="at least 24"):
-        _settings(runner_event_source_key="short")
+        _settings(runner_timer_key="short")
 
 
 def test_without_a_namespace_or_connection_string_it_refuses_to_start() -> None:
