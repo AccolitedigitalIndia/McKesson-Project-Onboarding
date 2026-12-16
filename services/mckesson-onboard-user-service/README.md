@@ -89,6 +89,26 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
   `created_by` / `updated_by`; it is attribution, not identity.
 - **Logging:** no access log (email is a query parameter) and no personal data in logs.
 
+## Deactivating roles, permissions, mappings and assignments
+
+`DELETE` on a role, a permission, a role-permission mapping or a role assignment never removes the row: it sets
+`is_active = false` and the database fills `deactivated_at` (a trigger keeps the two in step). Access is read
+from active rows only, so a deactivated item grants nothing on the next call.
+
+- **A deactivated name stays reserved.** `group_name` and permission `code` are unique across active and
+  inactive rows, so creating a role or permission with the name of a deactivated one is a 409
+  (`name_conflict` / `code_conflict`). To use the name again, reactivate the old one with
+  `PATCH {"is_active": true}`. A second `DELETE` on an inactive row is a 404, and so is a `GET` of it by id.
+- **Reactivating a role restores everything it had.** Its mappings and its staff assignments were kept, so
+  turning the role back on gives every permission and every assigned staff member their access again at once.
+- **Adding a pair again revives it.** Mapping a permission to a role, or assigning a role to a user, that was
+  deactivated switches the same row back on (no second row). Two admins doing it at once: one gets 409.
+- **Lists show active rows only.** There is no way yet to read the inactive ones (an `include_inactive`
+  filter is a possible follow-up).
+- **The dev/QA CSV import re-grants** a role an admin revoked by hand, because it reactivates the assignment.
+- **Downgrading `SOFTDEL_0001` deletes** every inactive mapping and assignment: do not run it on QA or
+  production after real revocations.
+
 ## Route guard (deny by default)
 
 The shared `authz-core` interceptor runs before every route (`app/guard.py`; `session-core`'s `ServiceTokenResolver` says who is calling). Each route declares who may call it:
