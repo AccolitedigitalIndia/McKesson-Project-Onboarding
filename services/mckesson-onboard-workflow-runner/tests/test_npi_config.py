@@ -32,8 +32,8 @@ def test_the_defaults_are_the_simulated_lookup_and_the_standard_limits() -> None
     npi = get_settings().npi
     assert npi.live is False and npi.mode == ""
     assert npi.base_url == "https://npiregistry.cms.hhs.gov/api/" and npi.api_version == "2.1"
-    assert (npi.connect_timeout_seconds, npi.read_timeout_seconds) == (3.0, 10.0)
-    assert npi.total_timeout_seconds == 30.0
+    assert (npi.connect_timeout_seconds, npi.read_timeout_seconds) == (3.0, 5.0)
+    assert npi.total_timeout_seconds == 8.0
     assert (npi.rate_per_second, npi.rate_burst, npi.max_retries) == (5.0, 10, 2)
 
 

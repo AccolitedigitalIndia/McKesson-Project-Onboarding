@@ -146,7 +146,7 @@ packages/
     mckesson-onboard-workflow-engine/ -- `workflow_engine`: the workflow controller as a pure library (no I/O): snapshot in, state in, Decision out (structure only so far)
     mckesson-onboard-session-login/ -- Database sign-in backend and cookie resolver shared by both BFFs (ADR-0007)
     mckesson-onboard-authz-core/ -- The shared authorization interceptor: route declarations, start-up audit, DB permission source (ADR-0007)
-    mckesson-onboard-integration-core/ -- `integration_core`: calls to third-party systems from workflow steps: errors, retry, rate limit, HTTP transport, exchange record (ADR-0010)
+    mckesson-onboard-integration-core/ -- `integration_core`: calls to third-party systems from workflow steps: errors, retry, rate limit, HTTP transport, exchange record (ADR-0010; the record is built, but no sink archives it yet, so nothing is stored)
 infra/
   docker/         -- Web Dockerfile + nginx SPA config (BFF/service Dockerfiles sit beside each app)
   k8s/local/      -- kind cluster, kustomize manifests, db-migrate and seed jobs, local-cluster script

@@ -31,9 +31,11 @@ class NpiSettings:
     mode: str = ""
     base_url: str = "https://npiregistry.cms.hhs.gov/api/"
     api_version: str = "2.1"
+    # The total is per attempt. All attempts (1 + max_retries) plus the retry waits (up to 5 s)
+    # must fit in the catalog timeout of npi.lookup (30 s): 3 * 8 + 5 = 29.
     connect_timeout_seconds: float = 3.0
-    read_timeout_seconds: float = 10.0
-    total_timeout_seconds: float = 30.0
+    read_timeout_seconds: float = 5.0
+    total_timeout_seconds: float = 8.0
     # the standard limit per runner process; with several replicas the registry sees the sum
     rate_per_second: float = 5.0
     rate_burst: int = 10
@@ -135,8 +137,8 @@ def _npi_settings() -> NpiSettings:
         base_url=url,
         api_version=os.environ.get("NPI_API_VERSION", defaults.api_version).strip(),
         connect_timeout_seconds=_seconds("NPI_TIMEOUT_CONNECT_SECONDS", 3.0),
-        read_timeout_seconds=_seconds("NPI_TIMEOUT_READ_SECONDS", 10.0),
-        total_timeout_seconds=_seconds("NPI_TIMEOUT_TOTAL_SECONDS", 30.0),
+        read_timeout_seconds=_seconds("NPI_TIMEOUT_READ_SECONDS", 5.0),
+        total_timeout_seconds=_seconds("NPI_TIMEOUT_TOTAL_SECONDS", 8.0),
         rate_per_second=_seconds("NPI_RATE_LIMIT_PER_SECOND", 5.0),
         rate_burst=_whole_number("NPI_RATE_LIMIT_BURST", "10"),
         max_retries=_whole_number("NPI_MAX_RETRIES", "2", minimum=0),

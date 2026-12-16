@@ -1,9 +1,12 @@
 """One record per HTTP attempt, handed to a sink (ADR-0010 D8).
 
 The transport builds an ``ExchangeRecord`` for every attempt, retries included, and gives it to the
-sink it was constructed with. The runner's sink writes it to the database next to the case data.
+sink it was constructed with. The archive is to be written to Azure Blob (ADR-0010 D8); no sink
+does that yet, so with no sink the records are built and dropped and nothing is stored.
 Secrets (credential headers, secret-looking query parameters) are removed here, before any sink
 sees the record; request and response bodies are kept, size-capped, because they belong to the case.
+Bodies are NOT redacted: a vendor that puts a credential in a body (an OAuth token response) needs
+body redaction added here before the Blob sink is turned on.
 
 A sink must never raise; the transport also guards it, so a failed write cannot fail a vendor call.
 """
@@ -38,6 +41,8 @@ _SECRET_NAME_PARTS = (
 
 
 def is_secret_name(name: str) -> bool:
+    # Deliberately broad: "key" also masks ``Idempotency-Key`` in the record. Nothing is lost, the
+    # record keeps ``idempotency_key`` as its own field.
     lowered = name.lower()
     return any(part in lowered for part in _SECRET_NAME_PARTS)
 

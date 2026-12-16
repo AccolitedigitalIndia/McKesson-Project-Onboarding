@@ -234,11 +234,12 @@ async def _raise_failure_answer(
                 commit=False,
                 description=_answer_text(operation, "error"),
             )
-    except ApiError as exc:
+    except Exception as exc:  # the savepoint isolates it; the failure must still be recorded
         log.warning(
             "adapter_failure_not_answered",
             operation=operation,
-            code=exc.code,
+            error_class=type(exc).__name__,
+            code=exc.code if isinstance(exc, ApiError) else None,
             outbox_action_uid=str(item.uid),
         )
         return
