@@ -8,8 +8,8 @@ How the controller is triggered (design page, Open questions B01, B02, B03):
 
 1. The API stores an event and sends a signal (``pg_notify``, see ``channels.py``).
 2. ``InboxSignal`` turns the signal into a flag; the bridge (``temporal/bridge.py``) wakes the
-   case's workflow on it, or on a timer if no signal came (the signal is a hint and can be lost, so the
-   timer is what guarantees an event is found).
+   case's workflow on it, or on a timer if no signal came (the signal is a hint and can be lost,
+   so the timer is what guarantees an event is found).
 3. ``scan_inbox`` **scans the table**: it claims one due onboarding at a time (the row lock of
    ``claim.py``), reads its new events, calls the handler, and commits. It repeats until nothing
    is due. Each onboarding is tried once per scan.
