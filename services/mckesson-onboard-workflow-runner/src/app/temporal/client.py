@@ -5,8 +5,9 @@ from __future__ import annotations
 import time
 
 from mckesson_logging import get_logger
-from temporalio.client import Client, WorkflowHandle
+from temporalio.client import Client, TLSConfig, WorkflowHandle
 from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.contrib.opentelemetry import TracingInterceptor
 
 from app.config import Settings
 from app.temporal.models import WAKE_SIGNAL, workflow_id
@@ -15,14 +16,46 @@ from app.temporal.workflows import OnboardingWorkflow
 log = get_logger(__name__)
 
 
+def tls_config(settings: Settings) -> TLSConfig | bool:
+    """The connection's security: False for the local dev server, True for TLS with the system
+    certificates (Temporal Cloud with an API key), a ``TLSConfig`` for mutual TLS (a self-hosted
+    server: the client certificate and key, and the server's CA if it is a private one)."""
+    if not settings.temporal_tls:
+        return False
+    if bool(settings.temporal_tls_cert_file) != bool(settings.temporal_tls_key_file):
+        raise ValueError("TEMPORAL_TLS_CERT_FILE and TEMPORAL_TLS_KEY_FILE go together")
+    if not (settings.temporal_tls_cert_file or settings.temporal_tls_ca_file):
+        return True
+
+    def read(path: str) -> bytes | None:
+        if not path:
+            return None
+        with open(path, "rb") as handle:
+            return handle.read()
+
+    return TLSConfig(
+        server_root_ca_cert=read(settings.temporal_tls_ca_file),
+        client_cert=read(settings.temporal_tls_cert_file),
+        client_private_key=read(settings.temporal_tls_key_file),
+    )
+
+
 async def connect(settings: Settings) -> Client:
-    """A client for the configured server and namespace. No TLS or API key yet: the local dev
-    server needs none (deployed environments are phase 8)."""
+    """A client for the configured server and namespace, over TLS or with an API key when the
+    settings say so. Trace context rides on the calls (the same OpenTelemetry setup as the rest of
+    the service), so a case's workflow and its activities join the trace of what woke it."""
     began = time.monotonic()
-    client = await Client.connect(settings.temporal_address, namespace=settings.temporal_namespace)
+    client = await Client.connect(
+        settings.temporal_address,
+        namespace=settings.temporal_namespace,
+        tls=tls_config(settings),
+        api_key=settings.temporal_api_key or None,
+        interceptors=[TracingInterceptor()],
+    )
     log.info(
         "temporal_connected",
         namespace=settings.temporal_namespace,
+        tls=settings.temporal_tls,
         duration_ms=round((time.monotonic() - began) * 1000, 2),
     )
     return client

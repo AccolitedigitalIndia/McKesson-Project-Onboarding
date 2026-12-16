@@ -71,6 +71,15 @@ class Settings:
     temporal_task_queue: str = "onboarding"
     # The web UI of the Temporal server, for the link on the runner page (empty: no link).
     temporal_ui_url: str = ""
+    # How to reach a server that is not the local dev one (phase 8). ``temporal_tls``: connect over
+    # TLS; with a client certificate and key it is mutual TLS (a self-hosted server), with
+    # ``temporal_api_key`` it is Temporal Cloud. The key is a secret: it comes from the environment
+    # (a Key Vault secret in the cluster) and is never logged.
+    temporal_tls: bool = False
+    temporal_tls_ca_file: str = ""
+    temporal_tls_cert_file: str = ""
+    temporal_tls_key_file: str = ""
+    temporal_api_key: str = field(default="", repr=False)
 
     @property
     def listen_dsn(self) -> str:
@@ -204,4 +213,9 @@ def get_settings() -> Settings:
         temporal_namespace=_text("TEMPORAL_NAMESPACE", "default"),
         temporal_task_queue=_text("TEMPORAL_TASK_QUEUE", "onboarding"),
         temporal_ui_url=os.environ.get("TEMPORAL_UI_URL", "").strip().rstrip("/"),
+        temporal_tls=os.environ.get("TEMPORAL_TLS", "false").strip().lower() == "true",
+        temporal_tls_ca_file=os.environ.get("TEMPORAL_TLS_CA_FILE", "").strip(),
+        temporal_tls_cert_file=os.environ.get("TEMPORAL_TLS_CERT_FILE", "").strip(),
+        temporal_tls_key_file=os.environ.get("TEMPORAL_TLS_KEY_FILE", "").strip(),
+        temporal_api_key=os.environ.get("TEMPORAL_API_KEY", "").strip(),
     )

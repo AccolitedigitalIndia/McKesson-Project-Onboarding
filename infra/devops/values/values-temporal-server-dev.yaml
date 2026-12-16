@@ -1,0 +1,40 @@
+# Self-hosted Temporal server for the dev cluster, with the official chart (helm repo add temporal
+# https://go.temporal.io/helm-charts). NOT run: Docker and a cluster were not available when this was written.
+# Pin the chart and image versions before the first install (they are unpinned in the local manifests).
+#
+#   helm upgrade --install temporal temporal/temporal -n temporal --create-namespace \
+#     -f infra/devops/values/values-temporal-server-dev.yaml --version <pinned>
+
+server:
+  replicaCount: 1
+  config:
+    persistence:
+      default:
+        driver: sql
+        sql:
+          driver: postgres12
+          host: <the PostgreSQL Flexible Server, its own database `temporal`, not the onboarding one>
+          port: 5432
+          database: temporal
+          user: temporal
+          existingSecret: temporal-db # password from Key Vault, mounted as a Kubernetes secret
+          tls: { enabled: true }
+      visibility:
+        driver: sql
+        sql:
+          driver: postgres12
+          host: <same server>
+          port: 5432
+          database: temporal_visibility
+          user: temporal
+          existingSecret: temporal-db
+          tls: { enabled: true }
+cassandra: { enabled: false }
+elasticsearch: { enabled: false }
+prometheus: { enabled: false }
+grafana: { enabled: false }
+web:
+  enabled: true
+  # No open UI: it shows case ids and run history. Put it behind the staff sign-in (oauth2-proxy or the
+  # ingress's auth), never on a public address.
+  ingress: { enabled: false }

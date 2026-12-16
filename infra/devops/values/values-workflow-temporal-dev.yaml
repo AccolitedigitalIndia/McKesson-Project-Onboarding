@@ -1,0 +1,34 @@
+# The workflow runner driven by Temporal (ADR-0010) on the dev cluster. UNTESTED in a cluster: it was written
+# against the local Temporal dev server only (see docs/temporal-operations.md for what is and is not verified).
+#
+# An overlay on values-workflow-dev.yaml, same release (onboarding-workflow):
+#
+#   helm upgrade --install onboarding-workflow infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
+#     -f infra/devops/values/values-workflow-dev.yaml \
+#     -f infra/devops/values/values-workflow-temporal-dev.yaml \
+#     --set global.registry=... --set global.imageTag=<short SHA> --rollback-on-failure --timeout 10m
+#
+# Temporal replaces the inbox consumer, the action executor and the scheduler: run only one set, never both.
+# The worker still takes events through the event door (POST /events) and still runs the runner page.
+
+services:
+  workflow-runner:
+    config:
+      WORKER_TEMPORAL_ENABLED: "true"
+      WORKER_CONSUMER_ENABLED: "false"
+      WORKER_EXECUTOR_ENABLED: "false"
+      WORKER_SCHEDULER_ENABLED: "false"
+      # One namespace per environment (the namespace is the isolation boundary: histories, quotas, access).
+      TEMPORAL_NAMESPACE: onboard-dev
+      TEMPORAL_TASK_QUEUE: onboarding
+      # Self-hosted, in the cluster (values-temporal-server-dev.yaml). For Temporal Cloud use
+      # <namespace>.<account>.tmprl.cloud:7233 and the API key secret below instead of the certificates.
+      TEMPORAL_ADDRESS: temporal-frontend.temporal.svc.cluster.local:7233
+      TEMPORAL_TLS: "true"
+      TEMPORAL_TLS_CA_FILE: /mnt/secrets/temporal-ca.pem
+      TEMPORAL_TLS_CERT_FILE: /mnt/secrets/temporal-client.pem
+      TEMPORAL_TLS_KEY_FILE: /mnt/secrets/temporal-client-key.pem
+      # The link on the runner page (the Temporal web UI; behind the same sign-in as the staff app).
+      TEMPORAL_UI_URL: https://temporal-ui.dev.example.invalid
+    # The certificates and the key are Key Vault secrets, mounted as files by the secret provider (the chart's
+    # `secrets` list names environment variables only: mounting the three files is a chart change, still to do).
