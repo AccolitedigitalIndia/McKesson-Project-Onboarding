@@ -477,12 +477,19 @@ def upgrade() -> None:
 
     # An existing admin (role portal.admin) approves the version: no user is created. The earliest active
     # one, so the same person is chosen on every run. None -> the migration fails and nothing is recorded.
+    # A revoked assignment or a deactivated role (SOFTDEL_0001) no longer qualifies; a database that has not
+    # reached that revision yet has no such columns, so the filter is added only where they exist.
+    soft_deleted = any(
+        column["name"] == "is_active"
+        for column in sa.inspect(bind).get_columns("user_group", schema="onboard")
+    )
     approver = bind.execute(
         sa.text(
             "SELECT u.uid FROM onboard.\\"user\\" u JOIN onboard.user_group ug ON ug.user_uid = u.uid "
             "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
             "WHERE g.group_name = 'portal.admin' AND u.user_type = 'internal' AND u.status = 'active' "
-            "ORDER BY u.created_at, u.uid LIMIT 1"
+            + ("AND ug.is_active AND g.is_active " if soft_deleted else "")
+            + "ORDER BY u.created_at, u.uid LIMIT 1"
         )
     ).scalar_one_or_none()
     if approver is None:
