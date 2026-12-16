@@ -1,6 +1,6 @@
 """Service settings, read from environment variables (and an optional `.env`).
 
-Nothing here is a secret except the runner's ``event-source`` key and, locally, a Service Bus
+Nothing here is a secret except the runner's ``timer-listener`` key and, locally, a Service Bus
 connection string. A deployed listener signs in to Service Bus with its managed identity: a
 connection string is accepted only when ENVIRONMENT is ``local``. An unset ENVIRONMENT counts as
 production (ADR-0007).
@@ -25,10 +25,11 @@ class Settings(BaseSettings):
     log_level: str = "info"
     log_format: Literal["json", "pretty"] = "json"
 
-    # The workflow runner's event door (POST {runner_url}/events), and this service's own key: the
-    # runner's ``event-source`` caller. It admits only that route.
+    # The workflow runner's timer door (POST {runner_url}/timer-events), and this service's own key:
+    # the runner's ``timer-listener`` caller. It admits only that route, and that route delivers
+    # only a timer the runner recorded: a stolen key cannot raise any other event.
     runner_url: str
-    runner_event_source_key: SecretStr
+    runner_timer_key: SecretStr
     runner_timeout_seconds: float = Field(default=10.0, gt=0)
 
     servicebus_namespace: str | None = None  # fully qualified, e.g. x.servicebus.windows.net
@@ -39,10 +40,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
-        if len(self.runner_event_source_key.get_secret_value().strip()) < MIN_KEY_LENGTH:
-            raise ValueError(
-                f"RUNNER_EVENT_SOURCE_KEY must be at least {MIN_KEY_LENGTH} characters"
-            )
+        if len(self.runner_timer_key.get_secret_value().strip()) < MIN_KEY_LENGTH:
+            raise ValueError(f"RUNNER_TIMER_KEY must be at least {MIN_KEY_LENGTH} characters")
         local = self.environment.strip().lower() == "local"
         if self.servicebus_connection_string is not None and not local:
             raise ValueError(

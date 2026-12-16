@@ -60,10 +60,10 @@ COPY --chown=onboard:onboard services/mckesson-onboard-timer-listener/src ./src
 
 USER onboard
 
-EXPOSE 8008
+EXPOSE 8009
 
 # /livez is the liveness probe: it makes no outgoing call. python:slim has no curl; use the stdlib.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8008/livez', timeout=4).status == 200 else 1)"]
+  CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8009/livez', timeout=4).status == 200 else 1)"]
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8008", "--app-dir", "src", "--no-access-log"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8009", "--app-dir", "src", "--no-access-log"]

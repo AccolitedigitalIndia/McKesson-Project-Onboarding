@@ -49,13 +49,14 @@ from app.routes import (
     outbox,
     staff,
     tasks,
+    timer_events,
 )
 from app.rules import default_rules
 from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
-from app.runtime.scheduled import run_overdue_alerts, run_scheduler
+from app.runtime.scheduled import republish_scheduled, run_overdue_alerts, run_scheduler
 from app.testui import routes as testui_routes
 
 configure_logging()
@@ -107,6 +108,8 @@ def create_app(
         executor: asyncio.Task[None] | None = None
         senders = sender_factory or default_senders()
         timers, close_timers = await open_carrier(resolved)
+        if resolved.timer_carrier != "none" and resolved.timer_republish_on_start:
+            await republish_scheduled(sessions, timers)
         services = ExecutorServices(
             adapters=adapter_factory or default_adapters(resolved.adapters_mode),
             event_actions=app.state.action_factory,
@@ -224,6 +227,7 @@ def create_app(
     # before any route, because a router copies the app's dependencies when a route is added.
     app.router.dependencies.append(Depends(build_interceptor()))
     app.include_router(events.router)
+    app.include_router(timer_events.router)
     app.include_router(tasks.router)
     app.include_router(staff.router)
     app.include_router(outbox.router)

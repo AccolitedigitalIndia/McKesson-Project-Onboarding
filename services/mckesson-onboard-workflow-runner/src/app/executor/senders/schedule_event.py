@@ -10,9 +10,13 @@ The row's ``idempotency_key`` is the event's dedupe key, so a retry saves one ro
 arrives once.
 
 The carrier (``ctx.services.timers``) is where the delivery is arranged. With Azure Service Bus it
-publishes a message scheduled for ``due_at``, and the timer-listener service posts the event to
-``/events`` with the same dedupe key. The row stays as the record of what was scheduled; delivering
-twice is harmless. The publish runs **every time** the sender runs, not only when the row is new:
+publishes a message scheduled for ``due_at``, and the timer-listener service posts it to
+``/timer-events`` with the same dedupe key. The row stays as the record of what was scheduled;
+delivering twice is harmless. The message is published **before** the executor commits the row
+(the carrier is an outside call that a retry must be able to repeat), so a timer that is due
+right away can reach ``/timer-events`` first. That door answers 409 ``timer_not_recorded`` until
+the row is visible and the listener tries again later; it never accepts a timer nobody recorded.
+The publish runs **every time** the sender runs, not only when the row is new:
 if it failed after the row was saved, the executor's retry finds the row already there and must
 still publish. Publishing is repeatable because the key is the message id. With the default
 (null) carrier nothing is published and the polling scheduler delivers the row.
@@ -28,7 +32,7 @@ from typing import Any, Literal
 
 from mckesson_db.workflow_constants import ActionType
 from mckesson_logging import get_logger
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 
 from app.carriers import ScheduledTimer
@@ -48,6 +52,13 @@ class ScheduleEventPayload(BaseModel):
     # who asked for it: an SLA rule or an SLA clock (by name), or an action written by hand
     source_kind: Literal["step_action", "sla_rule", "sla_clock"] = "step_action"
     source_name: str | None = None
+
+    @field_validator("due_at")
+    @classmethod
+    def _aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("due_at must carry a timezone")
+        return value
 
 
 class ScheduleEventSender(ActionSender):

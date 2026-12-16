@@ -64,6 +64,9 @@ class Settings:
     servicebus_namespace: str | None = None
     servicebus_queue: str | None = None
     servicebus_connection_string: str | None = field(default=None, repr=False)
+    # Once, at start: publish every row still ``scheduled`` (the cut-over to Service Bus: rows saved
+    # while ``timer_carrier`` was ``none`` were never published). Off after the cut-over.
+    timer_republish_on_start: bool = False
     # Which adapters the executor can call. ``off``: none, so every call_adapter row waits.
     # ``simulated``: the lookups, answered by a simulation (development only: no real system is
     # called). Real adapters are new modes, as they are written.
@@ -213,6 +216,10 @@ def get_settings() -> Settings:
         servicebus_namespace=sb_namespace,
         servicebus_queue=sb_queue,
         servicebus_connection_string=sb_connection,
+        timer_republish_on_start=os.environ.get("WORKER_TIMER_REPUBLISH_ON_START", "false")
+        .strip()
+        .lower()
+        in ("1", "true", "yes", "on"),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
     )

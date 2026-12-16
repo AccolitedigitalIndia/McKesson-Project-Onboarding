@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 def _app() -> TestClient:
     settings = Settings(
         runner_url="http://runner:8004",
-        runner_event_source_key="k" * 24,
+        runner_timer_key="k" * 24,
         receiver_enabled=False,
     )
     return TestClient(create_app(settings))

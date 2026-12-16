@@ -46,6 +46,7 @@ jobs:
           - { check: typecheck (authz-core), run: "pnpm typecheck:authz", projects: "packages/python/mckesson-onboard-authz-core" }
           - { check: typecheck (session-login), run: "pnpm typecheck:login", projects: "packages/python/mckesson-onboard-session-login" }
           - { check: typecheck (workflow), run: "pnpm typecheck:wf", projects: "packages/python/mckesson-onboard-workflow-engine,services/mckesson-onboard-workflow-runner" }
+          - { check: typecheck (timer-listener), run: "pnpm typecheck:timer", projects: "services/mckesson-onboard-timer-listener" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

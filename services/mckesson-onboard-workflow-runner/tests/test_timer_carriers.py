@@ -215,3 +215,19 @@ async def test_the_alert_only_loop_survives_a_failed_check(
         scheduled.run_overdue_alerts(object(), grace_seconds=1.0, every_seconds=0.01, stop=stop), 2
     )
     assert calls == 2
+
+
+def test_republishing_on_start_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(monkeypatch)
+    assert get_settings().timer_republish_on_start is False
+
+
+def test_republishing_on_start_can_be_switched_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(
+        monkeypatch,
+        WORKER_TIMER_CARRIER="servicebus",
+        WORKER_SERVICEBUS_NAMESPACE="x.sb",
+        WORKER_SERVICEBUS_QUEUE="timers",
+        WORKER_TIMER_REPUBLISH_ON_START="true",
+    )
+    assert get_settings().timer_republish_on_start is True

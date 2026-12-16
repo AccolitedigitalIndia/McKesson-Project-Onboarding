@@ -28,6 +28,7 @@ from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.carriers import ScheduledTimer, TimerCarrier
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.inbox import Sessions
@@ -131,6 +132,53 @@ async def _raise(
         commit=False,
         description="Scheduled event arrived",
     )
+
+
+async def republish_scheduled(
+    sessions: Sessions, timers: TimerCarrier, *, case_uid: uuid.UUID | None = None
+) -> int:
+    """Hand every row still ``scheduled`` to the carrier once. For the cut-over to Service Bus
+    (``WORKER_TIMER_REPUBLISH_ON_START=true``): rows saved while no carrier was set were never
+    published and, with the poller off, nothing would ever deliver them. Repeating it is harmless:
+    the dedupe key is the message id, the door delivers a key once, and a timer for a row
+    that is no longer ``scheduled`` is not sent. One timer the carrier refuses is logged and the
+    rest go on. Returns how many were sent."""
+    async with sessions() as session:
+        due = (
+            await session.execute(
+                text(
+                    "SELECT onboarding_case_uid, event_type, dedupe_key, due_at "
+                    "FROM runtime.scheduled_event WHERE status = 'scheduled' "
+                    "AND (CAST(:case AS uuid) IS NULL "
+                    "OR onboarding_case_uid = CAST(:case AS uuid)) "
+                    "ORDER BY due_at, uid"
+                ),
+                {"case": case_uid},
+            )
+        ).all()
+    sent = 0
+    for case, event_type, dedupe_key, due_at in due:
+        try:
+            await timers.schedule(
+                ScheduledTimer(
+                    event_type=event_type,
+                    onboarding_case_uid=case,
+                    dedupe_key=dedupe_key,
+                    due_at=due_at,
+                )
+            )
+        except Exception as exc:
+            log.error(
+                "timer_republish_failed",
+                event_type=event_type,
+                onboarding_case_uid=str(case),
+                error_type=type(exc).__name__,
+                exc_info=True,
+            )
+            continue
+        sent += 1
+    log.info("timers_republished", found=len(due), sent=sent)
+    return sent
 
 
 _OVERDUE = """

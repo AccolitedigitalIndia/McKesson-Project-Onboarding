@@ -1,15 +1,17 @@
 """Passing one timer message on to the runner, and saying what to do with the message.
 
 The message body is ``{"event_type", "onboarding_id", "dedupe_key"}`` (made by the runner's
-``ServiceBusCarrier``). It becomes the runner's event envelope and is posted to ``POST /events``
-with this service's ``event-source`` key. The runner counts a ``dedupe_key`` once, so a message
-delivered twice does no harm.
+``ServiceBusCarrier``). It is posted as it is to the runner's ``POST /timer-events`` with this
+service's own ``timer-listener`` key. The runner delivers it only if it recorded that timer, and
+counts a ``dedupe_key`` once, so a message delivered twice does no harm.
 
 The outcome decides what Service Bus does with the message:
 
 * ``complete``: the runner has the event (202), or already had it (200). Done.
-* ``retry``: the runner may accept it later (down, overloaded, 409 "no such onboarding yet", or a
-  key problem that someone can fix). The message is abandoned and Service Bus delivers it again.
+* ``retry``: the runner may accept it later (down, overloaded, or 409: the timer is not recorded
+  yet, because the runner publishes the message before its own commit, or the onboarding does not
+  exist yet, or a key problem that someone can fix). The message is abandoned and Service Bus
+  delivers it again.
 * ``dead_letter``: it will never be accepted (the body is not what the runner wrote, or the runner
   refuses it with another 4xx such as 422). It goes to the dead-letter queue to be looked at.
 
@@ -31,13 +33,13 @@ log = get_logger(__name__)
 
 Outcome = Literal["complete", "retry", "dead_letter"]
 
-# 4xx answers that a later attempt can turn into 202: a wrong key (rotated), a missing onboarding
-# (the event arrived before its start event), a timeout, throttling.
+# 4xx answers that a later attempt can turn into 202: a wrong key (rotated), a timer not recorded
+# yet or an onboarding that does not exist yet (409), a timeout, throttling.
 _RETRYABLE_4XX = frozenset({401, 403, 408, 409, 429})
 
 
 def _envelope(body: Any) -> dict[str, Any] | None:
-    """The runner's event for this message, or None if the message is not what the runner wrote."""
+    """The runner's timer for this message, or None if the message is not what the runner wrote."""
     if not isinstance(body, dict):
         return None
     event_type, onboarding_id, dedupe_key = (
@@ -53,26 +55,22 @@ def _envelope(body: Any) -> dict[str, Any] | None:
         uuid.UUID(onboarding_id)
     except ValueError:
         return None
-    return {
-        "event_type": event_type,
-        "dedupe_key": dedupe_key,
-        "subject": {"onboarding_id": onboarding_id},
-    }
+    return {"event_type": event_type, "onboarding_id": onboarding_id, "dedupe_key": dedupe_key}
 
 
 async def deliver(body: Any, *, http: httpx.AsyncClient, settings: Settings) -> Outcome:
     envelope = _envelope(body)
     if envelope is None:
-        log.warning("timer_dead_lettered", reason="message_not_valid")
+        log.error("timer_dead_lettered", reason="message_not_valid")
         return "dead_letter"
     event_type = envelope["event_type"]
-    onboarding_id = envelope["subject"]["onboarding_id"]
+    onboarding_id = envelope["onboarding_id"]
     started = time.perf_counter()
     try:
         response = await http.post(
-            f"{settings.runner_url.rstrip('/')}/events",
+            f"{settings.runner_url.rstrip('/')}/timer-events",
             json=envelope,
-            headers={"X-Service-Token": settings.runner_event_source_key.get_secret_value()},
+            headers={"X-Service-Token": settings.runner_timer_key.get_secret_value()},
             timeout=settings.runner_timeout_seconds,
         )
     except httpx.HTTPError as exc:

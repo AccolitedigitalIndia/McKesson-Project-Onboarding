@@ -212,3 +212,14 @@ class EventAccepted(BaseModel):
     started: bool
     # The tenant of the onboarding (None while the event is not tied to one).
     tenant_uid: uuid.UUID | None = None
+
+
+class TimerEventIn(BaseModel):
+    """What the timer-listener sends for one due Service Bus message: the three ids the runner put
+    in it. The runner delivers it only if it recorded that timer (``POST /timer-events``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: str = Field(min_length=1, max_length=200)
+    onboarding_id: uuid.UUID
+    dedupe_key: str = Field(min_length=1, max_length=200)

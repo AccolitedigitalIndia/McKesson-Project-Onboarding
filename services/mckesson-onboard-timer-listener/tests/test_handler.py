@@ -20,7 +20,7 @@ BODY = {
 def _settings() -> Settings:
     return Settings(
         runner_url="http://runner:8004",
-        runner_event_source_key=KEY,
+        runner_timer_key=KEY,
         servicebus_namespace="x.servicebus.windows.net",
         servicebus_queue="timers",
     )
@@ -82,14 +82,14 @@ async def test_a_message_that_cannot_be_posted_dead_letters_without_calling_the_
     assert seen == []
 
 
-async def test_the_request_carries_the_event_source_key_and_the_same_dedupe_key() -> None:
+async def test_the_request_carries_the_timer_key_and_the_same_dedupe_key() -> None:
     _, [request] = await _outcome(202)
-    assert str(request.url) == "http://runner:8004/events"
+    assert str(request.url) == "http://runner:8004/timer-events"
     assert request.headers["x-service-token"] == KEY
     assert json.loads(request.content) == {
         "event_type": "workflow.timer.s02_reminder.due",
+        "onboarding_id": CASE,
         "dedupe_key": "outbox-key-9",
-        "subject": {"onboarding_id": CASE},
     }
 
 
@@ -100,3 +100,11 @@ async def test_the_runner_key_never_appears_in_a_log_line(
     await _outcome(202)
     captured = capsys.readouterr()
     assert KEY not in captured.out + captured.err
+
+
+async def test_a_message_that_is_not_valid_is_logged_at_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await _outcome(202, ["not", "an", "object"])
+    levels = [r.levelname for r in caplog.records if "timer_dead_lettered" in r.getMessage()]
+    assert levels == ["ERROR"]
