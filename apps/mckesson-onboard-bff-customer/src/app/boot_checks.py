@@ -29,6 +29,24 @@ def assert_customer_isolation_configured() -> None:
         )
 
 
+def assert_bounce_forwarding_configured() -> None:
+    """Refuse to start without the runner settings a bounced invitation needs (AC6).
+
+    Without ``WORKFLOW_RUNNER_URL`` and ``WORKFLOW_RUNNER_TOKEN`` every bounce would be dropped
+    with only a log line, and Okta never sends it again. Outside ENVIRONMENT=local only (an unset
+    ENVIRONMENT counts as production); the URL has no default there, so it cannot point at
+    localhost by mistake.
+    """
+    if is_development_env():
+        return
+    for name in ("WORKFLOW_RUNNER_URL", "WORKFLOW_RUNNER_TOKEN"):
+        if not os.getenv(name, "").strip():
+            raise RuntimeError(
+                f"{name} must be set outside ENVIRONMENT=local: without it a bounced "
+                "invitation cannot be passed to the workflow runner."
+            )
+
+
 def check_okta_lifecycle_configured() -> list[str]:
     """Log an ERROR naming the variables the Okta lifecycle hook is missing; return them.
 

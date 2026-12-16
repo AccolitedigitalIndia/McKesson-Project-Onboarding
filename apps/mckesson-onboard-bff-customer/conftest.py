@@ -59,6 +59,10 @@ def _trust_test_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _local_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENVIRONMENT", "local")
+    # A deployed app will not start without these (boot_checks); a test that sets ENVIRONMENT to
+    # a deployed value and builds the app gets them. A test of the refusal deletes them.
+    monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://workflow-runner.test")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", "workflow-runner-token-for-tests")
     # tests/evals/conftest.py loads the developer's real .env at collection. Never
     # let its Okta login settings reach the app (they would trigger discovery calls).
     for name in (
