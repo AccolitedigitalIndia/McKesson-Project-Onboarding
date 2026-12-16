@@ -33,7 +33,8 @@ def to_api_error(response: httpx.Response) -> ApiError:
     except ValueError:
         body = None
     if isinstance(body, dict):
-        error = body.get("error") if isinstance(body.get("error"), dict) else body
+        inner = body.get("error")
+        error: dict[str, object] = inner if isinstance(inner, dict) else body
         code, message = error.get("code"), error.get("message")
         if isinstance(code, str) and isinstance(message, str):
             return ApiError(response.status_code, code, message)
