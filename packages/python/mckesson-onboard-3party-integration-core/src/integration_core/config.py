@@ -118,6 +118,7 @@ class AuditConfig:
     enabled: bool = False
     store_bodies: bool = True
     max_body_bytes: int = MAX_BODY_BYTES
+    account_url: str = ""  # https://<account>.blob.core.windows.net; required when enabled
     container: str = "integration-audit"
     path_prefix: str = "exchanges"
     hot_days: int = 30
@@ -137,6 +138,8 @@ class AuditConfig:
             )
         if self.enabled and not (self.container and self.path_prefix):
             raise ValueError("an enabled audit needs a container and a path prefix")
+        if self.enabled and not self.account_url.startswith("https://"):
+            raise ValueError("an enabled audit needs INTEGRATION_AUDIT_ACCOUNT_URL (https://...)")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> AuditConfig:
@@ -149,6 +152,7 @@ class AuditConfig:
             enabled=_flag(env, "INTEGRATION_AUDIT_ENABLED", d.enabled),
             store_bodies=_flag(env, "INTEGRATION_AUDIT_STORE_BODIES", d.store_bodies),
             max_body_bytes=_integer(env, "INTEGRATION_AUDIT_MAX_BODY_BYTES", d.max_body_bytes),
+            account_url=_text(env, "INTEGRATION_AUDIT_ACCOUNT_URL", d.account_url).rstrip("/"),
             container=_text(env, "INTEGRATION_AUDIT_CONTAINER", d.container),
             path_prefix=_text(env, "INTEGRATION_AUDIT_PATH_PREFIX", d.path_prefix).strip("/"),
             hot_days=_integer(env, "INTEGRATION_AUDIT_HOT_DAYS", d.hot_days),
@@ -157,6 +161,11 @@ class AuditConfig:
                 env, "INTEGRATION_AUDIT_DELETE_AFTER_DAYS", d.delete_after_days
             ),
         )
+
+    @property
+    def blob_tier(self) -> str:
+        """The Azure access tier name for ``cold_tier``."""
+        return self.cold_tier.capitalize()
 
     def blob_path(
         self, adapter: str, operation: str, request_id: str | None, attempt: int, at: datetime

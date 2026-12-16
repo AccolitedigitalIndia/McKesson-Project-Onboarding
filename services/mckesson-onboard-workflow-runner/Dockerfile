@@ -32,9 +32,9 @@ WORKDIR /srv/packages/python/mckesson-onboard-authz-core
 COPY packages/python/mckesson-onboard-authz-core/pyproject.toml packages/python/mckesson-onboard-authz-core/README.md ./
 COPY packages/python/mckesson-onboard-authz-core/src ./src
 
-WORKDIR /srv/packages/python/mckesson-onboard-integration-core
-COPY packages/python/mckesson-onboard-integration-core/pyproject.toml ./
-COPY packages/python/mckesson-onboard-integration-core/src ./src
+WORKDIR /srv/packages/python/mckesson-onboard-3party-integration-core
+COPY packages/python/mckesson-onboard-3party-integration-core/pyproject.toml ./
+COPY packages/python/mckesson-onboard-3party-integration-core/src ./src
 
 WORKDIR /srv/services/mckesson-onboard-workflow-runner
 COPY services/mckesson-onboard-workflow-runner/pyproject.toml services/mckesson-onboard-workflow-runner/poetry.lock ./
@@ -63,7 +63,7 @@ COPY --from=builder --chown=onboard:onboard /srv/services/mckesson-onboard-workf
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-db/src /srv/packages/python/mckesson-onboard-db/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-workflow-engine/src /srv/packages/python/mckesson-onboard-workflow-engine/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-authz-core/src /srv/packages/python/mckesson-onboard-authz-core/src
-COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-integration-core/src /srv/packages/python/mckesson-onboard-integration-core/src
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-3party-integration-core/src /srv/packages/python/mckesson-onboard-3party-integration-core/src
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 COPY --chown=onboard:onboard services/mckesson-onboard-workflow-runner/src ./src
 

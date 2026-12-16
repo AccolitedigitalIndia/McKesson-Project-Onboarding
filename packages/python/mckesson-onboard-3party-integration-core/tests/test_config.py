@@ -40,6 +40,7 @@ def test_audit_reads_the_environment() -> None:
     cfg = AuditConfig.from_env(
         {
             "INTEGRATION_AUDIT_ENABLED": "true",
+            "INTEGRATION_AUDIT_ACCOUNT_URL": "https://acct.blob.core.windows.net/",
             "INTEGRATION_AUDIT_STORE_BODIES": "false",
             "INTEGRATION_AUDIT_HOT_DAYS": "14",
             "INTEGRATION_AUDIT_COLD_TIER": "Archive",
@@ -48,6 +49,7 @@ def test_audit_reads_the_environment() -> None:
         }
     )
     assert cfg.enabled and not cfg.store_bodies
+    assert cfg.account_url == "https://acct.blob.core.windows.net" and cfg.blob_tier == "Archive"
     assert (cfg.hot_days, cfg.cold_tier, cfg.delete_after_days, cfg.path_prefix) == (
         14,
         "archive",
@@ -64,7 +66,16 @@ def test_audit_reads_the_environment() -> None:
         {"INTEGRATION_AUDIT_HOT_DAYS": "-1"},
         {"INTEGRATION_AUDIT_HOT_DAYS": "90", "INTEGRATION_AUDIT_DELETE_AFTER_DAYS": "30"},
         {"INTEGRATION_AUDIT_ENABLED": "maybe"},
-        {"INTEGRATION_AUDIT_ENABLED": "true", "INTEGRATION_AUDIT_CONTAINER": ""},
+        {"INTEGRATION_AUDIT_ENABLED": "true"},  # no account URL
+        {
+            "INTEGRATION_AUDIT_ENABLED": "true",
+            "INTEGRATION_AUDIT_ACCOUNT_URL": "http://acct.blob.core.windows.net",
+        },
+        {
+            "INTEGRATION_AUDIT_ENABLED": "true",
+            "INTEGRATION_AUDIT_ACCOUNT_URL": "https://a.blob.core.windows.net",
+            "INTEGRATION_AUDIT_CONTAINER": "",
+        },
     ],
 )
 def test_a_bad_audit_setting_stops_the_start(env: dict[str, str]) -> None:
@@ -83,6 +94,9 @@ def test_lifecycle_rule_moves_to_the_cold_tier_then_deletes() -> None:
 def test_blob_path_is_by_day_adapter_and_operation() -> None:
     path = AuditConfig().blob_path("npi", "lookup", "req-1", 2, datetime(2026, 3, 4, 5, 6, 7))
     assert path == "exchanges/2026/03/04/npi/lookup/req-1-2.json"
+
+
+URL = "https://acct.blob.core.windows.net"
 
 
 class _Sink:
@@ -111,9 +125,9 @@ async def test_nothing_is_archived_unless_the_audit_is_enabled() -> None:
 
 async def test_an_enabled_audit_archives_redacted_bodies_and_can_drop_them() -> None:
     sink = _Sink()
-    await _call(AuditConfig(enabled=True), sink)
+    await _call(AuditConfig(enabled=True, account_url=URL), sink)
     rec = sink.records[0]
     assert "t0k" not in (rec.response_body or "") and 'p"' not in (rec.request_body or "")
     sink2 = _Sink()
-    await _call(AuditConfig(enabled=True, store_bodies=False), sink2)
+    await _call(AuditConfig(enabled=True, account_url=URL, store_bodies=False), sink2)
     assert sink2.records[0].request_body is None and sink2.records[0].response_body is None

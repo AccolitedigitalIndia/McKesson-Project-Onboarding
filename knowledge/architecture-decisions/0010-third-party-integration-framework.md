@@ -41,7 +41,7 @@ once so that adding a vendor is a configuration row, one connector and tests.
    `call_adapter`. The engine does not change and stays pure. A step names an operation
    (`vendor.verb_noun`) and never knows the vendor. The answer reaches the step as a response event, a
    normalized data field and facts (`<vendor>_looked_up`, `<vendor>_failed`).
-2. **D2: a shared package `packages/python/mckesson-onboard-integration-core`** holds everything
+2. **D2: a shared package `packages/python/mckesson-onboard-3party-integration-core`** holds everything
    that is not specific to one vendor: the HTTP transport, the error classes, the policies (D5), the
    credential and config loading (D7) and the exchange archive (D8). Vendor code lives in the runner
    (`adapters/<vendor>/`) as a connector and its operations. The package is registered in

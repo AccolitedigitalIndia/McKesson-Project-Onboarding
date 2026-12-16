@@ -1,5 +1,5 @@
 [project]
-name = "mckesson-onboard-integration-core"
+name = "mckesson-onboard-3party-integration-core"
 version = "0.1.0"
 description = "The shared layer for calling third-party APIs from workflow steps: error classes, retry policy, HTTP transport, exchange records (ADR-0010)"
 requires-python = ">=3.11,<4.0"

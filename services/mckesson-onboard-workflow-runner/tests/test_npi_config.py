@@ -25,6 +25,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
         "INTEGRATION_TIMEOUT_RESPONSE_SECONDS",
         "INTEGRATION_AUDIT_ENABLED",
         "INTEGRATION_AUDIT_COLD_TIER",
+        "INTEGRATION_AUDIT_ACCOUNT_URL",
         "NPI_TIMEOUT_TOTAL_SECONDS",
         "NPI_RATE_LIMIT_PER_SECOND",
         "NPI_RATE_LIMIT_BURST",
@@ -108,4 +109,5 @@ def test_the_old_read_timeout_name_still_sets_the_response_timeout(
 def test_the_audit_is_off_unless_switched_on(monkeypatch: pytest.MonkeyPatch) -> None:
     assert get_settings().audit.enabled is False
     monkeypatch.setenv("INTEGRATION_AUDIT_ENABLED", "true")
+    monkeypatch.setenv("INTEGRATION_AUDIT_ACCOUNT_URL", "https://a.blob.core.windows.net")
     assert get_settings().audit.enabled is True

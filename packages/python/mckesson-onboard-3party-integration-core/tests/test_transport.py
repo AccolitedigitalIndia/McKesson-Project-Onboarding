@@ -62,7 +62,9 @@ class Fixture:
             adapter="npi",
             retry=kwargs.pop("retry", POLICY),
             sink=sink,
-            audit=kwargs.pop("audit", AuditConfig(enabled=True)),
+            audit=kwargs.pop(
+                "audit", AuditConfig(enabled=True, account_url="https://a.blob.core.windows.net")
+            ),
             sleep=sleep,
             rng=random.Random(1),
             clock=lambda: 1_000_000.0,

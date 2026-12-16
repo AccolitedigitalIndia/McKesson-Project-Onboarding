@@ -22,7 +22,7 @@ mckesson-onboard-workflow-engine = {path = "../../packages/python/mckesson-onboa
 # The shared interceptor: every route declares who may call it (ADR-0007).
 mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
 # Calls to third-party systems: transport, errors, retry, rate limit, exchange records (ADR-0010).
-mckesson-onboard-integration-core = {path = "../../packages/python/mckesson-onboard-integration-core", develop = true}
+mckesson-onboard-3party-integration-core = {path = "../../packages/python/mckesson-onboard-3party-integration-core", develop = true}
 httpx = ">=0.28"
 
 [tool.poetry.group.dev.dependencies]

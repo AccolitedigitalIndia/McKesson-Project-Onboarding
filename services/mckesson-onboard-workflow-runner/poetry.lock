@@ -1546,6 +1546,27 @@ files = [
 ]
 
 [[package]]
+name = "mckesson-onboard-3party-integration-core"
+version = "0.1.0"
+description = "The shared layer for calling third-party APIs from workflow steps: error classes, retry policy, HTTP transport, exchange records (ADR-0010)"
+optional = false
+python-versions = ">=3.11,<4.0"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+httpx = ">=0.28"
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+starlette = ">=0.40"
+structlog = ">=24.0"
+
+[package.source]
+type = "directory"
+url = "../../packages/python/mckesson-onboard-3party-integration-core"
+
+[[package]]
 name = "mckesson-onboard-authz-core"
 version = "0.1.0"
 description = "Route authorization for the McKesson backends: declarations, one interceptor, start-up audit"
@@ -1587,27 +1608,6 @@ sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 [package.source]
 type = "directory"
 url = "../../packages/python/mckesson-onboard-db"
-
-[[package]]
-name = "mckesson-onboard-integration-core"
-version = "0.1.0"
-description = "The shared layer for calling third-party APIs from workflow steps: error classes, retry policy, HTTP transport, exchange records (ADR-0010)"
-optional = false
-python-versions = ">=3.11,<4.0"
-groups = ["main"]
-files = []
-develop = true
-
-[package.dependencies]
-httpx = ">=0.28"
-opentelemetry-api = ">=1.27"
-opentelemetry-sdk = ">=1.27"
-starlette = ">=0.40"
-structlog = ">=24.0"
-
-[package.source]
-type = "directory"
-url = "../../packages/python/mckesson-onboard-integration-core"
 
 [[package]]
 name = "mckesson-onboard-workflow-engine"
@@ -3394,4 +3394,4 @@ dev = ["pytest", "setuptools"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "b94c4ea302ebcea7d665d0760491937623eb4e91274ff7366515533e08db8625"
+content-hash = "e3814c3d2bc99ec93f5f4b791400480769811182b54ffe1534effeeaac9714cb"

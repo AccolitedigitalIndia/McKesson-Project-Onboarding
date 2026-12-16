@@ -91,7 +91,7 @@ Standard: `knowledge/architecture-decisions/0005-application-logging.md`. Shared
 
 ## Third-party integrations (ADR-0010) — apply to every new lookup or outside call from a workflow step
 
-Standard: `knowledge/architecture-decisions/0010-third-party-integration-framework.md`. Shared package: `packages/python/mckesson-onboard-integration-core` (`integration_core`). Step-by-step guide, where each setting goes, and the NPI registry as the worked example: its `README.md`. When you add or change a lookup, follow it in the same change, without being asked.
+Standard: `knowledge/architecture-decisions/0010-third-party-integration-framework.md`. Shared package: `packages/python/mckesson-onboard-3party-integration-core` (`integration_core`). Step-by-step guide, where each setting goes, and the NPI registry as the worked example: its `README.md`. When you add or change a lookup, follow it in the same change, without being asked.
 
 - All calls go through `HttpTransport` (retry, timeouts, rate limit, correlation id). No `requests`, no raw `httpx` in an operation.
 - One connector and one response parser per vendor API version, in `services/mckesson-onboard-workflow-runner/src/app/adapters/<vendor>/`. The parser maps the vendor payload to a small normalized `<x>_result`; steps and rules never see the vendor's shape. The reader is tolerant: unknown fields ignored, optional fields become `None`.
@@ -146,7 +146,7 @@ packages/
     mckesson-onboard-workflow-engine/ -- `workflow_engine`: the workflow controller as a pure library (no I/O): snapshot in, state in, Decision out (structure only so far)
     mckesson-onboard-session-login/ -- Database sign-in backend and cookie resolver shared by both BFFs (ADR-0007)
     mckesson-onboard-authz-core/ -- The shared authorization interceptor: route declarations, start-up audit, DB permission source (ADR-0007)
-    mckesson-onboard-integration-core/ -- `integration_core`: calls to third-party systems from workflow steps: errors, retry, rate limit, HTTP transport, exchange record (ADR-0010; the record is built, but no sink archives it yet, so nothing is stored)
+    mckesson-onboard-3party-integration-core/ -- `integration_core`: calls to third-party systems from workflow steps: errors, retry, rate limit, HTTP transport, exchange record (ADR-0010; the record is built, but no sink archives it yet, so nothing is stored)
 infra/
   docker/         -- Web Dockerfile + nginx SPA config (BFF/service Dockerfiles sit beside each app)
   k8s/local/      -- kind cluster, kustomize manifests, db-migrate and seed jobs, local-cluster script
@@ -171,7 +171,7 @@ knowledge/        -- ADRs, context notes, ER diagram
 - `docs/okta-setup.md` and `docs/change-requests/` -- Okta configuration and change requests
 - `knowledge/architecture-decisions/0007-shared-authorization-interceptor.md` -- Authorization, deny by default
 - `knowledge/architecture-decisions/0010-third-party-integration-framework.md` -- Third-party integrations: errors, retry, timeouts, failure answer, configuration
-- `packages/python/mckesson-onboard-integration-core/README.md` -- How to add a lookup that follows the framework, where each setting goes, the NPI registry as the example
+- `packages/python/mckesson-onboard-3party-integration-core/README.md` -- How to add a lookup that follows the framework, where each setting goes, the NPI registry as the example
 - `services/mckesson-onboard-workflow-runner/itests/db/README.md` -- Workflow releases as Alembic revisions (`WFR_*`): generator, same-sprint vs new-sprint, approver, `APPLY_WORKFLOW_RELEASES`, and the retry Job (`infra/devops/jobs/workflow-release-retry.yaml`) when no admin existed at deploy time
 - `docs/testing-standard.md` -- Where tests live (`tests/`, `itests/`, `testing/`) and how it is enforced
 

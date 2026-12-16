@@ -1,4 +1,4 @@
-# mckesson-onboard-integration-core
+# mckesson-onboard-3party-integration-core
 
 The shared layer for calling **third-party systems** (NPI registry, LexisNexis, HIBCC, DocuSign, ...) from
 workflow steps. Decision record: `knowledge/architecture-decisions/0010-third-party-integration-framework.md`.
@@ -123,7 +123,7 @@ Say the vendor is `acme` and the operation is `acme.lookup`, answering into `acm
 | Mode (live or follow `WORKER_ADAPTERS`) | `<VENDOR>_MODE` | `NPI_MODE=live` |
 | Address and API version | `<VENDOR>_BASE_URL`, `<VENDOR>_API_VERSION` | `https://npiregistry.cms.hhs.gov/api/`, `2.1` |
 | Timeouts: connect, request (sending), response (waiting for the answer), whole attempt | `<VENDOR>_TIMEOUT_CONNECT_SECONDS`, `_REQUEST_`, `_RESPONSE_`, `_TOTAL_`, falling back to the framework-wide `INTEGRATION_TIMEOUT_<PART>_SECONDS`, then to 3, 10, 10, 30 (`Timeouts.from_env("<VENDOR>")`; the runner reads them for NPI, and `NPI_TIMEOUT_READ_SECONDS` still works as the response timeout) | 3, 10, 10, 30 |
-| Audit of every request and response (off by default) | `INTEGRATION_AUDIT_ENABLED`, `_STORE_BODIES`, `_MAX_BODY_BYTES`, `_CONTAINER`, `_PATH_PREFIX`, `_HOT_DAYS`, `_COLD_TIER` (`cool`/`cold`/`archive`), `_DELETE_AFTER_DAYS` (`AuditConfig.from_env()`); `AuditConfig.lifecycle_rule()` is the storage policy infrastructure applies | false, true, 65536, `integration-audit`, `exchanges`, 30, `cold`, 2555 |
+| Audit of every request and response (off by default) | `INTEGRATION_AUDIT_ENABLED`, `_ACCOUNT_URL` (https, required when enabled), `_STORE_BODIES`, `_MAX_BODY_BYTES`, `_CONTAINER`, `_PATH_PREFIX`, `_HOT_DAYS`, `_COLD_TIER` (`cool`/`cold`/`archive`), `_DELETE_AFTER_DAYS` (`AuditConfig.from_env()`); `AuditConfig.lifecycle_rule()` is the storage policy infrastructure applies | false, true, 65536, `integration-audit`, `exchanges`, 30, `cold`, 2555 |
 | Rate limit (per runner process) | `<VENDOR>_RATE_LIMIT_PER_SECOND`, `<VENDOR>_RATE_LIMIT_BURST` | 5, 10 |
 | Short in-call retries | `<VENDOR>_MAX_RETRIES` | 2 |
 | Retries over minutes (the outbox) | `config.config_parameter`: `outbox_max_attempts`, `outbox_retry_base_seconds` | 5, 30 |
