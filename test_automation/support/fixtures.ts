@@ -1,6 +1,7 @@
 import { ActivationPage } from "./pages/activation-page";
 import { RecoveryPage } from "./pages/recovery-page";
 import { LoginPage } from "./pages/login-page";
+import { signInAs, type SignInAs } from "./auth";
 import { request, test as base, type APIRequestContext } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { environment, urls } from "./test-data";
@@ -64,7 +65,12 @@ const isApiRequest = (url: URL) => {
   return !isAppFile;
 };
 
-export const test = base.extend<{ login: LoginPage; activation: ActivationPage; recovery: RecoveryPage }>({
+export const test = base.extend<{
+  login: LoginPage;
+  activation: ActivationPage;
+  recovery: RecoveryPage;
+  signIn: (who: SignInAs) => Promise<void>;
+}>({
   // The customer sign-in screens: `async ({ login }) => { await login.open(); ... }`.
   login: async ({ page }, use) => {
     await use(new LoginPage(page));
@@ -72,6 +78,11 @@ export const test = base.extend<{ login: LoginPage; activation: ActivationPage; 
   // The account setup screens (/activate/...).
   activation: async ({ page }, use) => {
     await use(new ActivationPage(page));
+  },
+  // Signs this test's page in as a customer or staff member: `await signIn({ customer: email })`.
+  // The steps are in support/auth.
+  signIn: async ({ page }, use) => {
+    await use((who) => signInAs(page, who));
   },
   // The forgot-password screens.
   recovery: async ({ page }, use) => {

@@ -138,6 +138,11 @@ function textLinks(text: string): Link[] {
  * link to /welcome/<token> or ?token=<token>. Matches the label first, then
  * the link's shape.
  */
+/** The 6-digit code in an Okta email (subject or body). */
+export function codeIn(mail: { subject?: string; text?: string }): string {
+  return `${mail.subject ?? ""} ${mail.text ?? ""}`.match(/\b(\d{6})\b/)![1]!;
+}
+
 export function activationLink(email: TestmailEmail): string {
   const links = [...htmlLinks(email.html ?? ""), ...textLinks(email.text ?? "")].filter((l) =>
     /^https?:\/\//i.test(l.href),

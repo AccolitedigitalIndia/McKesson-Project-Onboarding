@@ -137,6 +137,12 @@ export default defineConfig({
             cwd: "..",
             url: urls.staffWeb,
             reuseExistingServer: reuseServers,
+            // Where the staff app sends a signed-out visitor: the customer app's email screen. Its
+            // own .env fixes port 5173, which is wrong when E2E_WEB_PORT moves the customer app.
+            env: {
+              VITE_SIGNIN_URL: `${urls.web}/login`,
+              VITE_CUSTOMER_APP_URL: urls.web,
+            },
           },
           {
             // web-internal's dev proxy always targets port 8001 (apps/web-internal/vite.config.ts).

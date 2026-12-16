@@ -1,10 +1,10 @@
 import { ActivationPage } from "./pages/activation-page";
 import { randomBytes } from "node:crypto";
-import { expect, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { inviteCustomer } from "./invitation";
-import { enterCode as enterSigninCode, enterEmail, enterPassword } from "./signin";
 import { invitationData } from "./test-data";
 import {
+  codeIn,
   activationLink,
   activationToken,
   newTestmailInbox,
@@ -30,11 +30,6 @@ export function newPassword(): string {
   return `Qa-${randomBytes(6).toString("hex")}-Zz9!`;
 }
 
-/** The 6-digit code in an Okta email (subject or body). */
-export function codeIn(mail: { subject?: string; text?: string }): string {
-  return `${mail.subject ?? ""} ${mail.text ?? ""}`.match(/\b(\d{6})\b/)![1]!;
-}
-
 /** Invites a new testmail address and activates it through OnBoard's pages (no passkey). */
 export async function createActiveCustomer(page: Page, prefix = "reset"): Promise<RealCustomer> {
   const inbox = newTestmailInbox(prefix);
@@ -53,22 +48,7 @@ export async function createActiveCustomer(page: Page, prefix = "reset"): Promis
   return { inbox, email: inbox.email, password };
 }
 
-/** Email and password to the emailed-code screen. Returns the time the code was asked for. */
-export async function toCodeScreen(page: Page, c: RealCustomer, password = c.password) {
-  await page.goto("/login");
-  await enterEmail(page, c.email);
-  await expect(page).toHaveURL(/\/login\/password$/, { timeout: 60_000 });
-  const at = new Date();
-  await enterPassword(page, password);
-  await expect(page).toHaveURL(/\/login\/verify$/, { timeout: 30_000 });
-  return at;
-}
-
-/** A full sign-in: email, password, the emailed code. Lands on /home. */
-export async function signInReal(page: Page, c: RealCustomer, password = c.password) {
-  const at = await toCodeScreen(page, c, password);
-  await enterSigninCode(page, codeIn(await waitForEmail(c.inbox, { receivedAfter: at })));
-  await expect(page).toHaveURL(/\/home$/, { timeout: 30_000 });
-}
-
+// Signing in as a real customer is in support/auth/customer.ts; re-exported so older imports work.
+export { signInReal, toCodeScreen } from "./auth/customer";
+export { codeIn };
 export type { TestmailEmail };

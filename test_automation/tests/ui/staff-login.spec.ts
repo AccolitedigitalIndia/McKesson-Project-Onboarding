@@ -1,6 +1,6 @@
 import { type Page } from "@playwright/test";
 import { expect, test } from "../../support/fixtures";
-import { enterEmail } from "../../support/signin";
+import { startStaffSignIn, stubStaffApp } from "../../support/auth";
 import {
   authData,
   dbEnabled,
@@ -22,20 +22,9 @@ import {
 // roles, which decide the landing page.
 
 const { staff } = authData;
+// The mock specialist has the onboarding.specialist role (bff-internal mock/users.py).
+const SPECIALIST_DASHBOARD = `${urls.staffWeb}/internal/dashboard/onboarding-specialist`;
 const STAFF_LOGIN_URL = `${urls.staffWeb}/auth/login`;
-
-// Stands in for the staff app, so the hand-off can be checked without it.
-async function stubStaffApp(page: Page) {
-  await page.route(`${urls.staffWeb}/**`, (route) =>
-    route.fulfill({ status: 200, contentType: "text/html", body: "<h1>Staff app (stub)</h1>" }),
-  );
-}
-
-// The customer app's email step for a staff email, through to the staff app.
-async function startStaffSignIn(page: Page, email: string) {
-  await page.goto("/login");
-  await enterEmail(page, email);
-}
 
 test.describe("staff login: hand-off from the shared email screen", () => {
   test.skip(!features.staffHandOff, SKIP_NO_STAFF_HANDOFF);
@@ -82,32 +71,33 @@ test.describe("staff login: hand-off from the shared email screen", () => {
 test.describe("staff login: landing pages", () => {
   test.skip(!features.staffSignin, SKIP_NO_STAFF_SIGNIN);
 
-  test("an admin lands on the dashboard", async ({ page }) => {
+  // An administrator has no My Queue dashboard of their own (dev #40, MPL-943): the landing page is
+  // Admin settings. Every other staff role lands on its own dashboard, /internal/dashboard/<role>.
+  test("an admin lands on the admin settings page", async ({ page }) => {
     await startStaffSignIn(page, staff.admin.email);
 
-    await expect(page).toHaveURL(`${urls.staffWeb}/internal/dashboard`, { timeout: 15_000 });
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Admin settings" })).toBeVisible();
+    await expect(page).toHaveURL(`${urls.staffWeb}/internal/admin`, { timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: "Admin settings" })).toBeVisible();
   });
 
   test("an admin can open admin settings", async ({ page }) => {
     await startStaffSignIn(page, staff.admin.email);
-    await expect(page).toHaveURL(`${urls.staffWeb}/internal/dashboard`, { timeout: 15_000 });
+    await expect(page).toHaveURL(`${urls.staffWeb}/internal/admin`, { timeout: 15_000 });
 
     await page.goto(`${urls.staffWeb}/internal/admin`);
     await expect(page.getByRole("heading", { name: "Admin settings" })).toBeVisible();
   });
 
-  test("a specialist lands on the dashboard", async ({ page }) => {
+  test("a specialist lands on their own dashboard", async ({ page }) => {
     await startStaffSignIn(page, staff.specialist.email);
 
-    await expect(page).toHaveURL(`${urls.staffWeb}/internal/dashboard`, { timeout: 15_000 });
+    await expect(page).toHaveURL(SPECIALIST_DASHBOARD, { timeout: 15_000 });
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   });
 
   test("a specialist is denied admin settings", async ({ page }) => {
     await startStaffSignIn(page, staff.specialist.email);
-    await expect(page).toHaveURL(`${urls.staffWeb}/internal/dashboard`, { timeout: 15_000 });
+    await expect(page).toHaveURL(SPECIALIST_DASHBOARD, { timeout: 15_000 });
 
     await page.goto(`${urls.staffWeb}/internal/admin`);
     await expect(page).toHaveURL(`${urls.staffWeb}/access-denied`);

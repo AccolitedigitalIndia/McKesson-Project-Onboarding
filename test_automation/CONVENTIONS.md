@@ -11,6 +11,7 @@ written, so a new test looks like the ones around it. No BDD or Gherkin: tests a
 | `tests/api/` | Tests that call a service directly (no browser) |
 | `support/` | Helpers shared by tests; nothing in here is a test |
 | `support/pages/` | Page objects: one class per screen group (`LoginPage`, `ActivationPage`, `RecoveryPage`) |
+| `support/auth/` | Every way the suite signs in: customer (mock and real Okta), staff, and the session helpers |
 | `support/config.ts` | The one place that reads environment variables |
 | `support/test-data.ts` | Test data (`test-data/*.json`) and the target's profile (`environments.json`) |
 | `support/known-defect.ts` | The expected-failure wrapper for open defects |
@@ -33,6 +34,11 @@ written, so a new test looks like the ones around it. No BDD or Gherkin: tests a
 - **Screens:** use the page-object fixtures (`login`, `activation`, `recovery` from
   `support/fixtures.ts`), not raw `getByLabel(...)` calls spread over specs. A screen not yet
   moved to a page object stays as it is until its flow is next changed.
+- **Signing in:** go through `support/auth`. The `signIn` fixture takes who is needed:
+  `await signIn({ customer: email })` (local mock), `signIn({ realCustomer })` (real Okta, code read
+  from the inbox) or `signIn({ staff: email })` (local staff mock). Session checks (`sessionStatus`,
+  `signOut`) are in the same module. Do not write new sign-in steps in a spec: add them to `support/auth`,
+  so a change of identity provider, or a temporary bypass, is made in one place.
 - **Real customers:** `createActiveCustomer` creates an invited, activated customer in Okta and
   uses a user slot (the QA org allows 10; `support/okta-slots.ts` cleans up). Create one only
   where the test needs a real account.

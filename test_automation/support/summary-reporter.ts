@@ -45,7 +45,8 @@ function rowOf(test: TestCase, result: TestResult): Row {
   } else outcome = outcomeOf === "unexpected" ? "failed" : "passed";
   const skipReason =
     outcome === "skipped"
-      ? test.annotations.find((a) => a.type === "skip")?.description || "no reason given"
+      ? test.annotations.find((a) => a.type === "skip" || a.type === "fixme")?.description ||
+        "no reason given"
       : undefined;
   return { title: test.title, tickets, defect, outcome, skipReason };
 }
