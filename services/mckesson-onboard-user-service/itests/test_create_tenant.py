@@ -9,7 +9,6 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest_asyncio
 from mckesson_db import normalize_url
-from mckesson_db.constants import SYSTEM_USER_UID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -27,19 +26,9 @@ def body(code: str | None = None, account: str | None = None) -> dict[str, str]:
 
 
 @pytest_asyncio.fixture
-async def engine(database_url: str, client: httpx.AsyncClient) -> AsyncIterator[AsyncEngine]:
-    """Also puts back the system user the service writes as: the shared fixtures wipe all users,
-    and the audit columns of the rows made here point at it."""
+async def engine(database_url: str, system_user: None) -> AsyncIterator[AsyncEngine]:
+    """The tenants and numbers these tests make are removed after each test."""
     eng = create_async_engine(normalize_url(database_url))
-    async with eng.begin() as conn:
-        await conn.execute(
-            text(
-                'INSERT INTO onboard."user" (uid, user_type, email, display_name, status) '
-                "VALUES (:u, 'internal', 'workflow-engine@system.invalid', 'Workflow engine', "
-                "'disabled') ON CONFLICT DO NOTHING"
-            ),
-            {"u": SYSTEM_USER_UID},
-        )
     yield eng
     async with eng.begin() as conn:
         await conn.execute(

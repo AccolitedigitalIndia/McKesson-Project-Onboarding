@@ -406,6 +406,177 @@ class UserRepository:
         await self._session.commit()
         return tenant_uid, created
 
+    async def _lock_tenant_users(self, tenant_uid: uuid.UUID) -> None:
+        """One writer at a time per tenant until the transaction ends (two onboardings of one
+        customer cannot both become its primary). The tenant row is not locked: a FOR UPDATE would
+        block the foreign-key inserts of user_tenant."""
+        await self._session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:t AS text), 0))"),
+            {"t": str(tenant_uid)},
+        )
+
+    async def _external_tenant_exists(self, tenant_uid: uuid.UUID) -> bool:
+        found = await self._session.scalar(
+            select(Tenant.uid).where(
+                Tenant.uid == tenant_uid, Tenant.tenant_type == TenantType.EXTERNAL
+            )
+        )
+        return found is not None
+
+    async def primary_users_of_tenant(self, tenant_uid: uuid.UUID) -> tuple[list[uuid.UUID], int]:
+        """The external members of the tenant who are primary users, and how many external members
+        there are in all. 404 when the tenant is not an external tenant."""
+        if not await self._external_tenant_exists(tenant_uid):
+            raise ApiError(404, "not_found", "Tenant not found")
+        rows = (
+            await self._session.execute(
+                text(
+                    "SELECT u.uid, COALESCE(a.is_primary, false) FROM onboard.user_tenant ut "
+                    'JOIN onboard."user" u ON u.uid = ut.user_uid '
+                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE ut.tenant_uid = :t AND u.user_type = 'external' "
+                    "ORDER BY ut.created_at, u.uid"
+                ),
+                {"t": tenant_uid},
+            )
+        ).all()
+        return [r[0] for r in rows if r[1]], len(rows)
+
+    async def _user_by_email(self, email: str) -> tuple[uuid.UUID, bool] | None:
+        """The external user with this email (any case) and whether they are a primary user."""
+        row = (
+            await self._session.execute(
+                text(
+                    'SELECT u.uid, COALESCE(a.is_primary, false) FROM onboard."user" u '
+                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE u.user_type = 'external' AND lower(u.email) = lower(:e)"
+                ),
+                {"e": email},
+            )
+        ).first()
+        return (row[0], bool(row[1])) if row else None
+
+    async def _is_member(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+        return (
+            await self._session.scalar(
+                text("SELECT 1 FROM onboard.user_tenant WHERE user_uid = :u AND tenant_uid = :t"),
+                {"u": user_uid, "t": tenant_uid},
+            )
+        ) is not None
+
+    async def _add_member(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID, by: uuid.UUID) -> None:
+        await self._session.execute(
+            text(
+                "INSERT INTO onboard.user_tenant (user_uid, tenant_uid, created_by, updated_by) "
+                "VALUES (:u, :t, :by, :by) ON CONFLICT (user_uid, tenant_uid) DO NOTHING"
+            ),
+            {"u": user_uid, "t": tenant_uid, "by": by},
+        )
+
+    async def _untouched(self, user_uid: uuid.UUID) -> tuple[str, bool, bool]:
+        """(email, is_primary, untouched): untouched means still pending approval, never invited,
+        never signed in, and in no tenant but one."""
+        row = (
+            await self._session.execute(
+                text(
+                    "SELECT u.email, COALESCE(a.is_primary, false), "
+                    "(u.status = 'pending_approval' AND u.last_login_at IS NULL "
+                    "AND a.okta_user_id IS NULL AND (SELECT count(*) FROM onboard.user_tenant x "
+                    'WHERE x.user_uid = u.uid) <= 1) FROM onboard."user" u '
+                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid WHERE u.uid = :u"
+                ),
+                {"u": user_uid},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", "User not found")
+        return row[0], bool(row[1]), bool(row[2])
+
+    async def put_primary_contact(
+        self,
+        tenant_uid: uuid.UUID,
+        *,
+        email: str,
+        display_name: str,
+        current_user_uid: uuid.UUID | None,
+        actor: uuid.UUID | None,
+    ) -> tuple[uuid.UUID, str, bool]:
+        """Make the contact the tenant's primary user, or its member when it has one already.
+
+        Returns (user uid, outcome, is_primary). Safe to repeat. Written in one transaction under
+        the tenant's user lock. See the routes for the rules.
+        """
+        if not await self._external_tenant_exists(tenant_uid):
+            raise ApiError(404, "not_found", "Tenant not found")
+        by = actor or SYSTEM_USER_UID
+        await self._lock_tenant_users(tenant_uid)
+        if current_user_uid is not None:
+            current_email, current_primary, untouched = await self._untouched(current_user_uid)
+            if current_email.strip().lower() == email.lower():
+                await self._session.commit()
+                return current_user_uid, "unchanged", current_primary
+            if not untouched:
+                raise ApiError(
+                    409,
+                    "primary_user_already_invited",
+                    "The primary user was invited or signed in: the email cannot be corrected",
+                )
+            clash = await self._user_by_email(email)
+            if clash is not None and clash[0] != current_user_uid:
+                raise ApiError(409, "email_in_use", "Another user has this email")
+            await self._session.execute(
+                text('UPDATE onboard."user" SET email = :e, updated_by = :by WHERE uid = :u'),
+                {"e": email, "u": current_user_uid, "by": by},
+            )
+            await self._session.execute(
+                text(
+                    "UPDATE onboard.user_addon_info SET okta_login = :e, updated_by = :by "
+                    "WHERE user_uid = :u"
+                ),
+                {"e": email, "u": current_user_uid, "by": by},
+            )
+            await self._session.commit()
+            return current_user_uid, "corrected", current_primary
+        primaries, _ = await self.primary_users_of_tenant(tenant_uid)
+        existing_primary = primaries[0] if primaries else None
+        known = await self._user_by_email(email)
+        if known is not None:
+            user_uid, user_is_primary = known
+            if existing_primary is not None and user_is_primary and user_uid != existing_primary:
+                raise ApiError(
+                    409,
+                    "primary_user_conflict",
+                    "The contact is already the primary user of another customer",
+                )
+            if await self._is_member(user_uid, tenant_uid):
+                await self._session.commit()
+                return user_uid, "unchanged", user_is_primary
+            await self._add_member(user_uid, tenant_uid, by)
+            await self._session.commit()
+            return user_uid, "member_added", user_is_primary
+        make_primary = existing_primary is None
+        user_uid = (
+            await self._session.execute(
+                text(
+                    'INSERT INTO onboard."user" (user_type, email, display_name, status, '
+                    "created_by, updated_by) VALUES ('external', :e, :n, 'pending_approval', "
+                    ":by, :by) RETURNING uid"
+                ),
+                {"e": email, "n": display_name, "by": by},
+            )
+        ).scalar_one()
+        await self._session.execute(
+            text(
+                "INSERT INTO onboard.user_addon_info (user_uid, user_type, okta_login, "
+                "is_primary, created_by, updated_by) "
+                "VALUES (:u, 'external', :e, :p, :by, :by)"
+            ),
+            {"u": user_uid, "e": email, "p": make_primary, "by": by},
+        )
+        await self._add_member(user_uid, tenant_uid, by)
+        await self._session.commit()
+        return user_uid, "created", make_primary
+
     async def apply_okta_status_event(
         self,
         *,

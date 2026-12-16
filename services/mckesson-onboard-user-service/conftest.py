@@ -15,6 +15,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from mckesson_db import normalize_url
+from mckesson_db.constants import SYSTEM_USER_UID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from structlog.testing import capture_logs
@@ -72,6 +73,8 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
         await conn.execute(text("DELETE FROM onboard.user_group"))
         await conn.execute(text("DELETE FROM onboard.auth_group WHERE group_name LIKE 't.%'"))
         await conn.execute(text("DELETE FROM onboard.auth_permission WHERE code LIKE 't.%'"))
+        # Profiles first: one a user made for another can name the system user as its author.
+        await conn.execute(text("DELETE FROM onboard.user_addon_info"))
         await conn.execute(text('DELETE FROM onboard."user"'))
     await engine.dispose()
 
@@ -82,6 +85,23 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
             transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
         ) as c:
             yield c
+
+
+@pytest_asyncio.fixture
+async def system_user(database_url: str, client: httpx.AsyncClient) -> None:
+    """Puts back the system user the service writes as (rows it makes for itself carry it in their
+    audit columns). `client` wipes all users, this one included, so a test that needs it asks."""
+    engine = create_async_engine(normalize_url(database_url))
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                'INSERT INTO onboard."user" (uid, user_type, email, display_name, status) '
+                "VALUES (:u, 'internal', 'workflow-engine@system.invalid', 'Workflow engine', "
+                "'disabled') ON CONFLICT DO NOTHING"
+            ),
+            {"u": SYSTEM_USER_UID},
+        )
+    await engine.dispose()
 
 
 @pytest_asyncio.fixture
@@ -107,6 +127,8 @@ async def new_tenant(database_url: str) -> AsyncIterator[Callable[..., Awaitable
     yield make
     async with engine.begin() as conn:
         await conn.execute(text("DELETE FROM onboard.user_tenant"))
+        # Profiles first: one a user made for another can name the system user as its author.
+        await conn.execute(text("DELETE FROM onboard.user_addon_info"))
         await conn.execute(text('DELETE FROM onboard."user"'))
         for uid in created:
             await conn.execute(text("DELETE FROM onboard.tenant WHERE uid = :u"), {"u": uid})

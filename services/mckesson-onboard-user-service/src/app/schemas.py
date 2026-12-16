@@ -306,3 +306,31 @@ class TenantCreate(BaseModel):
 class TenantOut(BaseModel):
     tenant_uid: uuid.UUID
     created: bool
+
+
+class PrimaryContact(BaseModel):
+    """The person who leads the customer's onboarding. `current_user_uid` is the user an earlier
+    call made for this onboarding: it lets a changed email correct that user instead of adding a
+    second person."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: Email
+    first_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = (
+        None
+    )
+    last_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = (
+        None
+    )
+    current_user_uid: uuid.UUID | None = None
+
+
+class PrimaryContactOut(BaseModel):
+    user_uid: uuid.UUID
+    outcome: Literal["created", "member_added", "corrected", "unchanged"]
+    is_primary: bool
+
+
+class PrimaryUsersOut(BaseModel):
+    user_uids: list[uuid.UUID]
+    member_count: int

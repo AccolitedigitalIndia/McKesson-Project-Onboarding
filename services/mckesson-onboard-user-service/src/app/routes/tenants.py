@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, Response
 
 from app.callers import WORKFLOW_RUNNER
 from app.deps import get_actor_uid, get_user_service
-from app.schemas import TenantCreate, TenantOut
+from app.schemas import (
+    PrimaryContact,
+    PrimaryContactOut,
+    PrimaryUsersOut,
+    TenantCreate,
+    TenantOut,
+)
 from app.service import UserService
 
 router = APIRouter(prefix="/tenants", tags=["tenants"])
@@ -30,3 +36,38 @@ async def create_tenant(
     if not created:
         response.status_code = 200
     return TenantOut(tenant_uid=tenant_uid, created=created)
+
+
+@router.put("/{tenant_uid}/primary-contact", response_model=PrimaryContactOut)
+@trusted_service_for(WORKFLOW_RUNNER)
+async def put_primary_contact(
+    tenant_uid: uuid.UUID, body: PrimaryContact, service: Service, actor: Actor
+) -> PrimaryContactOut:
+    """Record the person who leads the onboarding as a user of the tenant, `pending_approval`
+    (recorded, not invited: the invitation is a workflow step).
+
+    * a new person becomes the tenant's primary user, or a plain member when it has one already;
+    * a person who already is a user is added to the tenant (never made twice);
+    * with `current_user_uid`, a changed email corrects that user while nothing has happened to
+      them (409 `primary_user_already_invited` after that, 409 `email_in_use` for a taken email);
+    * the primary user of another customer cannot be a second primary here (409
+      `primary_user_conflict`).
+    Safe to repeat: the same contact again is `unchanged`."""
+    name = " ".join(x for x in (body.first_name, body.last_name) if x)
+    user_uid, outcome, is_primary = await service.put_primary_contact(
+        tenant_uid,
+        email=body.email,
+        display_name=name or body.email.split("@", 1)[0],
+        current_user_uid=body.current_user_uid,
+        actor=actor,
+    )
+    return PrimaryContactOut(user_uid=user_uid, outcome=outcome, is_primary=is_primary)  # type: ignore[arg-type]
+
+
+@router.get("/{tenant_uid}/primary-users", response_model=PrimaryUsersOut)
+@trusted_service_for(WORKFLOW_RUNNER)
+async def primary_users(tenant_uid: uuid.UUID, service: Service) -> PrimaryUsersOut:
+    """The tenant's primary users and its number of external members (the runner's check that an
+    onboarding has exactly one primary)."""
+    user_uids, member_count = await service.primary_users_of_tenant(tenant_uid)
+    return PrimaryUsersOut(user_uids=user_uids, member_count=member_count)

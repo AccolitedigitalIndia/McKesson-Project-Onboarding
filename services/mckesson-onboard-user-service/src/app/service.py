@@ -119,6 +119,36 @@ class UserService:
         )
         return tenant_uid, created
 
+    async def put_primary_contact(
+        self,
+        tenant_uid: uuid.UUID,
+        *,
+        email: str,
+        display_name: str,
+        current_user_uid: uuid.UUID | None,
+        actor: uuid.UUID | None,
+    ) -> tuple[uuid.UUID, str, bool]:
+        watch = Stopwatch()
+        user_uid, outcome, is_primary = await self._repo.put_primary_contact(
+            tenant_uid,
+            email=email,
+            display_name=display_name,
+            current_user_uid=current_user_uid,
+            actor=actor,
+        )
+        log.info(
+            "primary_contact_put",
+            tenant_uid=tenant_uid,
+            user_uid=user_uid,
+            outcome=outcome,
+            is_primary=is_primary,
+            duration_ms=watch.ms,
+        )
+        return user_uid, outcome, is_primary
+
+    async def primary_users_of_tenant(self, tenant_uid: uuid.UUID) -> tuple[list[uuid.UUID], int]:
+        return await self._repo.primary_users_of_tenant(tenant_uid)
+
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
     ) -> User | None:
