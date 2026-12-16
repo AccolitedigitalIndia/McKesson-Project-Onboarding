@@ -1,14 +1,37 @@
-# A local Temporal dev server for the workflow runner (ADR-0010, spike). Development only: it keeps
-# its data in memory and has no authentication.
+# A local Temporal server for the workflow runner (ADR-0010, spike). Development only: no
+# authentication. It keeps its data in YOUR LOCAL POSTGRESQL, in two databases of its own
+# (temporal, temporal_visibility) that it creates on first start. It never touches the runner's
+# database (mckesson_dev or any other). The login needs the CREATEDB right.
+#
+# The credentials come from your shell, never from a file or the repo:
+#   export TEMPORAL_DB_USER=...  TEMPORAL_DB_PASSWORD=...        (PowerShell: $env:TEMPORAL_DB_USER = ...)
 #   docker compose -f services/mckesson-onboard-workflow-runner/compose.temporal.yaml up
 # gRPC on localhost:7233 (TEMPORAL_ADDRESS), the web UI on http://localhost:8233.
+#
+# TODO: not run yet. Pin the image versions once chosen, and check PostgreSQL 18 against the
+# server version (Temporal's postgres12 plugin supports 12 and later).
 name: mckesson-temporal-dev
 
 services:
   temporal:
-    # TODO: pin a version once one is chosen (not checked: the spike has not run this image yet).
-    image: temporalio/temporal:latest
-    command: ["server", "start-dev", "--ip", "0.0.0.0"]
+    image: temporalio/auto-setup:latest
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_SEEDS: ${TEMPORAL_DB_HOST:-host.docker.internal}
+      POSTGRES_USER: ${TEMPORAL_DB_USER:?set TEMPORAL_DB_USER in your shell}
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:?set TEMPORAL_DB_PASSWORD in your shell}
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:7233:7233"
-      - "127.0.0.1:8233:8233"
+
+  temporal-ui:
+    image: temporalio/ui:latest
+    depends_on: [temporal]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    ports:
+      - "127.0.0.1:8233:8080"
