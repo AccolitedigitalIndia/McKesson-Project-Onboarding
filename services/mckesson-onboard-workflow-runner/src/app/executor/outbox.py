@@ -56,7 +56,6 @@ from app.executor.services import ExecutorServices
 from app.repository.intake import SYSTEM
 from app.repository.parameters import whole_number
 from app.repository.tasks import TaskRepository
-from app.runtime.inbox_signal import InboxSignal
 
 log = get_logger(__name__)
 
@@ -492,47 +491,3 @@ async def scan_outbox(
         else:
             result.dead += 1
     return result
-
-
-async def run_executor(
-    signal: InboxSignal,
-    sessions: Sessions,
-    factory: SenderFactory,
-    services: ExecutorServices | None = None,
-    *,
-    fallback_seconds: float,
-    claim_timeout_seconds: int = DEFAULT_CLAIM_TIMEOUT_SECONDS,
-    send_timeout_seconds: float = DEFAULT_SEND_TIMEOUT_SECONDS,
-    stop: asyncio.Event,
-) -> None:
-    """Scan, then wait for a signal (or the fallback timer), until ``stop`` is set.
-
-    The first scan runs at once, so rows queued while the service was down are found.
-    """
-    log.info("action_executor_started", fallback_seconds=fallback_seconds)
-    reason = "start"
-    while not stop.is_set():
-        began = time.monotonic()
-        try:
-            result = await scan_outbox(
-                sessions,
-                factory,
-                services,
-                claim_timeout_seconds=claim_timeout_seconds,
-                send_timeout_seconds=send_timeout_seconds,
-            )
-        except Exception:
-            # the scan itself (not one send) failed: the database is unreachable, most likely
-            log.exception("outbox_scan_failed")
-        else:
-            (log.info if result.uids else log.debug)(
-                "outbox_scanned",
-                reason=reason,
-                sent=result.sent,
-                retried=result.retried,
-                dead=result.dead,
-                duration_ms=round((time.monotonic() - began) * 1000, 2),
-            )
-        signalled = await signal.wait(fallback_seconds)
-        reason = "signal" if signalled else "timer"
-    log.info("action_executor_stopped")

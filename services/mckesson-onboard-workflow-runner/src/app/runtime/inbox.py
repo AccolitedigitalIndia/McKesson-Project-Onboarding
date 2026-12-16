@@ -1,11 +1,15 @@
-"""The consumer: scans the inbox table when it is signalled, and hands each onboarding to a handler.
+"""The inbox scan: hands each onboarding with a new event to a handler (the evaluation).
+
+The loop that used to call it (``run_consumer``) was removed; Temporal triggers an
+evaluation through ``evaluate_case``. ``scan_inbox`` stays as a one-shot driver for tests and
+operations.
 
 How the controller is triggered (design page, Open questions B01, B02, B03):
 
 1. The API stores an event and sends a signal (``pg_notify``, see ``channels.py``).
-2. ``InboxSignal`` turns the signal into a flag. ``run_consumer`` wakes on it, or on a timer if no
-   signal came (the signal is a hint and can be lost, so the timer is what guarantees an event is
-   found).
+2. ``InboxSignal`` turns the signal into a flag; the bridge (``temporal/bridge.py``) wakes the
+   case's workflow on it, or on a timer if no signal came (the signal is a hint and can be lost, so the
+   timer is what guarantees an event is found).
 3. ``scan_inbox`` **scans the table**: it claims one due onboarding at a time (the row lock of
    ``claim.py``), reads its new events, calls the handler, and commits. It repeats until nothing
    is due. Each onboarding is tried once per scan.
@@ -26,7 +30,6 @@ Nothing here logs an event or a value: ids, counts and exception types only (ADR
 
 from __future__ import annotations
 
-import asyncio
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -39,7 +42,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.repository.intake import SYSTEM
 from app.repository.parameters import whole_number
 from app.runtime.claim import PendingEvent, claim, claim_next, notify_pending, pending_events
-from app.runtime.inbox_signal import InboxSignal
 
 log = get_logger(__name__)
 
@@ -192,38 +194,3 @@ async def evaluate_case(sessions: Sessions, case_uid: uuid.UUID, handler: Handle
         duration_ms=round((time.monotonic() - began) * 1000, 2),
     )
     return len(events)
-
-
-async def run_consumer(
-    signal: InboxSignal,
-    sessions: Sessions,
-    handler: Handler,
-    *,
-    fallback_seconds: float,
-    stop: asyncio.Event,
-) -> None:
-    """Scan, then wait for a signal (or the fallback timer), until ``stop`` is set.
-
-    The first scan runs at once, so events stored while the service was down are found.
-    """
-    log.info("inbox_consumer_started", fallback_seconds=fallback_seconds)
-    reason = "start"
-    while not stop.is_set():
-        began = time.monotonic()
-        try:
-            result = await scan_inbox(sessions, handler)
-        except Exception:
-            # the scan itself (not a handler) failed: the database is unreachable, most likely
-            log.exception("inbox_scan_failed")
-        else:
-            (log.info if result.cases or result.failed else log.debug)(
-                "inbox_scanned",
-                reason=reason,
-                cases=result.cases,
-                events=result.events,
-                failed=len(result.failed),
-                duration_ms=round((time.monotonic() - began) * 1000, 2),
-            )
-        signalled = await signal.wait(fallback_seconds)
-        reason = "signal" if signalled else "timer"
-    log.info("inbox_consumer_stopped")

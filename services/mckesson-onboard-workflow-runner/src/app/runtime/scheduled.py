@@ -4,11 +4,10 @@ A ``schedule_event`` action saves a ``runtime.scheduled_event`` row
 (executor/senders/schedule_event.py).
 Delivering one is raising the event: ``accept_event`` records it in the inbox exactly like an event
 from an outside system, and the controller then responds to it. Nothing here decides what the event
-means, and nothing watches the clock: whatever carries the event at its due time calls
-``deliver_due``. The carrier that ships with the worker is ``run_scheduler``: a loop that polls the
-table every ``SCHEDULER_INTERVAL_SECONDS`` (``WORKER_SCHEDULER_ENABLED=true``) and alerts on rows
-that are overdue or failed. A message-bus carrier (Azure Service Bus scheduled messages) would call
-``deliver_due`` the same way. The Workflow Runner also calls it on request.
+means, and nothing here watches the clock. The carrier is the case's Temporal workflow: it keeps a
+timer for each open row and calls ``deliver_one`` (the ``deliver_scheduled_event`` activity) when
+the timer runs out. ``deliver_due`` raises every due row of a case (or of all) in one call, for
+the Workflow Runner and for tests; ``alert_overdue`` counts the rows that are late or failed.
 
 An event is delivered once: its ``dedupe_key`` is the inbox dedupe key, and the row is marked
 ``delivered`` in the same transaction, so a repeat or a second carrier changes nothing. An event
@@ -19,8 +18,6 @@ watches for it: the controller ignores it, so nothing has to be cancelled.
 
 from __future__ import annotations
 
-import asyncio
-import time
 import uuid
 from datetime import datetime
 
@@ -205,40 +202,3 @@ async def alert_overdue(sessions: Sessions, grace_seconds: float) -> tuple[int, 
     if failed:
         log.warning("scheduled_events_failed_waiting", count=int(failed))
     return int(overdue), int(failed)
-
-
-async def run_scheduler(
-    sessions: Sessions,
-    factory: ActionFactory,
-    *,
-    interval_seconds: float = DEFAULT_SCHEDULER_INTERVAL_SECONDS,
-    overdue_grace_seconds: float = DEFAULT_OVERDUE_GRACE_SECONDS,
-    alert_every_seconds: float = DEFAULT_ALERT_EVERY_SECONDS,
-    stop: asyncio.Event,
-) -> None:
-    """The carrier: deliver what is due, check for what is overdue or failed, wait, repeat until
-    ``stop`` is set. Several workers can run it: a row is claimed ``FOR UPDATE SKIP LOCKED`` and
-    delivered once (its ``dedupe_key`` is the inbox dedupe key)."""
-    log.info("scheduler_started", interval_seconds=interval_seconds)
-    last_alert: float | None = None
-    while not stop.is_set():
-        began = time.monotonic()
-        try:
-            delivered = await deliver_due(sessions, factory)
-            # nothing retries or clears a ``failed`` row, so the alert repeats on its own clock
-            if last_alert is None or began - last_alert >= alert_every_seconds:
-                await alert_overdue(sessions, overdue_grace_seconds)
-                last_alert = began
-        except Exception:
-            log.exception("scheduler_pass_failed")  # the database is unreachable, most likely
-        else:
-            (log.info if delivered else log.debug)(
-                "scheduler_passed",
-                delivered=delivered,
-                duration_ms=round((time.monotonic() - began) * 1000, 2),
-            )
-        try:
-            await asyncio.wait_for(stop.wait(), interval_seconds)
-        except TimeoutError:
-            pass
-    log.info("scheduler_stopped")

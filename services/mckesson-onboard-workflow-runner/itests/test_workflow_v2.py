@@ -627,31 +627,17 @@ async def test_one_scheduled_event_that_cannot_be_raised_is_set_aside_and_the_re
     assert await deliver(db, case) == 0, "a failed event is not picked up again"
 
 
-async def test_the_scheduler_delivers_what_is_due_and_reports_what_is_overdue(
+async def test_an_event_past_its_time_is_reported_as_overdue(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
-    import asyncio
-
-    from app.runtime.scheduled import alert_overdue, run_scheduler
+    from app.runtime.scheduled import alert_overdue
 
     case = await released(client, db, "v21-inv-5")
     await pull_back(db, case, 49)
     overdue, failed = await alert_overdue(sessions(db), 0)
     assert overdue >= 1 and failed == 0
-    stop = asyncio.Event()
-    carrier = asyncio.create_task(
-        run_scheduler(sessions(db), event_actions(), interval_seconds=0.05, stop=stop)
-    )
-    deadline = asyncio.get_running_loop().time() + 10
-    delivered = False
-    while not delivered and asyncio.get_running_loop().time() < deadline:
-        await asyncio.sleep(0.05)
-        delivered = any(status == "delivered" for _, status in await scheduled(db, case))
-    stop.set()
-    await asyncio.wait_for(carrier, 5)
-    assert delivered, "the carrier delivered nothing that was due"
 
 
 async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_again(

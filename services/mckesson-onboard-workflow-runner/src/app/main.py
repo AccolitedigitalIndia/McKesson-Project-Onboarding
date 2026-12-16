@@ -1,9 +1,9 @@
 """Entry point of the worker.
 
 The HTTP side: the event listener (POST /events) and the health routes. With
-``WORKER_CONSUMER_ENABLED=true`` the controller side runs in the same process: it listens for the
-signal the listener sends and scans the inbox table (``runtime/inbox.py``). There is no timer
-poller: time arrives as events (``runtime/scheduled.py``). The sweep is not written yet.
+``WORKER_ENGINE=temporal`` the Temporal side runs in the same process (``app/temporal/``): the
+worker for the workflows and activities, and the bridge that wakes a case's workflow when an event
+is stored. Time arrives as events, kept as timers by the workflow (ADR-0010).
 
 Run with ``uvicorn app.main:create_app --factory`` (it reads DATABASE_URL and
 WORKFLOW_RUNNER_TOKEN from the environment).
@@ -29,14 +29,12 @@ from mckesson_logging import (
 
 from app import __version__
 from app.adapters.factory import AdapterFactory, default_adapters
-from app.channels import OUTBOX_CHANNEL
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.deps import staff_permissions
 from app.errors import register_error_handlers
 from app.executor.factory import SenderFactory
 from app.executor.factory import default_factory as default_senders
-from app.executor.outbox import run_executor
 from app.executor.services import ExecutorServices
 from app.guard import build_interceptor
 from app.routes import (
@@ -52,9 +50,7 @@ from app.routes import (
 from app.rules import default_rules
 from app.runtime.actions import ActionFactory, default_factory
 from app.runtime.evaluation import evaluate_onboarding
-from app.runtime.inbox import Handler, run_consumer
-from app.runtime.inbox_signal import InboxSignal
-from app.runtime.scheduled import run_scheduler
+from app.runtime.inbox import Handler
 from app.temporal.models import run_url
 from app.temporal.runner_activities import Activities
 from app.temporal.service import run_temporal
@@ -89,62 +85,16 @@ def create_app(
         engine = build_engine(resolved)
         sessions = build_session_factory(engine)
         app.state.session_factory = sessions
-        signal: InboxSignal | None = None
         stop = asyncio.Event()
-        consumer: asyncio.Task[None] | None = None
-        if resolved.consumer_enabled:
-            signal = InboxSignal(resolved.listen_dsn)
-            await signal.start()
-            consumer = asyncio.create_task(
-                run_consumer(
-                    signal,
-                    sessions,
-                    handler,
-                    fallback_seconds=resolved.fallback_scan_seconds,
-                    stop=stop,
-                ),
-                name="inbox-consumer",
-            )
-        out_signal: InboxSignal | None = None
-        executor: asyncio.Task[None] | None = None
         senders = sender_factory or default_senders()
         services = ExecutorServices(
             adapters=adapter_factory or default_adapters(resolved.adapters_mode),
             event_actions=app.state.action_factory,
         )
-        if resolved.executor_enabled:
-            out_signal = InboxSignal(resolved.listen_dsn, channel=OUTBOX_CHANNEL)
-            await out_signal.start()
-            executor = asyncio.create_task(
-                run_executor(
-                    out_signal,
-                    sessions,
-                    senders,
-                    services,
-                    fallback_seconds=resolved.executor_fallback_scan_seconds,
-                    claim_timeout_seconds=resolved.executor_claim_timeout_seconds,
-                    send_timeout_seconds=resolved.executor_send_timeout_seconds,
-                    stop=stop,
-                ),
-                name="action-executor",
-            )
-        scheduler: asyncio.Task[None] | None = None
-        if resolved.scheduler_enabled:
-            scheduler = asyncio.create_task(
-                run_scheduler(
-                    sessions,
-                    app.state.action_factory,
-                    interval_seconds=resolved.scheduler_interval_seconds,
-                    overdue_grace_seconds=resolved.scheduler_overdue_grace_seconds,
-                    alert_every_seconds=resolved.scheduler_alert_seconds,
-                    stop=stop,
-                ),
-                name="event-scheduler",
-            )
         temporal: asyncio.Task[None] | None = None
         if resolved.temporal_enabled:
-            # Temporal runs the evaluation and the sends, so the consumer, the executor and the
-            # scheduler stay off (ADR-0010): the same code, driven by the workflow instead
+            # Temporal runs the evaluation, the sends and the timers (ADR-0010): the workflow of
+            # each case drives the same controller and sender code through these activities
             activities = Activities(
                 sessions,
                 handler,
@@ -165,9 +115,6 @@ def create_app(
         log.info(
             "worker_started",
             version=__version__,
-            consumer=consumer is not None,
-            executor=executor is not None,
-            scheduler=scheduler is not None,
             temporal=temporal is not None,
         )
         try:
@@ -185,38 +132,6 @@ def create_app(
                 except Exception:
                     # a worker that never connected ends with its error: the app still stops
                     log.exception("temporal_worker_failed")
-            if signal is not None:
-                signal.wake()  # the consumer is waiting on it: let it see the stop flag
-            if out_signal is not None:
-                out_signal.wake()
-            if scheduler is not None:
-                try:
-                    await asyncio.wait_for(scheduler, CONSUMER_STOP_TIMEOUT)
-                except TimeoutError:
-                    log.warning("event_scheduler_stop_timeout")
-                    scheduler.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await scheduler
-            if executor is not None:
-                try:
-                    await asyncio.wait_for(executor, CONSUMER_STOP_TIMEOUT)
-                except TimeoutError:
-                    log.warning("action_executor_stop_timeout")
-                    executor.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await executor
-            if out_signal is not None:
-                await out_signal.close()
-            if consumer is not None:
-                try:
-                    await asyncio.wait_for(consumer, CONSUMER_STOP_TIMEOUT)
-                except TimeoutError:
-                    log.warning("inbox_consumer_stop_timeout")
-                    consumer.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await consumer
-            if signal is not None:
-                await signal.close()
             await engine.dispose()
             log.info("worker_stopped")
 

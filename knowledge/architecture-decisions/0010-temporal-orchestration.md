@@ -50,3 +50,22 @@ tests pass with no double send (after phase 4).
 `WORKER_TEMPORAL_ENABLED` (default `false`), `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`,
 `TEMPORAL_TASK_QUEUE`. A local server: `compose.temporal.yaml` in the runner, or the kind manifest
 `infra/k8s/local/manifests/temporal.yaml`.
+
+## 5. Outcome of the spike (17 December 2026)
+
+Built and tested on the local Temporal CLI server and a local PostgreSQL (`itests/test_temporal_*.py`):
+
+- **Gate 1 passed.** Secure VOC runs to the Sales review and the release; a case survives its worker
+  being replaced mid-run with no action sent twice; the history stays under 200 events.
+- **Gate 2 (partly).** A send that keeps failing is retried on the case's own rule, dead-lettered at
+  its limit, the controller is told (`executor.call.failed`) and the case goes on.
+- Events wake the workflow through a bridge on the existing NOTIFY, with a start-up and timer
+  reconciler; scheduled events are durable timers that follow a cancel or a move.
+- Phase 10 removed the inbox consumer, the action executor and the scheduler (`run_consumer`,
+  `run_executor`, `run_scheduler`) and their flags. `scan_inbox`, `scan_outbox` and `deliver_due`
+  stay as one-shot drivers for tests and operations. `WORKER_ENGINE=temporal` is the switch.
+
+Not verified, and the reason this is not yet "done" for production: a real Temporal cluster (Helm and
+Terraform are unrun), the self-hosted or Cloud choice, business-calendar timers, the Temporal
+Schedule for the sweep, and the v2 engine items of phase 6 (no written specification). One test of
+the worker swap failed once in a full run and could not be reproduced.

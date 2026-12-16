@@ -29,11 +29,9 @@ class Settings:
     # hand) every call to a non-public route is refused: never an allow.
     service_tokens: Mapping[str, str] = field(default_factory=dict)
     max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES
-    # The controller side. Off by default: the evaluation it would run is not written yet, and a
-    # consumer without it would count every event as a failure.
-    consumer_enabled: bool = False
-    # How often the inbox is scanned when no signal comes. The signal is only a hint and can be
-    # lost (a restart, a dropped connection), so this is what guarantees an event is found.
+    # How often the bridge looks for cases with a new event when no signal comes. The signal is only
+    # a hint and can be lost (a restart, a dropped connection), so this is what guarantees an event
+    # is found.
     fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
     # The Workflow Runner (/wf-runner) and its read APIs. For local development and testing only: it
     # shows onboardings and lets a person fire events. Off by default; never switch it on where real
@@ -41,21 +39,9 @@ class Settings:
     test_ui_enabled: bool = False
     # FastAPI's own /docs, /redoc and /openapi.json are open to anyone: off unless asked for.
     enable_docs: bool = False
-    # The action executor: sends the outbox rows the controller queued. Off by default, like the
-    # consumer. Its timer finds failed rows whose backoff has passed, so it is shorter than a day.
-    executor_enabled: bool = False
-    executor_fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
-    # A row an executor claimed and never finished (it died) is claimed again after this long.
-    executor_claim_timeout_seconds: int = 300
-    # A send that runs longer is a failed attempt. The claim must be at least twice this, or a slow
-    # send is claimed again while it still runs and goes out twice.
+    # A send that runs longer is a failed attempt. The row's claim lasts twice this, or a slow send
+    # is claimed again while it still runs and goes out twice.
     executor_send_timeout_seconds: int = 60
-    # The scheduled-event carrier: delivers the reminders and expiries that come due, and warns of
-    # those that are overdue or failed. Off by default; on in every deployed environment.
-    scheduler_enabled: bool = False
-    scheduler_interval_seconds: float = 30.0
-    scheduler_overdue_grace_seconds: float = 300.0
-    scheduler_alert_seconds: float = 900.0
     # Which adapters the executor can call. ``off``: none, so every call_adapter row waits.
     # ``simulated``: the lookups, answered by a simulation (development only: no real system is
     # called). Real adapters are new modes, as they are written.
@@ -171,10 +157,6 @@ def get_settings() -> Settings:
         raise RuntimeError("DATABASE_URL is required")
     tokens = _service_tokens(os.environ.get("WORKFLOW_RUNNER_TOKENS", ""))
     send_timeout = _whole_number("EXECUTOR_SEND_TIMEOUT_SECONDS", "60")
-    if _whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300") < 2 * send_timeout:
-        raise RuntimeError(
-            "EXECUTOR_CLAIM_TIMEOUT_SECONDS must be at least twice EXECUTOR_SEND_TIMEOUT_SECONDS"
-        )
     test_ui = os.environ.get("WORKER_TEST_UI", "false").strip().lower() == "true"
     # The Runner lets a person fire events and answer tasks: only where no real customer is. An
     # unset ENVIRONMENT counts as production (ADR-0007), like the other services. "dev" is the
@@ -185,39 +167,35 @@ def get_settings() -> Settings:
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Runner must never run where real customers are"
         )
-    # WORKER_ENGINE picks who drives the cases: ``legacy`` (the inbox consumer, the executor and the
-    # scheduler, each switched on by its own flag) or ``temporal`` (the workflows; the three legacy
-    # loops are forced off, because the same code driven twice would send an action twice). Unset:
-    # the flags as they are, and WORKER_TEMPORAL_ENABLED turns Temporal on.
+    # Temporal drives the cases (ADR-0010); the inbox consumer, the action executor and the
+    # scheduler were removed in phase 10. WORKER_ENGINE=temporal (or the older
+    # WORKER_TEMPORAL_ENABLED=true) starts the workflows; unset, the process only serves HTTP
+    # (the event door, the runner page).
+    # A leftover setting for a removed loop is an error, not a silent no-op: nothing would send.
     engine = os.environ.get("WORKER_ENGINE", "").strip().lower()
-    if engine not in ("", "legacy", "temporal"):
-        raise RuntimeError("WORKER_ENGINE must be one of: legacy, temporal")
-    if engine == "legacy" and _flag("WORKER_TEMPORAL_ENABLED"):
-        raise RuntimeError("WORKER_ENGINE=legacy and WORKER_TEMPORAL_ENABLED=true contradict")
-    on_temporal = engine == "temporal" or (engine == "" and _flag("WORKER_TEMPORAL_ENABLED"))
-    scheduler_default = (
-        "false" if os.environ.get("ENVIRONMENT", "").strip().lower() == "local" else "true"
-    )
+    if engine not in ("", "temporal"):
+        raise RuntimeError(
+            "WORKER_ENGINE must be temporal (or unset): the legacy engine was removed"
+        )
+    for removed in (
+        "WORKER_CONSUMER_ENABLED",
+        "WORKER_EXECUTOR_ENABLED",
+        "WORKER_SCHEDULER_ENABLED",
+    ):
+        if _flag(removed):
+            raise RuntimeError(
+                f"{removed}=true: the loop was removed; set WORKER_ENGINE=temporal instead"
+            )
+    on_temporal = engine == "temporal" or _flag("WORKER_TEMPORAL_ENABLED")
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
         service_tokens=tokens,
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
-        consumer_enabled=_flag("WORKER_CONSUMER_ENABLED") and not on_temporal,
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",
         test_ui_enabled=test_ui,
-        executor_enabled=_flag("WORKER_EXECUTOR_ENABLED") and not on_temporal,
-        executor_fallback_scan_seconds=_seconds(
-            "EXECUTOR_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS
-        ),
-        executor_claim_timeout_seconds=_whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300"),
         executor_send_timeout_seconds=send_timeout,
-        # On unless local: a deployed worker that forgot it would never fire a reminder or expiry
-        scheduler_enabled=_flag("WORKER_SCHEDULER_ENABLED", scheduler_default) and not on_temporal,
-        scheduler_interval_seconds=_seconds("SCHEDULER_INTERVAL_SECONDS", 30.0),
-        scheduler_overdue_grace_seconds=_seconds("SCHEDULER_OVERDUE_GRACE_SECONDS", 300.0),
-        scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
         temporal_enabled=on_temporal,

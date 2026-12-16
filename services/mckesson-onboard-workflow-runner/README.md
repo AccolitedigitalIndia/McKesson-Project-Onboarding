@@ -205,22 +205,32 @@ are already keyed by data field, and what happens for an event is the prerequisi
 
 ## How the API triggers the controller: signal, then scan
 
-The API does not call the controller. It **sends a signal**, and the controller **scans the inbox table**.
+The API does not call the controller. It **sends a signal**, and the bridge **wakes the case's workflow**.
+
+> **Temporal drives the cases (ADR-0010).** The inbox consumer (`run_consumer`), the action executor
+> (`run_executor`) and the scheduler (`run_scheduler`), with `WORKER_CONSUMER_ENABLED`, `WORKER_EXECUTOR_ENABLED`
+> and `WORKER_SCHEDULER_ENABLED`, were removed in phase 10 of the Temporal plan; setting one to `true` stops the
+> start-up with an error. `WORKER_ENGINE=temporal` starts the workflows. What the old sections below call "the
+> consumer" or "the executor" is now an activity of the case's workflow: `evaluate_and_apply` (the same
+> `evaluate_onboarding`, in the same row-locked transaction), `execute_action` (the same `execute_one` and senders),
+> `deliver_scheduled_event` (the same `accept_event`). `scan_inbox`, `scan_outbox` and `deliver_due` remain as
+> one-shot drivers for tests and operations. Code: `app/temporal/`.
 
 ```
 POST /events -> stores the event in runtime.event_inbox -> pg_notify('workflow_inbox')   (the signal)
                                                                   |
-InboxSignal  (one dedicated LISTEN connection) --------------------+--> sets a flag
+InboxSignal  (one dedicated LISTEN connection) --------------------+--> bridge.run_bridge
                                                                   |
-run_consumer (waits on the flag, or on a timer) --> scan_inbox --> claim_next (row lock) --> handler --> commit
+bridge: cases with a new event --> wake_case (signal-with-start) --> OnboardingWorkflow
+        --> evaluate_and_apply (row lock, handler, commit) --> execute_action per queued row, timers per scheduled event
 ```
 
 | Part | |
 |---|---|
 | `channels.py` | the channel name, `workflow_inbox`, shared by the sender and the receiver |
 | `runtime/inbox_signal.py` | `InboxSignal`: listens on its own connection (outside the pool) and turns any signal into one flag |
-| `runtime/inbox.py` | `scan_inbox`: claims one due onboarding at a time, reads its new events, calls the handler, commits, repeats until nothing is due. `run_consumer`: scan, wait for a signal or the timer, scan again |
-| `main.py` | starts the consumer in the same process when `WORKER_CONSUMER_ENABLED=true` |
+| `runtime/inbox.py` | `scan_inbox`: claims one due onboarding at a time, reads its new events, calls the handler, commits, repeats until nothing is due (a one-shot driver). `evaluate_case`: the same for one named onboarding, called by the `evaluate_and_apply` activity |
+| `main.py` | starts the Temporal worker and the bridge in the same process when `WORKER_ENGINE=temporal` |
 
 - **The signal carries no data.** The receiver ignores the message and reads the table, so a signal that is
   lost, duplicated or late costs a delay, never an event.
@@ -234,7 +244,7 @@ run_consumer (waits on the flag, or on a timer) --> scan_inbox --> claim_next (r
 - **If an event arrives while an onboarding is being evaluated**, the controller sends the signal again when it
   finishes, so the event does not wait for the timer.
 - **It can run in this process or in another.** The signal is a Postgres NOTIFY, so the API and the controller can
-  be separate processes (or hosts). The lock is in the database, so several consumers are safe.
+  be separate processes (or hosts). The lock is in the database, so several workers are safe.
 
 ### The handler (the evaluation) and what the scanner checks
 
@@ -261,10 +271,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 |---|---|
 | `WORKER_ADAPTERS` | `off` (default), `simulated` or `manual`: which adapters the executor can call (see "The adapters") |
 | `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
-| `WORKER_EXECUTOR_ENABLED` | default `false`. `true` starts the action executor in this process (see "The action executor"). Also `EXECUTOR_FALLBACK_SECONDS` (30) and `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300) |
-| `WORKER_SCHEDULER_ENABLED` | default `true` (`false` when `ENVIRONMENT=local`). `true` starts the scheduled-event carrier in this process: every `SCHEDULER_INTERVAL_SECONDS` (30) it delivers the reminders and expiries that are due and logs `scheduled_events_overdue` (still `scheduled` more than `SCHEDULER_OVERDUE_GRACE_SECONDS`, 300, past due) and `scheduled_events_failed_waiting` (set aside as `failed`) as warnings, which is what an alert watches. Without it no reminder or SLA expiry ever fires, so do not set it to `false` in a deployed environment. A `failed` row is never retried by the worker: the alert repeats every 15 minutes (`SCHEDULER_ALERT_SECONDS`) until someone sets the row back to `scheduled` (or `cancelled`) by hand. Several workers may run it (a row is delivered once) |
-| `WORKER_TEMPORAL_ENABLED` | default `false`. `true` runs the Temporal worker in this process (ADR-0010, spike: only a hello workflow so far). `TEMPORAL_ADDRESS` (`localhost:7233`), `TEMPORAL_NAMESPACE` (`default`) and `TEMPORAL_TASK_QUEUE` (`onboarding`) say where it connects. Start a local server with `docker compose -f compose.temporal.yaml up` (it stores its data in your local PostgreSQL, in its own databases; set `TEMPORAL_DB_USER` and `TEMPORAL_DB_PASSWORD` in your shell first; UI on http://localhost:8233) |
-| `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process; each claimed onboarding is evaluated (see "The controller slice") |
+| `WORKER_ENGINE` | `temporal` starts the workflows, the bridge and the activities in this process (unset: HTTP only; `WORKER_TEMPORAL_ENABLED=true` does the same). `legacy` and the old loop flags are refused. `TEMPORAL_ADDRESS` (`localhost:7233`), `TEMPORAL_NAMESPACE` (`default`), `TEMPORAL_TASK_QUEUE` (`onboarding`), `TEMPORAL_UI_URL` (link on the runner page), `TEMPORAL_TLS` with `TEMPORAL_TLS_CA_FILE`, `TEMPORAL_TLS_CERT_FILE`, `TEMPORAL_TLS_KEY_FILE` (mutual TLS) or `TEMPORAL_API_KEY` (Cloud), `TEMPORAL_ADOPT_ON_START` (default true: wake every open case at start). `EXECUTOR_SEND_TIMEOUT_SECONDS` (60) bounds one send. Retry limit and back-off come from `outbox_max_attempts` and `outbox_retry_base_seconds`. Local server: `temporal server start-dev`. See `infra/devops/docs/temporal-operations.md` |
 | `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below); the service refuses to start unless `ENVIRONMENT=local` |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
@@ -373,13 +380,13 @@ It is triggered the way the controller is:
 
 1. **Signal.** When an evaluation queued actions, the controller sends `pg_notify('workflow_outbox')` in the same
    transaction (`notify_outbox`), so it is delivered when that transaction commits.
-2. **Scan.** `run_executor` wakes on the signal, or on a timer if none came (`EXECUTOR_FALLBACK_SECONDS`, 30). The
-   signal is only a hint and can be lost; the timer guarantees a row is found, and it is what finds a *failed* row
-   whose backoff has passed (time passing is not an event).
+2. **Wake.** (Historical: `run_executor` is removed.) Now the workflow's `evaluate_and_apply` returns the ids of the
+   rows to send and the workflow runs one `execute_action` per row; Temporal's retry back-off finds a *failed* row
+   again (time passing is not an event).
 3. **Claim and send.** `scan_outbox` claims one due row at a time (`FOR UPDATE SKIP LOCKED`, in its own short
    transaction: the row becomes `processing` with `claimed_at` and `claimed_by`, and the lock is released), sends it
    with the sender of its type, and repeats until nothing is due. Several executors are safe. A row left
-   `processing` by an executor that died is claimed again after `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300).
+   `processing` by a worker that died is claimed again after twice `EXECUTOR_SEND_TIMEOUT_SECONDS` (120).
 
 **Factory of senders** (`executor/`): the same pattern as the prerequisite actions. A sender is a class that declares
 its `action_type` and the `payload_model` its payload must fit, and does its work in `send`; the `SenderFactory` picks
@@ -646,10 +653,11 @@ $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/<database>'  
 .\scripts\dev-start.ps1                     # background, waits for /ready, prints the test page link
 ```
 
-`dev-start.ps1` turns on the Workflow Runner and the consumer (`-NoConsumer` leaves the consumer off) and uses a local
+`dev-start.ps1` turns on the Workflow Runner and `WORKER_ENGINE=temporal` (`-NoTemporal` serves only HTTP; it needs a
+Temporal server at `localhost:7233`) and uses a local
 development token unless `WORKFLOW_RUNNER_TOKEN` is set. It refuses to start while 8004 is in use. Output goes to
 `logs/worker-dev.log` (git-ignored). Run `dev-stop.ps1` before every start, because an instance that is still
-running keeps its old code and its consumer keeps claiming events from the same database. One server is several
+running keeps its old code and its worker keeps taking the cases from the same database. One server is several
 `python.exe` processes; the stop script ends all of them and leaves other Python programs alone.
 
 ## Develop

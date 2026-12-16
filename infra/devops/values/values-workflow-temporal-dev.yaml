@@ -1,22 +1,22 @@
 # The workflow runner driven by Temporal (ADR-0010) on the dev cluster. UNTESTED in a cluster: it was written
 # against the local Temporal dev server only (see docs/temporal-operations.md for what is and is not verified).
 #
-# An overlay on values-workflow-dev.yaml, same release (onboarding-workflow):
+# REQUIRED for a runner that does anything: the inbox consumer, the executor and the scheduler were removed, so
+# without this overlay the worker only serves HTTP. An overlay on values-workflow-dev.yaml, same release:
 #
 #   helm upgrade --install onboarding-workflow infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
 #     -f infra/devops/values/values-workflow-dev.yaml \
 #     -f infra/devops/values/values-workflow-temporal-dev.yaml \
 #     --set global.registry=... --set global.imageTag=<short SHA> --rollback-on-failure --timeout 10m
 #
-# Temporal replaces the inbox consumer, the action executor and the scheduler: run only one set, never both.
+# Temporal replaced the inbox consumer, the action executor and the scheduler (removed in phase 10).
 # The worker still takes events through the event door (POST /events) and still runs the runner page.
 
 services:
   workflow-runner:
     config:
-      # The cut-over switch: `temporal` forces the inbox consumer, the executor and the scheduler off (even
-      # if the base values turn them on) and, at start, wakes every open case so each gets its workflow.
-      # Rolling back is one line: WORKER_ENGINE: legacy (the cases' state is in PostgreSQL either way).
+      # `temporal` starts the workflows and, at start, wakes every open case so each gets its workflow
+      # (the cases' state is in PostgreSQL, so adopting one is only starting its workflow).
       WORKER_ENGINE: temporal
       # One namespace per environment (the namespace is the isolation boundary: histories, quotas, access).
       TEMPORAL_NAMESPACE: onboard-dev
