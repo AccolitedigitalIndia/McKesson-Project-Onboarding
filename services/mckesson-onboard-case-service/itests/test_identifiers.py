@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import httpx
@@ -88,3 +89,25 @@ async def test_an_external_ref_needs_a_case_and_a_system(
     assert missing.status_code == 404
     bad = await client.put(f"/cases/{case}/external-refs", json={"system": "Bad System", "id": "1"})
     assert bad.status_code == 422
+
+
+async def test_two_onboardings_putting_one_id_at_once_give_one_409_and_one_owner(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    """The lock is per case, so the owner check alone cannot stop two cases racing for one id."""
+    first = (await make_case(client, tenant))["case_uid"]
+    second = (await make_case(client, tenant))["case_uid"]
+    body = {"system": "docusign", "id": sf_id()}
+    a, b = await asyncio.gather(
+        client.put(f"/cases/{first}/external-refs", json=body),
+        client.put(f"/cases/{second}/external-refs", json=body),
+    )
+    assert sorted([a.status_code, b.status_code]) == [204, 409]
+    loser = a if a.status_code == 409 else b
+    assert loser.json()["code"] == "external_ref_in_use"
+    held = await rows(
+        seeded_database,
+        "SELECT count(*) FROM runtime.external_ref WHERE system='docusign' AND external_id=:e",
+        e=body["id"],
+    )
+    assert held == [(1,)]

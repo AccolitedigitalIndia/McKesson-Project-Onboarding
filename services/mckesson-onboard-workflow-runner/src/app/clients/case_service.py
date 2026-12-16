@@ -38,7 +38,7 @@ class CaseServiceClient(ServiceClient):
     async def create_case(
         self, *, tenant_uid: uuid.UUID, opportunity_id: str, customer_type: str
     ) -> CaseRef:
-        response = await self._call(
+        response = await self._call_required(
             "create_case",
             "POST",
             "/cases",
@@ -48,7 +48,6 @@ class CaseServiceClient(ServiceClient):
                 "customer_type": customer_type,
             },
         )
-        assert response is not None
         return _ref(response.json())
 
     async def case_by_opportunity(self, opportunity_id: str) -> CaseRef | None:
@@ -91,8 +90,7 @@ class CaseServiceClient(ServiceClient):
         await self._call("start_workflow", "POST", f"/cases/{case_uid}/workflow/start")
 
     async def validate_records(self, case_uid: uuid.UUID, body: dict[str, Any]) -> list[str]:
-        response = await self._call(
+        response = await self._call_required(
             "validate_records", "POST", f"/cases/{case_uid}/records/validate", json=body
         )
-        assert response is not None
         return [str(p) for p in response.json()["problems"]]

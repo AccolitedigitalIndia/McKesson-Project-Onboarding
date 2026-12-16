@@ -33,17 +33,16 @@ class UserServiceClient(ServiceClient):
     async def create_tenant(
         self, *, tenant_code: str, name: str, salesforce_account_id: str
     ) -> TenantResult:
-        response = await self._call(
+        response = await self._call_required(
             "create_tenant",
             "POST",
-            "/tenants",
+            "/tenant",
             json={
                 "tenant_code": tenant_code,
                 "name": name,
                 "salesforce_account_id": salesforce_account_id,
             },
         )
-        assert response is not None
         body = response.json()
         return TenantResult(uuid.UUID(body["tenant_uid"]), bool(body["created"]))
 
@@ -63,15 +62,15 @@ class UserServiceClient(ServiceClient):
             body["last_name"] = last_name
         if current_user_uid is not None:
             body["current_user_uid"] = str(current_user_uid)
-        response = await self._call(
+        response = await self._call_required(
             "primary_contact", "PUT", f"/tenants/{tenant_uid}/primary-contact", json=body
         )
-        assert response is not None
         out = response.json()
         return ContactResult(uuid.UUID(out["user_uid"]), out["outcome"], bool(out["is_primary"]))
 
     async def primary_users(self, tenant_uid: uuid.UUID) -> PrimaryUsers:
-        response = await self._call("primary_users", "GET", f"/tenants/{tenant_uid}/primary-users")
-        assert response is not None
+        response = await self._call_required(
+            "primary_users", "GET", f"/tenants/{tenant_uid}/primary-users"
+        )
         out = response.json()
         return PrimaryUsers([uuid.UUID(u) for u in out["user_uids"]], int(out["member_count"]))

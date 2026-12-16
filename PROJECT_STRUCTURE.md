@@ -17,8 +17,8 @@ McKesson customer onboarding transformation: AI-assisted onboarding for pharmace
    +-- apps/mckesson-onboard-bff-internal  (FastAPI)             staff admin / "me" routes (small)
           |  internal HTTP (service tokens / X-API-Key)
           v
-   +-- services/mckesson-onboard-user-service        users, tenants, roles, permissions (owns writes to onboard.user*)
-   +-- services/mckesson-onboard-case-service        onboarding cases: the case, its sites, start values, identifiers, workflow init/start (owns writes to runtime.onboarding_case*)
+   +-- services/mckesson-onboard-user-service        users, tenants, roles, permissions (owns writes to onboard.user*, onboard.tenant and the Salesforce Account number of a tenant in runtime.tenant_id)
+   +-- services/mckesson-onboard-case-service        onboarding cases: the case, its sites, start values, identifiers, workflow init/start (owns writes to runtime.onboarding_case*, external_ref and the NPI row of runtime.tenant_id; the case's primary_user_uid must be a member of its tenant)
    +-- services/mckesson-onboard-invitation-service  invites a user via user-service + Okta (no DB of its own)
           |
           v

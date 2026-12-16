@@ -352,8 +352,17 @@ class UserRepository:
         with another number, or an internal tenant, is a 409 `tenant_code_taken`. A request that
         loses a race on the number or the code finds the winner's tenant.
         """
+        # One writer at a time per Salesforce Account and per tenant code until the transaction
+        # ends: two requests for one account, or for one code, cannot both pass the checks below.
+        # Always the account first, then the code, so two requests cannot lock in opposite order.
+        for key in (f"sfacct:{salesforce_account_id}", f"tcode:{tenant_code}"):
+            await self._session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:k AS text), 1))"),
+                {"k": key},
+            )
         known = await self._tenant_of_number(salesforce_account_id)
         if known is not None:
+            await self._session.commit()
             return known, False
         by = actor or SYSTEM_USER_UID
         try:
@@ -401,7 +410,11 @@ class UserRepository:
             # A simultaneous request made the tenant or took the number first: use theirs.
             winner = await self._tenant_of_number(salesforce_account_id)
             if winner is None:
-                raise
+                # Not a lost race on the number (the locks above serialize those): the code is
+                # taken.
+                raise ApiError(
+                    409, "tenant_code_taken", "That tenant code belongs to another customer"
+                ) from None
             await self._session.commit()
             return winner, False
         await self._session.commit()

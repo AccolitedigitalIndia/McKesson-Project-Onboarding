@@ -251,6 +251,42 @@ async def test_a_database_that_lost_the_system_user_gets_it_back_and_the_release
         await _rebuild()
 
 
+async def test_the_release_then_wfe_0011_give_the_start_event_its_final_rows(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real path: the release loads E01 (old creation rows disabled at 13 to 17), WFE_0011 adds the
+    gate and shifts the first two rows."""
+    try:
+        await _release_v1(engine, monkeypatch)
+        async with engine.connect() as c:
+            got = [
+                tuple(r)
+                for r in (
+                    await c.execute(
+                        text(
+                            "SELECT a.position, a.action_type, a.enabled "
+                            "FROM config.event_prerequisite_action a "
+                            "JOIN config.event_definition d ON d.uid = a.event_definition_uid "
+                            "WHERE d.event_type = 'salesforce.opportunity.secure_voc' ORDER BY a.position"
+                        )
+                    )
+                ).all()
+            ]
+        assert got == [
+            (1, "check_start_event", True),
+            (2, "create_tenant", True),
+            (3, "create_onboarding", True),
+            (13, "record_values", False),
+            (14, "add_external_ref", False),
+            (15, "create_user", False),
+            (16, "record_identifier", False),
+            (17, "create_account", False),
+        ]
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
 async def test_running_it_again_changes_nothing_and_a_downgrade_keeps_the_workflow(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

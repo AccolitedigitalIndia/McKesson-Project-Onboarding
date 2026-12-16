@@ -89,11 +89,12 @@ ON CONFLICT (event_type) DO NOTHING;
 -- record_values, record_decision, record_document, add_external_ref); all but create_account and record_document are written, and
 -- a row for one of those is refused. Every runtime row carries the tenant of its onboarding.
 -- E01, the opportunity reaching Secure VOC (the event carries tenant.name and contact.email):
---   1 create_tenant       the customer's new tenant, external, its code made from the opportunity id (one tenant for each onboarding)
+--   1 create_tenant       the customer's tenant, found or made by user-service from the Salesforce Account
 --   2 create_onboarding   the onboarding for the opportunity, in that tenant, on the published workflow of the customer type
---   3 record_values       the envelope's values, as version 1 of the onboarding's values, from Sales
---   4 add_external_ref    the opportunity id against the onboarding, so later events from Salesforce find it
---   5 create_user         the contact as the primary user of the tenant, in the status pending_approval: recorded, not invited
+--  13 to 17 record_values, add_external_ref, create_user, record_identifier, create_account: DISABLED. Step S01 of the workflow
+--           now makes these records through user-service and case-service. The rows stay because later events still use these action types.
+-- Migration WFE_0011 puts check_start_event (the start event's shape and the existing-customer gate) at position 1 and moves
+-- create_tenant and create_onboarding to 2 and 3: the check constraint that allows that action type is widened by the same migration.
 -- command_center.contact.decided (E37, S21 Contact approval): Sales Ops approves or rejects the contact.
 --   1 record_decision     a decision of kind contact_approval, its outcome the event's status (approved or rejected)
 -- The same value or decision sent again changes nothing, and a different one becomes the next version.

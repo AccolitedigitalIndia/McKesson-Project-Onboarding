@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1.7
 
-# The user service: CRUD for users in the shared onboard schema. Internal-only (never exposed to
+# The case service: the onboarding case and its records in the shared onboard/runtime schemas. Internal-only (never exposed to
 # a browser). It does NOT run migrations: the db-migrate image owns the schema.
 #
 # Build context is the repo root, because the service uses the shared mckesson_db package:
 #   docker build -f services/mckesson-onboard-case-service/Dockerfile -t mckesson/case-service:local .
-#   docker run --rm -p 8006:8006 -e DATABASE_URL=postgresql://user:pass@host:5432/db -e 'CASE_SERVICE_TOKENS={"bff-internal":"<24+ chars>"}' \
+#   docker run --rm -p 8006:8006 -e DATABASE_URL=postgresql://user:pass@host:5432/db -e 'CASE_SERVICE_TOKENS={"workflow-runner":"<24+ chars>"}' \
 #     mckesson/case-service:local
 FROM python:3.11-slim AS builder
 

@@ -10,12 +10,12 @@ Same layering as user-service: `routes/` -> `service.py` (logic and logging) -> 
 Every route is idempotent. Errors are `{"code", "message"}`.
 
 Settings: `DATABASE_URL`, `CASE_SERVICE_TOKENS` (JSON `{"workflow-runner": "<24+ chars>"}`),
-`ENVIRONMENT` (unset counts as production), `ENABLE_DOCS`, `DB_POOL_SIZE`.
+`ENABLE_DOCS`, `DB_POOL_SIZE`.
 It runs no migrations (the db-migrate image owns the schema).
 
 ## Routes
 
-All need `X-Service-Token` (the workflow runner's key); `X-Actor-Uid` is attribution only. Every
+All need `X-Service-Token` (the workflow runner's key); `X-Actor-Uid` is sent by the runner and not used yet (writes are attributed to the system user). Every
 route is idempotent. Errors are `{"code", "message"}` (a validation failure is 422
 `validation_error` naming fields, never values). A malformed uid in the path is 422.
 `KEY` = `^[a-z0-9_]+$`, at most 60 characters.
@@ -25,7 +25,7 @@ route is idempotent. Errors are `{"code", "message"}` (a validation failure is 4
 | `POST /cases` | `{"tenant_uid": uuid, "opportunity_id": str(1..100), "customer_type": KEY}` | `201` `{"case_uid", "tenant_uid", "created": true}`; the opportunity already has a case: `200` `{... "created": false}` | 422 `unknown_customer_type`, 422 `tenant_not_found`, 409 `no_workflow` |
 | `GET /cases/by-opportunity/{opportunity_id}` | - | `200` `{"case_uid", "tenant_uid"}` | 404 `case_not_found` |
 | `GET /cases/{uid}` | - | `200` `{"case_uid", "tenant_uid", "opportunity_id", "primary_user_uid": uuid\|null, "status"}` | 404 `case_not_found` |
-| `PUT /cases/{uid}/primary-user` | `{"user_uid": uuid}` | `200` the case summary (as `GET /cases/{uid}`) | 404 `case_not_found`, 422 `user_not_found` |
+| `PUT /cases/{uid}/primary-user` | `{"user_uid": uuid}` | `200` the case summary (as `GET /cases/{uid}`) | 404 `case_not_found`, 422 `user_not_in_tenant` (the user is not a member of the case's tenant, or does not exist) |
 | `PUT /cases/{uid}/accounts` | `{"accounts": [{"key": KEY, "name": str, "parent": KEY\|null, "salesforce_id": str\|null, "address": object\|null, "dea_number": str\|null, "license_state": str\|null, "license_type": str\|null}], "source_system": KEY = "salesforce"}`; exactly one entry without `parent`, unique keys, a child's parent is that entry | `200` `{"accounts_created": int, "accounts": int}` (a repeat: `accounts_created` 0). Also writes each Salesforce id to `external_ref` and each site's values (source `sales`) | 404 `case_not_found`, 409 `salesforce_id_in_use` (nothing is made), 422 `invalid_site_value` |
 | `PUT /cases/{uid}/start-values` | `{"values": {KEY: any}, "source": "sales" (a `ValueSource`), "source_system": KEY = "salesforce"}` | `200` `{"values_recorded": int}`. Baseline: a field with a value is left alone | 404 `case_not_found`, 422 `invalid_values` (keys only) |
 | `PUT /cases/{uid}/identifiers` | `{"identifiers": {"npi": str(1..100)}, "source_system": KEY = "salesforce", "status": "unverified"\|"verified" = "unverified"}` | `200` `{"identifiers_recorded": int}` | 404 `case_not_found`, 422 `identifier_not_allowed` (any type but `npi`) |

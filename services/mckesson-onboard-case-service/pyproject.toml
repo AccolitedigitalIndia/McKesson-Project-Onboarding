@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "mckesson-onboard-case-service"
 version = "0.1.0"
-description = "Internal-only service: CRUD for users in the shared onboard schema"
+description = "Internal-only service: the onboarding case and its records (REST), called by the workflow runner"
 package-mode = false
 
 [tool.poetry.dependencies]
@@ -44,7 +44,14 @@ known-first-party = ["app"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
+mypy_path = "src:../../packages/python/mckesson-onboard-logging/src"
+explicit_package_bases = true
 plugins = ["pydantic.mypy"]
+
+# mckesson_logging imports these optional instrumentations only when a service opts into them.
+[[tool.mypy.overrides]]
+module = ["opentelemetry.instrumentation.*"]
+ignore_missing_imports = true
 
 [build-system]
 requires = ["poetry-core"]

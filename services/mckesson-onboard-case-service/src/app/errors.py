@@ -21,7 +21,10 @@ class ApiError(Exception):
         self.message = message
 
 
-_BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {}
+_BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
+    "onboarding_case_tenant_uid_fk": (422, "tenant_not_found", "The tenant does not exist"),
+    "onboarding_case_primary_user_uid_fkey": (422, "user_not_found", "The user does not exist"),
+}
 
 
 def _constraint_name(exc: IntegrityError) -> str | None:
@@ -86,6 +89,13 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse({"code": exc.code, "message": exc.message}, status_code=exc.status_code)
+
+    @app.exception_handler(IntegrityError)
+    async def _integrity(_: Request, exc: IntegrityError) -> JSONResponse:
+        mapped = map_integrity_error(exc)
+        return JSONResponse(
+            {"code": mapped.code, "message": mapped.message}, status_code=mapped.status_code
+        )
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:

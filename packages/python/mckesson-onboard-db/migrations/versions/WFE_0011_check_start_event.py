@@ -17,6 +17,9 @@ The step can be repeated: it finds the rows by their type and does nothing once 
 Downgrade removes the check row, puts the two rows back at 1 and 2, drops the column and narrows the
 check. The primary users it forgets are still the users of the tenant.
 
+There is no WFE_0010 (an earlier version of this change had one and it was dropped): the release loads
+E01 with the old creation rows already disabled at positions 13 to 17, so nothing has to move them.
+
 Revision ID: WFE_0011
 Revises: WFE_0009
 """

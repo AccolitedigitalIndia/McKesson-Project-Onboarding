@@ -75,7 +75,8 @@ def coerce(data_type: str, value: Any) -> tuple[str, Any] | None:
     if column == "value_numeric":
         if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
             return None
-        return column, Decimal(str(value))
+        number = Decimal(str(value))
+        return (column, number) if number.is_finite() else None  # NaN and Infinity are no amounts
     if column == "value_boolean":
         return (column, value) if isinstance(value, bool) else None
     if column == "value_date":
@@ -252,15 +253,16 @@ class CaseRepository:
         system: str,
         external_id: str,
         account_uid: uuid.UUID | None = None,
-    ) -> None:
+    ) -> bool:
         """Record an id of another system against the onboarding (or one of its accounts), so
-        later events can find it."""
-        await self.session.execute(
+        later events can find it. False when the id was already there (this onboarding's own, or
+        another one's: the caller finds out which with ``external_ref_owner``)."""
+        inserted = await self.session.execute(
             text(
                 "INSERT INTO runtime.external_ref (created_by, updated_by, tenant_uid, "
                 "onboarding_case_uid, onboarding_case_account_uid, system, external_id) "
                 "VALUES (:sys, :sys, :t, :c, :a, :s, :e) "
-                "ON CONFLICT (system, external_id) DO NOTHING"
+                "ON CONFLICT (system, external_id) DO NOTHING RETURNING 1"
             ),
             {
                 "sys": SYSTEM,
@@ -271,6 +273,7 @@ class CaseRepository:
                 "e": external_id,
             },
         )
+        return inserted.first() is not None
 
     async def external_ref_owner(self, system: str, external_id: str) -> uuid.UUID | None:
         """The onboarding that already holds this id of that system."""

@@ -63,6 +63,14 @@ class CaseService:
             tenant_uid, opportunity_id, customer_type_uid, version
         )
         await self._repo.commit()
+        if not created and case.tenant_uid != tenant_uid:
+            # The caller made (or found) another tenant for this opportunity: the case keeps its own
+            log.warning(
+                "onboarding_case_found_in_other_tenant",
+                onboarding_case_uid=case.uid,
+                tenant_uid=case.tenant_uid,
+                requested_tenant_uid=tenant_uid,
+            )
         log.info(
             "onboarding_case_created" if created else "onboarding_case_found",
             onboarding_case_uid=case.uid,
@@ -141,11 +149,34 @@ class CaseService:
                 f"The Salesforce Account id of {entry.key} already belongs to another onboarding",
             )
 
+    async def _add_ref(
+        self,
+        case: CaseRef,
+        system: str,
+        external_id: str,
+        code: str,
+        account_uid: uuid.UUID | None = None,
+    ) -> None:
+        """Record the id. The owner checks run before this under a lock of one case only, so two
+        onboardings can still reach the insert together: the one that finds the id taken by another
+        onboarding is refused, never left without the id."""
+        if await self._repo.add_external_ref(case, system, external_id, account_uid):
+            return
+        owner = await self._repo.external_ref_owner(system, external_id)
+        if owner is not None and owner != case.uid:
+            raise ApiError(409, code, "That id already belongs to another onboarding")
+
     async def _account_extras(
         self, case: CaseRef, entry: AccountIn, account_uid: uuid.UUID, source_system: str
     ) -> None:
         if entry.salesforce_id:
-            await self._repo.add_external_ref(case, "salesforce", entry.salesforce_id, account_uid)
+            await self._add_ref(
+                case,
+                "salesforce",
+                entry.salesforce_id,
+                "salesforce_id_in_use",
+                account_uid,
+            )
         await self._site_values(case, entry, account_uid, source_system)
 
     async def _site_values(
@@ -247,7 +278,9 @@ class CaseService:
             raise ApiError(
                 409, "external_ref_in_use", "That id already belongs to another onboarding"
             )
-        await self._repo.add_external_ref(CaseRef(row.uid, row.tenant_uid), system, external_id)
+        await self._add_ref(
+            CaseRef(row.uid, row.tenant_uid), system, external_id, "external_ref_in_use"
+        )
         await self._repo.commit()
         log.info(
             "case_external_ref_put",

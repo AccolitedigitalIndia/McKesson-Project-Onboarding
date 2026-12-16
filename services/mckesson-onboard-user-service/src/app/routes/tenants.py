@@ -17,13 +17,13 @@ from app.schemas import (
 )
 from app.service import UserService
 
-router = APIRouter(prefix="/tenants", tags=["tenants"])
+router = APIRouter(tags=["tenants"])
 
 Service = Annotated[UserService, Depends(get_user_service)]
 Actor = Annotated[uuid.UUID | None, Depends(get_actor_uid)]
 
 
-@router.post("", response_model=TenantOut, status_code=201)
+@router.post("/tenant", response_model=TenantOut, status_code=201)
 @trusted_service_for(WORKFLOW_RUNNER)
 async def create_tenant(
     body: TenantCreate, service: Service, actor: Actor, response: Response
@@ -38,7 +38,7 @@ async def create_tenant(
     return TenantOut(tenant_uid=tenant_uid, created=created)
 
 
-@router.put("/{tenant_uid}/primary-contact", response_model=PrimaryContactOut)
+@router.put("/tenants/{tenant_uid}/primary-contact", response_model=PrimaryContactOut)
 @trusted_service_for(WORKFLOW_RUNNER)
 async def put_primary_contact(
     tenant_uid: uuid.UUID, body: PrimaryContact, service: Service, actor: Actor
@@ -64,7 +64,7 @@ async def put_primary_contact(
     return PrimaryContactOut(user_uid=user_uid, outcome=outcome, is_primary=is_primary)
 
 
-@router.get("/{tenant_uid}/primary-users", response_model=PrimaryUsersOut)
+@router.get("/tenants/{tenant_uid}/primary-users", response_model=PrimaryUsersOut)
 @trusted_service_for(WORKFLOW_RUNNER)
 async def primary_users(tenant_uid: uuid.UUID, service: Service) -> PrimaryUsersOut:
     """The tenant's primary users and its number of external members (the runner's check that an

@@ -41,15 +41,26 @@ class FakeRepo:
     async def case_by_uid(self, uid: uuid.UUID) -> CaseRow | None:
         return CaseRow(CASE, TENANT, "006X", None, "active") if uid == CASE else None
 
+    owner_calls: int = 0
+    owner_after_check: uuid.UUID | None = None  # who holds the id once the first check is past
+
     async def external_ref_owner(self, system: str, ext: str) -> uuid.UUID | None:
+        self.owner_calls += 1
+        if self.owner_calls > 1 and self.owner_after_check is not None:
+            return self.owner_after_check
         return self.owners.get(ext)
 
     async def create_account(self, case: CaseRef, key: str, name: str, parent: Any) -> Any:
         self.written.append(f"account:{key}")
         return uuid.uuid4(), True
 
-    async def add_external_ref(self, *a: Any, **k: Any) -> None:
+    taken_at_insert: bool = False  # another onboarding got the id between the check and the insert
+
+    async def add_external_ref(self, *a: Any, **k: Any) -> bool:
+        if self.taken_at_insert:
+            return False
         self.written.append("ref")
+        return True
 
     async def data_fields(self, keys: list[str]) -> dict[str, DataField]:
         return {k: v for k, v in self.fields.items() if k in keys}
@@ -58,7 +69,11 @@ class FakeRepo:
         self.written.append("value")
         return True
 
+    existing_case: CaseRef | None = None
+
     async def create_case(self, *a: Any) -> tuple[CaseRef, bool]:
+        if self.existing_case is not None:
+            return self.existing_case, False
         return CaseRef(CASE, TENANT), True
 
     async def commit(self) -> None:
@@ -165,3 +180,68 @@ def test_the_account_list_needs_exactly_one_parent_and_unique_keys() -> None:
 def test_an_identifier_of_an_unknown_type_is_refused_by_the_schema() -> None:
     with pytest.raises(ValueError, match="known type"):
         IdentifiersPut(identifiers={"passport": "1"})
+
+
+def test_a_number_that_is_not_finite_does_not_fit_a_numeric_field() -> None:
+    from app.repository import coerce
+
+    assert coerce("numeric", float("nan")) is None
+    assert coerce("numeric", float("inf")) is None
+    assert coerce("numeric", float("-inf")) is None
+    assert coerce("numeric", 12.5) is not None
+
+
+def test_only_the_tenant_and_user_foreign_keys_are_mapped_to_a_refusal() -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    from app.errors import map_integrity_error
+
+    class Driver(Exception):
+        def __init__(self, constraint_name: str) -> None:
+            super().__init__("x")
+            self.constraint_name = constraint_name
+
+    def error(name: str) -> IntegrityError:
+        return IntegrityError("stmt", {}, Driver(name))
+
+    tenant = map_integrity_error(error("onboarding_case_tenant_uid_fk"))
+    assert (tenant.status_code, tenant.code) == (422, "tenant_not_found")
+    user = map_integrity_error(error("onboarding_case_primary_user_uid_fkey"))
+    assert (user.status_code, user.code) == (422, "user_not_found")
+    other = map_integrity_error(error("onboarding_case_customer_type_uid_fk"))
+    assert (other.status_code, other.code) == (500, "database_error")
+
+
+async def test_an_id_taken_by_another_onboarding_between_the_check_and_the_insert_is_a_409() -> (
+    None
+):
+    other = uuid.uuid4()
+    repo = FakeRepo(taken_at_insert=True, owner_after_check=other)
+    with pytest.raises(ApiError) as caught:
+        await service(repo).put_accounts(
+            CASE, [AccountIn(key="parent", name="P", salesforce_id="001RACE")], "salesforce"
+        )
+    assert (caught.value.status_code, caught.value.code) == (409, "salesforce_id_in_use")
+    assert repo.committed == 0
+
+
+async def test_an_id_this_onboarding_already_holds_is_not_a_conflict_when_the_insert_skips_it() -> (
+    None
+):
+    repo = FakeRepo(taken_at_insert=True, owner_after_check=CASE)
+    made, total = await service(repo).put_accounts(
+        CASE, [AccountIn(key="parent", name="P", salesforce_id="001MINE")], "salesforce"
+    )
+    assert (made, total) == (1, 1)
+
+
+async def test_an_existing_case_in_another_tenant_is_returned_and_logged() -> None:
+    from structlog.testing import capture_logs
+
+    other = uuid.uuid4()
+    repo = FakeRepo(existing_case=CaseRef(CASE, other))
+    with capture_logs() as captured:
+        case, created = await service(repo).create_case(TENANT, "006X", "gpo")
+    assert (case.tenant_uid, created) == (other, False)
+    warned = [e for e in captured if e["event"] == "onboarding_case_found_in_other_tenant"]
+    assert warned and warned[0]["requested_tenant_uid"] == TENANT

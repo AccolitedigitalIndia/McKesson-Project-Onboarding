@@ -1,4 +1,4 @@
-"""POST /tenants: the customer tenant of an onboarding, found or made by its Salesforce Account."""
+"""POST /tenant: the customer tenant of an onboarding, found or made by its Salesforce Account."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ async def test_a_new_tenant_is_created_with_its_number(
     client: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
     payload = body()
-    response = await client.post("/tenants", json=payload)
+    response = await client.post("/tenant", json=payload)
     assert response.status_code == 201
     out = response.json()
     assert out["created"] is True
@@ -67,8 +67,8 @@ async def test_the_same_account_again_finds_the_tenant(
     client: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
     payload = body()
-    first = (await client.post("/tenants", json=payload)).json()
-    again = await client.post("/tenants", json=payload)
+    first = (await client.post("/tenant", json=payload)).json()
+    again = await client.post("/tenant", json=payload)
     assert again.status_code == 200
     assert again.json() == {"tenant_uid": first["tenant_uid"], "created": False}
 
@@ -77,8 +77,8 @@ async def test_a_returning_customer_gets_its_tenant_whatever_the_code(
     client: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
     payload = body()
-    first = (await client.post("/tenants", json=payload)).json()
-    again = await client.post("/tenants", json={**payload, "tenant_code": body()["tenant_code"]})
+    first = (await client.post("/tenant", json=payload)).json()
+    again = await client.post("/tenant", json={**payload, "tenant_code": body()["tenant_code"]})
     assert again.status_code == 200
     assert again.json()["tenant_uid"] == first["tenant_uid"]
 
@@ -87,9 +87,9 @@ async def test_a_code_held_by_another_customer_is_refused(
     client: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:
     first = body()
-    await client.post("/tenants", json=first)
+    await client.post("/tenant", json=first)
     other = body(code=first["tenant_code"])
-    response = await client.post("/tenants", json=other)
+    response = await client.post("/tenant", json=other)
     assert response.status_code == 409
     assert response.json()["code"] == "tenant_code_taken"
 
@@ -108,7 +108,7 @@ async def test_a_code_with_no_number_gets_the_number_attached(
                 {"c": payload["tenant_code"]},
             )
         ).scalar_one()
-    response = await client.post("/tenants", json=payload)
+    response = await client.post("/tenant", json=payload)
     assert response.status_code == 200
     assert response.json() == {"tenant_uid": str(uid), "created": False}
     assert await numbers(engine, str(uid)) == [
@@ -127,7 +127,7 @@ async def test_two_simultaneous_requests_make_one_tenant(
             transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
         ) as c:
             a, b = await asyncio.gather(
-                c.post("/tenants", json=payload), c.post("/tenants", json=payload)
+                c.post("/tenant", json=payload), c.post("/tenant", json=payload)
             )
     assert sorted([a.status_code, b.status_code]) == [200, 201]
     assert a.json()["tenant_uid"] == b.json()["tenant_uid"]
@@ -145,7 +145,7 @@ async def test_two_simultaneous_requests_for_one_account_make_one_tenant_whateve
             transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
         ) as c:
             a, b = await asyncio.gather(
-                c.post("/tenants", json=first), c.post("/tenants", json=second)
+                c.post("/tenant", json=first), c.post("/tenant", json=second)
             )
     assert sorted([a.status_code, b.status_code]) == [200, 201]
     assert a.json()["tenant_uid"] == b.json()["tenant_uid"]
@@ -163,9 +163,9 @@ async def test_missing_fields_are_422(client: httpx.AsyncClient) -> None:
     for missing in ("tenant_code", "name", "salesforce_account_id"):
         payload = body()
         del payload[missing]
-        assert (await client.post("/tenants", json=payload)).status_code == 422
+        assert (await client.post("/tenant", json=payload)).status_code == 422
     assert (
-        await client.post("/tenants", json={**body(), "tenant_code": "bad code"})
+        await client.post("/tenant", json={**body(), "tenant_code": "bad code"})
     ).status_code == 422
 
 
@@ -174,6 +174,63 @@ async def test_only_the_workflow_runner_may_call(
 ) -> None:
     # the admin service's key opens other routes, not this one
     response = await client.post(
-        "/tenants", json=body(), headers={"x-service-token": TEST_SERVICE_TOKEN}
+        "/tenant", json=body(), headers={"x-service-token": TEST_SERVICE_TOKEN}
     )
     assert response.status_code == 403
+
+
+async def test_two_simultaneous_requests_for_one_code_and_different_accounts_give_one_409(
+    database_url: str, engine: AsyncEngine
+) -> None:
+    first = body()
+    second = body(code=first["tenant_code"])
+    app = create_app(make_settings(database_url))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
+        ) as c:
+            a, b = await asyncio.gather(
+                c.post("/tenant", json=first), c.post("/tenant", json=second)
+            )
+    assert sorted([a.status_code, b.status_code]) == [201, 409]
+    loser = a if a.status_code == 409 else b
+    assert loser.json()["code"] == "tenant_code_taken"
+    async with engine.connect() as conn:
+        held = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM runtime.tenant_id t "
+                    "JOIN onboard.tenant o ON o.uid = t.tenant_uid WHERE o.tenant_code = :c"
+                ),
+                {"c": first["tenant_code"]},
+            )
+        ).scalar_one()
+    assert held == 1  # one tenant never holds two Salesforce accounts
+
+
+async def test_two_accounts_adopting_one_numberless_tenant_give_one_409(
+    database_url: str, engine: AsyncEngine
+) -> None:
+    first = body()
+    second = body(code=first["tenant_code"])
+    async with engine.begin() as conn:  # a tenant an invitation made: a code and no number yet
+        await conn.execute(
+            text(
+                "INSERT INTO onboard.tenant "
+                "(tenant_code, tenant_type, name, created_by, updated_by) "
+                "VALUES (:c, 'external', 'Invited', 'ffffffff-ffff-ffff-ffff-ffffffffffff', "
+                "'ffffffff-ffff-ffff-ffff-ffffffffffff')"
+            ),
+            {"c": first["tenant_code"]},
+        )
+    app = create_app(make_settings(database_url))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
+        ) as c:
+            a, b = await asyncio.gather(
+                c.post("/tenant", json=first), c.post("/tenant", json=second)
+            )
+    assert sorted([a.status_code, b.status_code]) == [200, 409]

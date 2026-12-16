@@ -60,6 +60,9 @@ services:
       # worker) no longer reads a single shared key (the first image, c350dca, read WORKFLOW_WORKER_TOKEN): it refuses
       # to start without this.
       - { objectName: dev-workflow-runner-tokens, envName: WORKFLOW_RUNNER_TOKENS }
+      # TODO(MPL-1061, before this image is deployed): the runner refuses to start without CASE_SERVICE_URL/TOKEN and
+      # USER_SERVICE_URL/TOKEN. Add config CASE_SERVICE_URL=http://case-service:8006 and USER_SERVICE_URL=http://user-service:8003,
+      # and secrets for the two tokens, once the Key Vault secrets exist and case-service is enabled (values.yaml).
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }

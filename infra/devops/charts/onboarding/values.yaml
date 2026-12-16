@@ -156,6 +156,8 @@ services:
       SERVICE_NAME: case-service
     # - { objectName: dev-database-url, envName: DATABASE_URL }
     # - { objectName: dev-case-service-tokens, envName: CASE_SERVICE_TOKENS } # JSON: {"workflow-runner": <key>}, 24+ characters
+    # Enabling this needs, in the same change: the runner's CASE_SERVICE_URL/TOKEN and USER_SERVICE_URL/TOKEN
+    # (values-workflow-dev.yaml) and a `workflow-runner` key in user-service's USER_SERVICE_TOKENS, or every runner call is a 403.
     secrets: []
     resources:
       requests: { cpu: 50m, memory: 128Mi }

@@ -42,6 +42,15 @@ class ServiceClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
+    async def _call_required(
+        self, name: str, method: str, path: str, *, json: dict[str, Any] | None = None
+    ) -> httpx.Response:
+        """``_call`` for a route that has no allowed 404: always a response."""
+        response = await self._call(name, method, path, json=json)
+        if response is None:  # unreachable without ok_404; never an assert (python -O drops it)
+            raise ServiceUnavailable(self.service, f"{name}: no response")
+        return response
+
     async def _call(
         self,
         name: str,

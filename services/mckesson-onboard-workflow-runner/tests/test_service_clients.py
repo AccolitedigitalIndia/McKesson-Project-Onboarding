@@ -34,7 +34,7 @@ async def test_create_tenant_sends_the_key_and_reads_the_result() -> None:
     )
     assert (result.tenant_uid, result.created) == (TENANT, True)
     request = seen[0]
-    assert (request.method, request.url.path) == ("POST", "/tenants")
+    assert (request.method, request.url.path) == ("POST", "/tenant")
     assert request.headers["x-service-token"] == TOKEN
     assert request.headers["x-actor-uid"]
     assert json.loads(request.content) == {

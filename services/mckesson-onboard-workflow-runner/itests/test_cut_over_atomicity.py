@@ -17,10 +17,12 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from app.callers import EVENT_SOURCE
 from app.errors import ApiError
 from app.runtime.actions.onboarding import CreateOnboarding
 from app.runtime.actions.tenant import CreateTenant
 from itests.helpers import (
+    build_client,
     committed_change,
     event,
     post,
@@ -185,3 +187,23 @@ async def test_the_seeded_start_event_rows_are_the_ones_wfe_0011_migrates_to(
         (16, "record_identifier", False),
         (17, "create_account", False),
     ]
+
+
+@pytest.mark.parametrize("down", ["case_service_url", "user_service_url"])
+async def test_a_service_that_is_down_makes_intake_a_503_with_no_inbox_row_and_the_retry_completes(
+    down: str,
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """The sender (and the Kafka ingest) retry a 503: nothing may be left that blocks the retry."""
+    body = start_event("006-down-" + down[:4])
+    before = await stored(db)
+    async with build_client(
+        db, caller=EVENT_SOURCE, scope=None, **{down: "http://127.0.0.1:9"}
+    ) as broken:
+        response = await post(broken, body)
+    assert response.status_code == 503, response.text
+    assert (await stored(db))["inbox"] == before["inbox"]
+    retry = await post(client, body)
+    assert retry.status_code == 202, retry.text
+    assert (await stored(db))["inbox"] == before["inbox"] + 1

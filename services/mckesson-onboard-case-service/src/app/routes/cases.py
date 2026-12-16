@@ -5,11 +5,9 @@ from typing import Annotated
 
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Response
-from sqlalchemy.exc import IntegrityError
 
 from app.callers import WORKFLOW_RUNNER
 from app.deps import get_case_service
-from app.errors import ApiError
 from app.schemas import (
     AccountsOut,
     AccountsPut,
@@ -39,12 +37,9 @@ async def create_case(body: CaseCreate, service: Service, response: Response) ->
     """The onboarding case of an opportunity, pinned to the published workflow of its customer
     type: 201 when this call made it, 200 (`created` false) when the opportunity already had one.
     422 `unknown_customer_type` / `tenant_not_found`, 409 `no_workflow`."""
-    try:
-        case, created = await service.create_case(
-            body.tenant_uid, body.opportunity_id, body.customer_type
-        )
-    except IntegrityError:
-        raise ApiError(422, "tenant_not_found", "The tenant does not exist") from None
+    case, created = await service.create_case(
+        body.tenant_uid, body.opportunity_id, body.customer_type
+    )
     if not created:
         response.status_code = 200
     return CaseOut(case_uid=case.uid, tenant_uid=case.tenant_uid, created=created)
@@ -75,11 +70,9 @@ async def get_case(case_uid: uuid.UUID, service: Service) -> CaseSummary:
 async def put_primary_user(
     case_uid: uuid.UUID, body: PrimaryUserPut, service: Service
 ) -> CaseSummary:
-    """Link the user the onboarding made as its primary user (422 `user_not_found`)."""
-    try:
-        await service.set_primary_user(case_uid, body.user_uid)
-    except IntegrityError:
-        raise ApiError(422, "user_not_found", "The user does not exist") from None
+    """Link the user the onboarding made as its primary user (422 `user_not_in_tenant`: the user
+    is not a member of the case's tenant, which also covers a user that does not exist)."""
+    await service.set_primary_user(case_uid, body.user_uid)
     return await get_case(case_uid, service)
 
 

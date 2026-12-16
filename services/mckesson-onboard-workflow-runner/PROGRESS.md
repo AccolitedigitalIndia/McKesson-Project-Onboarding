@@ -26,8 +26,7 @@ an onboarding, an onboarding needs a tenant). Everything else is an action of S0
 `create_user` → `create_account` → `record_start_values` → `record_start_identifiers` (all wait for the onboarding) → `add_external_ref`
 (waits for the accounts) → `init_wf` (waits for all five) → `start_wf` → **`validate_records` (last)**.
 
-The operations are real (they write the records through the same classes the start event uses) and are registered in every adapter mode.
-Behind an `OnboardServiceClient` interface, so each can later call its own microservice (`TODO(service)`).
+The operations are real (they write the records through user-service and case-service over HTTP, `app/clients/`) and are registered in every adapter mode.
 
 - **S01 is done, and S02 starts, only when the validation passes.** The check reads the records (contact user, parent account, each site's
   Salesforce id, legal name, address, contact email, NPI) and writes nothing.
@@ -97,7 +96,7 @@ The engine: `cd packages/python/mckesson-onboard-workflow-engine; poetry run pyt
 7. ~~**A restart leaves records behind**~~ A corrected contact email is now fixed in place for a never-invited user (MPL-1061); an invited or
    signed-in user fails `create_user` for staff. Still open: a restart does not remove accounts or numbers that the corrected request no longer names.
 8. **A hard guard** at `POST /events` for `okta.invitation.sent` before the approval (today only the page hides it).
-9. **Microservices.** `onboard.*` operations and the invitation: swap the in-process client for HTTP clients (`TODO(service)`, `TODO(invitation)`).
+9. **Microservices.** The `onboard.*` operations call user-service and case-service over HTTP (done, MPL-1061). Still open: the invitation (`TODO(invitation)`).
 10. **Still open from before:** timers and SLA wake-up (`SLA_Timers_Proposal.html`, a proposal only), the onboarding status (complete or
     cancelled), the real MDM requests, the real sources for the lookups and checks, the method name `make` (a code identifier, left as is).
 

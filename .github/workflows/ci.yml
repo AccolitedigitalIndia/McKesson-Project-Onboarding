@@ -47,6 +47,7 @@ jobs:
           - { check: typecheck (kafka), run: "pnpm typecheck:kafka", projects: "packages/python/mckesson-onboard-kafka" }
           - { check: typecheck (session-login), run: "pnpm typecheck:login", projects: "packages/python/mckesson-onboard-session-login" }
           - { check: typecheck (workflow), run: "pnpm typecheck:wf", projects: "packages/python/mckesson-onboard-workflow-engine,services/mckesson-onboard-workflow-runner" }
+          - { check: typecheck (case-service), run: "pnpm typecheck:case", projects: "services/mckesson-onboard-case-service" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

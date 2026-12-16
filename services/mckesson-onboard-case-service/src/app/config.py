@@ -53,12 +53,11 @@ class Settings:
 
 
 def _service_tokens(raw: str) -> dict[str, str]:
-    """``{"bff-internal": "<key>", "invitation-service": "<key>", ...}``: a key per calling service.
-    Each caller sends its own key as its ``CASE_SERVICE_TOKEN``."""
+    """``{"workflow-runner": "<key>"}``: a key per calling service. The caller sends its key in
+    ``X-Service-Token`` (the runner reads its own from its ``CASE_SERVICE_TOKEN``)."""
     problem = (
         "CASE_SERVICE_TOKENS is required: a JSON object of calling service -> its own key "
-        '(for example {"bff-internal": "<key>", "invitation-service": "<key>"}). The single '
-        "shared CASE_SERVICE_TOKEN is no longer read by this service"
+        '(for example {"workflow-runner": "<key>"})'
     )
     try:
         parsed = json.loads(raw) if raw.strip() else None

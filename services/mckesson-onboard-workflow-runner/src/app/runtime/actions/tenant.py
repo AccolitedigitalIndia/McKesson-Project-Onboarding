@@ -18,7 +18,7 @@ TENANT_CODE = re.compile(r"^[A-Z][A-Z0-9_]{1,24}$")
 
 
 class CreateTenant(ActionExecutor):
-    """The customer's external tenant, asked of user-service (``POST /tenants``): its code is made
+    """The customer's external tenant, asked of user-service (``POST /tenant``): its code is made
     from the opportunity id (or the one the event names).
 
     One tenant for each customer, found by its Salesforce Account id (a returning customer). The id
