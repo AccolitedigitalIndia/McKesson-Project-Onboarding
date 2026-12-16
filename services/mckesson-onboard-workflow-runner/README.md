@@ -346,6 +346,19 @@ event arriving (the moment the reminder task is made). An SLA clock that a step 
 `workflow.sla.<clock>.warning` and `.breach` (a step can watch for them; none does yet). Event types are registered in
 `config.event_definition` like any other.
 
+**Step 2 settings (`app/step2_settings.py`, Configurator routes `/configurator/step2-settings`).** The reach-out
+(48 hours) and lock-out (72 hours) timers of step S02 are `schedule_event` actions, so they are part of the workflow
+version: `PUT .../timers` writes them into the open draft (one is made if there is none), approve and publish make them
+live, a running onboarding keeps the times it started on. The activation link lifetime (`invitation_link_lifetime`,
+hours, default 168) and the sender (`invitation_sender`) are `config.config_parameter` rows saved at once through
+`PUT .../link-lifetime` and `PUT .../sender`; every save writes a `config.config_change_log` row with the old value, the
+person and an optional reason (`GET .../history`). A value is refused (422 `step2_setting_not_valid`, with the reason)
+if a time is not above zero, the reach-out time is not earlier than the lock-out time, or the reach-out time is not
+earlier than the link lifetime; the generic action editor, validate, approve and publish apply the same rules. The
+`invite_user` sender reads the lifetime when it sends. Okta owns the link and sends the email, so the lifetime and sender
+are recorded values: the Okta organisation's own activation-email lifetime has to be set to match. All routes need
+`configurator.access`. The Configurator tab of the test page has a "Step 2 settings" view.
+
 **SLA rules (reminder and expiry on any step, no code change).** An author does not write the actions by hand: the
 Configurator takes one rule (`app/sla_rules.py`) and expands it into the `schedule_event` and response actions of the
 step, and registers the event types (`workflow.timer.<step>_<name>.reminder_due` and `.expiry_due`).

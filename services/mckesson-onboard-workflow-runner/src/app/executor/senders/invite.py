@@ -3,9 +3,10 @@
 The controller queues it when Step 1 is complete (Step 2 starts) and again each time Step 2
 restarts (a retry, a resend, a corrected bounce). The sender asks the invitation service
 (``services/mckesson-onboard-invitation-service``: it records the person and Okta emails the
-invitation, valid 72 hours) to invite the contact, who is the primary user of the onboarding's
-tenant (created at Step 1). Step 2 waits for the answer as the event ``okta.invitation.sent``
-(``INVITATION_SENT_EVENT``), which starts its 48 and 72 hour clocks.
+invitation; the link lifetime is the Step 2 setting ``invitation_link_lifetime``) to invite the
+contact, who is the primary user of the onboarding's tenant (created at Step 1). Step 2 waits for
+the answer as the event ``okta.invitation.sent`` (``INVITATION_SENT_EVENT``), which starts its
+reach-out and lock-out clocks (48 and 72 hours until the Configurator changes them).
 
 Three ways it can run:
 
@@ -41,11 +42,13 @@ from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
+from app import step2_settings as step2
 from app.adapters.base import ADAPTER_ROLE, ADAPTER_USER_TYPE
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.invitation_client import InvitationClient, InvitationServiceError
 from app.repository.intake import IntakeRepository
+from app.repository.parameters import whole_number
 from app.repository.tasks import TaskRepository
 from app.runtime.intake import accept_event
 from app.schemas import EventIn, Subject
@@ -193,11 +196,20 @@ class InviteUserSender(ActionSender):
             raise PermanentFailure(
                 "the invitation service sent no invitation: the address already has an account"
             )
-        await self._raise_sent(ctx, "Invitation sent")
+        # the link lifetime is read now, so a change applies to the next invitation; Okta owns the
+        # link, so it is shown with the event and logged, and the reach-out time is held below it
+        hours = await whole_number(
+            ctx.session,
+            step2.LINK_LIFETIME_KEY,
+            ctx.item.onboarding_case_uid,
+            step2.DEFAULT_LINK_LIFETIME_HOURS,
+        )
+        await self._raise_sent(ctx, f"Invitation sent (the link is valid {hours} hours)")
         log.info(
             "invitation_sent",
             result=INVITATION_SENT,
             mock=False,
+            link_lifetime_hours=hours,
             call="first" if status == PENDING_APPROVAL else "resend",
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
             tenant_uid=str(ctx.item.tenant_uid),

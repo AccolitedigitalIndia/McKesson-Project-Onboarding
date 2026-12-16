@@ -119,6 +119,31 @@ async def test_the_contact_is_invited_and_step_2_hears_it(world: World, contact:
     assert [e for e in await events(world, case) if e[0] == SENT] == [(SENT, None)]
 
 
+async def test_the_link_lifetime_setting_is_read_for_the_onboarding(world: World) -> None:
+    """The sender reads ``invitation_link_lifetime`` when it sends, so a saved change applies to
+    the next invitation (and the built-in default applies until something is saved)."""
+    from app.repository.parameters import whole_number
+
+    case = await world.case()
+    key = "invitation_link_lifetime"
+    async with world.sessions() as session:
+        assert await whole_number(session, key, case, 168) == 168
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "INSERT INTO config.config_parameter (created_by, updated_by, param_key, "
+            f"config_scope, value_text, unit) VALUES ('{SYSTEM}', '{SYSTEM}', '{key}', "
+            "'provider', '240', 'hours')"
+        )
+    try:
+        async with world.sessions() as session:
+            assert await whole_number(session, key, case, 168) == 240
+    finally:
+        async with world.engine.begin() as conn:
+            await conn.exec_driver_sql(
+                f"DELETE FROM config.config_parameter WHERE param_key = '{key}'"
+            )
+
+
 async def test_a_temporary_failure_is_retried_and_the_event_arrives_once(
     world: World, contact: str
 ) -> None:

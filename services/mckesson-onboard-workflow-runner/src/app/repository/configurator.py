@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import sla_rules as slarules
+from app import step2_settings as step2
 from app.repository.intake import SYSTEM
 
 # The author of an edit made with no person behind it: the local Runner (no sign-in). A signed-in
@@ -611,12 +612,20 @@ class ConfiguratorRepository:
         await self._log(table, uid, "update", before, changes)
         return True
 
-    async def _log(self, table: str, row_uid: uuid.UUID, action: str, old: Any, new: Any) -> None:
+    async def _log(
+        self,
+        table: str,
+        row_uid: uuid.UUID,
+        action: str,
+        old: Any,
+        new: Any,
+        reason: str | None = None,
+    ) -> None:
         await self.session.execute(
             text(
                 "INSERT INTO config.config_change_log (created_by, table_name, row_uid, action, "
-                "old_values, new_values, txn_id) VALUES (:sys, :t, :r, :a, CAST(:o AS jsonb), "
-                "CAST(:n AS jsonb), txid_current())"
+                "old_values, new_values, txn_id, reason) VALUES (:sys, :t, :r, :a, "
+                "CAST(:o AS jsonb), CAST(:n AS jsonb), txid_current(), :why)"
             ),
             {
                 "sys": self.author,
@@ -625,8 +634,174 @@ class ConfiguratorRepository:
                 "a": action,
                 "o": json.dumps(old, default=str),
                 "n": json.dumps(new, default=str),
+                "why": reason,
             },
         )
+
+    # ------------------------------------------------------------------ Step 2 settings
+    async def current_version(self, workflow_key: str) -> tuple[uuid.UUID, int] | None:
+        """(the current published version's uid, its number), or None."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT v.uid, v.version_no FROM config.workflow_current_version cv "
+                    "JOIN config.workflow w ON w.uid = cv.workflow_uid "
+                    "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid "
+                    "WHERE w.workflow_key = :k"
+                ),
+                {"k": workflow_key},
+            )
+        ).first()
+        return (row[0], int(row[1])) if row else None
+
+    async def step2_timers(self, version_uid: uuid.UUID) -> dict[str, tuple[uuid.UUID, str]]:
+        """name (reach_out, lock_out) -> (action uid, its ``after``) in one version of S02."""
+        rows = await self.session.execute(
+            text(
+                "SELECT a.uid, a.params->>'event', a.params->>'after' "
+                "FROM config.workflow_step_action a "
+                "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+                "WHERE s.workflow_version_uid = :v AND s.code = :code "
+                "AND a.action_type = 'schedule_event' AND a.params->>'event' = ANY(:events)"
+            ),
+            {
+                "v": version_uid,
+                "code": step2.STEP_CODE,
+                "events": list(step2.TIMER_EVENTS.values()),
+            },
+        )
+        by_event = {str(event): (uid, str(after)) for uid, event, after in rows}
+        return {
+            name: by_event[event] for name, event in step2.TIMER_EVENTS.items() if event in by_event
+        }
+
+    async def action_version(self, action_uid: uuid.UUID) -> uuid.UUID | None:
+        """The workflow version an action belongs to, or None."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT s.workflow_version_uid FROM config.workflow_step_action a "
+                    "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid WHERE a.uid = :u"
+                ),
+                {"u": action_uid},
+            )
+        ).first()
+        return row[0] if row else None
+
+    async def set_timer(self, action_uid: uuid.UUID, after: str) -> bool:
+        """Change the ``after`` of one timer action (a draft only: the database refuses the rest).
+        Its other params stay as they are. Logged like any edit."""
+        row = (
+            await self.session.execute(
+                text("SELECT params FROM config.workflow_step_action WHERE uid = :u"),
+                {"u": action_uid},
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            return False
+        params = dict(_loads(row))
+        if params.get("after") == after:
+            return True
+        params["after"] = after
+        return await self.update("workflow_step_action", action_uid, {"params": params})
+
+    async def parameter(self, key: str) -> dict[str, Any] | None:
+        """One setting of the Provider Solutions scope, or None if nobody saved it yet."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, value_text, unit, updated_at FROM config.config_parameter "
+                    "WHERE param_key = :k AND config_scope = :s"
+                ),
+                {"k": key, "s": step2.PARAMETER_SCOPE},
+            )
+        ).first()
+        if row is None:
+            return None
+        return {"uid": row[0], "value": str(row[1]), "unit": row[2], "updated_at": row[3]}
+
+    async def set_parameter(
+        self, key: str, value: str, unit: str | None, reason: str | None
+    ) -> None:
+        """Save a setting. The change log keeps the old value (and the person and the reason)."""
+        old = await self.parameter(key)
+        if old is None:
+            uid = (
+                await self.session.execute(
+                    text(
+                        "INSERT INTO config.config_parameter (created_by, updated_by, param_key, "
+                        "config_scope, value_text, unit) VALUES (:sys, :sys, :k, :s, :v, :u) "
+                        "RETURNING uid"
+                    ),
+                    {
+                        "sys": self.author,
+                        "k": key,
+                        "s": step2.PARAMETER_SCOPE,
+                        "v": value,
+                        "u": unit,
+                    },
+                )
+            ).scalar_one()
+            await self._log("config_parameter", uid, "insert", None, {"value": value}, reason)
+            return
+        await self.session.execute(
+            text(
+                "UPDATE config.config_parameter SET value_text = :v, unit = :u, updated_by = :sys "
+                "WHERE uid = :uid"
+            ),
+            {"v": value, "u": unit, "sys": self.author, "uid": old["uid"]},
+        )
+        await self._log(
+            "config_parameter",
+            old["uid"],
+            "update",
+            {"value": old["value"]},
+            {"value": value},
+            reason,
+        )
+
+    async def step2_history(self, limit: int = 50) -> list[dict[str, Any]]:
+        """The newest changes to the Step 2 settings: the two parameters and the two timers."""
+        rows = await self.session.execute(
+            text(
+                "SELECT l.created_at, l.table_name, l.action, l.old_values, l.new_values, "
+                "l.reason, l.created_by, p.param_key FROM config.config_change_log l "
+                "LEFT JOIN config.config_parameter p "
+                "ON l.table_name = 'config_parameter' AND p.uid = l.row_uid "
+                "WHERE (l.table_name = 'config_parameter' AND p.param_key = ANY(:keys)) "
+                "OR (l.table_name = 'workflow_step_action' "
+                "AND l.new_values->'params'->>'event' = ANY(:events)) "
+                "ORDER BY l.created_at DESC, l.uid LIMIT :n"
+            ),
+            {
+                "keys": [step2.LINK_LIFETIME_KEY, step2.SENDER_KEY],
+                "events": list(step2.TIMER_EVENTS.values()),
+                "n": limit,
+            },
+        )
+        out: list[dict[str, Any]] = []
+        for at, table, action, old, new, reason, by, key in rows:
+            old, new = _loads(old) or {}, _loads(new) or {}
+            if table == "config_parameter":
+                setting = key
+                before, after = old.get("value"), new.get("value")
+            else:
+                event = (new.get("params") or {}).get("event")
+                setting = next((n for n, e in step2.TIMER_EVENTS.items() if e == event), event)
+                before = (old.get("params") or {}).get("after")
+                after = (new.get("params") or {}).get("after")
+            out.append(
+                {
+                    "at": at,
+                    "setting": setting,
+                    "action": action,
+                    "old": before,
+                    "new": after,
+                    "reason": reason,
+                    "by": by,
+                }
+            )
+        return out
 
     # ------------------------------------------------------------------ SLA rules
     async def step_context(self, step_uid: uuid.UUID) -> tuple[str, str] | None:
