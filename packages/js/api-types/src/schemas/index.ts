@@ -156,6 +156,8 @@ export {
 
 export {
   AdminSettingsSchema,
+  STAFF_ROLE_LABELS,
+  STAFF_ROLE_ORDER,
   STAFF_ROLES,
   FunctionStatusEnum,
   HandoffFunctionSchema,
@@ -163,6 +165,8 @@ export {
   HandoffReadinessSchema,
   StaffAccessSchema,
   StaffAccessStatusEnum,
+  StaffRoleEnum,
+  staffRolesIn,
   TenantRefSchema,
   type AdminSettings,
   type FunctionStatus,
@@ -171,6 +175,7 @@ export {
   type HandoffReadiness,
   type StaffAccess,
   type StaffAccessStatus,
+  type StaffRole,
   type TenantRef,
 } from "./staff.js";
 
@@ -209,6 +214,7 @@ export {
   type LegalSection,
 } from "./legal.js";
 
+export * from "./queue.js";
 export {
   MIN_PASSWORD_LENGTH,
   PasswordImportRowStatusEnum,

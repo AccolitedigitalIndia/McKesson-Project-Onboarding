@@ -146,7 +146,6 @@ describe("postPasswordStatus", () => {
 describe("postChoosePassword", () => {
   const input = {
     email: "a@example.com",
-    dob: "1990-04-02",
     answer1: "Rex",
     answer2: "Lisbon",
     password: "a brand new password",
@@ -160,7 +159,6 @@ describe("postChoosePassword", () => {
     expect(url).toBe("/auth/password/set-password");
     expect(JSON.parse(String(init?.body))).toEqual({
       email: "a@example.com",
-      dob: "1990-04-02",
       answer_1: "Rex",
       answer_2: "Lisbon",
       password: "a brand new password",

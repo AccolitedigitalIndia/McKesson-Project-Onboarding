@@ -1,0 +1,571 @@
+import type {
+  IncomingPractice,
+  QueueCase,
+  QueueStaffMember,
+  StaffAccess,
+} from "@mckesson/api-types";
+import {
+  Alert,
+  AppPage,
+  Button,
+  DataTable,
+  EmptyState,
+  Skeleton,
+  TabDescription,
+  Tabs,
+  tabId,
+  PageGutter,
+  Pagination,
+  TextButton,
+} from "@mckesson/ui";
+import { getRouteApi, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { InternalTopNav } from "../../components/InternalTopNav";
+import { ACTIONS, COLUMNS, QUEUE, TAB_LABELS } from "../../content/queueCopy";
+import { forgetAccess, loadAccess } from "../../lib/access";
+import { QueueApiError, useCaseAction, useRoleQueue } from "../../lib/queueApi";
+import { DetailsLink, RowActions, rowCallToAction, type CaseActionHandlers } from "./CaseActions";
+import { AssignOwnerDrawer } from "./CaseDialogs";
+import { CaseSummary } from "./CaseSummary";
+import { buildColumn, INCOMING_COLUMNS, sortIncoming } from "./columns";
+import { FilterDrawer } from "./FilterDrawer";
+import {
+  applyFilters,
+  filterNames,
+  searchCases,
+  sortCases,
+  surfaceFirst,
+  type StatusContext,
+} from "./filters";
+import { queueRolesOf, roleSlug } from "./landing";
+import { clockTime } from "./format";
+import { IncomingCards, QueueCards } from "./QueueCards";
+import { QueueHero } from "./QueueHero";
+import { QueueToolbar } from "./QueueToolbar";
+import {
+  applyTarget,
+  queueData,
+  ROLE_CONFIG,
+  type FilterApply,
+  type QueueRole,
+  type TabConfig,
+} from "./roles";
+import { activeFilters, FILTER_KEYS, type QueueFilters, type QueueSearch } from "./search";
+
+const route = getRouteApi("/internal/dashboard/$role");
+const noQueueRoute = getRouteApi("/internal/dashboard");
+
+const STAGE_ROLES: QueueRole[] = ["credit.specialist", "gpo.specialist", "mdm.specialist"];
+const PANEL_ID = "queue-panel";
+const PAGE_SIZE = 10;
+const TAB_PREFIX = "queue-tab";
+
+function pickFilters(search: QueueSearch): QueueFilters {
+  return Object.fromEntries(
+    FILTER_KEYS.map((k) => [k, search[k]]).filter(([, v]) => v !== undefined),
+  );
+}
+
+interface Notice {
+  type: "success" | "error";
+  text: string;
+}
+
+/** One dashboard per role: switching role starts a fresh page, so nothing of the other role's
+ * (open rows, a notice, an open drawer, the page number) carries over. */
+export function MyQueuePage() {
+  const { role }: { role: QueueRole } = route.useRouteContext();
+  return <RoleQueuePage key={role} />;
+}
+
+function RoleQueuePage() {
+  // The route has already checked that the address names a role this person holds.
+  const { access, role }: { access: StaffAccess; role: QueueRole } = route.useRouteContext();
+  const search = route.useSearch();
+  const navigate = useNavigate();
+  const panel = useRef<HTMLDivElement>(null);
+
+  const queueRoles = queueRolesOf(access);
+  const here = { to: "/internal/dashboard/$role", params: { role: roleSlug(role) } } as const;
+
+  const query = useRoleQueue(role);
+  const action = useCaseAction();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [paging, setPaging] = useState({ list: "", page: 1 });
+  const [assignCase, setAssignCase] = useState<QueueCase | null>(null);
+  const [assignError, setAssignError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+
+  const data = useMemo(() => (query.data ? queueData(query.data) : null), [query.data]);
+  // Back to page 1 whenever what is listed changes (not for the List / Cards switch). The page
+  // number is kept with the list it belongs to, so a new list starts at 1 with no extra render.
+  const listKey = JSON.stringify({ ...search, view: undefined });
+  const page = paging.list === listKey ? paging.page : 1;
+  const setPage = (p: number) => setPaging({ list: listKey, page: p });
+  // A 403 from the queue: re-read access once for that error. If the role is gone, the landing
+  // rule sends the person where they now belong. If they still hold it (no staff record, a
+  // missing permission), going anywhere would only come back here, so the page stays and shows
+  // the failure with its support reference.
+  const handled403 = useRef(0);
+  const errorAt = query.errorUpdatedAt;
+  const forbidden = query.error?.status === 403;
+  useEffect(() => {
+    if (!forbidden || handled403.current === errorAt) return;
+    handled403.current = errorAt;
+    let current = true;
+    void loadAccess({ fresh: true })
+      .then((fresh) => {
+        if (current && !queueRolesOf(fresh).includes(role)) void navigate({ to: "/" });
+      })
+      .catch(() => {}); // access could not be re-read: the queue's own error is on the page
+    return () => {
+      current = false;
+    };
+  }, [forbidden, errorAt, role, navigate]);
+  const name = access.name || query.data?.me.name || "";
+
+  const config = ROLE_CONFIG[role];
+  // The server sends only the tabs this person's permissions allow (a tab of other people's
+  // cases needs a team permission), so a tab it left out is not offered here either.
+  const tabs = useMemo(() => {
+    if (!query.data) return config.tabs;
+    const sent = new Set(query.data.tabs.map((t) => t.id));
+    const allowed = config.tabs.filter((t) => sent.has(t.id));
+    return allowed.length ? allowed : config.tabs.slice(0, 1);
+  }, [config, query.data]);
+  const firstTab = tabs[0]!;
+  const tab = tabs.find((t) => t.id === search.tab) ?? firstTab;
+  const archiveTab = tabs.find((t) => t.archive);
+  const visibleTabs = tabs.filter((t) => !t.archive);
+  const filters = pickFilters(search);
+  const view = search.view ?? "list";
+  const ageLabel = tab.ageLabel ?? COLUMNS.age;
+
+  const ctxFor = (
+    t: TabConfig,
+  ): StatusContext & { hasOwner: boolean; hasBlocker: boolean; ageLabel: string } => ({
+    usesStage: STAGE_ROLES.includes(role),
+    archive: !!t.archive,
+    hasOwner: t.columns.some((k) => k === "owner" || k === "ownerAct" || k === "onboardingOwner"),
+    hasBlocker: t.columns.includes("blocker"),
+    ageLabel: t.ageLabel ?? COLUMNS.age,
+  });
+  const statusCtx = ctxFor(tab);
+
+  const base = data && !tab.incoming ? data.tab(tab.id) : [];
+  const rows = surfaceFirst(
+    sortCases(
+      applyFilters(searchCases(base, search.q), filters, statusCtx),
+      search.sort,
+      search.dir,
+    ),
+    tab.surface,
+  );
+  const incoming: IncomingPractice[] =
+    tab.incoming && data
+      ? sortIncoming(searchCases(data.incoming, search.q), search.sort, search.dir)
+      : [];
+  const filtered = !!search.q || activeFilters(filters).length > 0;
+
+  // Bumped by every change to the list that does not come from the search box (a tab, Clear
+  // all, a hero card), so the toolbar drops a search it has not applied yet.
+  const [resets, setResets] = useState(0);
+
+  function setSearch(patch: Partial<QueueSearch>, replace = true, fromSearchBox = false) {
+    if (!fromSearchBox && ("tab" in patch || "q" in patch)) setResets((n) => n + 1);
+    void navigate({
+      ...here,
+      search: (prev: QueueSearch) => {
+        const next: QueueSearch = { ...prev, ...patch };
+        for (const k of Object.keys(next) as (keyof QueueSearch)[])
+          if (next[k] === undefined) delete next[k];
+        return next;
+      },
+      replace,
+    });
+  }
+
+  function apply(a: FilterApply) {
+    setResets((n) => n + 1);
+    const target = applyTarget(a, tab, firstTab);
+    void navigate({
+      ...here,
+      search: {
+        view: search.view,
+        tab: target === firstTab.id ? undefined : target,
+        ...a.filters,
+      },
+    });
+    requestAnimationFrame(() =>
+      panel.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  }
+
+  function onSort(key: string) {
+    const current = search.sort ?? (tab.incoming ? "arrival" : "priority");
+    const dir = current === key && (search.dir ?? "asc") === "asc" ? "desc" : "asc";
+    setSearch({ sort: key, dir });
+  }
+
+  function report(err: unknown, fallback = ACTIONS.failed) {
+    const e = err instanceof QueueApiError ? err : null;
+    if (e?.status === 403) {
+      // Refused: say so (with the reference) and re-read access and the queue. If the role is
+      // gone, the queue's own 403 handling takes the person where they now belong.
+      forgetAccess();
+      void query.refetch();
+      setNotice({
+        type: "error",
+        text: e.reference
+          ? `${ACTIONS.notPermitted} ${QUEUE.reference(e.reference)}`
+          : ACTIONS.notPermitted,
+      });
+      return;
+    }
+    const text =
+      e?.status === 409
+        ? ACTIONS.notAllowed
+        : e?.reference
+          ? `${fallback} ${QUEUE.reference(e.reference)}`
+          : fallback;
+    setNotice({ type: "error", text });
+  }
+
+  const handlers: CaseActionHandlers = {
+    role,
+    busyId: action.isPending ? (action.variables?.caseId ?? null) : null,
+    pending: action.isPending,
+    onRelease: (c) =>
+      action.mutate(
+        { kind: "release", caseId: c.id },
+        {
+          onSuccess: () => setNotice({ type: "success", text: ACTIONS.released(c.practice) }),
+          onError: (e) => report(e),
+        },
+      ),
+  };
+
+  function onAssign(c: QueueCase, owner: QueueStaffMember) {
+    setAssignError(null);
+    action.mutate(
+      { kind: "assign", caseId: c.id, ownerId: owner.id },
+      {
+        onSuccess: () => {
+          setAssignCase(null);
+          setNotice({ type: "success", text: ACTIONS.assigned(c.practice, owner.name) });
+        },
+        onError: (e) => {
+          // The case changed, or the caller may no longer do this: nothing to retry, so close
+          // and say why. Anything else (the network, the server) keeps the drawer and the
+          // choice for another try.
+          const status = e instanceof QueueApiError ? e.status : 0;
+          if (status === 403 || status === 404 || status === 409) {
+            setAssignCase(null);
+            report(e);
+          } else {
+            setAssignError(
+              e instanceof QueueApiError && e.reference
+                ? `${ACTIONS.assignFailed} ${QUEUE.reference(e.reference)}`
+                : ACTIONS.assignFailed,
+            );
+          }
+        },
+      },
+    );
+  }
+
+  const columns = tab.columns.map((k) => buildColumn(k, { role, onAssign: setAssignCase }));
+  const hero = data ? config.hero(data) : null;
+  // A failed background refresh keeps the rows on screen; only a first load failure replaces them.
+  const error = query.data ? null : query.error;
+  const refreshFailed = !!query.data && !!query.error;
+
+  const toggle = (c: QueueCase) =>
+    setExpanded((s) => {
+      const next = new Set(s);
+      if (next.has(c.id)) next.delete(c.id);
+      else next.add(c.id);
+      return next;
+    });
+
+  const total = tab.incoming ? (data?.incoming.length ?? 0) : base.length;
+  const shown = tab.incoming ? incoming.length : rows.length;
+  // Ten rows a page (Figma Table Pagination). A new tab, filter, search or sort starts at page 1.
+  const pageCount = Math.max(1, Math.ceil(shown / PAGE_SIZE));
+  const current = Math.min(page, pageCount);
+  const from = shown ? (current - 1) * PAGE_SIZE + 1 : 0;
+  const to = Math.min(shown, current * PAGE_SIZE);
+  const pageRows = rows.slice(from - 1, to);
+  const pageIncoming = incoming.slice(from - 1, to);
+  const noun = tab.noun ?? "cases";
+
+  return (
+    <AppPage>
+      <InternalTopNav role={role} />
+      <main className="flex-1">
+        <QueueHero
+          name={name}
+          role={role}
+          queueRoles={queueRoles}
+          onRoleChange={(r) =>
+            void navigate({ to: "/internal/dashboard/$role", params: { role: roleSlug(r) } })
+          }
+          hero={hero}
+          loading={query.isPending}
+          showBanner={!!data && data.tab(firstTab.id).length > 0}
+          onApply={apply}
+        />
+
+        <PageGutter ref={panel} className="scroll-mt-4 pb-20">
+          {visibleTabs.length > 1 ? (
+            <Tabs
+              className="mt-8"
+              label={QUEUE.tabsLabel}
+              idPrefix={TAB_PREFIX}
+              panelId={PANEL_ID}
+              value={tab.archive ? firstTab.id : tab.id}
+              onChange={(id) =>
+                setSearch(
+                  { ...emptyFilters(), q: undefined, tab: id === firstTab.id ? undefined : id },
+                  // Replaces the history entry: the arrow keys move through the tabs, and each
+                  // step must not become a page to go Back through.
+                  true,
+                )
+              }
+              items={visibleTabs.map((t) => ({
+                id: t.id,
+                label: TAB_LABELS[t.id],
+                count: data
+                  ? t.incoming
+                    ? data.incoming.length
+                    : data.tab(t.id).length
+                  : undefined,
+              }))}
+            />
+          ) : (
+            <div className="h-8" />
+          )}
+
+          <div
+            id={PANEL_ID}
+            role={visibleTabs.length > 1 ? "tabpanel" : "region"}
+            aria-labelledby={
+              visibleTabs.length > 1
+                ? tabId(TAB_PREFIX, tab.archive ? firstTab.id : tab.id)
+                : undefined
+            }
+            aria-label={visibleTabs.length > 1 ? undefined : TAB_LABELS[tab.id]}
+          >
+            {tab.description && <TabDescription>{tab.description}</TabDescription>}
+
+            <div className="mt-6">
+              <QueueToolbar
+                filters={filters}
+                search={search.q ?? ""}
+                view={view}
+                ageLabel={ageLabel}
+                names={filterNames(base, statusCtx)}
+                showingArchived={!!tab.archive}
+                canFilter={!tab.incoming}
+                onOpenFilters={() => setFiltersOpen(true)}
+                resetKey={`${role}:${tab.id}:${resets}`}
+                onSearch={(q) => setSearch({ q: q || undefined }, true, true)}
+                onView={(v) => setSearch({ view: v === "list" ? undefined : v })}
+                onRemove={(k, value) => {
+                  const v = search[k];
+                  const rest = Array.isArray(v) ? v.filter((x) => x !== value) : [];
+                  setSearch({ [k]: rest.length ? rest : undefined });
+                }}
+                onLeaveArchive={() => setSearch({ ...emptyFilters(), tab: undefined })}
+                onClear={() =>
+                  setSearch({
+                    ...emptyFilters(),
+                    q: undefined,
+                    tab: tab.archive ? undefined : search.tab,
+                  })
+                }
+              />
+            </div>
+
+            {query.data?.source.stale && (
+              <div className="mt-4">
+                <Alert type="warning" title={QUEUE.staleTitle}>
+                  {QUEUE.staleBody(
+                    query.data.source.lastSyncedAt ? clockTime(query.data.source.lastSyncedAt) : "",
+                  )}{" "}
+                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retrySync}</TextButton>
+                </Alert>
+              </div>
+            )}
+
+            {refreshFailed && (
+              <div className="mt-4">
+                <Alert type="warning" title={QUEUE.refreshFailed}>
+                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retry}</TextButton>
+                </Alert>
+              </div>
+            )}
+
+            <div aria-live="polite">
+              {notice && (
+                <div className="mt-4">
+                  <Alert type={notice.type} title={notice.text}>
+                    <TextButton onClick={() => setNotice(null)}>{ACTIONS.dismiss}</TextButton>
+                  </Alert>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4">
+              {query.isPending ? (
+                <div aria-busy="true" className="flex flex-col gap-2">
+                  <span className="sr-only">{QUEUE.loading}</span>
+                  {Array.from({ length: 6 }, (_, i) => (
+                    <Skeleton key={i} className="h-12" />
+                  ))}
+                </div>
+              ) : error ? (
+                <EmptyState
+                  title={QUEUE.loadFailed}
+                  action={<Button onClick={() => void query.refetch()}>{QUEUE.retry}</Button>}
+                >
+                  {error.reference ? QUEUE.reference(error.reference) : null}
+                </EmptyState>
+              ) : shown === 0 ? (
+                total === 0 ? (
+                  <EmptyState title={tab.empty[0]}>{tab.empty[1]}</EmptyState>
+                ) : (
+                  <EmptyState
+                    title={QUEUE.noMatchTitle}
+                    action={
+                      <Button onClick={() => setSearch({ ...emptyFilters(), q: undefined })}>
+                        {QUEUE.clearAllFilters}
+                      </Button>
+                    }
+                  />
+                )
+              ) : tab.incoming ? (
+                view === "cards" ? (
+                  <IncomingCards
+                    items={pageIncoming}
+                    columns={INCOMING_COLUMNS}
+                    label={QUEUE.tableLabel(TAB_LABELS[tab.id])}
+                  />
+                ) : (
+                  <DataTable
+                    label={QUEUE.tableLabel(TAB_LABELS[tab.id])}
+                    columns={INCOMING_COLUMNS}
+                    rows={pageIncoming}
+                    rowKey={(p) => p.id}
+                    sort={
+                      search.sort ? { key: search.sort, direction: search.dir ?? "asc" } : undefined
+                    }
+                    onSort={onSort}
+                  />
+                )
+              ) : view === "cards" ? (
+                <QueueCards
+                  cases={pageRows}
+                  columns={columns}
+                  handlers={handlers}
+                  label={QUEUE.tableLabel(TAB_LABELS[tab.id])}
+                />
+              ) : (
+                <DataTable
+                  label={QUEUE.tableLabel(TAB_LABELS[tab.id])}
+                  columns={columns}
+                  rows={pageRows}
+                  rowKey={(c) => c.id}
+                  sort={{ key: search.sort ?? "priority", direction: search.dir ?? "asc" }}
+                  onSort={onSort}
+                  expansion={{
+                    isExpanded: (c) => expanded.has(c.id),
+                    onToggle: toggle,
+                    label: (c) => c.practice,
+                    title: (c) => c.practice,
+                    action: (c) => <DetailsLink c={c} handlers={handlers} label="full" />,
+                    render: (c, hidden) => <CaseSummary c={c} hidden={hidden} />,
+                  }}
+                  rowAction={(c) => <RowActions c={c} />}
+                  rowOverlay={(c) => rowCallToAction(c, handlers)}
+                />
+              )}
+            </div>
+
+            {!query.isPending && !error && shown > 0 && (
+              <Pagination
+                className="mt-8"
+                page={current}
+                pageCount={pageCount}
+                onPageChange={setPage}
+                summary={`${QUEUE.showing(from, to, shown, noun)}${filtered ? QUEUE.filtered : ""}`}
+                ofPages={QUEUE.ofPages}
+                pageLabel={QUEUE.page}
+                previousLabel={QUEUE.previousPage}
+                nextLabel={QUEUE.nextPage}
+              />
+            )}
+          </div>
+        </PageGutter>
+      </main>
+
+      <FilterDrawer
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        base={data && !tab.archive ? base : data ? data.tab(firstTab.id) : []}
+        archived={archiveTab && data ? data.tab(archiveTab.id) : undefined}
+        showingArchived={!!tab.archive}
+        ctx={ctxFor(tab.archive ? firstTab : tab)}
+        archivedCtx={archiveTab ? ctxFor(archiveTab) : undefined}
+        filters={filters}
+        onApply={(f, showArchived) => {
+          setFiltersOpen(false);
+          const target =
+            showArchived && archiveTab ? archiveTab.id : tab.archive ? undefined : search.tab;
+          setSearch({ ...emptyFilters(), ...f, tab: target }, false);
+        }}
+      />
+      <AssignOwnerDrawer
+        c={assignCase}
+        assignees={query.data?.assignees ?? []}
+        busy={action.isPending}
+        error={assignError}
+        onAssign={onAssign}
+        onClose={() => {
+          setAssignCase(null);
+          setAssignError(null);
+        }}
+      />
+    </AppPage>
+  );
+}
+
+function emptyFilters(): QueueFilters {
+  return Object.fromEntries(FILTER_KEYS.map((k) => [k, undefined]));
+}
+
+/** /internal/dashboard for someone with no dashboard role (the route sends everyone else to
+ * their own dashboard, and an administrator to Admin settings). */
+export function NoQueuePage() {
+  const { access } = noQueueRoute.useRouteContext();
+  return (
+    <AppPage>
+      <InternalTopNav />
+      <main className="flex-1">
+        <QueueHero
+          name={access.name}
+          role="portal.admin"
+          queueRoles={[]}
+          onRoleChange={() => {}}
+          hero={null}
+          showBanner={false}
+          onApply={() => {}}
+        />
+        <PageGutter className="mt-8">
+          <EmptyState title={QUEUE.noQueueTitle}>{QUEUE.noQueueBody}</EmptyState>
+        </PageGutter>
+      </main>
+    </AppPage>
+  );
+}

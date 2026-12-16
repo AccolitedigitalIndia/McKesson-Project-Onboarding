@@ -51,7 +51,6 @@ class PasswordStatusRequest(BaseModel):
 
 class ChoosePasswordRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
-    dob: str = Field(min_length=1, max_length=32)
     answer_1: str = Field(min_length=1, max_length=400, repr=False)
     answer_2: str = Field(min_length=1, max_length=400, repr=False)
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH, repr=False)
@@ -125,7 +124,6 @@ def password_login_router(*, only_user_type: str) -> APIRouter | None:
             await backend.choose_password(
                 body.email,
                 only_user_type=only_user_type,
-                dob=body.dob,
                 answer_1=body.answer_1,
                 answer_2=body.answer_2,
                 password=body.password,

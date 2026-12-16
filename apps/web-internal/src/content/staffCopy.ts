@@ -101,7 +101,6 @@ export const PASSWORD_LOGIN = {
   // First-time password
   setupTitle: "Choose your password",
   setupIntro: "Confirm who you are with the details you gave us, then choose a password.",
-  dobLabel: "Date of birth",
   answerLabel: "Your answer",
   newPasswordLabel: "New password",
   confirmPasswordLabel: "Repeat the new password",
@@ -111,7 +110,6 @@ export const PASSWORD_LOGIN = {
   passwordSetSignIn: "Your password is set. Sign in with it.",
   passwordRules: `The password must have at least ${MIN_PASSWORD_LENGTH} characters.`,
   passwordsDiffer: "The two passwords are not the same.",
-  dobMissing: "Enter your complete date of birth (day, month and year).",
   answersMissing: "Answer both questions.",
   back: "Use a different email",
 } as const;
@@ -186,7 +184,7 @@ export const ROLE_ADMIN = {
 export const USER_IMPORT = {
   title: "Import users",
   intro:
-    "Add people from a CSV file. Each person is created ready to choose a password: on /login/ba they enter their email, then the date of birth and the answers you give here.",
+    "Add people from a CSV file. Each person is created ready to choose a password: on /login/ba they enter their email, then the answers you give here.",
   templateLink: "Download the CSV template",
   templateHelp:
     "Replace the two example rows, and fill in every answer: the template leaves answer_1 and answer_2 empty on purpose, and a file with any required value missing is refused. Required for everyone: email, display_name, user_type, tenant_code, date_of_birth, question_1, answer_1, question_2, answer_2. Staff (internal) also need a role and an existing internal tenant; customer contacts (external) need a customer tenant code and no role. Dates are YYYY-MM-DD or DD/MM/YYYY. Someone who already exists is left as they are.",

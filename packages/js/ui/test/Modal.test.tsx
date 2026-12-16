@@ -26,7 +26,7 @@ describe("Modal", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Your session is about to expire" });
     expect(dialog.getAttribute("aria-describedby")).toBe(screen.getByText("Why").id);
-    expect(dialog.className).toContain("backdrop:bg-(--overlay-bg)");
+    expect(dialog.className).toContain("backdrop:bg-(--modal-scrim)");
     expect(dialog.className).toContain("rounded-(--modal-radius)");
     expect(dialog.className).toContain("text-center");
   });

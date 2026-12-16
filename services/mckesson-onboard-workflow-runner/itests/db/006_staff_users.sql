@@ -1,6 +1,6 @@
 -- One internal test user for each internal role, so a task for a role (and "assign the case") has someone to pick. Safe to run again.
 -- Each is active, a member of Provider Solutions (the tenant that works the cases of phase 1, ADR-0008) and holds its one role there.
--- They cannot be reached: .invalid never resolves. The roles are the ones migration ROLE_0001 made (auth_group, role_type internal).
+-- They cannot be reached: .invalid never resolves. The roles are the ones migration ROLE_0001 made (auth_group, role_type internal); Sales is bd.sales_ae since ROLE_0004.
 
 INSERT INTO onboard."user" (uid, user_type, email, display_name, status)
 VALUES
@@ -29,7 +29,7 @@ FROM (VALUES
   ('00000000-0000-0000-0002-000000000103', 'credit.specialist'),
   ('00000000-0000-0000-0002-000000000104', 'mdm.specialist'),
   ('00000000-0000-0000-0002-000000000105', 'gpo.specialist'),
-  ('00000000-0000-0000-0002-000000000106', 'sales.account_manager'),
+  ('00000000-0000-0000-0002-000000000106', 'bd.sales_ae'),
   ('00000000-0000-0000-0002-000000000107', 'customer_success.specialist'),
   ('00000000-0000-0000-0002-000000000108', 'technology.specialist'),
   ('00000000-0000-0000-0002-000000000109', 'portal.admin')

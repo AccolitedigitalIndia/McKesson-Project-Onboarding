@@ -270,13 +270,12 @@ class SessionCoreBackend:
         email: str,
         *,
         only_user_type: str,
-        dob: str,
         answer_1: str,
         answer_2: str,
         password: str,
     ) -> None:
-        """Choose the first password (dev and QA only): needs the date of birth and both answers
-        recorded for the user. Raises `PasswordRefused` for a password that breaks the rules and
+        """Choose the first password (dev and QA only): needs both answers recorded for the
+        user. Raises `PasswordRefused` for a password that breaks the rules and
         `LoginRefused` (reason for the log only) for anything else; 503 on a store error. It does
         not sign the user in: the caller signs in with the new password as with any other."""
         started = time.monotonic()
@@ -286,7 +285,6 @@ class SessionCoreBackend:
                     db,
                     email=email,
                     only_user_type=only_user_type,
-                    dob=dob,
                     answer_1=answer_1,
                     answer_2=answer_2,
                     password=password,

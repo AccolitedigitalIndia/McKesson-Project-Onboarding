@@ -229,7 +229,7 @@ async def test_the_sales_review_is_always_raised_even_when_every_lookup_found_so
     case = await begin(client, "v21-review-1")
     await settle(db, case)
     # no score, no gate: the lookups are done, so the case goes to Sales
-    assert await open_tasks(db, case) == {REVIEW_TITLE: "sales.account_manager"}
+    assert await open_tasks(db, case) == {REVIEW_TITLE: "bd.sales_ae"}
     assert await step_status(db, case) == {"S01": "started"}
     assert (
         await rows(
@@ -244,7 +244,7 @@ async def test_the_sales_review_is_always_raised_even_when_every_lookup_found_so
     assert "hibcc.request_hin" not in calls  # it had a HIN
     assert "augmentation.score" not in calls
     listed = (await client.get("/tasks", params={"onboarding_id": case})).json()
-    assert [(t["role"], t["user_type"]) for t in listed] == [("sales.account_manager", "internal")]
+    assert [(t["role"], t["user_type"]) for t in listed] == [("bd.sales_ae", "internal")]
 
 
 async def test_a_missing_mandatory_field_holds_the_lookups_until_sales_acts(
