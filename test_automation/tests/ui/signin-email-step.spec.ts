@@ -14,7 +14,7 @@ import {
 // The shared email step of /login (MPL-347 E5-02 AC1/AC2; MPL-339 AC6-06):
 // format checks on the page, look-alike staff domains, double submit, back
 // and refresh, and an address Okta does not know. Complements
-// customer-login.spec.ts and staff-login.spec.ts. Test case ids in brackets.
+// signin-password-code.spec.ts and staff-login.spec.ts. Test case ids in brackets.
 
 const { customer, staff } = authData;
 const STAFF_HOST = new URL(urls.staffWeb).host;
@@ -58,12 +58,28 @@ test.describe("sign-in email step: checked on the page", () => {
     });
   }
 
+  // Nothing is typed: Continue shows the message and no sign-in step starts.
+  test("continue with an empty email shows a validation error", async ({ page, login }) => {
+    await page.goto("/login");
+    await login.continueButton.click();
+
+    await expect(page.getByText(INVALID_EMAIL)).toBeVisible();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(login.emailField).toHaveValue("");
+  });
+
+  test("a signed-out visit to a protected page redirects to login", async ({ page }) => {
+    await page.goto("/home");
+    await expect(page).toHaveURL(/\/login$/);
+  });
+
   // [TC-E502-001] One page for staff and customers: no choice to make first.
   test("[MPL347-TC-1] the page has one email field and Continue, with no staff or customer choice", async ({
     page,
     login,
   }) => {
     await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "Log In" })).toBeVisible();
     await expect(login.emailField).toHaveAttribute("autocomplete", "username");
     await expect(login.continueButton).toBeVisible();
     await expect(page.getByRole("radio")).toHaveCount(0);
@@ -140,7 +156,7 @@ test.describe("sign-in email step: mock sign-in", () => {
   });
 
   // [TC-E502-069] The error keeps her on /login; a corrected address goes on.
-  test("[MPL347-TC-69] an unknown address can be corrected on the same screen", async ({
+  test("[MPL339-AC6-06] [MPL347-TC-69] an unknown address can be corrected on the same screen", async ({
     page,
     login,
   }) => {

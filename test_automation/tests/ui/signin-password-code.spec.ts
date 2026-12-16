@@ -1,10 +1,6 @@
 import { knownDefect } from "../../support/known-defect";
 import { expect, test } from "../../support/fixtures";
-import {
-  sessionStatus,
-  signInAsCustomer,
-  signOut,
-} from "../../support/signin";
+import { sessionStatus, signOut } from "../../support/auth";
 import { authData, features, SKIP_NO_MOCK_SIGNIN } from "../../support/test-data";
 
 // Password and emailed code (MPL-347 E5-02 AC3/AC4) on the local mock sign-in,
@@ -21,8 +17,9 @@ test.describe("sign-in: password and code (mock)", () => {
   test("[MPL339-AC5-10] [MPL339-AC6-05] [MPL347-TC-11, 22] a full sign-in gives a server session behind an HttpOnly cookie", async ({
     page,
     context,
+    signIn,
   }) => {
-    await signInAsCustomer(page, customer.linked.email);
+    await signIn({ customer: customer.linked.email });
     await expect(page).toHaveURL(/\/home$/);
     expect(await sessionStatus(page)).toBe(200);
     const session = (await context.cookies()).find((c) => c.name === "bff_customer_session");
@@ -32,9 +29,23 @@ test.describe("sign-in: password and code (mock)", () => {
     expect(session!.value).not.toMatch(/^eyJ/); // not a JWT
   });
 
+  // [TC-E502-026] A wrong password is refused on the password step, with the way to reset it.
+  test("[MPL339-AC6-06] [MPL347-TC-26] wrong password shows an error and stays on the password step", async ({
+    page,
+    login,
+  }) => {
+    await login.toPasswordStep(customer.linked.email);
+
+    await login.enterPassword(signin.wrongPassword);
+    await expect(
+      page.getByText("That password isn't right. Try again or reset your password."),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/login\/password$/);
+  });
+
   // [TC-E502-023] Username is the email address, in any letter case.
-  test("[MPL347-TC-23] the email in capitals signs in to the same account", async ({ page }) => {
-    await signInAsCustomer(page, customer.linked.email.toUpperCase());
+  test("[MPL347-TC-23] the email in capitals signs in to the same account", async ({ page, signIn }) => {
+    await signIn({ customer: customer.linked.email.toUpperCase() });
     await expect(page).toHaveURL(/\/home$/);
   });
 
@@ -78,8 +89,9 @@ test.describe("sign-in: password and code (mock)", () => {
   test("[MPL347-TC-32] after signing out, the next sign-in asks for the code again", async ({
     page,
     login,
+    signIn,
   }) => {
-    await signInAsCustomer(page, customer.linked.email);
+    await signIn({ customer: customer.linked.email });
     await expect(page).toHaveURL(/\/home$/);
     await signOut(page);
     await login.toCodeStep(customer.linked.email, signin.password);
@@ -89,13 +101,15 @@ test.describe("sign-in: password and code (mock)", () => {
   // [TC-E502-028, 033] The count goes up; the third wrong code ends the attempt
   // and the correct code no longer works. (The okta_js sign-in on QA never
   // ends the attempt: MPL-1015, checked in activation.spec.ts.)
-  test("[MPL347-TC-28, 33] three wrong codes end the attempt and the correct code is then refused", async ({
+  test("[MPL339-AC6-06] [MPL347-TC-28, 33] three wrong codes end the attempt and the correct code is then refused", async ({
     page,
     login,
   }) => {
     await login.toCodeStep(customer.linked.email, signin.password);
     await login.enterCode(signin.wrongCode);
+    await expect(page.getByText("That code isn't right")).toBeVisible();
     await expect(page.getByText("Attempt 1 of 3.")).toBeVisible();
+    await expect(page).toHaveURL(/\/login\/verify$/);
     await login.enterCode("000002");
     await expect(page.getByText("Attempt 2 of 3.")).toBeVisible();
     await login.enterCode("000003");
@@ -127,5 +141,36 @@ test.describe("sign-in: password and code (mock)", () => {
     await tab.goto("/home");
     await expect(tab).toHaveURL(/\/login$/, { timeout: 15_000 });
     expect(await sessionStatus(page)).toBe(401);
+  });
+});
+
+// Where a customer goes after the sign-in: /me decides (linked to an account, or not).
+test.describe("sign-in: landing pages (mock)", () => {
+  test.skip(!features.mockSignin, SKIP_NO_MOCK_SIGNIN);
+
+  test("a customer linked to an account lands on home", async ({ page, signIn }) => {
+    await signIn({ customer: customer.linked.email });
+    await expect(page).toHaveURL(/\/home$/);
+  });
+
+  test("a customer with no linked account lands on the no-access screen", async ({
+    page,
+    signIn,
+  }) => {
+    await signIn({ customer: customer.unlinked.email });
+
+    await expect(page).toHaveURL(/\/no-access$/);
+    await expect(page.getByRole("heading", { name: "No customer account linked" })).toBeVisible();
+    await expect(page.getByText(`${customer.unlinked.email} is not linked`)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  });
+
+  test("signing out from the no-access screen returns to login", async ({ page, signIn }) => {
+    await signIn({ customer: customer.unlinked.email });
+    await expect(page).toHaveURL(/\/no-access$/);
+
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/login/);
   });
 });
