@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 from app.executor.factory import default_factory as default_senders
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -52,7 +53,8 @@ async def send(db: AsyncConnection) -> int:  # noqa: F811
         bind=db, join_transaction_mode="create_savepoint", expire_on_commit=False
     )
     services = ExecutorServices(
-        adapters=default_adapters("simulated"), event_actions=default_actions()
+        adapters=default_adapters("simulated", ServiceClients.unconnected()),
+        event_actions=default_actions(),
     )
     result = await scan_outbox(sessions, default_senders(), services)
     return len(result.uids)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from mckesson_db.workflow_constants import EventActionType
 from mckesson_logging import get_logger
 
@@ -10,6 +12,9 @@ from app.runtime.actions.base import ActionExecutor, Context, NoParams
 from app.tenant_code import tenant_code_for
 
 log = get_logger(__name__)
+
+# what the tenant table takes as a code (and user-service checks again)
+TENANT_CODE = re.compile(r"^[A-Z][A-Z0-9_]{1,24}$")
 
 
 class CreateTenant(ActionExecutor):
@@ -40,6 +45,13 @@ class CreateTenant(ActionExecutor):
                 "customer the same customer",
             )
         code = event.tenant.code or tenant_code_for(event.subject.ident)
+        if not TENANT_CODE.fullmatch(code):
+            raise ApiError(
+                422,
+                "tenant_code_rejected",
+                "The database does not accept this tenant code: it takes capital letters, "
+                "digits and _, starting with a letter, up to 25 characters",
+            )
         result = await ctx.require_clients().users.create_tenant(
             tenant_code=code, name=event.tenant.name, salesforce_account_id=sf_id
         )

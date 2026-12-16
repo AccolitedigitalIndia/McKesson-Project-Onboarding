@@ -10,18 +10,22 @@ import uuid
 import pytest
 
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
 from app.repository.tasks import TaskRepository
 from itests.conftest import World
+from itests.helpers import live_clients
 from itests.test_executor import queue_row, row, scalar
 
-pytestmark = pytest.mark.usefixtures("clean")
+pytestmark = pytest.mark.usefixtures("clean", "services")
 
 
-def services() -> ExecutorServices:
-    return ExecutorServices(adapters=default_adapters("off"))
+def services(live: bool = False) -> ExecutorServices:
+    """``live``: the operations call the real case-service and user-service (validation does)."""
+    clients = live_clients() if live else ServiceClients.unconnected()
+    return ExecutorServices(adapters=default_adapters("off", clients))
 
 
 async def failing_setup_row(
@@ -33,7 +37,9 @@ async def failing_setup_row(
     uid = await queue_row(
         world, case, action_type="call_adapter", payload={"operation": operation, "inputs": {}}
     )
-    await scan_outbox(world.sessions, default_factory(), services())
+    await scan_outbox(
+        world.sessions, default_factory(), services(live=operation.endswith("validate_records"))
+    )
     return case, uid
 
 
@@ -76,7 +82,9 @@ async def test_a_dead_letter_of_an_outside_call_makes_no_staff_task(world: World
         payload={"operation": "npi.lookup", "inputs": {}},  # inputs do not fit: a PermanentFailure
     )
     await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters("simulated"))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected())),
     )
     count = await scalar(
         world, f"SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = '{case}'"

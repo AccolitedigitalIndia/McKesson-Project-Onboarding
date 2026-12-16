@@ -15,6 +15,7 @@ import pytest
 
 from app.adapters.factory import default_adapters
 from app.callers import BFF_INTERNAL
+from app.clients import ServiceClients
 from app.config import Settings
 from app.db import get_session
 from app.executor.factory import default_factory
@@ -63,7 +64,9 @@ def client_of(world: World) -> httpx.AsyncClient:
 
 async def run(world: World, mode: str = "manual") -> Any:
     return await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters(mode))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters(mode, ServiceClients.unconnected())),
     )
 
 

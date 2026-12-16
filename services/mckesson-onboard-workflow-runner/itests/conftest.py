@@ -9,20 +9,21 @@ The seed scripts are applied first (they are safe to run again).
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 
+import pytest
 import pytest_asyncio
 from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID, normalize_url
 from sqlalchemy.ext.asyncio import (
-    AsyncConnection,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
 
-from itests.helpers import client, db  # noqa: F401  (fixtures for every integration test)
+from itests.helpers import SERVICE_SETTINGS, client, db, remember_baseline  # noqa: F401  (fixtures for every test)
+from testing.services import ServiceUrls, running_services
 from testing.sql_files import SCRIPTS_DIR, scripts, statements
 
 SYSTEM = "ffffffff-ffff-ffff-ffff-ffffffffffff"
@@ -100,22 +101,38 @@ class World:
         self.created.clear()
 
 
-@pytest_asyncio.fixture(scope="module")
-async def published(fresh_workflow_schema: str) -> AsyncIterator[AsyncConnection]:
-    """The V2 workflow, seeded and published, inside a transaction that is never committed.
+@pytest_asyncio.fixture(scope="session")
+async def published(fresh_workflow_schema: str) -> AsyncIterator[AsyncEngine]:
+    """The V2 workflow, seeded and published, COMMITTED once for the whole run.
 
-    A published version cannot be changed, so the run starts from empty schemas. Each test then
-    works in a savepoint that is rolled back (see ``db`` in ``helpers``).
+    case-service and user-service run as their own processes and read the database through their
+    own connections, so the published workflow (which every new case is pinned to) must be
+    committed for them to see it. A published version cannot be changed, so the run starts from
+    empty schemas (``fresh_workflow_schema``). Each test then works in a transaction that is rolled
+    back (see ``db`` in ``helpers``); what the services commit is removed after each test.
     """
     engine = create_async_engine(normalize_url(fresh_workflow_schema))
-    async with engine.connect() as conn:
-        outer = await conn.begin()
+    async with engine.begin() as conn:
         for path in [*scripts(), *sorted((SCRIPTS_DIR / "v2").glob("*.sql"))]:
             for statement in statements(path.read_text(encoding="utf-8")):
                 await conn.exec_driver_sql(statement)
-        yield conn
-        await outer.rollback()
+    await remember_baseline(engine)
+    yield engine
     await engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def services(published: AsyncEngine, fresh_workflow_schema: str) -> Iterator[ServiceUrls]:
+    """The real user-service and case-service, started once for the run (see testing/services)."""
+    with running_services(fresh_workflow_schema) as urls:
+        SERVICE_SETTINGS.update(
+            case_service_url=urls.case_url,
+            case_service_token=urls.case_token,
+            user_service_url=urls.user_url,
+            user_service_token=urls.user_token,
+        )
+        yield urls
+    SERVICE_SETTINGS.clear()
 
 
 @pytest_asyncio.fixture(scope="module")

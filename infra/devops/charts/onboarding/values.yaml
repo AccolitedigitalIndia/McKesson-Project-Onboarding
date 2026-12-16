@@ -140,6 +140,26 @@ services:
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }
+  # The case service: cases and their records (accounts, start values, identifiers, external refs). Internal-only;
+  # the workflow runner calls it with its own key. It runs no migrations (the db-migrate image owns the schema).
+  case-service:
+    enabled: false
+    image:
+      repository: case-service
+      tag: ""
+    port: 8006
+    readinessPath: /ready # checks the database
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: case-service
+    # - { objectName: dev-database-url, envName: DATABASE_URL }
+    # - { objectName: dev-case-service-tokens, envName: CASE_SERVICE_TOKENS } # JSON: {"workflow-runner": <key>}, 24+ characters
+    secrets: []
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
   invitation-service:
     enabled: false
     image:

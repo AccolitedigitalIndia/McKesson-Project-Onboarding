@@ -16,7 +16,7 @@ import httpx
 import structlog
 from mckesson_db.workflow_constants import EventActionType
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.callers import EVENT_SOURCE
 from app.runtime.actions import ActionExecutor, ActionFactory, Context
@@ -26,8 +26,10 @@ from itests.helpers import (  # noqa: F401  (also imported from here by other mo
     START,
     SUPER_SCOPE,
     build_client,
+    committed_change,
     event,
     key,
+    live_clients,
     one,
     post,
     post_and_settle,
@@ -274,10 +276,14 @@ async def test_values_that_are_not_data_fields_of_their_type_record_nothing(
 
 
 async def test_without_an_assigned_published_workflow_the_start_is_refused(
-    client: httpx.AsyncClient, db: AsyncConnection
+    client: httpx.AsyncClient, db: AsyncConnection, published: AsyncEngine
 ) -> None:
-    await db.exec_driver_sql("UPDATE config.workflow_for_customer_type SET status = 'retired'")
-    response = await post(client, start_event())
+    async with committed_change(
+        published,
+        "UPDATE config.workflow_for_customer_type SET status = 'retired'",
+        "UPDATE config.workflow_for_customer_type SET status = 'approved'",
+    ):
+        response = await post(client, start_event())
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "no_workflow"
     assert await one(db, "SELECT count(*) FROM runtime.onboarding_case") == 0
@@ -588,13 +594,11 @@ async def test_the_actions_of_one_event_run_in_their_position_order(
 
 
 def factory_without_create_account() -> ActionFactory:
-    """Every kind of action is written now, so tests that need one that is not build an app
-    without create_account."""
+    """The app's kinds of action, without create_account (S01 does that work in case-service now,
+    so no class of the runner has it): a test that needs an unwritten kind configures that one."""
     from app.runtime.actions import (
-        AddExternalRef,
         CreateOnboarding,
         CreateTenant,
-        CreateUser,
         RecordDecision,
         RecordDocument,
         RecordIdentifier,
@@ -605,13 +609,12 @@ def factory_without_create_account() -> ActionFactory:
         [
             CreateTenant,
             CreateOnboarding,
-            CreateUser,
             RecordValues,
             RecordDecision,
             RecordIdentifier,
             RecordDocument,
-            AddExternalRef,
-        ]
+        ],
+        live_clients(),
     )
 
 
@@ -753,12 +756,11 @@ async def test_the_contact_becomes_the_primary_user_of_the_tenant_not_yet_invite
 async def test_a_contact_without_a_name_is_shown_by_the_start_of_the_address(
     client: httpx.AsyncClient, db: AsyncConnection
 ) -> None:
-    body = start_event("006-6008", contact={"email": "front.desk@example.invalid"})
+    body = start_event("006-6008", contact={"email": "front.desk@example.com"})
     await post_and_settle(client, db, body)
     name = await one(
         db,
-        'SELECT display_name FROM onboard."user" '
-        "WHERE lower(email) = 'front.desk@example.invalid'",
+        "SELECT display_name FROM onboard.\"user\" WHERE lower(email) = 'front.desk@example.com'",
     )
     assert name == "front.desk"
 
@@ -897,7 +899,9 @@ async def test_a_new_kind_of_action_is_a_class_and_one_registration(db: AsyncCon
 
         async def execute(self, ctx: Context) -> None:
             case = ctx.require_onboarding()
-            await ctx.repo.add_external_ref(case, "stub", f"{self.params.label}-{case.uid}")
+            await ctx.require_clients().case.put_external_refs(
+                case.uid, {"system": "stub", "id": f"{self.params.label}-{case.uid}"}
+            )
 
     factory = factory_without_create_account()
     factory.register(Stub)

@@ -16,6 +16,7 @@ from mckesson_db.workflow_constants import ActionType
 from app.adapters.base import AdapterContext, AdapterOperation, AdapterResult
 from app.adapters.factory import AdapterFactory, default_adapters
 from app.adapters.lookups import NameAndAddress
+from app.clients import ServiceClients
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -57,7 +58,7 @@ ADDRESS = {"city": "Austin", "state": "TX"}
 
 
 def simulated() -> ExecutorServices:
-    return ExecutorServices(adapters=default_adapters("simulated"))
+    return ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected()))
 
 
 def lookup_payload(operation: str, name: str = "Patel Ophthalmology") -> dict[str, Any]:

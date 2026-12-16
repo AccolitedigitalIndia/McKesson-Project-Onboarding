@@ -76,14 +76,15 @@ class OnboardServices:
         self.clients = clients
 
 
-async def load_start_event(ctx: AdapterContext, event_type: str) -> EventIn:
-    """The start event of the onboarding, as the inbox kept it (the runner's own table)."""
+async def load_start_event(ctx: AdapterContext, event_type: str) -> tuple[EventIn, str]:
+    """The start event of the onboarding as the inbox kept it (the runner's own table), and the
+    system that sent it (the event definition's source)."""
     if ctx.session is None:  # the sender always gives it: this is a wiring mistake
         raise PermanentFailure("the onboarding operation has no database session")
     row = (
         await ctx.session.execute(
             text(
-                "SELECT dedupe_key, payload FROM runtime.event_inbox "
+                "SELECT dedupe_key, payload, source FROM runtime.event_inbox "
                 "WHERE onboarding_case_uid = :c AND event_type = :t "
                 "ORDER BY created_at DESC LIMIT 1"
             ),
@@ -93,7 +94,8 @@ async def load_start_event(ctx: AdapterContext, event_type: str) -> EventIn:
     if row is None:
         raise PermanentFailure(f"no {event_type} event is kept for this onboarding")
     payload = row[1] if isinstance(row[1], dict) else json.loads(row[1])
-    return EventIn.model_validate({**payload, "event_type": event_type, "dedupe_key": row[0]})
+    event = EventIn.model_validate({**payload, "event_type": event_type, "dedupe_key": row[0]})
+    return event, str(row[2])
 
 
 async def guarded(key: str, call: Awaitable[T]) -> T:
@@ -128,7 +130,8 @@ class EntityOperation(AdapterOperation):
 
     async def call(self, ctx: AdapterContext) -> AdapterResult:
         params = {**self.default_params, **self.inputs.params}
-        event = await load_start_event(ctx, self.inputs.event_type)
+        event, source_system = await load_start_event(ctx, self.inputs.event_type)
+        params = {"source_system": source_system, **params}
         await guarded(self.key, self.make(event, ctx, params))
         log.info(
             "onboarding_entity_made",
@@ -206,7 +209,7 @@ class RecordStartValuesOperation(EntityOperation):
             {
                 "values": {k: v for k, v in event.values.items()},
                 "source": params["source"],
-                "source_system": event.subject.system,
+                "source_system": params["source_system"],
             },
         )
 
@@ -223,11 +226,17 @@ class RecordStartIdentifiersOperation(EntityOperation):
 
     async def make(self, event: EventIn, ctx: AdapterContext, params: dict[str, Any]) -> None:
         wanted = set(params["types"])
+        if not event.identifiers.keys() <= wanted:
+            raise ApiError(
+                422,
+                "identifier_not_allowed",
+                f"The start event takes only these numbers: {_keys(wanted)}",
+            )
         await self.client.clients.case.put_identifiers(
             ctx.onboarding_case_uid,
             {
-                "identifiers": {k: v for k, v in event.identifiers.items() if k in wanted},
-                "source_system": event.subject.system,
+                "identifiers": dict(event.identifiers),
+                "source_system": params["source_system"],
             },
         )
 
@@ -250,7 +259,7 @@ class AddExternalRefOperation(EntityOperation):
             )
         await self.client.clients.case.put_external_refs(
             ctx.onboarding_case_uid,
-            {"system": params.get("system") or event.subject.system, "id": event.subject.ident},
+            {"system": params.get("system") or params["source_system"], "id": event.subject.ident},
         )
 
     def note(self, event: EventIn) -> str:

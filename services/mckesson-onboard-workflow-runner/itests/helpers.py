@@ -9,18 +9,21 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
 )
 
 from app.adapters.factory import default_adapters
 from app.callers import BFF_CUSTOMER, BFF_INTERNAL, EVENT_SOURCE
+from app.clients import CaseServiceClient, ServiceClients, UserServiceClient
 from app.config import Settings
 from app.db import get_session
 from app.executor.factory import default_factory
@@ -33,7 +36,66 @@ from app.runtime.actions import ActionFactory
 from app.runtime.claim import pending_events
 from app.runtime.evaluation import evaluate_onboarding
 
-EMAIL = "dr.patel@example.invalid"
+EMAIL = "dr.patel@example.com"
+
+# The URLs and keys of the running services (filled by the ``services`` fixture): the runner is
+# built with them, and clean() empties what they commit.
+SERVICE_SETTINGS: dict[str, str] = {}
+
+
+def live_clients() -> ServiceClients:
+    """Clients of the services the ``services`` fixture started."""
+    return ServiceClients(
+        CaseServiceClient(
+            SERVICE_SETTINGS["case_service_url"], SERVICE_SETTINGS["case_service_token"]
+        ),
+        UserServiceClient(
+            SERVICE_SETTINGS["user_service_url"], SERVICE_SETTINGS["user_service_token"]
+        ),
+    )
+
+
+# the tenants and users the seed (and the migrations) made: ``clean`` leaves exactly these
+BASELINE: dict[str, list[str]] = {}
+
+
+async def remember_baseline(engine: AsyncEngine) -> None:
+    async with engine.connect() as conn:
+        BASELINE["tenants"] = [
+            str(r[0]) for r in await conn.exec_driver_sql("SELECT uid FROM onboard.tenant")
+        ]
+        BASELINE["users"] = [
+            str(r[0]) for r in await conn.exec_driver_sql('SELECT uid FROM onboard."user"')
+        ]
+
+
+def _in(uids: list[str]) -> str:
+    return ", ".join(f"'{u}'" for u in uids) or "NULL"
+
+
+async def clean(engine: AsyncEngine) -> None:
+    """Remove what the services committed for a test: the onboardings (and everything that hangs on
+    them), and the tenants and users made for them. What the seed made stays. Runs with no other
+    connection open on these tables, so ``TRUNCATE`` is safe."""
+    async with engine.begin() as conn:
+        tables = [
+            r[0]
+            for r in await conn.exec_driver_sql(
+                "SELECT tablename FROM pg_tables WHERE schemaname = 'runtime'"
+            )
+        ]
+        if tables:
+            listed = ", ".join(f"runtime.{t}" for t in tables)
+            await conn.exec_driver_sql(f"TRUNCATE {listed} CASCADE")
+        new_users = f'(SELECT uid FROM onboard."user" WHERE uid NOT IN ({_in(BASELINE["users"])}))'
+        for table in ("user_group", "user_tenant", "user_addon_info"):
+            await conn.exec_driver_sql(f"DELETE FROM onboard.{table} WHERE user_uid IN {new_users}")
+        await conn.exec_driver_sql(
+            f'DELETE FROM onboard."user" WHERE uid NOT IN ({_in(BASELINE["users"])})'
+        )
+        await conn.exec_driver_sql(
+            f"DELETE FROM onboard.tenant WHERE uid NOT IN ({_in(BASELINE['tenants'])})"
+        )
 
 
 START = "salesforce.opportunity.secure_voc"
@@ -99,6 +161,8 @@ def build_client(
     (the default) or ``EVENT_SOURCE``, a system caller (Salesforce, Okta), which sends no scope."""
     # The service refuses every call without its token, so a client sends one unless the test
     # chooses its own token (then it sends none by itself and the test sets the header).
+    for name, value in SERVICE_SETTINGS.items():
+        settings.setdefault(name, value)
     own_tokens = "service_tokens" in settings
     settings.setdefault(
         "service_tokens",
@@ -133,12 +197,30 @@ def build_client(
     )
 
 
+@asynccontextmanager
+async def committed_change(engine: AsyncEngine, do: str, undo: str) -> AsyncIterator[None]:
+    """Run ``do`` COMMITTED for the length of the block, then ``undo``. The services read the
+    database through their own connections, so what the test's rolled-back connection writes is
+    invisible to them: a test that wants a service to see a different seed commits it here."""
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(do)
+    try:
+        yield
+    finally:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql(undo)
+
+
 @pytest_asyncio.fixture
-async def db(published: AsyncConnection) -> AsyncIterator[AsyncConnection]:
-    savepoint = await published.begin_nested()
-    yield published
-    if savepoint.is_active:
-        await savepoint.rollback()
+async def db(published: AsyncEngine, services: object) -> AsyncIterator[AsyncConnection]:
+    """One connection in a transaction that is rolled back at the end of the test. What the
+    services commit meanwhile (the tenant, the case, its records) is removed after it."""
+    async with published.connect() as conn:
+        outer = await conn.begin()
+        yield conn
+        if outer.is_active:
+            await outer.rollback()
+    await clean(published)
 
 
 @pytest_asyncio.fixture
@@ -188,7 +270,7 @@ def sessions(conn: AsyncConnection) -> async_sessionmaker[AsyncSession]:
 
 async def settle(conn: AsyncConnection, case: str, rounds: int = 12) -> None:
     """Evaluate and send, over and over, until nothing is left to do."""
-    services = ExecutorServices(adapters=default_adapters("simulated"))
+    services = ExecutorServices(adapters=default_adapters("simulated", live_clients()))
     for _ in range(rounds):
         processed = await evaluate(conn, case)
         sent = (await scan_outbox(sessions(conn), default_factory(), services)).sent

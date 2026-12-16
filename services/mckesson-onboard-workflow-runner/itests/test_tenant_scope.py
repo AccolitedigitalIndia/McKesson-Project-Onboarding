@@ -219,19 +219,27 @@ async def test_an_empty_scope_cannot_send_any_event(
 async def test_a_start_event_lands_in_a_tenant_the_caller_may_see_or_nothing_is_kept(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    """A new case is owned by Provider Solutions: SES staff may not start one, and nothing of the
-    refused event (the case, the inbox row) is kept."""
+    """A new case is owned by Provider Solutions: SES staff may not start one, and the refused
+    event is not kept (no inbox row, so the start event is not attached to the case).
+
+    The tenant and the case themselves are made by user-service and case-service, which commit on
+    their own, so they stay (both routes are idempotent: the start event sent again by an allowed
+    caller finds them, and ``check_start_event`` does not take a case with no start event for an
+    existing customer)."""
     async with build_client(db, scope=SES) as ses_user:
         refused = await post(ses_user, start_event("006-ses-start"))
     assert refused.status_code == 404
-    found = (
+    kept = (
         await db.exec_driver_sql(
-            "SELECT count(*) FROM runtime.onboarding_case WHERE opportunity_id = '006-ses-start'"
+            "SELECT count(*) FROM runtime.event_inbox "
+            "WHERE payload->'subject'->>'opportunity_id' = '006-ses-start'"
         )
     ).scalar_one()
-    assert found == 0
+    assert kept == 0
     async with build_client(db, scope=PS) as ps_user:
         assert (await post(ps_user, start_event("006-ps-start"))).status_code == 202
+    async with build_client(db, scope=PS) as ps_user:
+        assert (await post(ps_user, start_event("006-ses-start"))).status_code == 202
 
 
 async def test_a_repeated_dedupe_key_does_not_reveal_a_case_of_another_tenant(

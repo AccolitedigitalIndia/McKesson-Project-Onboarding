@@ -1,9 +1,10 @@
 """The cut-over keeps the start atomic and stops a failed setup (MPL-1061).
 
-Intake (the inbox row, the tenant, the case) is one transaction: a failure in any intake action
-stores nothing. The records of S01 (user, accounts, values, ids) are separate, idempotent
-operations: a failed one stops the case in S01 (S02 never starts), staff get a task, and a restart
-completes it once the cause is gone.
+Intake keeps the inbox row only when every intake action succeeded; the tenant and the case are
+made by their services (committed on their own, idempotent), so a retry finds them. The records
+of S01 (user, accounts, values, ids) are separate, idempotent operations: a failed one stops the
+case in S01 (S02 never starts), staff get a task, and a restart completes it once the cause is
+gone.
 
 Uses the fixtures of ``test_event_api``: a published workflow, each test in a rolled-back savepoint.
 """
@@ -14,12 +15,20 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.errors import ApiError
 from app.runtime.actions.onboarding import CreateOnboarding
 from app.runtime.actions.tenant import CreateTenant
-from itests.helpers import event, post, post_and_settle, settle, start_event, step_status
+from itests.helpers import (
+    committed_change,
+    event,
+    post,
+    post_and_settle,
+    settle,
+    start_event,
+    step_status,
+)
 from itests.test_accounts import NORTH, PARENT, with_accounts
 from itests.test_evaluation import rows
 from itests.test_event_api import one
@@ -45,26 +54,28 @@ async def stored(db: AsyncConnection) -> dict[str, int]:  # noqa: F811
 
 
 @pytest.mark.parametrize("action", [CreateTenant, CreateOnboarding])
-async def test_failure_in_each_intake_action_stores_nothing(
+async def test_failure_in_each_intake_action_keeps_no_inbox_row_and_the_retry_completes(
     action: type[Any],
     monkeypatch: pytest.MonkeyPatch,
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    """The action does its work and then fails: nothing it (or the actions before it) wrote stays,
-    and nothing is left in the inbox, so the sender's retry is a fresh event."""
+    """The action does its work and then fails: the inbox row is not kept, so the sender's retry is
+    a fresh event. The tenant and the case were made by their services, which commit on their own;
+    the retry finds them (the routes are idempotent) and makes no second one."""
     real = action.execute
 
     async def work_then_fail(self: Any, ctx: Any) -> None:
         await real(self, ctx)
         raise ApiError(409, "injected", "an injected failure")
 
-    monkeypatch.setattr(action, "execute", work_then_fail)
-    before = await stored(db)
     body = start_event("006-atomic-1")
-    response = await post(client, body)
+    before = await stored(db)
+    with monkeypatch.context() as patch:
+        patch.setattr(action, "execute", work_then_fail)
+        response = await post(client, body)
     assert response.status_code == 409, response.text
-    assert await stored(db) == before
+    assert await one(db, "SELECT count(*) FROM runtime.event_inbox") == before["inbox"]
     assert (
         await one(
             db,
@@ -72,6 +83,15 @@ async def test_failure_in_each_intake_action_stores_nothing(
         )
         == 0
     )
+    after_failure = await stored(db)
+    assert after_failure["tenants"] <= before["tenants"] + 1
+    assert after_failure["cases"] <= before["cases"] + 1
+    retry = await post(client, body)
+    assert retry.status_code == 202, retry.text
+    after_retry = await stored(db)
+    assert after_retry["tenants"] == before["tenants"] + 1, "one tenant, however many tries"
+    assert after_retry["cases"] == before["cases"] + 1, "one case, however many tries"
+    assert after_retry["inbox"] == before["inbox"] + 1
 
 
 async def started_with_a_taken_site_id(
@@ -123,14 +143,18 @@ async def test_failed_creation_stops_the_case_in_s01(
 async def test_replay_completes_s01_and_s02_starts(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
+    published: AsyncEngine,
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
     case = await started_with_a_taken_site_id(client, db)
     # the cause is gone: the first onboarding lets the site id go
-    await db.exec_driver_sql(
+    async with committed_change(  # case-service reads the database on its own connection
+        published,
         "DELETE FROM runtime.external_ref WHERE system = 'salesforce' "
-        "AND external_id = '001NORTH' AND onboarding_case_uid <> '" + case + "'"
-    )
+        "AND external_id = '001NORTH' AND onboarding_case_uid <> '" + case + "'",
+        "SELECT 1",
+    ):
+        pass
     restart = event("onboard.setup.restarted", {"onboarding_id": case})
     assert (await post(client, restart)).status_code == 202
     await settle(db, case)

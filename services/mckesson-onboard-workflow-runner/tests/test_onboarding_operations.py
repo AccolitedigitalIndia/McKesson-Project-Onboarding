@@ -124,8 +124,8 @@ class FakeService:
 def _start_event(monkeypatch: pytest.MonkeyPatch) -> None:
     """The start event comes from the runner's own inbox: here it is START."""
 
-    async def load(ctx: Any, event_type: str) -> EventIn:
-        return START
+    async def load(ctx: Any, event_type: str) -> tuple[EventIn, str]:
+        return START, "salesforce"
 
     monkeypatch.setattr("app.adapters.onboarding.load_start_event", load)
 
