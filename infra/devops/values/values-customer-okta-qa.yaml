@@ -56,6 +56,9 @@ bffCustomer:
     ACS_SENDER_ADDRESS: DoNotReply@44a9f698-a520-4663-9de4-20bb5f2e8584.azurecomm.net
     # Bounced invitation emails are recorded through user-service (X-Service-Token = qa-user-service-token).
     USER_SERVICE_URL: http://user-service:8003
+    # A bounce is passed on to the workflow runner (needs the `bff-customer` entry in its tokens). The app
+    # refuses to start outside local without WORKFLOW_RUNNER_URL and WORKFLOW_RUNNER_TOKEN.
+    WORKFLOW_RUNNER_URL: http://workflow-runner:8004
     # invitation-service by its in-cluster Service name (plain http, accepted only for that name: the key travels
     # unencrypted and no NetworkPolicy limits who can reach it yet, see internal-services-dev.md). Used for
     # "request a new invitation" and to close a password reset. The key is INVITATION_SERVICE_API_KEY (below,
@@ -104,6 +107,7 @@ keyVault:
     - { objectName: qa-okta-event-hook-secret, envName: OKTA_EVENT_HOOK_SECRET }
     # bff-customer's own key at user-service (its entry in the JSON of qa-user-service-tokens below).
     - { objectName: qa-user-service-token, envName: USER_SERVICE_TOKEN }
+    - { objectName: qa-customer-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
     # The key bff-customer sends to invitation-service (the same vault entry invitation-service checks as INTERNAL_API_KEY).
     - { objectName: qa-invitation-api-key, envName: INVITATION_SERVICE_API_KEY }
     # Sessions in the database: refresh-token encryption and service-token signing. Without these the API stops at start-up.
