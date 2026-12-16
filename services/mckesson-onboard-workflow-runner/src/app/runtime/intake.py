@@ -31,6 +31,7 @@ from typing import Any
 
 from mckesson_logging import get_logger
 
+from app.clients import ServiceUnavailable
 from app.errors import ApiError
 from app.repository.intake import Definition, IntakeRepository
 from app.runtime.actions import ActionFactory
@@ -108,6 +109,16 @@ async def accept_event(
     except ApiError as exc:
         log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
         raise
+    except ServiceUnavailable as exc:
+        # a service the event needs did not answer: nothing is kept (the caller rolls back the
+        # inbox row), and the sender retries. Every route called is idempotent.
+        log.warning(
+            "event_rejected",
+            reason="service_unavailable",
+            service=exc.service,
+            event_type=event.event_type,
+        )
+        raise exc.to_api_error() from None
     if ctx.ignored_reason is not None:
         # an existing customer's start event: kept in the inbox for the record, never processed,
         # and no case, no consumer wake-up and no onboarding_started

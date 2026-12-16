@@ -47,8 +47,13 @@ class CheckStartEvent(ActionExecutor):
         # has a case. The Salesforce payload (a flag? the account's other opportunities?) is not
         # confirmed, and whether a legacy customer outside this system counts is a product
         # question; see the MPL-1061 design, D1 and D2. Change this check, and only this, then.
+        # The lock is the runner's own (two start events of one opportunity are taken one at a
+        # time); the case itself is case-service's. A case that has no start event of ours yet (an
+        # earlier attempt made it, then failed) is not an existing customer: this event starts it.
         await ctx.repo.lock_opportunity(event.subject.ident)
-        existing = await ctx.repo.case_by_opportunity(event.subject.ident)
-        if existing is not None:
-            ctx.case_uid, ctx.tenant_uid = existing.uid, existing.tenant_uid
+        existing = await ctx.require_clients().case.case_by_opportunity(event.subject.ident)
+        if existing is not None and await ctx.repo.has_start_event(
+            existing.case_uid, ctx.definition.event_type
+        ):
+            ctx.case_uid, ctx.tenant_uid = existing.case_uid, existing.tenant_uid
             ctx.ignored_reason = EXISTING_CUSTOMER

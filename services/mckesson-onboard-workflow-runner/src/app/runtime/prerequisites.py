@@ -63,7 +63,7 @@ async def run_prerequisites(
         )
         for row in rows
     ]
-    ctx = Context(repo=repo, event=event, definition=definition)
+    ctx = Context(repo=repo, event=event, definition=definition, clients=factory.clients)
     existing = await _existing_onboarding(repo, event)
     if existing is not None:
         ctx.case_uid, ctx.tenant_uid = existing.uid, existing.tenant_uid

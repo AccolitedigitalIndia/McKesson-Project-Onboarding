@@ -288,6 +288,19 @@ class IntakeRepository:
             {"r": reason, "i": inbox_uid, "sys": SYSTEM},
         )
 
+    async def has_start_event(self, case_uid: uuid.UUID, event_type: str) -> bool:
+        """Whether a start event of this type was accepted for the case (an ignored one does not
+        count): the case then belongs to an onboarding this runner started."""
+        return (
+            await self.session.execute(
+                text(
+                    "SELECT 1 FROM runtime.event_inbox WHERE onboarding_case_uid = :c "
+                    "AND event_type = :t AND status <> 'ignored' LIMIT 1"
+                ),
+                {"c": case_uid, "t": event_type},
+            )
+        ).first() is not None
+
     async def notify(self, inbox_uid: uuid.UUID) -> None:
         """Wake the consumer. Delivered at commit, so never for an event that was rolled back."""
         await self.session.execute(

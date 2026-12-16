@@ -31,10 +31,11 @@ sets ``action_type`` and ``params_model`` and implements ``execute``, and list i
 
 from __future__ import annotations
 
+from app.clients import ServiceClients
 from app.runtime.actions.assign import AssignOwner
 from app.runtime.actions.base import ActionExecutor, Context, NoParams
 from app.runtime.actions.factory import ActionFactory
-from app.runtime.actions.onboarding import AddExternalRef, CreateAccount, CreateOnboarding
+from app.runtime.actions.onboarding import CreateOnboarding
 from app.runtime.actions.records import (
     RecordDecision,
     RecordDocument,
@@ -44,19 +45,16 @@ from app.runtime.actions.records import (
 )
 from app.runtime.actions.restart import RestartStep
 from app.runtime.actions.start_check import CheckStartEvent
-from app.runtime.actions.tenant import CreateTenant, CreateUser
+from app.runtime.actions.tenant import CreateTenant
 
 __all__ = [
     "ActionExecutor",
     "ActionFactory",
-    "AddExternalRef",
     "AssignOwner",
     "CheckStartEvent",
     "Context",
-    "CreateAccount",
     "CreateOnboarding",
     "CreateTenant",
-    "CreateUser",
     "NoParams",
     "RecordDecision",
     "RecordDocument",
@@ -68,22 +66,20 @@ __all__ = [
 ]
 
 
-def default_factory() -> ActionFactory:
+def default_factory(clients: ServiceClients | None = None) -> ActionFactory:
     """A factory with every action that is written."""
     return ActionFactory(
         [
             CheckStartEvent,
             CreateTenant,
             CreateOnboarding,
-            CreateAccount,
-            CreateUser,
             RecordValues,
             RecordDecision,
             RecordIdentifier,
             RecordDocument,
             RecordValueCheck,
-            AddExternalRef,
             RestartStep,
             AssignOwner,
-        ]
+        ],
+        clients,
     )

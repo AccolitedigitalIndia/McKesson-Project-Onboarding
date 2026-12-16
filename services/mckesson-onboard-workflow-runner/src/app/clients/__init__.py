@@ -4,8 +4,49 @@ The runner no longer writes the tenant, the case or the records of an onboarding
 service that owns them. Every route called here is idempotent, so a retry never makes a second one.
 """
 
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 from app.clients.case_service import CaseServiceClient
 from app.clients.errors import ServiceUnavailable
 from app.clients.user_service import UserServiceClient
 
-__all__ = ["CaseServiceClient", "ServiceUnavailable", "UserServiceClient"]
+if TYPE_CHECKING:
+    from app.config import Settings
+
+__all__ = ["CaseServiceClient", "ServiceClients", "ServiceUnavailable", "UserServiceClient"]
+
+
+@dataclass(frozen=True)
+class ServiceClients:
+    """The two services the runner calls, as one thing to pass around."""
+
+    case: CaseServiceClient
+    users: UserServiceClient
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> ServiceClients:
+        return cls(
+            CaseServiceClient(
+                settings.case_service_url or "http://case-service.invalid",
+                settings.case_service_token,
+            ),
+            UserServiceClient(
+                settings.user_service_url or "http://user-service.invalid",
+                settings.user_service_token,
+            ),
+        )
+
+    @classmethod
+    def unconnected(cls) -> ServiceClients:
+        """Clients that call nobody: for code that only needs the operations' descriptions."""
+        return cls(
+            CaseServiceClient("http://case-service.invalid", ""),
+            UserServiceClient("http://user-service.invalid", ""),
+        )
+
+    async def aclose(self) -> None:
+        await self.case.aclose()
+        await self.users.aclose()

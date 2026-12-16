@@ -18,12 +18,9 @@ from app.repository.intake import CaseRef, ConfiguredAction, Definition, IntakeR
 from app.runtime.actions import (
     ActionExecutor,
     ActionFactory,
-    AddExternalRef,
     Context,
-    CreateAccount,
     CreateOnboarding,
     CreateTenant,
-    CreateUser,
     NoParams,
     RecordDecision,
     RecordDocument,
@@ -39,18 +36,22 @@ WRITTEN = {
     EventActionType.CHECK_START_EVENT,
     EventActionType.CREATE_TENANT,
     EventActionType.CREATE_ONBOARDING,
-    EventActionType.CREATE_USER,
     EventActionType.RECORD_VALUES,
     EventActionType.RECORD_DECISION,
     EventActionType.RECORD_IDENTIFIER,
     EventActionType.RECORD_DOCUMENT,
     EventActionType.RECORD_VALUE_CHECK,
-    EventActionType.CREATE_ACCOUNT,
-    EventActionType.ADD_EXTERNAL_REF,
     EventActionType.RESTART_STEP,
     EventActionType.ASSIGN_OWNER,
 }
-PLANNED = set(EventActionType) - WRITTEN
+# create_user, create_account and add_external_ref moved to case-service and user-service: the
+# runner no longer has a class for them (their rows are disabled, WFE_0010)
+MOVED = {
+    EventActionType.CREATE_USER,
+    EventActionType.CREATE_ACCOUNT,
+    EventActionType.ADD_EXTERNAL_REF,
+}
+PLANNED = set(EventActionType) - WRITTEN - MOVED
 
 
 def create(factory: ActionFactory, kind: str, params: dict[str, Any]) -> ActionExecutor:
@@ -67,14 +68,11 @@ def test_each_class_is_registered_under_the_type_it_declares() -> None:
     classes = {
         EventActionType.CREATE_TENANT: CreateTenant,
         EventActionType.CREATE_ONBOARDING: CreateOnboarding,
-        EventActionType.CREATE_USER: CreateUser,
         EventActionType.RECORD_VALUES: RecordValues,
         EventActionType.RECORD_DECISION: RecordDecision,
         EventActionType.RECORD_IDENTIFIER: RecordIdentifier,
         EventActionType.RECORD_DOCUMENT: RecordDocument,
         EventActionType.RECORD_VALUE_CHECK: RecordValueCheck,
-        EventActionType.CREATE_ACCOUNT: CreateAccount,
-        EventActionType.ADD_EXTERNAL_REF: AddExternalRef,
     }
     factory = default_factory()
     for kind, cls in classes.items():
@@ -86,14 +84,11 @@ def test_each_class_is_registered_under_the_type_it_declares() -> None:
 _VALID: dict[EventActionType, dict[str, Any]] = {
     EventActionType.CREATE_TENANT: {},
     EventActionType.CREATE_ONBOARDING: {},
-    EventActionType.CREATE_USER: {"is_primary": False},
     EventActionType.RECORD_VALUES: {"source": "sales"},
     EventActionType.RECORD_DECISION: {"kind": "contact_approval", "outcome_from": "status"},
     EventActionType.RECORD_IDENTIFIER: {"types": ["hin"]},
     EventActionType.RECORD_DOCUMENT: {"mode": "uploaded"},
     EventActionType.RECORD_VALUE_CHECK: {},
-    EventActionType.CREATE_ACCOUNT: {},
-    EventActionType.ADD_EXTERNAL_REF: {"system": "docusign"},
 }
 
 
@@ -101,8 +96,6 @@ def test_the_action_gets_its_parameters_checked_and_typed() -> None:
     factory = default_factory()
     values = cast(RecordValues, create(factory, "record_values", {"source": "sales"}))
     assert values.params.source.value == "sales"
-    user = cast(CreateUser, create(factory, "create_user", {}))
-    assert user.params.is_primary is True, "the default of the parameter"
     decision = cast(
         RecordDecision, create(factory, "record_decision", {"kind": "k", "outcome": "done"})
     )
@@ -122,8 +115,6 @@ def test_a_row_for_an_action_that_is_not_registered_is_refused_not_skipped(kind:
     [
         ("create_tenant", {"anything": 1}),
         ("create_onboarding", {"anything": 1}),
-        ("create_user", {"is_primary": "maybe"}),
-        ("create_user", {"extra": 1}),
         ("record_values", {}),
         ("record_values", {"source": "nobody"}),
         ("record_values", {"source": "sales", "extra": 1}),
@@ -132,8 +123,6 @@ def test_a_row_for_an_action_that_is_not_registered_is_refused_not_skipped(kind:
         ("record_decision", {"kind": "k", "outcome": "a", "outcome_from": "status"}),
         ("record_decision", {"kind": "Bad Kind", "outcome": "a"}),
         ("record_decision", {"kind": "k", "outcome_from": "actor"}),
-        ("add_external_ref", {"system": "Not A System"}),
-        ("add_external_ref", {"extra": 1}),
     ],
 )
 def test_bad_parameters_are_a_configuration_error_that_names_nothing(
@@ -175,12 +164,10 @@ def without_create_account() -> ActionFactory:
         [
             CreateTenant,
             CreateOnboarding,
-            CreateUser,
             RecordValues,
             RecordDecision,
             RecordIdentifier,
             RecordDocument,
-            AddExternalRef,
         ]
     )
 

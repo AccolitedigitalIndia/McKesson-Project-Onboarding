@@ -30,6 +30,7 @@ from mckesson_logging import (
 from app import __version__
 from app.adapters.factory import AdapterFactory, default_adapters
 from app.channels import OUTBOX_CHANNEL
+from app.clients import ServiceClients
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.deps import staff_permissions
@@ -70,6 +71,7 @@ def create_app(
     action_factory: ActionFactory | None = None,
     sender_factory: SenderFactory | None = None,
     adapter_factory: AdapterFactory | None = None,
+    service_clients: ServiceClients | None = None,
 ) -> FastAPI:
     """The app. ``handler`` is the evaluation the consumer runs for each onboarding; the default is
     ``evaluate_onboarding`` (first version: it derives the step states and marks the events
@@ -79,6 +81,7 @@ def create_app(
     has the operations a ``call_adapter`` action can call; the default follows ``WORKER_ADAPTERS``.
     """
     resolved = settings or get_settings()
+    clients = service_clients or ServiceClients.from_settings(resolved)
     rules = default_rules(resolved.rules_mode)
     handler = handler or partial(evaluate_onboarding, rules=rules)
 
@@ -107,7 +110,7 @@ def create_app(
         executor: asyncio.Task[None] | None = None
         senders = sender_factory or default_senders()
         services = ExecutorServices(
-            adapters=adapter_factory or default_adapters(resolved.adapters_mode),
+            adapters=adapter_factory or default_adapters(resolved.adapters_mode, clients),
             event_actions=app.state.action_factory,
         )
         if resolved.executor_enabled:
@@ -183,6 +186,7 @@ def create_app(
             if signal is not None:
                 await signal.close()
             await engine.dispose()
+            await clients.aclose()
             log.info("worker_stopped")
 
     # The built-in docs routes are open to anyone, so they are off unless asked for.
@@ -199,7 +203,7 @@ def create_app(
     app.state.test_ui_enabled = resolved.test_ui_enabled
     app.state.permission_loader = staff_permissions  # tests replace it
     app.state.max_payload_bytes = resolved.max_payload_bytes
-    app.state.action_factory = action_factory or default_factory()
+    app.state.action_factory = action_factory or default_factory(clients)
     app.state.rules = rules
     app.add_middleware(CorrelationMiddleware)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set

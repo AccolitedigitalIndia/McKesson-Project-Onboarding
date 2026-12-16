@@ -137,6 +137,32 @@ def test_a_value_that_does_not_fit_its_type_is_not_accepted(data_type: str, valu
 
 
 # ---------------------------------------------------------------- settings
+SERVICE_ENV = {
+    "CASE_SERVICE_URL": "http://case-service:8006",
+    "CASE_SERVICE_TOKEN": "c" * 24,
+    "USER_SERVICE_URL": "http://user-service:8003",
+    "USER_SERVICE_TOKEN": "u" * 24,
+}
+
+
+@pytest.fixture(autouse=True)
+def _service_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner needs the two services it calls to start."""
+    for name, value in SERVICE_ENV.items():
+        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize("name", sorted(SERVICE_ENV))
+def test_the_runner_refuses_to_start_without_the_services_it_calls(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
+    monkeypatch.delenv(name)
+    with pytest.raises(RuntimeError, match=name):
+        get_settings()
+
+
 @pytest.mark.parametrize("environment", [None, "", "prod", "production", "uat", "stage", "qa2"])
 def test_the_runner_is_refused_unless_the_environment_is_local_dev_or_qa(
     monkeypatch: pytest.MonkeyPatch, environment: str | None

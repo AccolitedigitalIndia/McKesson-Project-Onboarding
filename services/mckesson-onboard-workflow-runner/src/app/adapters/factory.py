@@ -18,6 +18,7 @@ from typing import Any, TypeVar
 from pydantic import ValidationError
 
 from app.adapters.base import AdapterOperation
+from app.clients import ServiceClients
 from app.executor.base import PermanentFailure
 
 Op = TypeVar("Op", bound=AdapterOperation)
@@ -64,7 +65,7 @@ class AdapterFactory:
         return operation(checked, client)
 
 
-def default_adapters(mode: str) -> AdapterFactory:
+def default_adapters(mode: str, clients: ServiceClients) -> AdapterFactory:
     """The adapters for a mode. ``off``: none, so every ``call_adapter`` row waits. ``simulated``:
     the lookups, answered by a simulation (for development: no real system is called)."""
     # TODO(adapter): a ``live`` mode with the real clients (LexisNexis, HIBCC, NPI), and the other
@@ -72,12 +73,11 @@ def default_adapters(mode: str) -> AdapterFactory:
     # wait, ``pending``. (The Salesforce account number request, the DocuSign sends and the value
     # check are simulated.)
     factory = AdapterFactory()
-    # The onboarding's own entities (S01) are real in every mode, ``off`` too: they write our own
-    # records, not an outside system's, and the onboarding cannot start without them.
-    # TODO(service): each is to call its own microservice (see adapters/onboarding.py).
-    from app.adapters.onboarding import ENTITY_OPERATIONS, InProcessOnboardService
+    # The onboarding's own entities (S01) are real in every mode, ``off`` too: they are recorded by
+    # our own services (case-service, user-service), and the onboarding cannot start without them.
+    from app.adapters.onboarding import ENTITY_OPERATIONS, OnboardServices
 
-    entities = InProcessOnboardService()
+    entities = OnboardServices(clients)
     for entity_operation in ENTITY_OPERATIONS:
         factory.register(entity_operation, entities)
     if mode in ("simulated", "manual"):

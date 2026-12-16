@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.base import ADAPTER_ROLE, AdapterContext
 from app.adapters.factory import default_adapters
 from app.callers import BFF_INTERNAL
+from app.clients import ServiceClients
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
@@ -156,7 +157,7 @@ async def _options(session: AsyncSession, t: TaskRow) -> list[dict[str, Any]]:
 
 
 # The operations by key, for ``human_task`` only: no client is called to build an answer list.
-_OPERATIONS = default_adapters("simulated")
+_OPERATIONS = default_adapters("simulated", ServiceClients.unconnected())
 
 
 def _out(
