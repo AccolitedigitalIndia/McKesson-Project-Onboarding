@@ -76,3 +76,13 @@ chart overlay renders and lints with Helm, but nothing was applied; Terraform an
 are unrun), the self-hosted or Cloud choice, and two v2 engine items (for-each and preconditions)
 that wait for answers on `docs/wf-engine-v2-items-draft.md`. One test of the worker swap failed once
 in a full run and could not be reproduced.
+
+## 6. Database set-up from the pipeline (decided 17 December 2026)
+
+The pipeline creates Temporal's role and databases (`infra/devops/scripts/temporal-db.sh`), so the deploy
+identity is a Microsoft Entra administrator of the dev PostgreSQL server (`github_deploy.postgresql_admin`).
+An administrator can read and change every database on the server, including `onboard`. This is accepted for
+**dev only**, where the identity can only be used by runs of `refs/heads/dev`. In QA and production the role and
+databases stay a one-time manual step (`TEMPORAL_DB_ADMIN` empty, `postgresql_admin` false) until a narrower
+mechanism is chosen. Temporal's frontend has no TLS or NetworkPolicy in dev (any pod in the namespace can reach it):
+both are required before QA.
