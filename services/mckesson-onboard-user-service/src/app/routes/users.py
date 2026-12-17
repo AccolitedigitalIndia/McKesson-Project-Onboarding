@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import UserStatus, UserType
 from sqlalchemy.exc import IntegrityError
 
-from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE
+from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE, WORKFLOW_RUNNER
 from app.deps import get_actor_uid, get_user_service
 from app.errors import (
     ApiError,
@@ -17,6 +17,8 @@ from app.errors import (
     map_integrity_error,
 )
 from app.schemas import (
+    EmailHolders,
+    EmailHoldersQuery,
     InactiveUserReport,
     InvitationBounceCreate,
     OktaDetailsUpdate,
@@ -111,6 +113,22 @@ async def record_okta_factors_reset(okta_event_id: str, service: Service) -> Non
     changes nothing. 404 ``not_found`` for an unknown event id."""
     if not await service.mark_okta_factors_reset(okta_event_id):
         raise ApiError(404, "not_found", "No Okta event with that id")
+
+
+@router.post("/email-holders", response_model=EmailHolders)
+@trusted_service_for(WORKFLOW_RUNNER)
+async def email_holders(body: EmailHoldersQuery, service: Service) -> object:
+    """The tenants of each user that holds this address (any case), for the contact email check.
+
+    A POST so the address stays out of the URL. Only tenant ids come back: no name, no email.
+    Declared before ``/{uid}`` so "email-holders" is not parsed as a uid.
+    """
+    users, _ = await service.list_users(
+        tenant_uid=None, user_type=None, status=None, email=body.email, limit=100, offset=0
+    )
+    return {
+        "holders": [{"tenant_uids": [link.tenant_uid for link in u.tenant_links]} for u in users]
+    }
 
 
 @router.get("/inactive", response_model=InactiveUserReport)

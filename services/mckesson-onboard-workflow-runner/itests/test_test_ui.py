@@ -14,7 +14,7 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.callers import BFF_INTERNAL
-from itests.helpers import post_and_settle
+from itests.helpers import post_and_settle, settle
 from itests.test_evaluation import evaluate
 from itests.test_event_api import (  # noqa: F401  (fixtures)
     EMAIL,
@@ -37,6 +37,15 @@ async def begin(screen: httpx.AsyncClient, opportunity: str = "006-ui-1") -> str
     response = await post(screen, start_event(opportunity))
     assert response.status_code == 202, response.text
     return str(response.json()["onboarding_case_uid"])
+
+
+async def release(screen: httpx.AsyncClient, db: AsyncConnection, onboarding: str) -> None:  # noqa: F811
+    """Release the case as Sales does: S01 is set up first (the contact email is checked at the
+    release, so the contact must exist), then the release, then the check runs and Step 2 starts."""
+    await settle(db, onboarding)
+    fired = event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui")
+    assert (await post(screen, fired)).status_code == 202
+    await settle(db, onboarding)
 
 
 async def detail(screen: httpx.AsyncClient, onboarding: str) -> dict[str, Any]:
@@ -149,9 +158,7 @@ async def test_firing_the_offered_event_moves_the_onboarding_on(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen)
-    fired = await post(screen, event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui"))
-    assert fired.status_code == 202, fired.text
-    await evaluate(db, onboarding)
+    await release(screen, db, onboarding)
     body = await detail(screen, onboarding)
     assert states(body)["S01"] == "done" and states(body)["S02"] == "in_progress"
     assert body["facts"]["released"] is True
@@ -204,10 +211,7 @@ async def test_once_released_it_offers_what_step_two_waits_for(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen)
-    assert (
-        await post(screen, event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui"))
-    ).status_code == 202
-    await evaluate(db, onboarding)
+    await release(screen, db, onboarding)
     body = await detail(screen, onboarding)
     assert states(body)["S02"] == "in_progress"
     offers = [e for e in body["expected_events"] if e["event_type"] == "portal.customer.signed_in"]
@@ -316,10 +320,7 @@ async def test_each_queued_action_says_what_it_is_not_only_its_type_and_queue(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen, "006-ui-what")
-    assert (
-        await post(screen, event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui"))
-    ).status_code == 202
-    await evaluate(db, onboarding)
+    await release(screen, db, onboarding)
     queued = (await detail(screen, onboarding))["actions_queued"]
     seen = {(a["step"], a["action_type"], a["what"], a["goes_to"]) for a in queued}
     assert (
@@ -338,13 +339,12 @@ async def test_two_tasks_for_the_same_role_or_step_are_told_apart_by_what_they_a
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     onboarding = await begin(screen, "006-ui-two")
-    assert (
-        await post(screen, event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui"))
-    ).status_code == 202
-    await evaluate(db, onboarding)
+    await release(screen, db, onboarding)
     queued = (await detail(screen, onboarding))["actions_queued"]
     tasks = [
-        (a["step"], a["what"], a["goes_to"]) for a in queued if a["action_type"] == "create_task"
+        (a["step"], a["what"], a["goes_to"])
+        for a in queued
+        if a["action_type"] == "create_task" and a["step"] == "S02"  # S01's own tasks aside
     ]
     assert sorted(tasks) == [
         (
@@ -412,9 +412,7 @@ async def test_the_release_is_offered_first_and_then_what_step_two_waits_for(
     before = {e["event_type"] for e in (await detail(screen, onboarding))["expected_events"]}
     assert RELEASED in before, "the release is what Step 1 waits for"
     assert "portal.customer.signed_in" not in before, "Step 2 has not started"
-    released = event(RELEASED, {"onboarding_id": onboarding}, actor="test-ui")
-    assert (await post(screen, released)).status_code == 202
-    await evaluate(db, onboarding)
+    await release(screen, db, onboarding)
     after = {e["event_type"] for e in (await detail(screen, onboarding))["expected_events"]}
     assert "portal.customer.signed_in" in after, "released: the customer can now sign in"
     assert RELEASED not in after, "and the release is not offered again"

@@ -214,15 +214,19 @@ async def test_the_three_lookups_each_record_their_own_field(world: World) -> No
 
 
 # ------------------------------------------------------------------------------ failures
-async def test_a_system_that_cannot_answer_is_retried_and_records_nothing(world: World) -> None:
+async def test_a_system_that_cannot_answer_is_tried_twice_then_marked_not_enriched(
+    world: World,
+) -> None:
+    """Flow v2.1: no dead end. The case goes on to the Sales review, marked not enriched (the
+    timeouts and the marker are in ``test_lookup_not_enriched``)."""
     case = await world.case()
     uid = await lookup_row(world, case, "hibcc.lookup", "Acme [outage]")
     result = await scan_outbox(world.sessions, default_factory(), simulated())
-    assert result.retried == 1
-    got = await row(world, uid)
-    assert got["status"] == "failed" and got["retry_count"] == 1
-    assert got["last_error"] == "AdapterError" and 20 < got["wait"] <= 30
-    assert await events(world, case) == [] and await values(world, case) == {}
+    assert result.sent == 1 and result.retried == 0
+    assert (await row(world, uid))["status"] == "done"
+    assert await events(world, case) == [("adapters.lookup.responded", "ignored")]
+    answer, _, _ = (await values(world, case))["hibcc_result"]
+    assert answer == {"not_enriched": True}
 
 
 async def test_inputs_that_do_not_fit_are_dead_at_once_and_the_controller_is_told(

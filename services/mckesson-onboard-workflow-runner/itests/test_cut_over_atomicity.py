@@ -106,6 +106,9 @@ async def started_with_a_taken_site_id(
     body = v2_start("006-atomic-b")
     body["accounts"] = [{"key": "parent", "name": "Another Clinic"}, NORTH]
     body["tenant"] = other
+    # another contact: the same address at a second customer would stop its release (a duplicate)
+    body["contact"] = {**body["contact"], "email": "second.contact@example.com"}
+    body["values"] = {**body["values"], "primary_contact_email": "second.contact@example.com"}
     second = await post_and_settle(client, db, body)
     return str(second["onboarding_case_uid"])
 

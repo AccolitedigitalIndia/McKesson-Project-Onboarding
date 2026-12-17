@@ -110,7 +110,12 @@ def create_app(
         executor: asyncio.Task[None] | None = None
         senders = sender_factory or default_senders()
         services = ExecutorServices(
-            adapters=adapter_factory or default_adapters(resolved.adapters_mode, clients),
+            adapters=adapter_factory
+            or default_adapters(
+                resolved.adapters_mode,
+                clients,
+                lookup_timeout_seconds=resolved.lookup_timeout_seconds,
+            ),
             event_actions=app.state.action_factory,
         )
         if resolved.executor_enabled:

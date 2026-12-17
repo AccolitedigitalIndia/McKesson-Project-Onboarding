@@ -68,6 +68,18 @@ class UserServiceClient(ServiceClient):
         out = response.json()
         return ContactResult(uuid.UUID(out["user_uid"]), out["outcome"], bool(out["is_primary"]))
 
+    async def other_holders_of_email(self, email: str, tenant_uid: uuid.UUID) -> int:
+        """How many users hold this address besides the case's own contact. The case's contact is
+        the user whose only tenant is this one; a user that also belongs to another tenant (or to
+        none of ours) already has an account, so the address is taken. The address goes in the
+        body, never the URL (it would reach access logs and traces)."""
+        response = await self._call_required(
+            "email_holders", "POST", "/users/email-holders", json={"email": email.strip()}
+        )
+        wanted = str(tenant_uid)
+        holders = response.json()["holders"]
+        return sum(1 for h in holders if [str(t) for t in h["tenant_uids"]] != [wanted])
+
     async def primary_users(self, tenant_uid: uuid.UUID) -> PrimaryUsers:
         response = await self._call_required(
             "primary_users", "GET", f"/tenants/{tenant_uid}/primary-users"

@@ -12,7 +12,9 @@
 --     3. Lookups at the same time: NPI, HIBCC and LexisNexis. No HIN at HIBCC -> the system asks HIBCC itself (no task, no timers).
 --     4. Sales review, ALWAYS raised once the lookups are done (no score, no gate): Release / Run the lookups again (the step restarts,
 --        the earlier answers no longer count) / Cancel the case (a reason and a note; every open task is cancelled).
---     5. Release (command_center.case.released) ends S01. The email check allows every address in release 1 (no action).
+--     5. Release: Sales answers "Release" (command_center.case.released = release_requested). The contact email is checked first (contact_email.check:
+--        a valid business email, not a free provider, not held by another user). Valid -> released, S01 ends. Not valid -> a task for Sales
+--        shows the reason; they correct the address (the lookups run again) or cancel.
 --   S02  Step 2: Invitation (starts at the release)
 --     1. invite_user (the invitation service). It fails -> a task: Retry / Terminate. It succeeds (okta.invitation.sent) -> two clocks:
 --        48 hours (a reminder email to the customer and a task for the Onboarding Specialist) and 72 hours (the link is locked out: a task,
@@ -36,9 +38,41 @@ VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-fffffff
 ON CONFLICT (workflow_key) DO NOTHING;
 
 INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no, status)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 1, 'draft'
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 2, 'draft'
 FROM config.workflow w WHERE w.workflow_key = 'onboarding_v2'
 ON CONFLICT (workflow_uid, version_no) DO NOTHING;
+
+-- ---------------------------------------------------------------- the contact email rule, pinned by this version (MPL-1083 AC7)
+-- The check before the release (contact_email.check) runs on the rule version this workflow version pins: a case keeps it,
+-- whatever is approved later. The list of free providers is the rule version's (expression.free_domains). The row is shaped
+-- like the rule store's (markdown, parsed, state ...) so the rule editor can list it. Approved by the dev approver, which a
+-- release replaces with its own approver.
+INSERT INTO config.rule (created_by, updated_by, rule_key, name, kind, owner_function, description)
+VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'contact_email', 'Contact email', 'condition', 'Sales',
+        'A valid business email that no other user holds: checked when Sales releases the case.')
+ON CONFLICT (rule_key) DO NOTHING;
+
+INSERT INTO config.rule_version (created_by, updated_by, rule_uid, version_no, expression, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', r.uid, 1,
+       jsonb_build_object(
+         'markdown', E'---\nid: contact-email\nname: Contact email\nkind: data validation\nowner: Sales\nversion: 1\neffective: 2026-12-17\n---\n\n## What It Does\n\nChecks the primary contact''s email before the case is released: it must be a valid business email that no other user holds.\n\n## Rule\n\n1. If the address is not a valid email address, stop the release with the reason Invalid email.\n2. If the domain is on the list of free email providers, stop the release with the reason Free email provider.\n3. If another user already holds the address, stop the release with the reason Duplicate email.\n4. Otherwise the release goes on.\n\n## Examples\n\n| Example | Email | Result |\n| --- | --- | --- |\n| Business address | amit@patel-ophthalmology.com | Release |\n| Free provider | jane@gmail.com | Free email provider |\n| Not an address | jane-at-example | Invalid email |\n\n## Notes\n\nThe list of free providers is this rule version''s free_domains (it is not repeated here): editing this text does not change the check, a change of the list is a new rule version.\n',
+         'parsed', jsonb_build_object('id', 'contact-email', 'name', 'Contact email', 'kind', 'data validation', 'owner', 'Sales', 'version', 1, 'effective', '2026-12-17'),
+         'poc_kind', 'data validation', 'state', 'approved', 'effective_date', '2026-12-17',
+         'author', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'approver', '00000000-0000-0000-0002-000000000001',
+         'free_domains', to_jsonb(ARRAY['gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'outlook.com', 'hotmail.com', 'live.com',
+                                        'msn.com', 'aol.com', 'icloud.com', 'me.com', 'mail.com', 'gmx.com', 'proton.me', 'protonmail.com', 'zoho.com'])),
+       'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM config.rule r WHERE r.rule_key = 'contact_email'
+ON CONFLICT (rule_uid, version_no) DO NOTHING;
+
+INSERT INTO config.workflow_version_rule (created_by, updated_by, workflow_version_uid, rule_uid, rule_version_uid)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', wv.uid, r.uid, rv.uid
+FROM config.workflow_version wv
+JOIN config.workflow w ON w.uid = wv.workflow_uid AND w.workflow_key = 'onboarding_v2'
+JOIN config.rule r ON r.rule_key = 'contact_email'
+JOIN config.rule_version rv ON rv.rule_uid = r.uid AND rv.version_no IN (1) -- rule version 1 (not the workflow version)
+WHERE wv.version_no = 2
+ON CONFLICT (workflow_version_uid, rule_uid) DO NOTHING;
 
 -- ---------------------------------------------------------------- queues, data field, adapters
 INSERT INTO config.queue (created_by, updated_by, queue_key, name, roles, calendar_uid)
@@ -98,6 +132,8 @@ VALUES
    'Step 4: every required document was uploaded and passed its validations (a placeholder until Step 4 is built; the Runner can send it).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.intake.classified', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['classified', 'error']::text[],
    'The intake form data classifier sorted the answers by data group (each team gets its part). Raised by the classifier (a mock for now).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.contact_email.checked', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['valid', 'invalid', 'free_domain', 'duplicate', 'error']::text[],
+   'The contact email check answered before the release: valid, invalid, free_domain or duplicate (the reason is in the result). Raised by the check (a real adapter).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.intake.closed', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
    'The primary user closed the intake task: the intake is complete from the customer side. Step 3 is done.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.steps_4_to_7.not_built', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
@@ -118,7 +154,7 @@ WHERE p.event_definition_uid = d.uid AND d.event_type = 'adapters.lookup.respond
 -- It sets the failure markers back to "no", forgets the onboard.* events of the earlier run and clears the lookups' answers, so the three
 -- lookups are asked again and an old failure does not raise a second task.
 UPDATE config.event_prerequisite_action p
-SET params = '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result"]}'::jsonb,
+SET params = '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%", "adapters.contact_email.%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result", "contact_email_check"]}'::jsonb,
     updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
 FROM config.event_definition d
 WHERE p.event_definition_uid = d.uid AND d.event_type = 'onboard.setup.restarted' AND p.position = 1
@@ -130,7 +166,8 @@ SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffff
 FROM (VALUES
   -- Sales corrected the data (or asks for a rerun): the values are recorded, then Step 1 starts again like a retry
   ('command_center.customer_data.corrected', 1, 'record_values', '{"source": "sales", "fields": ["legal_name", "address", "primary_contact_email", "specialty", "location_count"]}'),
-  ('command_center.customer_data.corrected', 2, 'restart_step', '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result"]}'),
+  ('command_center.customer_data.corrected', 2, 'restart_step', '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%", "command_center.case.released", "adapters.contact_email.%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result", "contact_email_check"]}'),
+  ('adapters.contact_email.checked', 1, 'record_values', '{"source": "system", "fields": ["contact_email_check"]}'),
   ('adapters.intake.classified', 1, 'record_values', '{"source": "system", "fields": ["intake_classification"]}'),
   -- the intake form: which set of documents the answers lead to
   ('portal.intake.submitted', 1, 'record_values', '{"source": "customer", "fields": ["intake_document_set"]}'),
@@ -161,7 +198,7 @@ ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDE
 -- ---------------------------------------------------------------- facts
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -190,13 +227,20 @@ CROSS JOIN (VALUES
   ('hibcc_looked_up', 'HIBCC has answered', '{"value_present": "hibcc_result"}', 'The HIBCC answer (found or not found) is recorded.'),
   ('npi_looked_up', 'The NPI registry has answered', '{"value_present": "npi_result"}', 'The NPI registry''s answer (found or not found) is recorded.'),
   ('hin_present', 'The customer has a HIN', '{"identifier_present": "hin"}', 'A HIN is recorded for the customer: HIBCC''s answer gave one, or HIBCC issued the one requested.'),
-  ('hin_needed', 'A HIN has to be requested', '{"all": [{"fact": "hibcc_looked_up"}, {"not": {"fact": "hin_present"}}]}',
-   'HIBCC answered and the customer has no HIN: it has to be requested.'),
-  ('lookups_done', 'The lookups are done', '{"all": [{"any": [{"fact": "lexisnexis_looked_up"}, {"fact": "lexisnexis_failed"}]}, {"fact": "hibcc_looked_up"}, {"any": [{"fact": "npi_looked_up"}, {"fact": "npi_failed"}]}]}',
+  ('lexisnexis_not_enriched', 'LexisNexis did not answer', '{"value_equals": {"field": "lexisnexis_result", "value": {"not_enriched": true}}}', 'LexisNexis did not answer in time, even on the second try: its result is the not-enriched marker.'),
+  ('hibcc_not_enriched', 'HIBCC did not answer', '{"value_equals": {"field": "hibcc_result", "value": {"not_enriched": true}}}', 'HIBCC did not answer in time, even on the second try: its result is the not-enriched marker.'),
+  ('npi_not_enriched', 'The NPI registry did not answer', '{"value_equals": {"field": "npi_result", "value": {"not_enriched": true}}}', 'The NPI registry did not answer in time, even on the second try: its result is the not-enriched marker.'),
+  ('lookups_not_enriched', 'The case is not enriched', '{"any": [{"fact": "lexisnexis_not_enriched"}, {"fact": "hibcc_not_enriched"}, {"fact": "npi_not_enriched"}]}', 'At least one lookup did not answer (timeout 60 s, one retry): the case goes on to Sales review marked not enriched.'),
+  ('hin_needed', 'A HIN has to be requested', '{"all": [{"fact": "hibcc_looked_up"}, {"not": {"fact": "hibcc_not_enriched"}}, {"not": {"fact": "hin_present"}}]}',
+   'HIBCC answered and the customer has no HIN: it has to be requested. A HIBCC that did not answer says nothing about the HIN.'),
+  ('lookups_done', 'The lookups are done', '{"all": [{"any": [{"fact": "lexisnexis_looked_up"}, {"fact": "lexisnexis_failed"}]}, {"any": [{"fact": "hibcc_looked_up"}, {"fact": "hibcc_failed"}]}, {"any": [{"fact": "npi_looked_up"}, {"fact": "npi_failed"}]}]}',
    'The three lookups have answered: the case is ready for Sales review. It always goes to Sales, whatever the lookups returned. The HIN does not hold it back.'),
-  ('released', 'Sales released the case', '{"event_seen": "command_center.case.released"}', 'Sales released the case to the customer.'),
-  ('sales_review_needed', 'The case waits for Sales review', '{"all": [{"fact": "lookups_done"}, {"not": {"fact": "released"}}]}', 'The lookups are done and Sales has not released the case yet.'),
-  ('step1_complete', 'Step 1 is complete', '{"fact": "released"}', 'Sales released the case.'),
+  ('release_requested', 'Sales asked to release the case', '{"event_seen": "command_center.case.released"}', 'Sales answered "Release". The contact email is checked before the case is released.'),
+  ('contact_email_valid', 'The contact email passed the check', '{"value_equals": {"field": "contact_email_check", "value": {"status": "valid"}}}', 'A valid business email that no other user holds (rule contact_email v1). The result is exactly {"status": "valid"}.'),
+  ('contact_email_rejected', 'The contact email stopped the release', '{"all": [{"fact": "release_requested"}, {"any": [{"not": {"value_present": "primary_contact_email"}}, {"all": [{"value_present": "contact_email_check"}, {"not": {"fact": "contact_email_valid"}}]}]}]}', 'The release was asked for and the contact email is missing, not an email address, at a free provider, or held by another user. The reason is in contact_email_check.'),
+  ('released', 'Sales released the case', '{"all": [{"fact": "release_requested"}, {"fact": "contact_email_valid"}]}', 'Sales asked to release the case and the contact email passed the check.'),
+  ('sales_review_needed', 'The case waits for Sales review', '{"all": [{"fact": "lookups_done"}, {"not": {"fact": "release_requested"}}]}', 'The lookups are done and Sales has not asked to release the case yet.'),
+  ('step1_complete', 'Step 1 is complete', '{"fact": "released"}', 'Sales released the case and the contact email passed the check.'),
   ('owner_assigned', 'The case has an owner', '{"event_seen": "command_center.case.assigned"}', 'A team lead assigned an Onboarding Specialist.'),
   ('shell_account_created_in_sap', 'MDM created the shell account in SAP', '{"event_seen": "command_center.shell_account.created"}', 'The MDM task was completed. The account number comes later (E03).'),
   ('invitation_sent', 'The invitation was sent', '{"event_seen": "okta.invitation.sent"}', 'The invitation service sent it: the 48 and 72 hour clocks run from now.'),
@@ -243,7 +287,7 @@ INSERT INTO config.milestone
   (created_by, updated_by, workflow_version_uid, function_key, function_label, function_position, position, milestone_key, label, fact_key)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, m.function_key, m.function_label, m.function_position, m.position, m.milestone_key, m.label, m.fact_key
 FROM (SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1) v
+      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2) v
 CROSS JOIN (VALUES
   ('credit', 'Credit', 1, 1, 'intake_complete', 'Customer intake complete', 'milestone_intake_complete'),
   ('credit', 'Credit', 1, 2, 'credit_documents_received', 'Credit documents received', 'milestone_credit_documents_received'),
@@ -269,17 +313,17 @@ ON CONFLICT (workflow_version_uid, function_key, milestone_key) DO UPDATE SET
 DELETE FROM config.dependency_fact WHERE dependency_uid IN (
   SELECT d.uid FROM config.dependency d JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
   JOIN config.workflow_version v ON v.uid = s.workflow_version_uid JOIN config.workflow w ON w.uid = v.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 1);
+  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
 DELETE FROM config.dependency WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 1);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
 DELETE FROM config.workflow_step_action WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 1);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
 
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
 )
 INSERT INTO config.workflow_step
   (created_by, updated_by, workflow_version_uid, step_key, code, name, scope, who, done_when, group_label, position, description, documents)
@@ -316,7 +360,7 @@ WITH d AS (
     ('step_6', 'Step 5 is done', '{"fact": "step5_done"}', 'step5_done'),
     ('step_7', 'Step 6 is done', '{"fact": "step6_done"}', 'step6_done')
   ) AS x(step_key, label, condition, fact_key) ON x.step_key = s.step_key
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
   RETURNING uid, workflow_step_uid, label
 )
 INSERT INTO config.dependency_fact (created_by, updated_by, dependency_uid, fact_definition_uid)
@@ -357,6 +401,9 @@ JOIN (VALUES
   -- 4. no HIN: the system asks HIBCC to issue one (no task, no timers). HIBCC answers later with hibcc.hin.issued, which records it.
   (12, 'call_adapter', 'hibcc.request_hin', NULL,
    '{"when": {"fact": "hin_needed"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
+  -- 4b. Sales asked to release: the contact email is checked first (a valid business email, not a duplicate)
+  (13, 'call_adapter', 'contact_email.check', NULL,
+   '{"when": {"all": [{"fact": "release_requested"}, {"value_present": "primary_contact_email"}, {"not": {"value_present": "contact_email_check"}}]}, "inputs": {"email": {"field": "primary_contact_email"}}}'),
   -- an unexpected error from an outside system always goes to the team lead (the case is not stopped by it)
   (20, 'create_task', NULL, NULL,
    '{"title": "LexisNexis lookup failed unexpectedly: check it, then choose what to do", "when": {"fact": "lexisnexis_failed"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}, {"status": "ignore", "label": "Ignore and continue", "event": "adapters.lookup.responded", "event_status": "ignored", "values": {"lexisnexis_result": {"ignored": true}, "lexisnexis_failed": false}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
@@ -366,13 +413,19 @@ JOIN (VALUES
    '{"title": "NPI registry lookup failed unexpectedly: check it, then choose what to do", "when": {"fact": "npi_failed"}, "answers": [{"status": "retry", "label": "Retry", "event": "onboard.setup.restarted"}, {"status": "ignore", "label": "Ignore and continue", "event": "adapters.lookup.responded", "event_status": "ignored", "values": {"npi_result": {"ignored": true}, "npi_failed": false}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
   -- 5. the lookups are done: the case ALWAYS goes to Sales review, whatever they returned
   (30, 'create_task', NULL, NULL,
-   '{"title": "Sales review of what was found: release the case, run the lookups again, or cancel it", "when": {"fact": "sales_review_needed"}, "answers": [{"status": "release", "label": "Release to the customer (the launch)", "event": "command_center.case.released"}, {"status": "rerun", "label": "Run the lookups again", "event": "command_center.customer_data.corrected"}, {"status": "cancel", "label": "Cancel the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "sales.account_manager", "user_type": "internal"}')
+   '{"title": "Sales review of what was found: release the case, run the lookups again, or cancel it", "when": {"all": [{"fact": "sales_review_needed"}, {"not": {"fact": "lookups_not_enriched"}}]}, "answers": [{"status": "release", "label": "Release to the customer (the launch)", "event": "command_center.case.released"}, {"status": "rerun", "label": "Run the lookups again", "event": "command_center.customer_data.corrected"}, {"status": "cancel", "label": "Cancel the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "LexisNexis result": {"optional": "lexisnexis_result"}, "HIBCC result": {"optional": "hibcc_result"}, "NPI registry result": {"optional": "npi_result"}, "Missing fields": {"missing": ["legal_name", "address", "primary_contact_email", "specialty", "location_count"]}}, "role": "sales.account_manager", "user_type": "internal"}'),
+  -- the same task when a lookup did not answer: the title says so (exactly one of the two is raised)
+  (31, 'create_task', NULL, NULL,
+   '{"title": "Sales review of what was found, NOT ENRICHED (a lookup did not answer): release the case, run the lookups again, or cancel it", "when": {"all": [{"fact": "sales_review_needed"}, {"fact": "lookups_not_enriched"}]}, "answers": [{"status": "release", "label": "Release to the customer (the launch)", "event": "command_center.case.released"}, {"status": "rerun", "label": "Run the lookups again", "event": "command_center.customer_data.corrected"}, {"status": "cancel", "label": "Cancel the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "LexisNexis result": {"optional": "lexisnexis_result"}, "HIBCC result": {"optional": "hibcc_result"}, "NPI registry result": {"optional": "npi_result"}, "Missing fields": {"missing": ["legal_name", "address", "primary_contact_email", "specialty", "location_count"]}}, "role": "sales.account_manager", "user_type": "internal"}'),
+  -- the contact email stopped the release: Sales sees the reason and corrects the address (the lookups run again) or cancels
+  (32, 'create_task', NULL, NULL,
+   '{"title": "Release stopped: the contact email is missing or not valid (see Email check). Correct it, or cancel the case", "when": {"fact": "contact_email_rejected"}, "answers": [{"status": "corrected", "label": "Email corrected", "event": "command_center.customer_data.corrected", "ask_values": ["primary_contact_email"]}, {"status": "cancel", "label": "Cancel the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Email check": {"optional": "contact_email_check"}, "Contact email": {"missing": ["primary_contact_email"]}}, "role": "sales.account_manager", "user_type": "internal"}')
 ) AS x(position, action_type, operation, queue_key, params) ON true
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
 LEFT JOIN config.queue q ON q.queue_key = x.queue_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S01';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S01';
 
 -- ---------------------------------------------------------------- the actions of S02 (the invitation)
 INSERT INTO config.notification_template (created_by, updated_by, template_key, channel, language, subject, body)
@@ -411,7 +464,7 @@ JOIN (VALUES
 ) AS x(position, action_type, template_key, audience_key, params) ON true
 LEFT JOIN config.notification_template t ON t.template_key = x.template_key AND t.channel = 'email' AND t.language = 'en'
 LEFT JOIN config.notification_audience au ON au.audience_key = x.audience_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S02';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S02';
 
 -- ---------------------------------------------------------------- the actions of S03 (customer setup: the intake)
 INSERT INTO config.workflow_step_action
@@ -436,7 +489,7 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S03';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S03';
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type

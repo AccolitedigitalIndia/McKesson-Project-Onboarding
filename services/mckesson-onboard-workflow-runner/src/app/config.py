@@ -19,6 +19,9 @@ RUNNER_ENVIRONMENTS = ("local", "dev", "qa")
 DEFAULT_MAX_PAYLOAD_BYTES = 1_000_000
 DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
 DEFAULT_SERVICE_TIMEOUT_SECONDS = 5.0
+# Flow v2.1, step 1: a lookup that does not answer in 60 s is asked once more, then it is
+# marked not enriched.
+DEFAULT_LOOKUP_TIMEOUT_SECONDS = 60.0
 DEFAULT_INTAKE_WAIT_SECONDS = 5.0
 DEFAULT_ORPHAN_CASE_AGE_SECONDS = 3600.0
 
@@ -51,8 +54,11 @@ class Settings:
     # A row an executor claimed and never finished (it died) is claimed again after this long.
     executor_claim_timeout_seconds: int = 300
     # A send that runs longer is a failed attempt. The claim must be at least twice this, or a slow
-    # send is claimed again while it still runs and goes out twice.
-    executor_send_timeout_seconds: int = 60
+    # send is claimed again while it still runs and goes out twice. A lookup is tried twice inside
+    # one send, so this is more than twice ``lookup_timeout_seconds``.
+    executor_send_timeout_seconds: int = 150
+    # How long one try of a lookup (LexisNexis, HIBCC, NPI) may take. It is tried a second time.
+    lookup_timeout_seconds: float = DEFAULT_LOOKUP_TIMEOUT_SECONDS
     # The scheduled-event carrier: delivers the reminders and expiries that come due, and warns of
     # those that are overdue or failed. Off by default; on in every deployed environment.
     scheduler_enabled: bool = False
@@ -176,7 +182,13 @@ def get_settings() -> Settings:
     if not url:
         raise RuntimeError("DATABASE_URL is required")
     tokens = _service_tokens(os.environ.get("WORKFLOW_RUNNER_TOKENS", ""))
-    send_timeout = _whole_number("EXECUTOR_SEND_TIMEOUT_SECONDS", "60")
+    send_timeout = _whole_number("EXECUTOR_SEND_TIMEOUT_SECONDS", "150")
+    lookup_timeout = _seconds("LOOKUP_TIMEOUT_SECONDS", DEFAULT_LOOKUP_TIMEOUT_SECONDS)
+    if send_timeout <= 2 * lookup_timeout:
+        raise RuntimeError(
+            "EXECUTOR_SEND_TIMEOUT_SECONDS must be more than twice LOOKUP_TIMEOUT_SECONDS: "
+            "a lookup is tried twice inside one send"
+        )
     if _whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300") < 2 * send_timeout:
         raise RuntimeError(
             "EXECUTOR_CLAIM_TIMEOUT_SECONDS must be at least twice EXECUTOR_SEND_TIMEOUT_SECONDS"
@@ -219,6 +231,7 @@ def get_settings() -> Settings:
         ),
         executor_claim_timeout_seconds=_whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300"),
         executor_send_timeout_seconds=send_timeout,
+        lookup_timeout_seconds=lookup_timeout,
         # On unless local: a deployed worker that forgot it would never fire a reminder or expiry
         scheduler_enabled=os.environ.get(
             "WORKER_SCHEDULER_ENABLED",

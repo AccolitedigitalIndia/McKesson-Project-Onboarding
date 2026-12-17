@@ -18,6 +18,7 @@ from typing import Any, TypeVar
 from pydantic import ValidationError
 
 from app.adapters.base import AdapterOperation
+from app.adapters.contact_email import RuleReader
 from app.clients import ServiceClients
 from app.executor.base import PermanentFailure
 
@@ -30,6 +31,9 @@ class AdapterFactory:
         # ``manual``: an operation that makes a decision raises a human task instead of calling
         # its (simulated) system. See ``HumanTask`` in base.py.
         self.manual = False
+        # A ``timed`` operation (a lookup) gets this long per try, and is tried twice: the flow's
+        # "timeout 60 s, one retry". Set by ``default_adapters`` from the settings.
+        self.lookup_timeout_seconds = 60.0
 
     def register(self, operation: type[Op], client: Any) -> type[Op]:
         """Make this class the one that runs for its ``key``, reaching its system through
@@ -65,7 +69,13 @@ class AdapterFactory:
         return operation(checked, client)
 
 
-def default_adapters(mode: str, clients: ServiceClients) -> AdapterFactory:
+def default_adapters(
+    mode: str,
+    clients: ServiceClients,
+    *,
+    lookup_timeout_seconds: float = 60.0,
+    contact_email_rules: RuleReader | None = None,
+) -> AdapterFactory:
     """The adapters for a mode. ``off``: none, so every ``call_adapter`` row waits. ``simulated``:
     the lookups, answered by a simulation (for development: no real system is called)."""
     # TODO(adapter): a ``live`` mode with the real clients (LexisNexis, HIBCC, NPI), and the other
@@ -73,6 +83,7 @@ def default_adapters(mode: str, clients: ServiceClients) -> AdapterFactory:
     # wait, ``pending``. (The Salesforce account number request, the DocuSign sends and the value
     # check are simulated.)
     factory = AdapterFactory()
+    factory.lookup_timeout_seconds = lookup_timeout_seconds
     # The onboarding's own entities (S01) are real in every mode, ``off`` too: they are recorded by
     # our own services (case-service, user-service), and the onboarding cannot start without them.
     from app.adapters.onboarding import ENTITY_OPERATIONS, OnboardServices
@@ -80,6 +91,12 @@ def default_adapters(mode: str, clients: ServiceClients) -> AdapterFactory:
     entities = OnboardServices(clients)
     for entity_operation in ENTITY_OPERATIONS:
         factory.register(entity_operation, entities)
+    # The contact email check is real too (it asks user-service), in every mode: the release waits
+    from app.adapters.contact_email import ContactEmailCheck, ContactEmailClient, PinnedRules
+
+    factory.register(
+        ContactEmailCheck, ContactEmailClient(clients.users, contact_email_rules or PinnedRules())
+    )
     if mode in ("simulated", "manual"):
         # ``manual`` registers the same operations; the executor then raises a human task for each
         # one that makes a decision, instead of letting the simulation answer (see HumanTask)

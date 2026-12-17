@@ -21,6 +21,7 @@ Nothing here logs the inputs or the answer: they hold personal data (ADR-0005).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -33,7 +34,9 @@ from app.adapters.base import (
     ADAPTER_ROLE,
     ADAPTER_USER_TYPE,
     AdapterContext,
+    AdapterError,
     AdapterOperation,
+    AdapterResult,
     HumanTask,
 )
 from app.errors import ApiError
@@ -45,6 +48,8 @@ from app.schemas import EventIn, Subject
 
 log = get_logger(__name__)
 
+
+LOOKUP_TRIES = 2  # the call, and one retry
 
 _SYSTEMS = {
     "lexisnexis": "LexisNexis",
@@ -61,6 +66,7 @@ _OUTCOMES = {
     "passed": "passed",
     "failed": "failed",
     "created": "done",
+    "ignored": "not enriched",
 }
 
 
@@ -82,9 +88,10 @@ class CallAdapterPayload(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=dict)
 
 
-# TODO(adapter): the executor does not enforce the operation's ``default_timeout`` or look at its
-# ``idempotent`` flag (both are in config.adapter_operation). A real client must time out, and a
-# call that is not idempotent (an account request, an invitation) must not be retried blindly.
+# TODO(adapter): the executor does not read ``config.adapter_operation`` (``default_timeout``,
+# ``idempotent``). A lookup is timed by its class (``timed``) and the setting
+# ``LOOKUP_TIMEOUT_SECONDS``; any other call is not timed, and a call that is not idempotent (an
+# account request, an invitation) must not be retried blindly.
 class CallAdapterSender(ActionSender):
     action_type = ActionType.CALL_ADAPTER
     payload_model = CallAdapterPayload
@@ -119,6 +126,33 @@ class CallAdapterSender(ActionSender):
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
         )
 
+    async def _call_timed(
+        self, ctx: SendContext, operation: AdapterOperation, adapter_ctx: AdapterContext
+    ) -> AdapterResult:
+        """A lookup: each try is cut off at ``lookup_timeout_seconds``, and it is tried twice (the
+        flow's "timeout 60 s, one retry"). A system that still does not answer is not an error to
+        retry for hours and not a dead letter: the answer is the not-enriched marker and the case
+        goes on to the Sales review. Both tries ask with the same idempotency key."""
+        limit = ctx.services.adapters.lookup_timeout_seconds
+        for attempt in range(1, LOOKUP_TRIES + 1):
+            try:
+                async with asyncio.timeout(limit):
+                    return await operation.call(adapter_ctx)
+            except (TimeoutError, AdapterError) as exc:
+                log.warning(
+                    "lookup_try_failed",
+                    operation=operation.key,
+                    attempt=attempt,
+                    error_type=type(exc).__name__,
+                    onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                )
+        log.warning(
+            "lookup_not_enriched",
+            operation=operation.key,
+            onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+        )
+        return operation.not_enriched()
+
     async def send(self, ctx: SendContext) -> None:
         operation = ctx.services.adapters.create(self.payload.operation, self.payload.inputs)
         tenant_code = (
@@ -140,7 +174,10 @@ class CallAdapterSender(ActionSender):
                 await self._raise_human_task(ctx, operation, human)
                 return
         began = time.monotonic()
-        result = await operation.call(adapter_ctx)
+        if operation.timed:
+            result = await self._call_timed(ctx, operation, adapter_ctx)
+        else:
+            result = await operation.call(adapter_ctx)
         log.info(
             "adapter_called",
             operation=operation.key,

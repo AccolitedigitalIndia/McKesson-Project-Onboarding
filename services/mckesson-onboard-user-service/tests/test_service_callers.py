@@ -16,7 +16,13 @@ from authz_core.audit import _entries
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
-from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE, KNOWN_CALLERS
+from app.callers import (
+    BFF_CUSTOMER,
+    BFF_INTERNAL,
+    INVITATION_SERVICE,
+    KNOWN_CALLERS,
+    WORKFLOW_RUNNER,
+)
 from app.config import MIN_TOKEN_LENGTH, Settings, get_settings
 from app.main import create_app
 
@@ -24,6 +30,7 @@ KEYS = {
     BFF_INTERNAL: "internal-key-" + "i" * MIN_TOKEN_LENGTH,
     INVITATION_SERVICE: "invitation-key-" + "v" * MIN_TOKEN_LENGTH,
     BFF_CUSTOMER: "customer-key-" + "c" * MIN_TOKEN_LENGTH,
+    WORKFLOW_RUNNER: "runner-key-" + "r" * MIN_TOKEN_LENGTH,
 }
 UID = "00000000-0000-0000-0000-000000000001"
 URL = "postgresql://u:p@localhost:1/none"
@@ -93,6 +100,17 @@ def test_the_admin_service_may_list_users_but_not_create_them() -> None:
     client = _client()
     assert _call(client, BFF_INTERNAL, "GET", "/users") not in (401, 403)
     assert _call(client, BFF_INTERNAL, "POST", "/users") == 403
+
+
+def test_the_workflow_runner_may_ask_who_holds_an_email_and_nothing_wider() -> None:
+    """The contact email check (MPL-1083 AC6) asks one narrow question: it cannot list users."""
+    client = _client()
+    assert _call(client, WORKFLOW_RUNNER, "POST", "/users/email-holders") not in (401, 403)
+    assert _call(client, WORKFLOW_RUNNER, "GET", "/users") == 403
+    assert _call(client, WORKFLOW_RUNNER, "POST", "/users") == 403
+    assert _call(client, WORKFLOW_RUNNER, "DELETE", f"/users/{UID}") == 403
+    for other in (BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE):
+        assert _call(client, other, "POST", "/users/email-holders") == 403
 
 
 @pytest.mark.parametrize(("method", "path"), BOUNCE_ROUTES)

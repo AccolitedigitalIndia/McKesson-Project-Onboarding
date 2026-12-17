@@ -22,7 +22,6 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testing.helpers import (
-    MODULE_ROOT,
     PS_TENANT,
     alembic,
     link_tenant,
@@ -44,14 +43,14 @@ CURRENT = (
 USERS = 'SELECT count(*) FROM onboard."user"'
 
 
-def _head() -> str:
-    """The newest revision: a recorded release is followed by any later migration."""
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
+# The newest revision before the next release (WFR_0002, onboarding_v2_2, has its own test file):
+# these tests are about WFR_0001, so they upgrade to here and not to head.
+RELEASE_1_HEAD = "WFE_0011"
 
-    config = Config(str(MODULE_ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(MODULE_ROOT / "migrations"))
-    return str(ScriptDirectory.from_config(config).get_current_head())
+
+def _head() -> str:
+    """The revision these tests upgrade to: a recorded release is followed by later migrations."""
+    return RELEASE_1_HEAD
 
 
 async def _rebuild() -> None:
@@ -89,7 +88,7 @@ async def _release_v1(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> N
     await _make_admin(engine)
     alembic("downgrade", revision_before("WFR_0001"))
     monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-    alembic("upgrade", "head")
+    alembic("upgrade", RELEASE_1_HEAD)
 
 
 @pytest.mark.parametrize("flag", [None, "", "false", "0"])
@@ -103,7 +102,7 @@ async def test_it_does_nothing_unless_the_flag_is_true(
             monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         else:
             monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", flag)
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1_HEAD)
         assert await _versions(engine) == []
         async with engine.connect() as c:
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
@@ -122,7 +121,7 @@ async def test_the_flag_loads_and_publishes_version_1_in_any_environment_without
             users_before = await scalar(c, USERS)
         alembic("downgrade", revision_before("WFR_0001"))
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1_HEAD)
         rows = await _versions(engine)
         assert len(rows) == 1
         version_no, status, sha, approved_by = rows[0]
@@ -152,14 +151,14 @@ async def test_without_an_admin_the_release_is_skipped_and_a_retry_loads_it(
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")  # no error
+        alembic("upgrade", RELEASE_1_HEAD)  # no error
         assert await _versions(engine) == []
         async with engine.connect() as c:
             assert await scalar(c, "SELECT version_num FROM alembic_version") == _head()
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
         await _make_admin(engine)
         alembic("downgrade", before)
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1_HEAD)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(1, "published")]
     finally:
@@ -178,11 +177,11 @@ async def test_the_retry_job_path_stamps_back_and_upgrades_and_publishes_the_rel
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")  # no admin: skipped and recorded
+        alembic("upgrade", RELEASE_1_HEAD)  # no admin: skipped and recorded
         assert await _versions(engine) == []
         await _make_admin(engine)
         alembic("stamp", before)  # moves the pointer only: no downgrade runs
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1_HEAD)
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
             assert await scalar(c, "SELECT version_num FROM alembic_version") == _head()
@@ -198,7 +197,7 @@ async def test_a_fresh_dev_database_creates_the_admin_and_publishes_the_release_
     try:
         await wipe_database()
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head", environment="dev", seed=True)
+        alembic("upgrade", RELEASE_1_HEAD, environment="dev", seed=True)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(1, "published")]
         async with engine.connect() as c:
@@ -229,7 +228,7 @@ async def test_a_database_that_lost_the_system_user_gets_it_back_and_the_release
             )
             await c.execute(text('DELETE FROM onboard."user" WHERE uid = :u'), {"u": system_user})
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head", environment="dev", seed=True)
+        alembic("upgrade", RELEASE_1_HEAD, environment="dev", seed=True)
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
             row = (
@@ -295,7 +294,7 @@ async def test_running_it_again_changes_nothing_and_a_downgrade_keeps_the_workfl
         first = await _versions(engine)
         alembic("downgrade", revision_before("WFR_0001"))  # does nothing to the data
         assert await _versions(engine) == first
-        alembic("upgrade", "head")  # already published: skipped, no error
+        alembic("upgrade", RELEASE_1_HEAD)  # already published: skipped, no error
         assert await _versions(engine) == first
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
@@ -317,7 +316,7 @@ async def test_a_release_never_overwrites_reference_data_that_already_exists(
                 {"s": wr.SYSTEM_USER},
             )
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1_HEAD)
         async with engine.connect() as c:
             assert (
                 await scalar(

@@ -86,7 +86,7 @@ async def test_the_start_event_creates_the_onboarding_on_the_published_version(
         "active",
         "independent_pharmacy",
         "published",
-        1,
+        2,  # the draft builds version 2 (onboarding_v2_2, MPL-1061 AC12)
         SYSTEM_USER,
     )
     history = (

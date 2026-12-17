@@ -73,6 +73,20 @@ async def test_a_second_dead_letter_of_the_same_row_makes_no_second_task(world: 
     assert count == 1
 
 
+async def test_a_dead_lettered_email_check_makes_a_task_for_staff(world: World) -> None:
+    """The release is waiting on the check: if it can never answer, someone must know (MPL-1083)."""
+    case, uid = await failing_setup_row(world, "contact_email.check")  # no email input: permanent
+    assert (await row(world, uid))["status"] == "dead_letter"
+    task = await scalar(
+        world,
+        "SELECT t.for_role || '|' || t.title || '|' || t.status FROM runtime.task t "
+        f"WHERE t.onboarding_case_uid = '{case}' AND t.outbox_action_uid = '{uid}'",
+    )
+    assert (
+        task == "onboarding.specialist|The contact email could not be checked: release waits|open"
+    )
+
+
 async def test_a_dead_letter_of_an_outside_call_makes_no_staff_task(world: World) -> None:
     case = await world.case()
     await queue_row(

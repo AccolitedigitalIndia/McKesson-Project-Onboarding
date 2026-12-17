@@ -205,3 +205,26 @@ async def test_the_log_line_has_the_route_and_status_but_no_body() -> None:
     assert line["service"] == "user-service" and line["route"] == "create_tenant"
     assert line["status_code"] == 201 and line["duration_ms"] >= 0
     assert "Secret Name" not in json.dumps(logs) and "001SECRET" not in json.dumps(logs)
+
+
+async def test_other_holders_of_an_email_are_the_users_that_are_not_only_in_this_tenant() -> None:
+    seen: list[httpx.Request] = []
+    other = uuid.uuid4()
+    holders = [
+        {"tenant_uids": [str(TENANT)]},  # the case's own contact
+        {"tenant_uids": [str(TENANT), str(other)]},  # also at another customer
+        {"tenant_uids": [str(other)]},
+        {"tenant_uids": []},
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"holders": holders})
+
+    client = make(UserServiceClient, handler)
+    assert await client.other_holders_of_email("A@B.com ", TENANT) == 3
+    [request] = seen
+    assert request.method == "POST" and request.url.path == "/users/email-holders"
+    assert json.loads(request.content) == {"email": "A@B.com"}
+    assert "A@B.com" not in str(request.url) and "%40" not in str(request.url), "not in the URL"
+    assert request.headers["x-service-token"] == TOKEN

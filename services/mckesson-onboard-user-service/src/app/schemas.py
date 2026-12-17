@@ -192,6 +192,25 @@ class UserOut(BaseModel):
         return [link.tenant_uid for link in links]
 
 
+class EmailHoldersQuery(BaseModel):
+    """Who holds this address? (the workflow runner's contact email check). In the body, not in the
+    URL: an address in a query string reaches access logs and traces."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=1, max_length=320)
+
+
+class EmailHolder(BaseModel):
+    """One holder of an address: the tenants it belongs to, and nothing else."""
+
+    tenant_uids: list[uuid.UUID]
+
+
+class EmailHolders(BaseModel):
+    holders: list[EmailHolder]
+
+
 class UserList(BaseModel):
     items: list[UserOut]
     total: int

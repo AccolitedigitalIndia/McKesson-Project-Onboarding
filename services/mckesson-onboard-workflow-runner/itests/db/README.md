@@ -94,7 +94,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/mckesson-onboard-workflow-ru
 | `054_notifications.sql` | the **notification templates** and **audiences** |
 | `056_events.sql` | the **events** and their **prerequisite actions** (what the worker does before it passes an event on) |
 | `071_onboarding_entities.sql` | the `onboard` adapter (its operations), the `onboard.*` events and facts for creating the onboarding's records |
-| `v2/100_workflow_v2.sql` | the workflow `onboarding_v2`, its draft version 1, and its assignment to the five customer archetypes |
+| `v2/100_workflow_v2.sql` | the workflow `onboarding_v2`, its draft version 2, and its assignment to the five customer archetypes |
 | `v2/190_publish_v2.sql` | **not part of the normal run**: approve, build the snapshot, publish and make version 1 current |
 
 ## The workflow (`v2/`)
