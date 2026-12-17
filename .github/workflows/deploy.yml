@@ -3,7 +3,8 @@
 # infra/devops/environments/<environment>.conf, so a new environment is a new file, not a new pipeline.
 #   1. prepare  read the environment's settings, work out the image tag and which images this environment runs
 #   2. build    those images, in parallel, tagged with the short commit SHA
-#   3. deploy   db-migrate Job, Helm release "onboarding", optional seed-customers Job, smoke test
+#   3. deploy   db-migrate Job, Helm release "onboarding", the extra releases, then Temporal's database and server (when the
+#               environment has Temporal), a Temporal check, optional seed-customers Job, smoke test
 #
 # Called by dev-pipeline.yml (push to dev -> environment dev) and run by hand from the Actions tab (any
 # environment, including an existing image_tag to redeploy or roll back).
@@ -382,7 +383,7 @@ jobs:
         run: |
           helm upgrade --install "$RELEASE" "$CHART" -n "$NAMESPACE" \
             -f "$VALUES_FILE" \
-            --set global.registry="$REGISTRY" --set global.imageTag="$TAG" \
+            --set global.registry="$REGISTRY" --set-string global.imageTag="$TAG" \
             --wait --timeout 10m
 
       # The environment's other releases (EXTRA_RELEASES in its .conf: the staff app, the worker), at the same tag, one
@@ -390,6 +391,23 @@ jobs:
       - name: Helm releases (extra)
         if: steps.current.outputs.deploy == 'true'
         run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" deploy-extra
+
+      # Temporal (ADR-0010): its role and databases (only when the .conf names an Entra administrator for them: else a
+      # one-time manual step), then the server itself. After the extra releases on purpose: the workflow runner keeps trying to connect (temporal_unavailable) and its
+      # readiness does not depend on the server, so a Temporal failure fails this run without keeping the staff app and
+      # the runner from being updated. Nothing when the environment has no TEMPORAL_VALUES.
+      - name: Temporal database
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/temporal-db.sh "$ENVIRONMENT"
+
+      - name: Temporal server
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" temporal-deploy
+
+      # Temporal works: its pods are ready, the runner's Temporal namespace exists and the runner connected to it.
+      - name: Temporal check
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" temporal-check
 
       # First install only. Runs even if the release step failed: the readiness probes do not need the schema
       # (bff-customer /health answers without the database, user-service /ready is SELECT 1), so a failed release

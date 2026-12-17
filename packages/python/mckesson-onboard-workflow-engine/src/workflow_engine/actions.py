@@ -40,6 +40,12 @@ arrives it is an ordinary event: the controller reads it and responds through th
 actions that watch for it. ``due_at`` is in the payload but not in the key, so the action is queued
 once, with the due time of the first evaluation that planned it.
 
+``create_task`` may carry ``clock`` (the name of the task clock it runs) and ``schedule_event`` may
+carry ``task_clock`` (the name of the clock whose deadline this event is); ``clock_root``
+(on either)
+names the Configurator task clock that made the action. All three are set by the Configurator's task
+clocks (``app/task_clocks.py``) and say only which pending event belongs to which task.
+
 Any of ``create_task``, ``send_notice`` and ``schedule_event`` may carry ``rule`` and ``part``
 (text): they say the action belongs to an SLA rule of the configurator (``app/sla_rules.py``) and
 which part of it. The controller ignores them.
@@ -97,7 +103,7 @@ def current_role(role: str) -> str:
 
 
 _ALLOWED = {
-    "call_adapter": {"inputs", "only_if", "when", "fields"},
+    "call_adapter": {"inputs", "only_if", "when", "fields", "generation_of"},
     "create_task": {
         "title",
         "context",
@@ -111,12 +117,26 @@ _ALLOWED = {
         "when",
         "rule",
         "part",
+        "clock",
+        "clock_root",
+        "generation_of",
     },
     "send_notice": {"variables", "only_if", "when", "rule", "part"},
     "invite_user": {"only_if", "when"},
     "create_credit_application": {"only_if", "when"},
     "send_credit_package": {"only_if", "when"},
-    "schedule_event": {"event", "after", "calendar", "data", "only_if", "when", "rule", "part"},
+    "schedule_event": {
+        "event",
+        "after",
+        "calendar",
+        "data",
+        "only_if",
+        "when",
+        "rule",
+        "part",
+        "task_clock",
+        "clock_root",
+    },
 }
 _ALLOWED = {kind: {*params, "while_held"} for kind, params in _ALLOWED.items()}
 
@@ -301,7 +321,9 @@ def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any],
     return filled, tuple(missing)
 
 
-def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> str:
+def _key(
+    step: Step, action: Action, run_no: int, payload: dict[str, Any], generation: int | None = None
+) -> str:
     # An ``on_event`` action is one send for the event that triggers it: the key is the step, the
     # run, the position and the triggering condition, NOT the payload. Hashing the payload meant a
     # corrected input queued a second send. (What was sent first stands; a correction is a new run.)
@@ -314,7 +336,18 @@ def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> st
     digest = hashlib.sha256(
         json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:16]
-    return f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
+    key = f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
+    # a task that may be asked again (a restart): one send for each version of the decision
+    return key if generation is None else f"{key}:g{generation}"
+
+
+def _generation(action: Action, ctx: EvalContext) -> int | None:
+    """``generation_of``: a decision kind. The action is sent once for each version of that
+    decision, so a restart (a new version) raises a task that was raised before, again."""
+    kind = action.params.get("generation_of")
+    if not kind:
+        return None
+    return int(ctx.state.decision_versions.get(str(kind), 0))
 
 
 def _answers_problems(answers: Any) -> list[str]:
@@ -415,6 +448,10 @@ def plan_actions(
                 payload["answers"] = action.params["answers"]
             if action.params.get("open_question"):
                 payload["open_question"] = action.params["open_question"]
+            if action.params.get("clock"):
+                # the task runs a task clock of this name (app/task_clocks.py): completing the
+                # task stops the clock
+                payload["clock"] = action.params["clock"]
         elif action.action_type == "invite_user":
             # the person is the onboarding's primary contact: the sender finds them, so the
             # payload holds no email
@@ -449,8 +486,14 @@ def plan_actions(
                 payload["data"] = action.params["data"]
             # who asked: an SLA rule of the Configurator, or a schedule_event written by hand
             rule = action.params.get("rule")
-            payload["source_kind"] = "sla_rule" if rule else "step_action"
-            payload["source_name"] = rule
+            if action.params.get("task_clock"):
+                # the deadline of one task: the name is the clock the task runs (its ``clock``)
+                payload["source_kind"] = "task_clock"
+                payload["source_name"] = str(action.params["task_clock"])
+            else:
+                payload["source_kind"] = "sla_rule" if rule else "step_action"
+            if not action.params.get("task_clock"):
+                payload["source_name"] = rule
         elif action.action_type == "send_credit_package":
             target = "credit_team"
             payload = {"what": "Build and send the credit package", "goes_to": "credit team"}
@@ -470,7 +513,7 @@ def plan_actions(
                 target,
                 payload,
                 missing,
-                _key(step, action, run_no, payload),
+                _key(step, action, run_no, payload, _generation(action, ctx)),
                 action.params.get("while_held"),
             )
         )

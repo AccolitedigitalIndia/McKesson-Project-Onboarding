@@ -104,6 +104,8 @@ def evaluate_condition(expr: dict[str, Any], ctx: EvalContext) -> bool:
             return _document_status(arg, state)
         case "decision_is":
             return _decision_is(arg, state)
+        case "customer_type_in":
+            return state.attributes.get("customer_type") in arg
         case "step_done":
             return arg in ctx.steps_done
         case "rule_satisfied":

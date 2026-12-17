@@ -156,6 +156,8 @@ class Snapshot(_Model):
     data_fields: list[DataFieldDef]
     document_types: list[str]
     document_names: dict[str, str] = Field(default_factory=dict)
+    # document type -> the role of the team that decides whether a document is valid (the catalogue)
+    document_owners: dict[str, str] = Field(default_factory=dict)
     calendars: list[Calendar]
 
     def fact(self, key: str) -> Fact:

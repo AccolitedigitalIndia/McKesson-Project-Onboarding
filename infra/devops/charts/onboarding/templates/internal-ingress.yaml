@@ -51,6 +51,14 @@ spec:
                 name: bff-internal
                 port: { number: {{ $bff.port }} }
           {{- end }}
+          {{- if .Values.internalIngress.temporalUi }}
+          - path: /temporal
+            pathType: Prefix
+            backend:
+              service:
+                name: bff-internal
+                port: { number: {{ $bff.port }} }
+          {{- end }}
           - path: /
             pathType: Prefix
             backend:

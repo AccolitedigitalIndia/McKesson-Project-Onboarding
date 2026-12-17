@@ -1,0 +1,40 @@
+# Temporal dev server for the workflow runner (ADR-0010, spike). Local kind only: the dev server keeps
+# its data in memory and has no authentication, so a restart loses every workflow. Real environments
+# (own datastore, mTLS, UI access control) are phase 8 of the plan.
+# TODO: pin the image once a version is chosen (not checked: the spike has not run this image yet).
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal
+  labels: { app.kubernetes.io/name: temporal }
+spec:
+  type: ClusterIP # in-cluster only; from your machine: kubectl -n mckesson port-forward svc/temporal 7233 8233
+  selector: { app.kubernetes.io/name: temporal }
+  ports:
+    - { name: grpc, port: 7233, targetPort: grpc }
+    - { name: ui, port: 8233, targetPort: ui }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal
+  labels: { app.kubernetes.io/name: temporal, app.kubernetes.io/part-of: mckesson }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: temporal }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: temporal, app.kubernetes.io/part-of: mckesson }
+    spec:
+      containers:
+        - name: temporal
+          image: temporalio/temporal:latest
+          args: ["server", "start-dev", "--ip", "0.0.0.0"]
+          ports:
+            - { name: grpc, containerPort: 7233 }
+            - { name: ui, containerPort: 8233 }
+          readinessProbe:
+            tcpSocket: { port: grpc }
+            initialDelaySeconds: 5
+            periodSeconds: 5

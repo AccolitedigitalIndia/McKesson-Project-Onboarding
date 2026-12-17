@@ -410,6 +410,7 @@ class ViewRepository:
             documents=documents,
             value_statuses={v.field_key: v.validation_status for v in values},
             decisions={d.kind: d.outcome for d in decisions},
+            decision_versions={d.kind: d.version_no for d in decisions},
             events_seen=frozenset(events),
             clocks=clocks,
             case_status=case.status if case else "active",
