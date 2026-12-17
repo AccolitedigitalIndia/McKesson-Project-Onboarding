@@ -1,0 +1,72 @@
+# Creates Temporal's PostgreSQL role and the two databases on the dev server (it has no public access, so this
+# runs from inside the cluster). Safe to run again: every statement checks first. Run BEFORE installing the
+# Temporal chart (values-temporal-server-dev.yaml).
+#
+# Needs, in the namespace (neither is kept in the repo):
+#   * Secret `temporal-db` (key `password`): the role's password. Create it once, with a random value:
+#       kubectl -n bounteous-mack-onboard-dev create secret generic temporal-db --from-literal=password="$(openssl rand -hex 24)"
+#   * Secret `temporal-admin-token` (key `token`): a short-lived Microsoft Entra token of a PostgreSQL admin (the
+#     server's Entra administrator). Delete it as soon as the job is done:
+#       kubectl -n bounteous-mack-onboard-dev create secret generic temporal-admin-token \
+#         --from-literal=token="$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)"
+#   * PGUSER below is that admin's sign-in name: set it with --set-env or edit the value before applying.
+#
+#   kubectl -n bounteous-mack-onboard-dev apply -f infra/devops/jobs/temporal-db-setup.yaml
+#   kubectl -n bounteous-mack-onboard-dev wait --for=condition=complete job/temporal-db-setup --timeout=180s
+#   kubectl -n bounteous-mack-onboard-dev logs job/temporal-db-setup
+#   kubectl -n bounteous-mack-onboard-dev delete job temporal-db-setup secret/temporal-admin-token
+#
+# The databases themselves are also declared in Terraform (infra/terraform/envs/dev/data.tfvars); this job adds
+# what Terraform cannot reach (the server is private): the role, its password and the grants.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: temporal-db-setup
+  labels: { app.kubernetes.io/name: temporal-db-setup, app.kubernetes.io/part-of: mckesson }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: temporal-db-setup }
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: psql
+          image: postgres:17-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: PGHOST, value: psql-mckesson-onboarding-dev.postgres.database.azure.com }
+            - { name: PGDATABASE, value: postgres }
+            - { name: PGSSLMODE, value: require }
+            - { name: PGUSER, value: "<the admin's sign-in name>" }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: temporal-admin-token, key: token } }
+            - name: TPW
+              valueFrom: { secretKeyRef: { name: temporal-db, key: password } }
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              psql -X -v ON_ERROR_STOP=1 -v pw="$TPW" <<'SQL'
+              SELECT 'CREATE ROLE temporal LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='temporal') \gexec
+              ALTER ROLE temporal PASSWORD :'pw';
+              GRANT temporal TO CURRENT_USER;
+              SELECT 'CREATE DATABASE temporal OWNER temporal' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname='temporal') \gexec
+              SELECT 'CREATE DATABASE temporal_visibility OWNER temporal' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname='temporal_visibility') \gexec
+              SQL
+              # PostgreSQL 15+ no longer lets a database owner create tables in `public`: Temporal's schema job needs it.
+              for db in temporal temporal_visibility; do
+                psql -X -v ON_ERROR_STOP=1 -d "$db" -c "GRANT ALL ON SCHEMA public TO temporal"
+              done
+              echo "--- result"
+              psql -X -Atc "SELECT datname, pg_get_userbyid(datdba) FROM pg_database WHERE datname LIKE 'temporal%' ORDER BY 1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

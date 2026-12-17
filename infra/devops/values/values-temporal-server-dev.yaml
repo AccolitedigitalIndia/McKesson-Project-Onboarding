@@ -1,40 +1,88 @@
 # Self-hosted Temporal server for the dev cluster, with the official chart (helm repo add temporal
-# https://go.temporal.io/helm-charts). NOT run: Docker and a cluster were not available when this was written.
-# Pin the chart and image versions before the first install (they are unpinned in the local manifests).
+# https://go.temporal.io/helm-charts). Pinned: chart 1.9.0 (server and admin-tools 1.32.3, web UI 2.59.0).
+# Rendered with `helm template` against chart 1.9.0 (the values schema changed at 1.0: the cassandra, elasticsearch,
+# prometheus and grafana sub-charts and `server.config.persistence.default.sql` no longer exist). NOT run in a cluster.
 #
 #   helm upgrade --install temporal temporal/temporal -n temporal --create-namespace \
-#     -f infra/devops/values/values-temporal-server-dev.yaml --version <pinned>
+#     -f infra/devops/values/values-temporal-server-dev.yaml --version 1.9.0
+#
+# Before installing:
+#   * The databases `temporal` and `temporal_visibility` and the role `temporal` exist on the PostgreSQL Flexible
+#     Server (not the onboarding database), and the Kubernetes secret `temporal-db` holds the role's password under the
+#     key `password` (from Key Vault). Fill in the host below.
+#   * numHistoryShards cannot be changed after the first install. 512 is the chart's default and is plenty for dev.
+#   * TLS (see the commented block at the end): values-workflow-temporal-dev.yaml turns TLS on for the runner. For a
+#     first test either enable server.tls.frontend here too, or set TEMPORAL_TLS to "false" in that overlay.
 
 server:
   replicaCount: 1
   config:
     persistence:
-      default:
-        driver: sql
-        sql:
-          driver: postgres12
-          host: <the PostgreSQL Flexible Server, its own database `temporal`, not the onboarding one>
-          port: 5432
-          database: temporal
-          user: temporal
-          existingSecret: temporal-db # password from Key Vault, mounted as a Kubernetes secret
-          tls: { enabled: true }
-      visibility:
-        driver: sql
-        sql:
-          driver: postgres12
-          host: <same server>
-          port: 5432
-          database: temporal_visibility
-          user: temporal
-          existingSecret: temporal-db
-          tls: { enabled: true }
-cassandra: { enabled: false }
-elasticsearch: { enabled: false }
-prometheus: { enabled: false }
-grafana: { enabled: false }
+      defaultStore: default
+      visibilityStore: visibility
+      numHistoryShards: 512
+      datastores:
+        default:
+          sql:
+            createDatabase: false # the databases are made by the admin, not by the chart
+            manageSchema: true # the chart's schema job creates and upgrades Temporal's tables
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal
+            connectAddr: "psql-mckesson-onboarding-dev.postgres.database.azure.com:5432"
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: temporal-db # password from Key Vault, mounted as a Kubernetes secret
+            secretKey: password
+            # The dev server (B1ms) allows 50 connections in all (max_connections): four Temporal services each open
+            # these pools, and the other dev services need the rest. Raise them only with a bigger server.
+            maxConns: 3
+            maxIdleConns: 3
+            maxConnLifetime: 1h
+            tls:
+              enabled: true
+        visibility:
+          sql:
+            createDatabase: false
+            manageSchema: true
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal_visibility
+            connectAddr: "psql-mckesson-onboarding-dev.postgres.database.azure.com:5432"
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: temporal-db
+            secretKey: password
+            maxConns: 2
+            maxIdleConns: 2
+            maxConnLifetime: 1h
+            tls:
+              enabled: true
+    # The runner's namespace (one per environment). The chart creates it after install; retention is how long
+    # closed workflow histories are kept.
+    namespaces:
+      create: true
+      namespace:
+        - name: onboard-dev
+          retention: 7d
+
 web:
   enabled: true
   # No open UI: it shows case ids and run history. Put it behind the staff sign-in (oauth2-proxy or the
-  # ingress's auth), never on a public address.
+  # ingress's auth), never on a public address. Until then reach it with kubectl port-forward.
   ingress: { enabled: false }
+
+# TLS between the runner and the server (mutual TLS). Each secret is a kubernetes.io/tls secret (tls.crt, tls.key,
+# ca.crt), for instance made by cert-manager. Uncomment both sections to turn it on; serverName must be a name in
+# the certificate (a SAN), and must match what the runner's TEMPORAL_ADDRESS host resolves to.
+# server:
+#   tls:
+#     internode:
+#       enabled: true
+#       secretName: temporal-internode-tls
+#       serverName: temporal-internode.temporal.svc.cluster.local
+#     frontend:
+#       enabled: true
+#       secretName: temporal-frontend-tls
+#       serverName: temporal-frontend.temporal.svc.cluster.local
+#       requireClientAuth: true

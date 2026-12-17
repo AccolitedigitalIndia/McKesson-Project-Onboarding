@@ -21,22 +21,17 @@ services:
       # One namespace per environment (the namespace is the isolation boundary: histories, quotas, access).
       TEMPORAL_NAMESPACE: onboard-dev
       TEMPORAL_TASK_QUEUE: onboarding
-      # Self-hosted, in the cluster (values-temporal-server-dev.yaml). For Temporal Cloud use
-      # <namespace>.<account>.tmprl.cloud:7233 and the API key secret below instead of the certificates.
-      TEMPORAL_ADDRESS: temporal-frontend.temporal.svc.cluster.local:7233
-      TEMPORAL_TLS: "true"
-      TEMPORAL_TLS_CA_FILE: /mnt/secrets-store/dev-temporal-ca
-      TEMPORAL_TLS_CERT_FILE: /mnt/secrets-store/dev-temporal-client-cert
-      TEMPORAL_TLS_KEY_FILE: /mnt/secrets-store/dev-temporal-client-key
-      # The link on the runner page (the Temporal web UI; behind the same sign-in as the staff app).
-      TEMPORAL_UI_URL: https://temporal-ui.dev.example.invalid
-    # A list in Helm values is replaced, not merged, so this one repeats the base file's two secrets and adds
-    # the three Temporal ones. The chart mounts every listed secret as a file under /mnt/secrets-store (the
-    # file is named by objectName), which is where the TLS_*_FILE settings above point. The envName of the
-    # three is only the key of the synced Kubernetes secret: nothing reads it as an environment variable.
-    secrets:
-      - { objectName: dev-database-url, envName: DATABASE_URL }
-      - { objectName: dev-workflow-runner-tokens, envName: WORKFLOW_RUNNER_TOKENS }
-      - { objectName: dev-temporal-ca, envName: TEMPORAL_CA_PEM }
-      - { objectName: dev-temporal-client-cert, envName: TEMPORAL_CLIENT_CERT_PEM }
-      - { objectName: dev-temporal-client-key, envName: TEMPORAL_CLIENT_KEY_PEM }
+      # Self-hosted, in the same namespace as the runner (values-temporal-server-dev.yaml). TLS is OFF for the first
+      # dev test (decided 2026-12-17): the server is reachable only inside the cluster. For Temporal Cloud use
+      # <namespace>.<account>.tmprl.cloud:7233 and TEMPORAL_API_KEY instead.
+      TEMPORAL_ADDRESS: temporal-frontend.bounteous-mack-onboard-dev.svc.cluster.local:7233
+      TEMPORAL_TLS: "false"
+      # To turn mutual TLS on later: enable server.tls in values-temporal-server-dev.yaml, put the three
+      # certificates in the vault, add them to `secrets` here (a list in Helm values is replaced, not merged, so
+      # repeat the base file's two) and set:
+      #   TEMPORAL_TLS: "true"
+      #   TEMPORAL_TLS_CA_FILE: /mnt/secrets-store/dev-temporal-ca
+      #   TEMPORAL_TLS_CERT_FILE: /mnt/secrets-store/dev-temporal-client-cert
+      #   TEMPORAL_TLS_KEY_FILE: /mnt/secrets-store/dev-temporal-client-key
+      #   secrets: + { objectName: dev-temporal-ca, envName: TEMPORAL_CA_PEM } (and -client-cert, -client-key)
+      # TEMPORAL_UI_URL (the link on the runner page to the Temporal web UI) is not set: the UI is not exposed yet.

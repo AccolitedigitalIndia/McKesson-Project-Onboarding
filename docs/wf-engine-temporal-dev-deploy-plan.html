@@ -47,13 +47,14 @@ Expect first-install problems, most likely in TLS.</div>
 <h2>3. Phase 0: prepare (no cluster needed)</h2>
 <ol>
   <li>Push commit <code>115111cc</code> (release scripts <code>WFR_0002</code>, <code>WFR_0003</code>, <code>DOCT_0002</code>).</li>
-  <li>Pin the Temporal chart and image versions in <code>infra/devops/values/values-temporal-server-dev.yaml</code>.</li>
+  <li>Done: chart pinned to <code>temporal/temporal</code> 1.9.0 (server 1.32.3, UI 2.59.0). The values file was rewritten for the 1.x chart layout (the old layout is rejected) and renders with <code>helm template</code>; it still has the database host placeholder.</li>
   <li>Check that <code>values-workflow-dev.yaml</code> sets none of the removed flags (<code>WORKER_EXECUTOR_ENABLED</code> and the other loop flags). The runner refuses to start with them.</li>
   <li>Decide TLS for the first attempt: mutual TLS (as in <code>values-workflow-temporal-dev.yaml</code>) or plain inside the cluster for a first test. Needs the cluster security owner's agreement.</li>
 </ol>
 <div class="check"><strong>Exit check:</strong> versions pinned, flags reviewed, TLS decision written down.</div>
 
 <h2>4. Phase 1: Temporal's database</h2>
+<div class="warn">The dev server has public access disabled and the vault firewall blocks outside IPs, so the SQL below runs from inside the cluster (a Job, or the <code>db-access</code> proxy), signed in as an admin: the server admin login is <code>mckessonpgadmin</code> (its password is not in this repo), or a Microsoft Entra admin added to the server.</div>
 <p>Run as the database admin, connected to the maintenance database. Create a separate database for each; never reuse the onboarding database. Use a generated password from Key Vault, never type it into a file.</p>
 <pre>CREATE ROLE temporal LOGIN PASSWORD '&lt;from Key Vault&gt;';
 CREATE DATABASE temporal            OWNER temporal;
