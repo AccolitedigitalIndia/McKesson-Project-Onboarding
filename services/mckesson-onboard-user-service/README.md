@@ -22,7 +22,7 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | DELETE | `/users/{uid}/tenants/{tenant_uid}` | remove a tenant (204); 409 `last_tenant` for the user's only one              |
 | GET    | `/users/{uid}/access` | staff access: active roles and permissions in a tenant (`tenant_uid`, default McKesson)            |
 | POST/GET | `/auth-permissions`, `/auth-permissions/{uid}` | permissions: create (409 `code_conflict`), list (`q`, `is_active`), one              |
-| PATCH/DELETE | `/auth-permissions/{uid}` | change `description` / `is_active` (the code is fixed); delete deactivates it (204; the row stays, `deactivated_at` says since when; 404 once inactive) |
+| PATCH/DELETE | `/auth-permissions/{uid}` | change `description` / `is_active` (the code is fixed); delete deactivates it (204; the row stays, `deactivated_at` says since when; a second delete is 404, `GET` still returns it) |
 | POST/GET | `/auth-groups`, `/auth-groups/{uid}` | roles: create (`role_type` `internal` or `external` is required, 422 without it; 409 `name_conflict`), list (`q`, `is_active`), one |
 | PATCH/DELETE | `/auth-groups/{uid}` | rename / describe / (de)activate (`role_type` cannot be changed, 422); delete deactivates it (204; its mappings and assignments stay but grant nothing) |
 | GET/PUT/POST | `/auth-groups/{uid}/permissions` | a role's permissions: list; PUT replaces the whole list; POST adds one (409 `already_mapped`) |
@@ -98,13 +98,16 @@ from active rows only, so a deactivated item grants nothing on the next call.
 - **A deactivated name stays reserved.** `group_name` and permission `code` are unique across active and
   inactive rows, so creating a role or permission with the name of a deactivated one is a 409
   (`name_conflict` / `code_conflict`). To use the name again, reactivate the old one with
-  `PATCH {"is_active": true}`. A second `DELETE` on an inactive row is a 404, and so is a `GET` of it by id.
+  `PATCH {"is_active": true}`. A second `DELETE` on an inactive role or permission is a 404, but a `GET` of it by id still returns it (200,
+  with `is_active: false`).
 - **Reactivating a role restores everything it had.** Its mappings and its staff assignments were kept, so
   turning the role back on gives every permission and every assigned staff member their access again at once.
 - **Adding a pair again revives it.** Mapping a permission to a role, or assigning a role to a user, that was
   deactivated switches the same row back on (no second row). Two admins doing it at once: one gets 409.
-- **Lists show active rows only.** There is no way yet to read the inactive ones (an `include_inactive`
-  filter is a possible follow-up).
+- **Where to find an inactive one.** The role and permission lists take `is_active`: `GET /auth-groups?is_active=false`
+  (and the same for `/auth-permissions`) lists the deactivated ones, which is how an admin finds a role to
+  reactivate. A role's mappings and the staff assignments list active rows only, and there is no way yet to read
+  the inactive ones (an `include_inactive` filter is a possible follow-up).
 - **The dev/QA CSV import re-grants** a role an admin revoked by hand, because it reactivates the assignment.
 - **Downgrading `SOFTDEL_0001` deletes** every inactive mapping and assignment: do not run it on QA or
   production after real revocations.

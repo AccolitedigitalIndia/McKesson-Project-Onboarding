@@ -741,7 +741,7 @@
       ]
     },
     {
-      "name": "19 Delete the assigned role -> 409",
+      "name": "19 Delete the assigned role -> 204 (deactivates it; Jane keeps the assignment, which grants nothing)",
       "request": {
         "method": "DELETE",
         "header": [],
@@ -762,15 +762,14 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('status is 409', () => pm.response.to.have.status(409));",
-              "pm.test('error code is in_use', () => pm.expect(pm.response.json().code).to.eql('in_use'));"
+              "pm.test('status is 204 (it is deactivated, the row stays)', () => pm.response.to.have.status(204));"
             ]
           }
         }
       ]
     },
     {
-      "name": "20 Delete the mapped permission -> 409",
+      "name": "20 Delete the mapped permission -> 204 (deactivates it; the role keeps the mapping)",
       "request": {
         "method": "DELETE",
         "header": [],
@@ -791,8 +790,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('status is 409', () => pm.response.to.have.status(409));",
-              "pm.test('error code is in_use', () => pm.expect(pm.response.json().code).to.eql('in_use'));"
+              "pm.test('status is 204 (it is deactivated, the row stays)', () => pm.response.to.have.status(204));"
             ]
           }
         }
@@ -960,7 +958,7 @@
       ]
     },
     {
-      "name": "24 Delete the permission (deactivates it)",
+      "name": "24 Delete the permission again -> 404 (it is already inactive)",
       "request": {
         "method": "DELETE",
         "header": [],
@@ -981,7 +979,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('status is 204', () => pm.response.to.have.status(204));"
+              "pm.test('status is 404', () => pm.response.to.have.status(404));"
             ]
           }
         }
