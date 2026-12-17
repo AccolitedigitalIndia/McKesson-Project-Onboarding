@@ -41,7 +41,8 @@ actions that watch for it. ``due_at`` is in the payload but not in the key, so t
 once, with the due time of the first evaluation that planned it.
 
 ``create_task`` may carry ``clock`` (the name of the task clock it runs) and ``schedule_event`` may
-carry ``task_clock`` (the name of the clock whose deadline this event is); ``clock_root`` (on either)
+carry ``task_clock`` (the name of the clock whose deadline this event is); ``clock_root``
+(on either)
 names the Configurator task clock that made the action. All three are set by the Configurator's task
 clocks (``app/task_clocks.py``) and say only which pending event belongs to which task.
 

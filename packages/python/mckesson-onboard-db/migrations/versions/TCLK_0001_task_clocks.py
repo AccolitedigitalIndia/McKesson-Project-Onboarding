@@ -24,25 +24,26 @@ branch_labels = None
 depends_on = None
 
 _UPGRADE = [
-    "ALTER TABLE runtime.scheduled_event ADD COLUMN paused_remaining_seconds double precision",
-    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT scheduled_event_status_ck",
+    "ALTER TABLE runtime.scheduled_event ADD COLUMN IF NOT EXISTS paused_remaining_seconds double precision",
+    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT IF EXISTS scheduled_event_status_ck",
     "ALTER TABLE runtime.scheduled_event ADD CONSTRAINT scheduled_event_status_ck CHECK (status IN ('scheduled', 'delivered', 'cancelled', 'failed', 'paused'))",
+    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT IF EXISTS scheduled_event_paused_ck",
     "ALTER TABLE runtime.scheduled_event ADD CONSTRAINT scheduled_event_paused_ck CHECK ((status = 'paused') = (paused_remaining_seconds IS NOT NULL))",
-    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT scheduled_event_source_kind_ck",
+    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT IF EXISTS scheduled_event_source_kind_ck",
     "ALTER TABLE runtime.scheduled_event ADD CONSTRAINT scheduled_event_source_kind_ck CHECK (source_kind IN ('step_action', 'sla_rule', 'sla_clock', 'task_clock'))",
-    "ALTER TABLE runtime.task ADD COLUMN clock_name text",
+    "ALTER TABLE runtime.task ADD COLUMN IF NOT EXISTS clock_name text",
 ]
 
 _DOWNGRADE = [
-    "ALTER TABLE runtime.task DROP COLUMN clock_name",
+    "ALTER TABLE runtime.task DROP COLUMN IF EXISTS clock_name",
     "UPDATE runtime.scheduled_event SET source_kind = 'step_action' WHERE source_kind = 'task_clock'",
-    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT scheduled_event_source_kind_ck",
+    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT IF EXISTS scheduled_event_source_kind_ck",
     "ALTER TABLE runtime.scheduled_event ADD CONSTRAINT scheduled_event_source_kind_ck CHECK (source_kind IN ('step_action', 'sla_rule', 'sla_clock'))",
-    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT scheduled_event_paused_ck",
+    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT IF EXISTS scheduled_event_paused_ck",
     "UPDATE runtime.scheduled_event SET status = 'scheduled', due_at = now() + make_interval(secs => paused_remaining_seconds) WHERE status = 'paused'",
-    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT scheduled_event_status_ck",
+    "ALTER TABLE runtime.scheduled_event DROP CONSTRAINT IF EXISTS scheduled_event_status_ck",
     "ALTER TABLE runtime.scheduled_event ADD CONSTRAINT scheduled_event_status_ck CHECK (status IN ('scheduled', 'delivered', 'cancelled', 'failed'))",
-    "ALTER TABLE runtime.scheduled_event DROP COLUMN paused_remaining_seconds",
+    "ALTER TABLE runtime.scheduled_event DROP COLUMN IF EXISTS paused_remaining_seconds",
 ]
 
 

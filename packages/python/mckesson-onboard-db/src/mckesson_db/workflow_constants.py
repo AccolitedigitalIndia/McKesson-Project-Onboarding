@@ -212,6 +212,7 @@ class ValidationStatus(StrEnum):
     PASSED = "passed"
     DISCREPANCY = "discrepancy"
     RESOLVED = "resolved"
+    REJECTED = "rejected"
 
 
 class ScanStatus(StrEnum):

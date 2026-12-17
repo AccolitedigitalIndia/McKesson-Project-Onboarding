@@ -156,6 +156,9 @@ SELECT jsonb_build_object(
   'document_names', (
     SELECT coalesce(jsonb_object_agg(dt.type_key, dt.name), '{}'::jsonb)
     FROM config.document_type dt),
+  'document_owners', (
+    SELECT coalesce(jsonb_object_agg(dt.type_key, dt.owner_role), '{}'::jsonb)
+    FROM config.document_type dt WHERE dt.owner_role IS NOT NULL),
   'calendars', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(
       'calendar', cal.calendar_key, 'time_zone', cal.time_zone,
