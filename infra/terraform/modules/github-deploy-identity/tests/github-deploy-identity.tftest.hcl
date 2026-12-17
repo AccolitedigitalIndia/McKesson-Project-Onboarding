@@ -8,7 +8,7 @@ variables {
   resource_group_name   = "rg-mckesson-onboarding-account-qa"
   location              = "southindia"
   tags                  = {}
-  repository            = "AccolitedigitalIndia/McKesson-Project-Onboarding"
+  repository            = "AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083"
   refs                  = ["refs/heads/dev"]
   container_registry_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ContainerRegistry/registries/acrmckessononboardingqa"
   cluster_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ContainerService/managedClusters/aks-mckesson-onboarding-qa"
@@ -23,8 +23,8 @@ run "trusts_only_the_listed_ref" {
     error_message = "Expected one federated credential per ref."
   }
   assert {
-    condition     = azurerm_federated_identity_credential.this["refs/heads/dev"].subject == "repo:AccolitedigitalIndia/McKesson-Project-Onboarding:ref:refs/heads/dev"
-    error_message = "The subject must be GitHub's default format for a branch: repo:<owner>/<name>:ref:<ref>."
+    condition     = azurerm_federated_identity_credential.this["refs/heads/dev"].subject == "repo:AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083:ref:refs/heads/dev"
+    error_message = "The subject must be GitHub's immutable format for a branch: repo:<owner>@<id>/<name>@<id>:ref:<ref>."
   }
   assert {
     condition     = azurerm_federated_identity_credential.this["refs/heads/dev"].issuer == "https://token.actions.githubusercontent.com"
@@ -68,6 +68,29 @@ run "two_refs_two_credentials" {
     condition     = azurerm_federated_identity_credential.this["refs/tags/v1.0.0"].name == "github-tags-v1-0-0"
     error_message = "Each ref gets its own credential, with a name Azure accepts (no dots or slashes)."
   }
+}
+
+run "accepts_the_default_subject_format" {
+  command = plan
+
+  variables {
+    repository = "AccolitedigitalIndia/McKesson-Project-Onboarding"
+  }
+
+  assert {
+    condition     = azurerm_federated_identity_credential.this["refs/heads/dev"].subject == "repo:AccolitedigitalIndia/McKesson-Project-Onboarding:ref:refs/heads/dev"
+    error_message = "A repository without immutable subjects keeps GitHub's default format: repo:<owner>/<name>:ref:<ref>."
+  }
+}
+
+run "refuses_a_half_immutable_repository" {
+  command = plan
+
+  variables {
+    repository = "AccolitedigitalIndia@135004120/McKesson-Project-Onboarding"
+  }
+
+  expect_failures = [var.repository]
 }
 
 run "refuses_pull_request_refs" {

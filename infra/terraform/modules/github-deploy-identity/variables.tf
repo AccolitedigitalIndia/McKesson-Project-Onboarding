@@ -19,12 +19,20 @@ variable "tags" {
 }
 
 variable "repository" {
-  description = "GitHub repository whose workflows may act as the identity, as <owner>/<name>."
+  description = <<-EOT
+    GitHub repository whose workflows may act as the identity, written exactly as it appears in GitHub's OIDC
+    subject claim: <owner>@<owner id>/<name>@<repo id> when the repository uses immutable subjects (this one does),
+    else <owner>/<name>. Entra ID matches the subject character for character, so the wrong form fails sign-in with
+    AADSTS700213. Check with: gh api repos/<owner>/<name>/actions/oidc/customization/sub (sub_claim_prefix).
+  EOT
   type        = string
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.repository))
-    error_message = "repository must be <owner>/<name>, e.g. AccolitedigitalIndia/McKesson-Project-Onboarding."
+    condition = can(regex(
+      "^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+|[A-Za-z0-9_.-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+)$",
+      var.repository
+    ))
+    error_message = "repository must be <owner>@<owner id>/<name>@<repo id> (immutable subjects, e.g. AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083) or <owner>/<name>; both ids or neither."
   }
 }
 
