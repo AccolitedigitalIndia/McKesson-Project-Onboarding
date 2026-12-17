@@ -99,8 +99,11 @@ identity. Instead, each environment has its own Azure identity whose federated c
 
 | Environment | Subject the identity trusts |
 | --- | --- |
-| dev, qa | `repo:AccolitedigitalIndia/McKesson-Project-Onboarding:ref:refs/heads/dev` |
-| stage, prod (later) | `repo:AccolitedigitalIndia/McKesson-Project-Onboarding:ref:refs/heads/main` |
+| dev, qa | `repo:AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083:ref:refs/heads/dev` |
+| stage, prod (later) | `repo:AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083:ref:refs/heads/main` |
+
+The repository uses GitHub's immutable subjects (the owner's and repository's numeric ids after `@`), and Entra ID
+matches the subject exactly, so the Terraform setting `github_deploy.repository` carries the ids too.
 
 Pull requests (`...:pull_request`) and other branches get no Azure token, even if they edit a workflow, and
 `ALLOWED_REF` in the `.conf` file turns that into a clear error. So **whoever can merge to `dev` can deploy dev, and
@@ -163,7 +166,8 @@ with `kubectl apply` rather than Helm, the first deploy fails with an ownership 
 "Before the first deploy to the existing dev cluster"). The smoke test reaches `mck.dev-bounteous.com` from
 GitHub's runners, so that host must be open to the internet.
 
-If the GitHub organisation customises the OIDC subject claim, sign-in fails with `AADSTS70021`; check with
+If the federated credential's subject is not exactly what GitHub sends, sign-in fails with `AADSTS700213` or
+`AADSTS70021`. Compare it with `sub_claim_prefix` from
 `gh api repos/AccolitedigitalIndia/McKesson-Project-Onboarding/actions/oidc/customization/sub`.
 
 ### 2. GitHub: repository variables

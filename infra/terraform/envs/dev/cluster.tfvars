@@ -51,8 +51,9 @@ cluster_access = {}
 # The identity GitHub Actions deploys dev as (id-github-deploy-dev; .github/workflows/deploy.yml): every push to
 # dev. Created with the rebuilt cluster, so it has rights on aks-mckesson-onboarding-dev-01, not the current
 # cluster; at the cutover, set CLUSTER in infra/devops/environments/dev.conf to the new name.
+# repository is written as it appears in the OIDC subject (immutable subjects: owner and repo ids), as for QA.
 github_deploy = {
-  repository = "AccolitedigitalIndia/McKesson-Project-Onboarding"
+  repository = "AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083"
   refs       = ["refs/heads/dev"]
   namespace  = "bounteous-mack-onboard-dev"
 }

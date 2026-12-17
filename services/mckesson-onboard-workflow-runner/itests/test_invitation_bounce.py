@@ -1,0 +1,359 @@
+"""An invitation bounce: which cases wait on the bounced person, and what each one gets (AC6).
+
+Runs on the V2 workflow like ``test_workflow_v2.py`` (one rolled-back transaction, the controller,
+the executor and the simulated adapters), and uses its helpers.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import httpx
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.callers import BFF_CUSTOMER, EVENT_SOURCE
+from app.repository.intake import IntakeRepository
+from itests.helpers import (  # noqa: F401  (fixtures)
+    build_client,
+    client,
+    db,
+    event,
+    post,
+    sessions,
+    settle,
+)
+from itests.test_workflow_v2 import (  # noqa: F401  (fixtures and helpers)
+    SALES_REVIEW,
+    answer,
+    case_status,
+    hibcc_has_a_hin,
+    hold,
+    open_tasks,
+    released,
+    rows,
+    run_no,
+    titled,
+    to_review,
+)
+
+
+async def contact_of(db: AsyncConnection, case: str) -> uuid.UUID:  # noqa: F811
+    """The primary contact the start event made for the case's tenant."""
+    found = await rows(
+        db,
+        "SELECT ut.user_uid FROM onboard.user_tenant ut "
+        "JOIN runtime.onboarding_case c ON c.tenant_uid = ut.tenant_uid "
+        "JOIN onboard.user_addon_info a ON a.user_uid = ut.user_uid AND a.is_primary "
+        f"WHERE c.uid = '{case}'",
+    )
+    assert len(found) == 1, found
+    return uuid.UUID(str(found[0][0]))
+
+
+async def waiting_cases(db: AsyncConnection, user: uuid.UUID) -> list[str]:  # noqa: F811
+    async with sessions(db)() as session:
+        return [str(c) for c in await IntakeRepository(session).cases_awaiting_invitation(user)]
+
+
+async def test_a_primary_contact_with_a_case_in_step_2_is_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-1")
+    assert await waiting_cases(db, await contact_of(db, case)) == [case]
+
+
+async def test_a_case_still_in_step_1_is_not_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await to_review(client, db, "bnc-2")
+    assert await waiting_cases(db, await contact_of(db, case)) == []
+
+
+async def test_a_case_after_the_customer_signed_in_is_not_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-3")
+    assert (
+        await post(client, event("portal.customer.signed_in", {"onboarding_id": case}))
+    ).status_code == 202
+    await settle(db, case)
+    assert await waiting_cases(db, await contact_of(db, case)) == []
+
+
+async def test_a_secondary_user_finds_nothing(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-4")
+    user = await contact_of(db, case)
+    await db.exec_driver_sql(
+        f"UPDATE onboard.user_addon_info SET is_primary = false WHERE user_uid = '{user}'"
+    )
+    assert await waiting_cases(db, user) == []
+
+
+async def test_a_user_with_two_cases_in_step_2_finds_both(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    first = await released(client, db, "bnc-5a")
+    second = await released(client, db, "bnc-5b")
+    user = await contact_of(db, first)  # the start events name the same contact: one user
+    assert await contact_of(db, second) == user
+    assert await waiting_cases(db, user) == sorted([first, second])
+
+
+async def test_a_user_who_belongs_to_no_tenant_finds_nothing(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    await released(client, db, "bnc-5c")
+    assert await waiting_cases(db, uuid.uuid4()) == []
+
+
+async def test_a_cancelled_case_is_not_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await to_review(client, db, "bnc-6")
+    done = await answer(client, db, case, SALES_REVIEW, "cancel", note="customer withdrew")
+    assert done.status_code == 200
+    await settle(db, case)
+    assert await case_status(db, case) == "cancelled"
+    assert await waiting_cases(db, await contact_of(db, case)) == []
+
+
+async def test_a_case_on_hold_is_found(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-7")
+    await hold(client, db, case)
+    assert await waiting_cases(db, await contact_of(db, case)) == [case]
+
+
+# ---------------------------------------------------------------- POST /invitation-bounces
+BOUNCE_TASK = "The invitation bounced"
+
+
+async def bounce(
+    db: AsyncConnection,  # noqa: F811
+    user: uuid.UUID,
+    key: str = "okta-evt-1",
+    *,
+    caller: str = BFF_CUSTOMER,
+    occurred_at: str = "2999-01-01T00:00:00Z",
+) -> httpx.Response:
+    """What the customer BFF sends once it has recorded a bounce: its own key. The time is
+    required; the default is after every run of the step, so the bounce is never "too old"."""
+    body: dict[str, str] = {
+        "user_uid": str(user),
+        "okta_event_id": key,
+        "occurred_at": occurred_at,
+    }
+    async with build_client(db, caller=caller) as source:
+        return await source.post("/invitation-bounces", json=body)
+
+
+async def test_a_bounce_raises_the_bounce_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-10")
+    response = await bounce(db, await contact_of(db, case))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"case_uids": [case]}
+    await settle(db, case)
+    # who gets it is the workflow's business (test_workflow_v2 pins the role of the release)
+    assert titled(await open_tasks(db, case), BOUNCE_TASK)
+
+
+async def test_the_same_webhook_twice_makes_one_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-11")
+    user = await contact_of(db, case)
+    assert (await bounce(db, user)).status_code == 200
+    assert (await bounce(db, user)).status_code == 200
+    await settle(db, case)
+    assert len(titled(await open_tasks(db, case), BOUNCE_TASK)) == 1
+    assert await rows(
+        db,
+        "SELECT count(*) FROM runtime.event_inbox "
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = 'okta.invitation.bounced'",
+    ) == [(1,)]
+
+
+async def test_a_user_with_two_cases_in_step_2_gets_a_task_on_each(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    first = await released(client, db, "bnc-12a")
+    second = await released(client, db, "bnc-12b")
+    user = await contact_of(db, first)
+    response = await bounce(db, user)
+    assert sorted(response.json()["case_uids"]) == sorted([first, second])
+    for case in (first, second):
+        await settle(db, case)
+        assert titled(await open_tasks(db, case), BOUNCE_TASK), case
+
+
+async def test_a_case_in_step_1_gets_no_event_and_no_task_after_the_release(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await to_review(client, db, "bnc-13")
+    response = await bounce(db, await contact_of(db, case))
+    assert response.json() == {"case_uids": []}
+    assert (await answer(client, db, case, SALES_REVIEW, "release")).status_code == 200
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), BOUNCE_TASK)
+    assert await rows(
+        db,
+        "SELECT count(*) FROM runtime.event_inbox "
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = 'okta.invitation.bounced'",
+    ) == [(0,)]
+
+
+async def test_a_secondary_user_raises_nothing(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-14")
+    user = await contact_of(db, case)
+    await db.exec_driver_sql(
+        f"UPDATE onboard.user_addon_info SET is_primary = false WHERE user_uid = '{user}'"
+    )
+    assert (await bounce(db, user)).json() == {"case_uids": []}
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), BOUNCE_TASK)
+
+
+async def test_an_unknown_user_is_200_with_no_cases(
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    response = await bounce(db, uuid.uuid4())
+    assert response.status_code == 200
+    assert response.json() == {"case_uids": []}
+
+
+async def test_the_staff_bff_key_is_refused(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-15")
+    response = await bounce(db, await contact_of(db, case), caller="bff-internal")
+    assert response.status_code == 403
+
+
+async def test_the_event_source_key_is_refused(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """A stolen customer BFF key must not be the event door's key, and the reverse."""
+    case = await released(client, db, "bnc-15b")
+    response = await bounce(db, await contact_of(db, case), caller=EVENT_SOURCE)
+    assert response.status_code == 403
+
+
+async def test_the_customer_bff_key_does_not_open_the_event_door(
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    async with build_client(db, caller=BFF_CUSTOMER) as customer:
+        response = await customer.post(
+            "/events",
+            json=event("portal.customer.signed_in", {"onboarding_id": str(uuid.uuid4())}),
+        )
+    assert response.status_code == 403
+
+
+async def test_a_bounce_from_before_the_current_run_is_ignored(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """A late hook for the old address (the invitation was sent again since) is not a new bounce."""
+    case = await released(client, db, "bnc-18")
+    user = await contact_of(db, case)
+    early = await bounce(db, user, "evt-old", occurred_at="2000-01-01T00:00:00Z")
+    assert early.json() == {"case_uids": []}
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), BOUNCE_TASK)
+    fresh = await bounce(db, user, "evt-new", occurred_at="2999-01-01T00:00:00Z")
+    assert fresh.json() == {"case_uids": [case]}
+
+
+async def test_a_bounce_after_the_customer_signed_in_makes_no_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-16")
+    user = await contact_of(db, case)
+    signed = event("portal.customer.signed_in", {"onboarding_id": case})
+    assert (await post(client, signed)).status_code == 202
+    await settle(db, case)
+    assert (await bounce(db, user)).json() == {"case_uids": []}
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), BOUNCE_TASK)
+
+
+async def test_correcting_the_address_restarts_step_2(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-17")
+    assert (await bounce(db, await contact_of(db, case))).status_code == 200
+    await settle(db, case)
+    await db.exec_driver_sql(
+        "UPDATE runtime.event_inbox SET received_at = received_at - interval '1 minute' "
+        f"WHERE onboarding_case_uid = '{case}'"
+    )
+    done = await answer(client, db, case, BOUNCE_TASK, "corrected")
+    assert done.status_code == 200, done.text
+    await settle(db, case)
+    assert await run_no(db, case, "S02") == 2
+    assert not titled(await open_tasks(db, case), BOUNCE_TASK)
+
+
+async def test_the_invitation_step_is_the_step_that_sends_the_invitation(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """``INVITATION_STEP_CODE`` is how a bounce finds its cases. If the workflow renumbers its steps
+    this fails, instead of the match going quiet."""
+    from sqlalchemy import text
+
+    from app.repository.intake import INVITATION_STEP_CODE
+
+    found = await db.execute(
+        text(
+            "SELECT DISTINCT s.code FROM config.workflow_step_action a "
+            "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+            "JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid "
+            "JOIN config.workflow w ON w.uid = wv.workflow_uid "
+            "WHERE a.action_type = 'invite_user' AND w.workflow_key = 'onboarding_v2'"
+        )
+    )
+    assert [row[0] for row in found] == [INVITATION_STEP_CODE]

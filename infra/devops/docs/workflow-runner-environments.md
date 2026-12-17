@@ -37,7 +37,8 @@ The same names with `qa-` instead of `dev-` in QA's vault (`kv-mckesson-onboard-
 
 | Secret | Used by | Content |
 | --- | --- | --- |
-| `dev-workflow-runner-tokens` | workflow-runner (`WORKFLOW_RUNNER_TOKENS`) | JSON `{"bff-internal": "<key>"}`, each key 24+ characters |
+| `dev-workflow-runner-tokens` | workflow-runner (`WORKFLOW_RUNNER_TOKENS`) | JSON `{"bff-internal": "<key>", "bff-customer": "<key>"}`, each key 24+ characters |
+| `dev-customer-workflow-runner-token` | bff-customer (`WORKFLOW_RUNNER_TOKEN`; also set `WORKFLOW_RUNNER_URL`) | the same `<key>` as a new `bff-customer` entry in `dev-workflow-runner-tokens`. The customer BFF refuses to start outside local without `WORKFLOW_RUNNER_URL` and this secret: create the secret before this release is deployed |
 | `dev-staff-workflow-runner-token` | bff-internal (`WORKFLOW_RUNNER_TOKEN`) | the same `<key>` as the `bff-internal` entry above |
 | `dev-database-url` | worker, bff-internal, rules, and the rest | the shared database URL (already there) |
 | `dev-onboard-rules-tokens`, `dev-onboard-mcp-service-key`, `dev-onboard-mcp-client-tokens` | rule service and MCP (not on the runner path) | see `values-rules-dev.yaml` |

@@ -8,7 +8,7 @@ For one environment it creates:
 
 1. a user-assigned managed identity `id-github-deploy-<env>`;
 2. one federated credential per git ref listed: GitHub's OIDC token for
-   `repo:<owner>/<name>:ref:<ref>` may act as the identity. Pull requests and other branches get a different
+   `repo:<repository>:ref:<ref>` may act as the identity (`<repository>` as in the subject claim, see below). Pull requests and other branches get a different
    subject and are refused. This stands in for GitHub Environments, which the repository does not have;
 3. three role assignments, and nothing else:
 
@@ -25,6 +25,10 @@ state. Output: the client ID, for the GitHub repository variable `DEPLOY_CLIENT_
 creates them in parallel, so an apply with two or more refs can fail at random with a conflict. Apply the layer with
 `-parallelism=1` when adding or changing refs (or re-run the apply). Every environment uses one ref today.
 
-If the GitHub organisation customises the OIDC subject claim, the subject format differs and sign-in fails with
-`AADSTS70021` (no matching federated identity record); check with
-`gh api repos/<owner>/<name>/actions/oidc/customization/sub`.
+**Subject format.** Entra ID matches the subject character for character. This repository uses GitHub's
+**immutable subjects**, which carry the owner's and the repository's numeric ids, so `repository` is
+`AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083` and the subject is
+`repo:AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083:ref:refs/heads/dev`. A repository
+without them uses plain `<owner>/<name>`; the validation accepts either form, with both ids or neither. The wrong
+form fails sign-in with `AADSTS700213` or `AADSTS70021` (no matching federated identity record). Check what GitHub
+sends with `gh api repos/<owner>/<name>/actions/oidc/customization/sub`: `sub_claim_prefix` is `repo:<repository>`.
