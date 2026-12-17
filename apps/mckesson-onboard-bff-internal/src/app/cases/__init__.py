@@ -57,7 +57,14 @@ def _mock() -> CaseSource:
 # CASE_SOURCE value -> how to build that source. A real source (the case/workflow service, the
 # Salesforce sync) is one entry here plus a class that implements `CaseSource`; routes, role
 # rules and the web app do not change. See README.md in this folder.
-SOURCES: dict[str, Callable[[], CaseSource]] = {"mock": _mock}
+def _db() -> CaseSource:
+    from app.cases.db_source import DbCaseSource
+
+    log.info("db_case_source_selected")
+    return DbCaseSource()
+
+
+SOURCES: dict[str, Callable[[], CaseSource]] = {"mock": _mock, "db": _db}
 # Sources that hold made-up data: allowed, and the default, only in local and dev.
 LOCAL_ONLY = frozenset({"mock"})
 DEFAULT_LOCAL = "mock"

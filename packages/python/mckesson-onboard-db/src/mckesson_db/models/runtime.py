@@ -1,0 +1,105 @@
+"""runtime.onboarding_case: one customer onboarding case, as the workflow engine stores it.
+
+This maps the columns of the table the migrations create. Foreign keys to ``config.*`` and to
+``runtime.onboarding_case`` itself are declared in the migrations, not here: the ``config``
+tables have no model yet. The table is in the ``runtime`` schema, so the class uses
+``RuntimeBase``, not ``Base`` (see ``mckesson_db.base``).
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, DateTime, Integer, Text, UniqueConstraint, func, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from mckesson_db.base import RuntimeBase, StandardColumns, retention_days_check
+
+# runtime.task.status values (CHECK ``task_status_ck``). A task is open while it is ``open`` or
+# ``in_progress``; ``done`` and ``cancelled`` are closed.
+TASK_OPEN_STATUSES = ("open", "in_progress")
+TASK_STATUSES = (*TASK_OPEN_STATUSES, "done", "cancelled")
+
+# The statuses the database allows (CHECK ``onboarding_case_status_ck``).
+CASE_STATUSES = ("active", "on_hold", "postponed", "cancelled", "complete")
+
+
+class OnboardingCase(StandardColumns, RuntimeBase):
+    """One case. ``owner_user_uid`` is the internal user who works the case (NULL: unassigned).
+
+    ``owning_tenant_uid`` is the internal tenant that works it (for example Provider Solutions);
+    ``tenant_uid`` is the customer practice's tenant. A database trigger keeps ``owning_tenant_uid``
+    to an internal tenant; ``updated_by`` must be a real user (the foreign key in the migration).
+    """
+
+    __tablename__ = "onboarding_case"
+
+    tenant_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    opportunity_id: Mapped[str] = mapped_column(Text)
+    customer_type_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    status: Mapped[str] = mapped_column(Text, server_default=text("'active'"))
+    reason_code_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    workflow_version_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    next_wake_up: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    parent_onboarding_case_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    site_account_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    owning_tenant_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    owner_user_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        UniqueConstraint("opportunity_id", name="opportunity_id_uk"),
+        CheckConstraint(
+            f"status IN ({', '.join(repr(s) for s in CASE_STATUSES)})",
+            name="status",
+        ),
+        retention_days_check(),
+    )
+
+
+class Task(StandardColumns, RuntimeBase):
+    """One piece of work the workflow asks a person (or a simulated system) to do on a case.
+
+    ``for_role`` / ``for_user_type`` say who may take it; ``assigned_to`` is the person who has it
+    (NULL: nobody yet). ``outcome`` and the completion fields are set when it is done.
+    """
+
+    __tablename__ = "task"
+
+    tenant_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    onboarding_case_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    workflow_step_instance_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    outbox_action_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    queue_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    title: Mapped[str] = mapped_column(Text)
+    context: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    completion_event_type: Mapped[str | None] = mapped_column(Text)
+    completion_event_status: Mapped[str | None] = mapped_column(Text)
+    completion_event_data: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    status: Mapped[str] = mapped_column(Text, server_default=text("'open'"))
+    priority: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    assigned_to: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    escalation_level: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str | None] = mapped_column(Text)
+    completed_by: Mapped[str | None] = mapped_column(Text)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completion_note: Mapped[str | None] = mapped_column(Text)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    for_role: Mapped[str | None] = mapped_column(Text)
+    for_user_type: Mapped[str | None] = mapped_column(Text)
+    answers: Mapped[dict | None] = mapped_column(JSONB)
+
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN ({', '.join(repr(s) for s in TASK_STATUSES)})",
+            name="status",
+        ),
+        retention_days_check(),
+    )

@@ -56,6 +56,23 @@ class Base(DeclarativeBase):
         return f"<{type(self).__name__} uid={self.__dict__.get('uid')}>"
 
 
+RUNTIME_SCHEMA = "runtime"
+
+
+class RuntimeBase(DeclarativeBase):
+    """Base for the workflow engine's ``runtime`` schema (migration WFE_0001).
+
+    Kept apart from ``Base`` on purpose: ``Base.metadata`` is the ``onboard`` schema that the
+    migrations and the model tests compare against. Same naming and eager fetch as ``Base``.
+    """
+
+    metadata = MetaData(schema=RUNTIME_SCHEMA, naming_convention=NAMING_CONVENTION)
+    __mapper_args__ = {"eager_defaults": True}
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} uid={self.__dict__.get('uid')}>"
+
+
 class StandardColumns:
     """The six columns every table has: uid, created_at, updated_at, created_by, updated_by,
     retention_days.
