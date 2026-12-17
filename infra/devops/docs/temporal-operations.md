@@ -54,3 +54,27 @@ before anything is deployed.
 
 Still by hand: making the deploy identity a PostgreSQL Entra administrator (Terraform, `30-cluster`; not written, no
 Terraform on the machine this was written on), and the certificates if TLS is turned on.
+
+## TODO for DevOps before QA (decided 17 December 2026: dev runs without these)
+
+Dev runs Temporal with no TLS, and with the deploy identity as PostgreSQL administrator (ADR-0010 section 6). Do not
+copy that to QA or production. Before the first QA deploy of Temporal:
+
+- [ ] **Mutual TLS on the frontend.** Server: `server.tls.frontend` (secret `temporal-frontend-tls`,
+      `requireClientAuth: true`) in the QA Temporal values. Runner: `TEMPORAL_TLS: "true"` and the three
+      `TEMPORAL_TLS_*_FILE` paths in the QA runner overlay, with the certificates in the QA Key Vault (see the commented
+      blocks in `values-temporal-server-dev.yaml` and `values-workflow-temporal-dev.yaml`). Every other caller of the
+      frontend needs a client certificate too: `temporal-web` (the UI served at `/temporal`), `temporal-admintools`
+      (used by `releases.sh temporal-check`) and the schema and namespace jobs. Decide who issues the certificates
+      (cert-manager, or Key Vault); none is set up yet. Or use Temporal Cloud with an API key instead of self-hosting.
+- [ ] **Database set-up without an administrator pipeline identity.** In QA and production leave
+      `github_deploy.postgresql_admin = false` and `TEMPORAL_DB_ADMIN` empty (the role and databases are a one-time
+      manual step), or design a narrower mechanism first. As an administrator the deploy identity can read and change
+      every database on the server, including the customer data in `onboard`.
+- [ ] **Mirror the QA settings in Terraform at once** (`data.tfvars`: `allowed_extensions` with `BTREE_GIN`, the two
+      Temporal databases, Entra sign-in if QA uses it) so that QA is not changed by hand.
+- [ ] **Keep the NetworkPolicy.** `networkPolicies.temporal` (`templates/network-policies.yaml`) must be on in the QA
+      workflow release; check that the QA cluster enforces policies.
+- [ ] **Pin the Helm repository** (digest, or a mirror in ACR) instead of adding `go.temporal.io/helm-charts` at deploy time.
+- [ ] **Run the Temporal integration tests** (`itests/test_temporal_*`) against a Temporal server, in CI or by hand.
+

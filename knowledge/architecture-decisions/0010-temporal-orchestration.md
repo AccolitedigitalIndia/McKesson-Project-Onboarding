@@ -87,3 +87,4 @@ databases stay a one-time manual step (`TEMPORAL_DB_ADMIN` empty, `postgresql_ad
 mechanism is chosen. Temporal's frontend has no TLS in dev; a NetworkPolicy (chart template `network-policies.yaml`) lets only
 Temporal's own pods, the workflow runner (7233) and bff-internal (the web UI, 8080, served to staff at `/temporal`)
 reach the Temporal pods. Mutual TLS is required before QA.
+The list for DevOps to close before QA is in `infra/devops/docs/temporal-operations.md` ("TODO for DevOps before QA").
