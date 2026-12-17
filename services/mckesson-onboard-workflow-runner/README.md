@@ -573,6 +573,30 @@ For the contact-approval step (S21) the seed gives its `create_task` action `"on
 `contact_approval = approved` is recorded and the controller finishes S21 on its next evaluation. Rejecting, claiming
 and cancelling a task have no API yet.
 
+## Flow v2.1, Steps 4 to 7 (draft definition)
+
+Built in `itests/db/v2/100_workflow_v2.sql` (a draft until it is frozen into a release) and tested in
+`itests/test_step4_documents.py`, `test_step5_team_review.py` and `test_step6_7_first_order.py`.
+
+* **Step 4, documents.** Each document of the intake set is a task for the customer (upload) and, once the upload
+  scans clean and is checked, a task of its own for the team that owns the document type
+  (`config.document_type.owner_role`): **Valid**, or **Not valid** with a note, which asks the customer again. The set is a
+  placeholder until the document catalogue (open item Q3) exists. The decision is `workflow_engine/documents.py`.
+* **Step 5, team review.** Credit, MDM, GPO enrollment, Manufacturer Declaration, Technology and Customer Success each
+  start on their own fact (`<function>_start`) and report with `command_center.<function>.reported` (green, failed,
+  exception, restarted), recorded as the decision `<function>_function`. A failure is a task for the team lead
+  (Terminate / Restart with a reason / Return to onboarding), a problem a task for the case owner. A restart is a new
+  version of the decision, so the function's task is asked again (`generation_of`). The gate to Step 6 is Credit and MDM
+  green and the pricing loaded; Technology, GPO and Customer Success never block. The credit override of a decline is
+  `credit_decline_override_enabled` (a `customer_type_in` fact, empty: off everywhere).
+* **Steps 6 and 7.** MDM confirms the lift; a refusal is a new task naming what is missing; the unlock
+  (`salesforce.unlock_account`, a mock) is sent once; E17 records it. The test order, the E18 rejection and fix, the first
+  order (E27), the 10 day support period and the hand-over follow. 30 days with no first order tells the lead only.
+  The timers are literals in the definition (like Step 2's), not parameters.
+* **Not built:** the customer's "place the first order" task (no way yet to close a task by an event), the Credit and MDM
+  SLA clocks (configure them with task clocks), the HIBCC event of a missing HIN, the case status names (Ready to order,
+  Onboarding_success) and the DocuSign signing that makes the paperwork "signed".
+
 ## Task clocks: a deadline on one task
 
 An author puts a deadline on **one task** of a step, and says what happens when it runs out. Step-level SLA rules

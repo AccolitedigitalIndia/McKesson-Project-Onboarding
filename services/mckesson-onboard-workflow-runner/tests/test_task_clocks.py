@@ -168,3 +168,15 @@ def test_a_chain_has_a_limit() -> None:
         node = {"clock": {"after": "1 day", "escalation": node}}
     with pytest.raises(ValidationError, match="levels"):
         tc.TaskClock.model_validate({"task_position": 1, "after": "1 day", "escalation": node})
+
+
+def test_the_task_of_a_step_5_function_escalates_with_the_leads_answers() -> None:
+    task = {
+        "fires_when": "on_event",
+        "params": {"when": {"fact": "credit_open"}, "generation_of": "credit_function"},
+    }
+    result = tc.expand("S05", "credit_sla", tc.TaskClock(task_position=1, after="2 days"), task)
+    answers = result["actions"][1]["params"]["answers"]
+    assert [a["status"] for a in answers] == ["terminate", "restart", "return"]
+    assert answers[1]["event"] == "command_center.credit.reported"
+    assert answers[1]["event_status"] == "restarted" and answers[1]["requires_note"]

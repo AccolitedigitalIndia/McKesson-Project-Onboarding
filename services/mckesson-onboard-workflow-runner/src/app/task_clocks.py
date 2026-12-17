@@ -49,6 +49,38 @@ def default_answers() -> list[dict[str, Any]]:
     ]
 
 
+def lead_answers(function: str) -> list[dict[str, Any]]:
+    """The answers of the team lead's task when a function fails (V2.1 Step 5), which an expiry
+    offers too: terminate the case, restart the task with a reason, return to onboarding."""
+    event = f"command_center.{function}.reported"
+    return [
+        {**default_answers()[0], "status": "terminate", "label": "Terminate the case"},
+        {
+            "status": "restart",
+            "label": "Restart the task, with a reason",
+            "event": event,
+            "event_status": "restarted",
+            "requires_note": True,
+        },
+        {
+            "status": "return",
+            "label": "Return to onboarding",
+            "event": event,
+            "event_status": "exception",
+        },
+    ]
+
+
+def default_answers_for(task: dict[str, Any]) -> list[dict[str, Any]]:
+    """The answers an escalation has when none are given. For the task of a Step 5 function (the
+    task restarts through ``generation_of: <function>_function``) they are the lead's answers;
+    for any other task, cancel the case."""
+    kind = str(task["params"].get("generation_of") or "")
+    if kind.endswith("_function"):
+        return lead_answers(kind.removesuffix("_function"))
+    return default_answers()
+
+
 def _check_interval(after: str) -> str:
     try:
         parse_interval(after)
@@ -150,14 +182,18 @@ def _schedule(
 
 
 def _escalation_task(
-    esc: Escalation, event: str, root: str, own_clock: str | None
+    esc: Escalation,
+    event: str,
+    root: str,
+    own_clock: str | None,
+    answers: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {
         "title": esc.title,
         "role": esc.role,
         "user_type": esc.user_type,
         "when": {"event_seen": event},
-        "answers": esc.answers if esc.answers is not None else default_answers(),
+        "answers": esc.answers if esc.answers is not None else (answers or default_answers()),
         "context": {
             "Customer": {"case": "tenant_name"},
             "Opportunity": {"case": "opportunity_id"},
@@ -204,7 +240,7 @@ def expand(step_code: str, root: str, clock: TaskClock, task: dict[str, Any]) ->
         actions.append(sched)
         nxt = escalation.clock
         own = level_name(root, level + 1) if nxt else None
-        actions.append(_escalation_task(escalation, event, root, own))
+        actions.append(_escalation_task(escalation, event, root, own, default_answers_for(task)))
         if nxt is None:
             break
         level += 1
