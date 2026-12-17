@@ -13,6 +13,9 @@ bffCustomer:
     WEB_APP_URL: https://app.REPLACE-ME
     # TODO once the auth provider is decided: OIDC_ISSUER, OIDC_JWKS_URL, OIDC_AUDIENCE
     # TODO: ACS_SENDER_ADDRESS, INTERNAL_GROUPS
+    # A bounced invitation is passed on to the workflow runner (needs the `bff-customer` entry in its
+    # tokens). The app refuses to start outside local without WORKFLOW_RUNNER_URL and WORKFLOW_RUNNER_TOKEN.
+    WORKFLOW_RUNNER_URL: REPLACE-ME # the workflow runner's in-cluster URL; none runs in production yet (see workflow-runner-environments.md)
 
 ingress:
   name: onboarding
@@ -33,6 +36,9 @@ keyVault:
     - { objectName: prod-database-url, envName: DATABASE_URL }
     - { objectName: prod-anthropic-api-key, envName: ANTHROPIC_API_KEY }
     - { objectName: prod-acs-connection-string, envName: ACS_CONNECTION_STRING }
+    # The bff-customer key of the production workflow runner (its prod-workflow-runner-tokens). Neither the runner nor
+    # the key exists yet: create them before the first deploy, or the customer BFF refuses to start.
+    - { objectName: prod-customer-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
 
 migration:
   enabled: true

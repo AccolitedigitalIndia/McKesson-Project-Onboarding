@@ -43,6 +43,8 @@ The same names with `qa-` instead of `dev-` in QA's vault (`kv-mckesson-onboard-
 | `dev-database-url` | worker, bff-internal, rules, and the rest | the shared database URL (already there) |
 | `dev-onboard-rules-tokens`, `dev-onboard-mcp-service-key`, `dev-onboard-mcp-client-tokens` | rule service and MCP (not on the runner path) | see `values-rules-dev.yaml` |
 
+**Every environment that deploys `bffCustomer` needs the pair `WORKFLOW_RUNNER_URL` and `WORKFLOW_RUNNER_TOKEN`.** The customer BFF refuses to start outside `ENVIRONMENT=local` without them, so a missing pair is a crash-looping pod, not a warning. They are set in the files the pipelines use (`values-customer-okta-dev.yaml`, `values-customer-okta-qa.yaml`) and in the skeletons that start new environments (`values-dev.yaml`, `values-qa.yaml`, `values-prod.yaml`, and `values-internal-dev.yaml`, whose token must be in the existing `bff-customer-env` Secret). **Production** has no runner yet and no key: before its first deploy, deploy the runner, create `prod-workflow-runner-tokens` with a `bff-customer` entry and `prod-customer-workflow-runner-token` with the same key, and replace `REPLACE-ME` in `values-prod.yaml` (the chart refuses to render until it is replaced).
+
 The service was called `workflow-worker` until 2026-12-13. Its old Azure resources are no longer used and can be retired
 once the renamed releases are running: identity `id-workflow-worker-dev`, and the secrets `dev-workflow-worker-tokens`,
 `dev-staff-workflow-worker-token` and `dev-workflow-worker-token` (the last belonged to the first image and is not read by
