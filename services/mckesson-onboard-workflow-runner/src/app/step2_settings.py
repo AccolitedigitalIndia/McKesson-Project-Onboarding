@@ -35,9 +35,13 @@ TIMER_EVENTS = {"reach_out": REACH_OUT_EVENT, "lock_out": LOCK_OUT_EVENT}
 LINK_LIFETIME_KEY = "invitation_link_lifetime"
 SENDER_KEY = "invitation_sender"
 PARAMETER_SCOPE = "provider"
-# Used until someone saves a value. Okta's own default for an activation link is seven days; the
-# sender is not an address, it says who sends (confirm both with the product owner).
-DEFAULT_LINK_LIFETIME_HOURS = 168
+# Used until someone saves a value. The design is a link that is valid 72 hours, and the lock-out
+# of Step 2 comes at 72 hours (the invitation client and the workflow description say the same), so
+# the default is 72: a default above the lock-out would say the link is still good after the
+# system has locked it out. The Okta organisation's activation-email lifetime has to be set to the
+# same value (the app cannot set it per invitation). The sender is not an address, it says who
+# sends: confirm it with the product owner.
+DEFAULT_LINK_LIFETIME_HOURS = 72
 DEFAULT_SENDER = "Okta (the organisation's default sender)"
 MAX_SENDER_LENGTH = 200
 # More than a year is a typing mistake, not a setting.

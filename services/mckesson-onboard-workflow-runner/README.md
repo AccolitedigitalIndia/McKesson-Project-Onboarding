@@ -402,7 +402,7 @@ logged); a case that already has an owner gets no task. The shell account task i
 (48 hours) and lock-out (72 hours) timers of step S02 are `schedule_event` actions, so they are part of the workflow
 version: `PUT .../timers` writes them into the open draft (one is made if there is none), approve and publish make them
 live, a running onboarding keeps the times it started on. The activation link lifetime (`invitation_link_lifetime`,
-hours, default 168) and the sender (`invitation_sender`) are `config.config_parameter` rows saved at once through
+hours, default 72, the same as the lock-out) and the sender (`invitation_sender`) are `config.config_parameter` rows saved at once through
 `PUT .../link-lifetime` and `PUT .../sender`; every save writes a `config.config_change_log` row with the old value, the
 person and an optional reason (`GET .../history`). A value is refused (422 `step2_setting_not_valid`, with the reason)
 if a time is not above zero, the reach-out time is not earlier than the lock-out time, or the reach-out time is not

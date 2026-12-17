@@ -14,6 +14,7 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from app import step2_settings as step2
 from app.adapters.factory import default_adapters
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
@@ -127,7 +128,8 @@ async def test_the_link_lifetime_setting_is_read_for_the_onboarding(world: World
     case = await world.case()
     key = "invitation_link_lifetime"
     async with world.sessions() as session:
-        assert await whole_number(session, key, case, 168) == 168
+        default = step2.DEFAULT_LINK_LIFETIME_HOURS
+        assert await whole_number(session, key, case, default) == default
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(
             "INSERT INTO config.config_parameter (created_by, updated_by, param_key, "
@@ -136,7 +138,7 @@ async def test_the_link_lifetime_setting_is_read_for_the_onboarding(world: World
         )
     try:
         async with world.sessions() as session:
-            assert await whole_number(session, key, case, 168) == 240
+            assert await whole_number(session, key, case, default) == 240
     finally:
         async with world.engine.begin() as conn:
             await conn.exec_driver_sql(

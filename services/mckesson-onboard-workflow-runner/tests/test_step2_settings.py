@@ -49,6 +49,16 @@ def test_a_length_above_zero_is_read_in_seconds() -> None:
     assert step2.seconds("1 day 6 hours", "The time") == 30 * 3600
 
 
+def test_the_default_link_lifetime_is_the_72_hours_of_the_design_and_fits_the_shipped_timers() -> (
+    None
+):
+    """The link is valid 72 hours and Step 2 locks it out at 72 hours: a default above the
+    lock-out would say it is still good after the system locked it out."""
+    assert step2.DEFAULT_LINK_LIFETIME_HOURS == 72
+    step2.check("48 hours", "72 hours", step2.DEFAULT_LINK_LIFETIME_HOURS)  # reach-out, lock-out
+    assert step2.snapshot_problems(snapshot(), step2.DEFAULT_LINK_LIFETIME_HOURS) == []
+
+
 def test_a_good_set_is_allowed() -> None:
     step2.check("48 hours", "72 hours", 168)
 
