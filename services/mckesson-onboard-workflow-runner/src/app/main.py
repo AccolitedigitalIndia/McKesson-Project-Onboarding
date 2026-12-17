@@ -212,6 +212,7 @@ def create_app(
     app.state.intake_slots = asyncio.Semaphore(resolved.intake_slots)
     app.state.intake_wait_seconds = resolved.intake_wait_seconds
     app.state.action_factory = action_factory or default_factory(clients)
+    app.state.service_clients = clients
     app.state.rules = rules
     app.add_middleware(CorrelationMiddleware)
     init_telemetry(app)  # no-op export unless OTEL_EXPORTER_OTLP_ENDPOINT is set

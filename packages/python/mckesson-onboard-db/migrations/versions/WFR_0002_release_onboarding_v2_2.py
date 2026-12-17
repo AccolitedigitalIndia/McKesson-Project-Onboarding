@@ -1,7 +1,7 @@
 # ruff: noqa: E501
 """Database migration (Alembic), not a test: releases onboarding_v2 version 2.
 
-MPL-1061 AC12 and MPL-1083 AC5-AC7: the Sales review shows lookup results, not-enriched and missing fields; the contact email is checked before the release on a pinned rule version
+MPL-1061 AC12 and MPL-1083 AC5-AC7: the Sales review shows lookup results, not-enriched and missing fields; the contact email is checked (a well-formed business address) before the release
 
 Loads the frozen scripts of ``migrations/releases/onboarding_v2_2/`` (reference data that is missing, never
 overwritten; the workflow) and publishes version 2, which becomes the

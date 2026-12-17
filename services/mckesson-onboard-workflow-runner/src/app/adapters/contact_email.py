@@ -1,59 +1,96 @@
-"""The contact email check (Step 1, before the release): a valid business email, not a duplicate.
+"""The contact email check (Step 1, before the release): a well-formed business email address.
 
-When Sales answers "Release", the case is not released at once: the contact's email is checked first
-(flow v2.1, ``s1_mail``). The answer is raised as ``adapters.contact_email.checked`` and recorded in
-``contact_email_check``; the workflow's facts read it:
+When Sales answers "Release", the case is not released at once: the contact's email is checked
+first (flow v2.1, ``s1_mail``). The answer is raised as ``adapters.contact_email.checked`` and
+recorded in ``contact_email_check``; the workflow's facts read it:
 
-* ``valid``: a well-formed business address that no other user holds. The case is released.
+* ``valid``: a well-formed address at a business domain. The case is released.
 * ``invalid``: not an email address.
 * ``free_domain``: a free provider (gmail.com ...), not a business address.
-* ``duplicate``: another user already holds the address. The contact the case itself created at the
-  start is not "another": the check counts the users outside this case's tenant.
 
 Anything but ``valid`` stops the release; the reason is in the result, so Sales sees it.
 
-This is real (not simulated): the duplicate check asks user-service. The rule is a pinned rule
-version (MPL-1083 AC7): the case's workflow version pins an approved ``contact_email`` rule version
-(``config.workflow_version_rule``), and its ``free_domains`` are the list of free providers, so a
-case runs on the rule version its workflow version names, whatever has been approved since. A
-workflow version that pins none stops the check for good. A stopped release names the version.
-
-TODO(rules-engine): the check itself is code. The rule text is the pinned version's, but the runner
-has no evaluator that runs the rule's markdown, and nothing stores the inputs the check used
-(MPL-1083 AC10): both wait for the rule engine to be connected.
+This is plain validation, not a rule: the shape is checked in code and the free providers are the
+``FREE_EMAIL_DOMAINS`` constant below. Nothing is read from a service or the database, so the check
+cannot fail for any reason but the address itself. (A duplicate check against other customers is
+not part of this release.)
 
 Nothing here logs the address: ids and the outcome only (ADR-0005).
 """
 
 from __future__ import annotations
 
-import json
 import re
-import uuid
-from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal
 
 from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.base import AdapterContext, AdapterOperation, AdapterResult
-from app.adapters.onboarding import guarded
-from app.executor.base import PermanentFailure
 
 log = get_logger(__name__)
 
-RULE = "contact_email"
-
-# one @, no spaces, a dotted domain: not a full RFC 5322 parser, a business address is plain
-_SHAPE = re.compile(r"^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$")
+# Free providers: an address here is a person's own mailbox, not the customer's business.
+FREE_EMAIL_DOMAINS = frozenset(
+    {
+        "gmail.com",
+        "googlemail.com",
+        "yahoo.com",
+        "ymail.com",
+        "outlook.com",
+        "hotmail.com",
+        "live.com",
+        "msn.com",
+        "aol.com",
+        "icloud.com",
+        "me.com",
+        "mail.com",
+        "gmx.com",
+        "proton.me",
+        "protonmail.com",
+        "zoho.com",
+    }
+)
 
 REASONS = {
     "invalid": "The address is not a valid email address",
     "free_domain": "The address is at a free email provider, not a business address",
-    "duplicate": "Another user already has this email address",
 }
+
+# RFC 5321 limits: 254 characters in all, 64 before the @.
+_MAX_ADDRESS, _MAX_LOCAL, _MAX_LABEL = 254, 64, 63
+# Printable characters allowed unquoted before the @ (RFC 5322 "atext"); dots only between them.
+_LOCAL = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*")
+_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?")
+_TLD = re.compile(r"[A-Za-z]{2,}")
+
+
+def is_well_formed(address: str) -> bool:
+    """One ``@``, a plain local part, and a dotted domain of valid labels ending in a letters-only
+    top-level domain. Not a full RFC 5322 parser (no quoted names, no comments, no IP literals): a
+    business address is plain. ASCII only: an internationalised address (IDN) is invalid."""
+    if not address or len(address) > _MAX_ADDRESS or address.count("@") != 1:
+        return False
+    local, domain = address.split("@")
+    if not local or len(local) > _MAX_LOCAL or not _LOCAL.fullmatch(local):
+        return False
+    labels = domain.split(".")
+    if len(labels) < 2 or not _TLD.fullmatch(labels[-1]):
+        return False
+    return all(len(label) <= _MAX_LABEL and _LABEL.fullmatch(label) for label in labels)
+
+
+EmailStatus = Literal["valid", "invalid", "free_domain"]
+
+
+def check_email(email: str) -> EmailStatus:
+    """The status of an address: ``valid``, ``invalid`` or ``free_domain``."""
+    address = email.strip()
+    if not is_well_formed(address):
+        return "invalid"
+    if address.rsplit("@", 1)[1].lower() in FREE_EMAIL_DOMAINS:
+        return "free_domain"
+    return "valid"
 
 
 class EmailToCheck(BaseModel):
@@ -62,90 +99,23 @@ class EmailToCheck(BaseModel):
     email: str = Field(max_length=320)  # empty is allowed: it is answered "invalid", not refused
 
 
-class EmailHolders(Protocol):
-    async def other_holders_of_email(self, email: str, tenant_uid: uuid.UUID) -> int: ...
-
-
-@dataclass(frozen=True)
-class PinnedRule:
-    """The rule version a workflow version pins: its number and the free providers it lists."""
-
-    version: int
-    free_domains: frozenset[str]
-
-
-class RuleReader(Protocol):
-    async def pinned(
-        self, session: AsyncSession | None, case_uid: uuid.UUID
-    ) -> PinnedRule | None: ...
-
-
-_PINNED = text(
-    "SELECT rv.version_no, rv.expression FROM runtime.onboarding_case c "
-    "JOIN config.workflow_version_rule p ON p.workflow_version_uid = c.workflow_version_uid "
-    "JOIN config.rule r ON r.uid = p.rule_uid AND r.rule_key = :rule "
-    "JOIN config.rule_version rv ON rv.uid = p.rule_version_uid "
-    "WHERE c.uid = :case AND rv.status IN ('approved', 'published')"
-)
-
-
-class PinnedRules:
-    """Reads the approved ``contact_email`` rule version the case's workflow version pins."""
-
-    async def pinned(self, session: AsyncSession | None, case_uid: uuid.UUID) -> PinnedRule | None:
-        if session is None:
-            return None
-        row = (await session.execute(_PINNED, {"rule": RULE, "case": case_uid})).first()
-        if row is None:
-            return None
-        expression = row[1] if isinstance(row[1], dict) else json.loads(row[1])
-        return PinnedRule(
-            int(row[0]), frozenset(str(d).lower() for d in expression["free_domains"])
-        )
-
-
 class ContactEmailCheck(AdapterOperation):
     key = "contact_email.check"
     inputs_model = EmailToCheck
     response_event = "adapters.contact_email.checked"
     result_field = "contact_email_check"
-    mock = False  # the duplicate check asks the real user-service
+    mock = False  # a real check, in every mode
     inputs: EmailToCheck
-    client: Any  # ContactEmailClient: set by the factory (see ``ContactEmailClient``)
+    client: Any  # unused: the check needs no system
 
     async def call(self, ctx: AdapterContext) -> AdapterResult:
-        rule = await self.client.rules.pinned(ctx.session, ctx.onboarding_case_uid)
-        if rule is None:
-            raise PermanentFailure(f"the workflow version pins no approved {RULE} rule")
-        status = await self.client.check(self.inputs.email, ctx.tenant_uid, rule)
+        status = check_email(self.inputs.email)
         data: dict[str, Any] = {"status": status}
         if status != "valid":
             data["reason"] = REASONS[status]
-            data["rule"] = f"{RULE}_v{rule.version}"
         log.info(
             "contact_email_checked",
             onboarding_case_uid=str(ctx.onboarding_case_uid),
-            rule=RULE,
-            rule_version=rule.version,
             outcome=status,
         )
-        return AdapterResult(status, data, note=f"rule {RULE} v{rule.version}: {status}")
-
-
-class ContactEmailClient:
-    """The rule: shape, then free provider (the pinned list), then duplicate (asks a service)."""
-
-    def __init__(self, users: EmailHolders, rules: RuleReader) -> None:
-        self._users = users
-        self.rules = rules
-
-    async def check(self, email: str, tenant_uid: uuid.UUID, rule: PinnedRule) -> str:
-        address = email.strip()
-        if not _SHAPE.match(address):
-            return "invalid"
-        if address.rsplit("@", 1)[1].lower() in rule.free_domains:
-            return "free_domain"
-        others = await guarded(
-            ContactEmailCheck.key, self._users.other_holders_of_email(address, tenant_uid)
-        )
-        return "duplicate" if others > 0 else "valid"
+        return AdapterResult(status, data, note=f"contact email: {status}")

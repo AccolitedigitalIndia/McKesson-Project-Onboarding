@@ -207,24 +207,66 @@ async def test_the_log_line_has_the_route_and_status_but_no_body() -> None:
     assert "Secret Name" not in json.dumps(logs) and "001SECRET" not in json.dumps(logs)
 
 
-async def test_other_holders_of_an_email_are_the_users_that_are_not_only_in_this_tenant() -> None:
-    seen: list[httpx.Request] = []
-    other = uuid.uuid4()
-    holders = [
-        {"tenant_uids": [str(TENANT)]},  # the case's own contact
-        {"tenant_uids": [str(TENANT), str(other)]},  # also at another customer
-        {"tenant_uids": [str(other)]},
-        {"tenant_uids": []},
-    ]
+async def test_set_owner_sends_the_user_and_returns_the_earlier_owner() -> None:
+    earlier = uuid.uuid4()
+    bodies: list[Any] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, json={"holders": holders})
+        assert (request.method, request.url.path) == ("PUT", f"/cases/{CASE}/owner")
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "case_uid": str(CASE),
+                "owner_user_uid": str(USER),
+                "previous_owner_user_uid": str(earlier) if len(bodies) > 1 else None,
+            },
+        )
 
-    client = make(UserServiceClient, handler)
-    assert await client.other_holders_of_email("A@B.com ", TENANT) == 3
-    [request] = seen
-    assert request.method == "POST" and request.url.path == "/users/email-holders"
-    assert json.loads(request.content) == {"email": "A@B.com"}
-    assert "A@B.com" not in str(request.url) and "%40" not in str(request.url), "not in the URL"
-    assert request.headers["x-service-token"] == TOKEN
+    client = make(CaseServiceClient, handler)
+    assert await client.set_owner(CASE, USER) is None
+    assert await client.set_owner(CASE, USER) == earlier
+    assert bodies == [{"user_uid": str(USER)}] * 2
+
+
+async def test_set_owner_passes_the_refusal_of_the_service_on() -> None:
+    client = make(
+        CaseServiceClient,
+        lambda r: httpx.Response(422, json={"code": "owner_not_allowed", "message": "no"}),
+    )
+    with pytest.raises(ApiError) as exc:
+        await client.set_owner(CASE, USER)
+    assert (exc.value.status_code, exc.value.code) == (422, "owner_not_allowed")
+
+
+async def test_staff_in_tenant_reads_the_answer() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert (request.method, request.url.path) == ("GET", f"/tenants/{TENANT}/staff/{USER}")
+        assert request.headers["x-service-token"] == TOKEN
+        return httpx.Response(
+            200,
+            json={
+                "user_uid": str(USER),
+                "tenant_uid": str(TENANT),
+                "active_internal": True,
+                "member": True,
+                "roles": ["onboarding.specialist"],
+            },
+        )
+
+    staff = await make(UserServiceClient, handler).staff_in_tenant(TENANT, USER)
+    assert staff is not None and staff.may_work and staff.roles == ["onboarding.specialist"]
+
+
+async def test_staff_in_tenant_is_none_for_an_unknown_user() -> None:
+    client = make(
+        UserServiceClient,
+        lambda r: httpx.Response(404, json={"code": "user_not_found", "message": "none"}),
+    )
+    assert await client.staff_in_tenant(TENANT, USER) is None
+
+
+async def test_staff_in_tenant_is_an_outage_when_user_service_is_down() -> None:
+    client = make(UserServiceClient, lambda r: httpx.Response(503))
+    with pytest.raises(ServiceUnavailable):
+        await client.staff_in_tenant(TENANT, USER)

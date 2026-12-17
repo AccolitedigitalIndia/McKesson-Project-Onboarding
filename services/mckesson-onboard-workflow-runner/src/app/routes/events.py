@@ -38,7 +38,7 @@ async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope
         return
     if case is None:
         return  # no case yet: ``_check_resolved_tenant`` will not keep it for a scoped caller
-    owner = await repo.case_owner(case.uid)
+    owner = await repo.owning_tenant_uid(case.uid)
     if owner is None or not scope.allows(owner):
         log.warning("access_denied", reason="event_case_out_of_scope", event_type=body.event_type)
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
@@ -52,7 +52,7 @@ async def _check_resolved_tenant(
     answer for a case that does not exist too."""
     # the internal tenant that works the case (``owning_tenant_uid``): the one a scope is made of
     tenant = (
-        await repo.case_owner(accepted.onboarding_case_uid)
+        await repo.owning_tenant_uid(accepted.onboarding_case_uid)
         if accepted.onboarding_case_uid is not None
         else None
     )

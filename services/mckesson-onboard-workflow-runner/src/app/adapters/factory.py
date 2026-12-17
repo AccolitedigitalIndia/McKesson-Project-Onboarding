@@ -18,7 +18,6 @@ from typing import Any, TypeVar
 from pydantic import ValidationError
 
 from app.adapters.base import AdapterOperation
-from app.adapters.contact_email import RuleReader
 from app.clients import ServiceClients
 from app.executor.base import PermanentFailure
 
@@ -74,7 +73,6 @@ def default_adapters(
     clients: ServiceClients,
     *,
     lookup_timeout_seconds: float = 60.0,
-    contact_email_rules: RuleReader | None = None,
 ) -> AdapterFactory:
     """The adapters for a mode. ``off``: none, so every ``call_adapter`` row waits. ``simulated``:
     the lookups, answered by a simulation (for development: no real system is called)."""
@@ -91,12 +89,11 @@ def default_adapters(
     entities = OnboardServices(clients)
     for entity_operation in ENTITY_OPERATIONS:
         factory.register(entity_operation, entities)
-    # The contact email check is real too (it asks user-service), in every mode: the release waits
-    from app.adapters.contact_email import ContactEmailCheck, ContactEmailClient, PinnedRules
+    # The contact email check is real too (plain validation, no system), in every mode: the release
+    # waits for it
+    from app.adapters.contact_email import ContactEmailCheck
 
-    factory.register(
-        ContactEmailCheck, ContactEmailClient(clients.users, contact_email_rules or PinnedRules())
-    )
+    factory.register(ContactEmailCheck, None)
     if mode in ("simulated", "manual"):
         # ``manual`` registers the same operations; the executor then raises a human task for each
         # one that makes a decision, instead of letting the simulation answer (see HumanTask)

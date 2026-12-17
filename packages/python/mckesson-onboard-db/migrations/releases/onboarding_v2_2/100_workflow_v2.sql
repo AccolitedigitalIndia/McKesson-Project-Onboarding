@@ -13,7 +13,7 @@
 --     4. Sales review, ALWAYS raised once the lookups are done (no score, no gate): Release / Run the lookups again (the step restarts,
 --        the earlier answers no longer count) / Cancel the case (a reason and a note; every open task is cancelled).
 --     5. Release: Sales answers "Release" (command_center.case.released = release_requested). The contact email is checked first (contact_email.check:
---        a valid business email, not a free provider, not held by another user). Valid -> released, S01 ends. Not valid -> a task for Sales
+--        a well-formed business email, not a free provider). Valid -> released, S01 ends. Not valid -> a task for Sales
 --        shows the reason; they correct the address (the lookups run again) or cancel.
 --   S02  Step 2: Invitation (starts at the release)
 --     1. invite_user (the invitation service). It fails -> a task: Retry / Terminate. It succeeds (okta.invitation.sent) -> two clocks:
@@ -41,38 +41,6 @@ INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, versi
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 2, 'draft'
 FROM config.workflow w WHERE w.workflow_key = 'onboarding_v2'
 ON CONFLICT (workflow_uid, version_no) DO NOTHING;
-
--- ---------------------------------------------------------------- the contact email rule, pinned by this version (MPL-1083 AC7)
--- The check before the release (contact_email.check) runs on the rule version this workflow version pins: a case keeps it,
--- whatever is approved later. The list of free providers is the rule version's (expression.free_domains). The row is shaped
--- like the rule store's (markdown, parsed, state ...) so the rule editor can list it. Approved by the dev approver, which a
--- release replaces with its own approver.
-INSERT INTO config.rule (created_by, updated_by, rule_key, name, kind, owner_function, description)
-VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'contact_email', 'Contact email', 'condition', 'Sales',
-        'A valid business email that no other user holds: checked when Sales releases the case.')
-ON CONFLICT (rule_key) DO NOTHING;
-
-INSERT INTO config.rule_version (created_by, updated_by, rule_uid, version_no, expression, status, approved_by, approved_at)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', r.uid, 1,
-       jsonb_build_object(
-         'markdown', E'---\nid: contact-email\nname: Contact email\nkind: data validation\nowner: Sales\nversion: 1\neffective: 2026-12-17\n---\n\n## What It Does\n\nChecks the primary contact''s email before the case is released: it must be a valid business email that no other user holds.\n\n## Rule\n\n1. If the address is not a valid email address, stop the release with the reason Invalid email.\n2. If the domain is on the list of free email providers, stop the release with the reason Free email provider.\n3. If another user already holds the address, stop the release with the reason Duplicate email.\n4. Otherwise the release goes on.\n\n## Examples\n\n| Example | Email | Result |\n| --- | --- | --- |\n| Business address | amit@patel-ophthalmology.com | Release |\n| Free provider | jane@gmail.com | Free email provider |\n| Not an address | jane-at-example | Invalid email |\n\n## Notes\n\nThe list of free providers is this rule version''s free_domains (it is not repeated here): editing this text does not change the check, a change of the list is a new rule version.\n',
-         'parsed', jsonb_build_object('id', 'contact-email', 'name', 'Contact email', 'kind', 'data validation', 'owner', 'Sales', 'version', 1, 'effective', '2026-12-17'),
-         'poc_kind', 'data validation', 'state', 'approved', 'effective_date', '2026-12-17',
-         'author', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'approver', '__RELEASE_APPROVER__',
-         'free_domains', to_jsonb(ARRAY['gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'outlook.com', 'hotmail.com', 'live.com',
-                                        'msn.com', 'aol.com', 'icloud.com', 'me.com', 'mail.com', 'gmx.com', 'proton.me', 'protonmail.com', 'zoho.com'])),
-       'approved', '__RELEASE_APPROVER__', now()
-FROM config.rule r WHERE r.rule_key = 'contact_email'
-ON CONFLICT (rule_uid, version_no) DO NOTHING;
-
-INSERT INTO config.workflow_version_rule (created_by, updated_by, workflow_version_uid, rule_uid, rule_version_uid)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', wv.uid, r.uid, rv.uid
-FROM config.workflow_version wv
-JOIN config.workflow w ON w.uid = wv.workflow_uid AND w.workflow_key = 'onboarding_v2'
-JOIN config.rule r ON r.rule_key = 'contact_email'
-JOIN config.rule_version rv ON rv.rule_uid = r.uid AND rv.version_no IN (1) -- rule version 1 (not the workflow version)
-WHERE wv.version_no = 2
-ON CONFLICT (workflow_version_uid, rule_uid) DO NOTHING;
 
 -- ---------------------------------------------------------------- queues, data field, adapters
 INSERT INTO config.queue (created_by, updated_by, queue_key, name, roles, calendar_uid)
@@ -132,8 +100,8 @@ VALUES
    'Step 4: every required document was uploaded and passed its validations (a placeholder until Step 4 is built; the Runner can send it).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.intake.classified', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['classified', 'error']::text[],
    'The intake form data classifier sorted the answers by data group (each team gets its part). Raised by the classifier (a mock for now).'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.contact_email.checked', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['valid', 'invalid', 'free_domain', 'duplicate', 'error']::text[],
-   'The contact email check answered before the release: valid, invalid, free_domain or duplicate (the reason is in the result). Raised by the check (a real adapter).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.contact_email.checked', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['valid', 'invalid', 'free_domain', 'error']::text[],
+   'The contact email check answered before the release: valid, invalid or free_domain (the reason is in the result). Raised by the check (a real adapter).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.intake.closed', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
    'The primary user closed the intake task: the intake is complete from the customer side. Step 3 is done.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.steps_4_to_7.not_built', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
@@ -234,8 +202,8 @@ CROSS JOIN (VALUES
   ('lookups_done', 'The lookups are done', '{"all": [{"any": [{"fact": "lexisnexis_looked_up"}, {"fact": "lexisnexis_failed"}]}, {"any": [{"fact": "hibcc_looked_up"}, {"fact": "hibcc_failed"}]}, {"any": [{"fact": "npi_looked_up"}, {"fact": "npi_failed"}]}]}',
    'The three lookups have answered: the case is ready for Sales review. It always goes to Sales, whatever the lookups returned. The HIN does not hold it back.'),
   ('release_requested', 'Sales asked to release the case', '{"event_seen": "command_center.case.released"}', 'Sales answered "Release". The contact email is checked before the case is released.'),
-  ('contact_email_valid', 'The contact email passed the check', '{"value_equals": {"field": "contact_email_check", "value": {"status": "valid"}}}', 'A valid business email that no other user holds (rule contact_email v1). The result is exactly {"status": "valid"}.'),
-  ('contact_email_rejected', 'The contact email stopped the release', '{"all": [{"fact": "release_requested"}, {"any": [{"not": {"value_present": "primary_contact_email"}}, {"all": [{"value_present": "contact_email_check"}, {"not": {"fact": "contact_email_valid"}}]}]}]}', 'The release was asked for and the contact email is missing, not an email address, at a free provider, or held by another user. The reason is in contact_email_check.'),
+  ('contact_email_valid', 'The contact email passed the check', '{"value_equals": {"field": "contact_email_check", "value": {"status": "valid"}}}', 'A well-formed business email (not a free provider). The result is exactly {"status": "valid"}.'),
+  ('contact_email_rejected', 'The contact email stopped the release', '{"all": [{"fact": "release_requested"}, {"any": [{"not": {"value_present": "primary_contact_email"}}, {"all": [{"value_present": "contact_email_check"}, {"not": {"fact": "contact_email_valid"}}]}]}]}', 'The release was asked for and the contact email is missing, not an email address, or at a free provider. The reason is in contact_email_check.'),
   ('released', 'Sales released the case', '{"all": [{"fact": "release_requested"}, {"fact": "contact_email_valid"}]}', 'Sales asked to release the case and the contact email passed the check.'),
   ('sales_review_needed', 'The case waits for Sales review', '{"all": [{"fact": "lookups_done"}, {"not": {"fact": "release_requested"}}]}', 'The lookups are done and Sales has not asked to release the case yet.'),
   ('step1_complete', 'Step 1 is complete', '{"fact": "released"}', 'Sales released the case and the contact email passed the check.'),
@@ -393,7 +361,7 @@ JOIN (VALUES
   -- 4. no HIN: the system asks HIBCC to issue one (no task, no timers). HIBCC answers later with hibcc.hin.issued, which records it.
   (12, 'call_adapter', 'hibcc.request_hin', NULL,
    '{"when": {"fact": "hin_needed"}, "inputs": {"legal_name": {"field": "legal_name"}, "address": {"field": "address"}}}'),
-  -- 4b. Sales asked to release: the contact email is checked first (a valid business email, not a duplicate)
+  -- 4b. Sales asked to release: the contact email is checked first (a well-formed business email, not a free provider)
   (13, 'call_adapter', 'contact_email.check', NULL,
    '{"when": {"all": [{"fact": "release_requested"}, {"value_present": "primary_contact_email"}, {"not": {"value_present": "contact_email_check"}}]}, "inputs": {"email": {"field": "primary_contact_email"}}}'),
   -- an unexpected error from an outside system always goes to the team lead (the case is not stopped by it)

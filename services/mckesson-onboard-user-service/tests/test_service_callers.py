@@ -102,17 +102,6 @@ def test_the_admin_service_may_list_users_but_not_create_them() -> None:
     assert _call(client, BFF_INTERNAL, "POST", "/users") == 403
 
 
-def test_the_workflow_runner_may_ask_who_holds_an_email_and_nothing_wider() -> None:
-    """The contact email check (MPL-1083 AC6) asks one narrow question: it cannot list users."""
-    client = _client()
-    assert _call(client, WORKFLOW_RUNNER, "POST", "/users/email-holders") not in (401, 403)
-    assert _call(client, WORKFLOW_RUNNER, "GET", "/users") == 403
-    assert _call(client, WORKFLOW_RUNNER, "POST", "/users") == 403
-    assert _call(client, WORKFLOW_RUNNER, "DELETE", f"/users/{UID}") == 403
-    for other in (BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE):
-        assert _call(client, other, "POST", "/users/email-holders") == 403
-
-
 @pytest.mark.parametrize(("method", "path"), BOUNCE_ROUTES)
 def test_bff_customer_reaches_only_the_bounce_route(method: str, path: str) -> None:
     client = _client()
@@ -120,6 +109,16 @@ def test_bff_customer_reaches_only_the_bounce_route(method: str, path: str) -> N
     assert _call(client, INVITATION_SERVICE, method, path) == 403
     for other_method, other_path in INVITATION_ROUTES + ADMIN_ONLY:
         assert _call(client, BFF_CUSTOMER, other_method, other_path) == 403, other_path
+
+
+def test_only_the_workflow_runner_may_ask_whether_a_user_may_own_a_case() -> None:
+    """The runner asks one narrow question before it gives a case to a specialist."""
+    client = _client()
+    path = f"/tenants/{UID}/staff/{UID}"
+    assert _call(client, WORKFLOW_RUNNER, "GET", path) not in (401, 403)
+    for other in (BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE):
+        assert _call(client, other, "GET", path) == 403
+    assert _call(client, WORKFLOW_RUNNER, "GET", "/users") == 403  # and nothing wider
 
 
 def test_every_trusted_route_names_its_callers() -> None:

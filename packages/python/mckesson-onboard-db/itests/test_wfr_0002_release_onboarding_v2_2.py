@@ -66,7 +66,6 @@ async def test_version_2_has_the_marker_facts_and_the_review_with_its_lines_and_
             "Missing fields",
             "contact_email_valid",
             "Release stopped: the contact email is missing or not valid",
-            '"rule": "contact_email"',
         ):
             assert needle in two, needle
             assert needle not in one, f"version 1 is frozen: {needle}"

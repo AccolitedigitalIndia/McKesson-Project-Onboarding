@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from itests.helpers import make_case, opportunity
 
+OWNING = PROVIDER_SOLUTIONS_TENANT_UID
+
 
 async def test_a_new_opportunity_gets_a_case_on_the_published_workflow(
     client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
@@ -144,3 +146,112 @@ async def test_the_primary_user_is_linked_and_the_link_can_be_repeated(
     assert missing.status_code == 422  # not a member of the tenant (and no such user)
     absent = await client.put(f"/cases/{uuid.uuid4()}/primary-user", json={"user_uid": str(user)})
     assert absent.status_code == 404
+
+
+async def _new_user(
+    seeded_database: str,
+    user_type: str,
+    status: str,
+    tenant: uuid.UUID | None = None,
+    *,
+    role: bool = True,
+) -> uuid.UUID:
+    """A user; with ``tenant`` they also belong to it, and hold an active role there if ``role``."""
+    engine = create_async_engine(normalize_url(seeded_database))
+    async with engine.begin() as conn:
+        user = (
+            await conn.execute(
+                text(
+                    'INSERT INTO onboard."user" (user_type, email, display_name, status, '
+                    "created_by, updated_by) VALUES (:t, :e, 'Specialist', :s, "
+                    "'ffffffff-ffff-ffff-ffff-ffffffffffff', "
+                    "'ffffffff-ffff-ffff-ffff-ffffffffffff') RETURNING uid"
+                ),
+                {"t": user_type, "s": status, "e": f"owner.{uuid.uuid4().hex[:8]}@example.com"},
+            )
+        ).scalar_one()
+        if tenant is not None:
+            who = "'ffffffff-ffff-ffff-ffff-ffffffffffff'"
+            await conn.execute(
+                text(
+                    "INSERT INTO onboard.user_tenant "
+                    "(created_by, updated_by, user_uid, tenant_uid) "
+                    f"VALUES ({who}, {who}, :u, :t)"
+                ),
+                {"u": user, "t": tenant},
+            )
+            if role:
+                await conn.execute(
+                    text(
+                        "INSERT INTO onboard.user_group (created_by, updated_by, user_uid, "
+                        "group_uid, tenant_uid) VALUES "
+                        f"({who}, {who}, :u, "
+                        "(SELECT uid FROM onboard.auth_group WHERE is_active LIMIT 1), :t)"
+                    ),
+                    {"u": user, "t": tenant},
+                )
+    await engine.dispose()
+    return uuid.UUID(str(user))
+
+
+async def _owner_in_database(seeded_database: str, case_uid: str) -> uuid.UUID | None:
+    engine = create_async_engine(normalize_url(seeded_database))
+    async with engine.connect() as conn:
+        owner = (
+            await conn.execute(
+                text("SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = :u"),
+                {"u": case_uid},
+            )
+        ).scalar_one()
+    await engine.dispose()
+    return None if owner is None else uuid.UUID(str(owner))
+
+
+async def test_the_case_is_given_to_a_specialist_replaced_and_repeated(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    case = await make_case(client, tenant)
+    path = f"/cases/{case['case_uid']}/owner"
+    first = await _new_user(seeded_database, "internal", "active", OWNING)
+    second = await _new_user(seeded_database, "internal", "active", OWNING)
+
+    given = await client.put(path, json={"user_uid": str(first)})
+    assert given.status_code == 200
+    assert given.json() == {
+        "case_uid": case["case_uid"],
+        "owner_user_uid": str(first),
+        "previous_owner_user_uid": None,
+    }
+    assert await _owner_in_database(seeded_database, case["case_uid"]) == first
+
+    again = await client.put(path, json={"user_uid": str(first)})
+    assert again.status_code == 200 and again.json()["previous_owner_user_uid"] == str(first)
+
+    replaced = await client.put(path, json={"user_uid": str(second)})
+    assert replaced.json()["previous_owner_user_uid"] == str(first)
+    assert await _owner_in_database(seeded_database, case["case_uid"]) == second
+
+
+async def test_only_an_active_internal_user_can_own_a_case(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    case = await make_case(client, tenant)
+    path = f"/cases/{case['case_uid']}/owner"
+    for user in (
+        await _new_user(seeded_database, "external", "active", tenant, role=False),
+        await _new_user(seeded_database, "internal", "disabled", OWNING),
+        await _new_user(seeded_database, "internal", "active"),  # not in the case's tenant
+        await _new_user(seeded_database, "internal", "active", OWNING, role=False),  # no role
+        uuid.uuid4(),  # no such user
+    ):
+        refused = await client.put(path, json={"user_uid": str(user)})
+        assert refused.status_code == 422 and refused.json()["code"] == "owner_not_allowed"
+    assert await _owner_in_database(seeded_database, case["case_uid"]) is None
+
+
+async def test_an_unknown_case_cannot_be_given_an_owner(
+    client: httpx.AsyncClient, seeded_database: str
+) -> None:
+    user = await _new_user(seeded_database, "internal", "active")
+    response = await client.put(f"/cases/{uuid.uuid4()}/owner", json={"user_uid": str(user)})
+    assert response.status_code == 404 and response.json()["code"] == "case_not_found"

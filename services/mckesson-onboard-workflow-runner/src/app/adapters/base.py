@@ -43,7 +43,6 @@ Outcome = Literal[
     "valid",
     "invalid",
     "free_domain",
-    "duplicate",
 ]
 
 

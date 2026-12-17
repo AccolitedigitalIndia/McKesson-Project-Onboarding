@@ -29,6 +29,19 @@ class FakeRepo:
     async def lock_case(self, case_uid: uuid.UUID) -> None:
         return None
 
+    staff: bool = True
+    owner: uuid.UUID | None = None
+
+    async def may_own_case(self, user_uid: uuid.UUID, case_uid: uuid.UUID) -> bool:
+        return self.staff
+
+    async def case_owner(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+        return self.owner
+
+    async def set_case_owner(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> None:
+        self.owner = user_uid
+        self.written.append("owner")
+
     async def user_in_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
         return True
 
@@ -245,3 +258,47 @@ async def test_an_existing_case_in_another_tenant_is_returned_and_logged() -> No
     assert (case.tenant_uid, created) == (other, False)
     warned = [e for e in captured if e["event"] == "onboarding_case_found_in_other_tenant"]
     assert warned and warned[0]["requested_tenant_uid"] == TENANT
+
+
+async def test_the_case_is_given_to_the_specialist_and_the_first_owner_has_no_previous() -> None:
+    repo, user = FakeRepo(), uuid.uuid4()
+    assert await service(repo).set_owner(CASE, user) is None
+    assert repo.owner == user and repo.written == ["owner"] and repo.committed == 1
+
+
+async def test_a_later_assignment_replaces_the_owner_and_returns_the_earlier_one() -> None:
+    first, second = uuid.uuid4(), uuid.uuid4()
+    repo = FakeRepo(owner=first)
+    assert await service(repo).set_owner(CASE, second) == first
+    assert repo.owner == second
+
+
+async def test_the_same_owner_again_writes_nothing() -> None:
+    user = uuid.uuid4()
+    repo = FakeRepo(owner=user)
+    assert await service(repo).set_owner(CASE, user) == user
+    assert repo.written == []
+
+
+async def test_a_user_who_may_not_own_the_case_is_refused_and_nothing_is_written() -> None:
+    repo = FakeRepo(staff=False)
+    with pytest.raises(ApiError) as exc:
+        await service(repo).set_owner(CASE, uuid.uuid4())
+    assert (exc.value.status_code, exc.value.code) == (422, "owner_not_allowed")
+    assert repo.written == [] and repo.committed == 0
+
+
+async def test_an_unknown_case_is_404_for_the_owner_too() -> None:
+    with pytest.raises(ApiError) as exc:
+        await service(FakeRepo()).set_owner(uuid.uuid4(), uuid.uuid4())
+    assert (exc.value.status_code, exc.value.code) == (404, "case_not_found")
+
+
+async def test_the_owner_assignment_is_logged_with_ids_only() -> None:
+    from structlog.testing import capture_logs
+
+    user = uuid.uuid4()
+    with capture_logs() as captured:
+        await service(FakeRepo()).set_owner(CASE, user)
+    [line] = [e for e in captured if e["event"] == "case_owner_assigned"]
+    assert line["owner_user_uid"] == user and line["changed"] is True and "duration_ms" in line

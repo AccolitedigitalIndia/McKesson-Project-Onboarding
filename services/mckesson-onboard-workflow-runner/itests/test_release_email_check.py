@@ -1,9 +1,9 @@
 """MPL-1083 (AC5, AC6) and flow v2.1 ``s1_mail``: the contact email is checked when Sales releases.
 
-A valid business email that no other user holds: the case is released and Step 2 starts. Otherwise
-the release is stopped, Sales sees the reason in a task, and corrects the address (the lookups run
-again) or cancels. Workflow v2.1 draft (``itests/db/v2``) with the real user-service and the real
-check, as ``test_workflow_v2`` does.
+A well-formed business email (not a free provider): the case is released and Step 2 starts.
+Otherwise the release is stopped, Sales sees the reason in a task, and corrects the address
+(the lookups run again) or cancels. Workflow v2.1 draft (``itests/db/v2``) with the real check, as
+``test_workflow_v2`` does.
 """
 
 from __future__ import annotations
@@ -128,21 +128,6 @@ async def test_a_free_email_provider_stops_the_release_and_sales_sees_why(
     assert not titled(tasks, SALES_REVIEW), "the review is not asked again: the reason is"
 
 
-async def test_an_address_another_account_holds_is_a_duplicate(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    """The same contact at a second customer: the address already has an account."""
-    email = "dup.mail-dup@patel-ophthalmology.com"
-    first = await release(client, db, "mail-dup-1", email)
-    assert await check_result(db, first) == {"status": "valid"}, "alone, it is the case's own"
-    second = await release(client, db, "mail-dup-2", email)
-    result = await check_result(db, second)
-    assert result["status"] == "duplicate" and "already" in result["reason"]
-    assert titled(await open_tasks(db, second), STOPPED)
-    assert await step_status(db, second) == {"S01": "started"}
-
-
 async def test_correcting_the_email_runs_step_1_again_and_the_next_release_passes(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
@@ -182,28 +167,3 @@ async def test_cancelling_from_the_stopped_release_ends_the_case(
     await settle(db, case)
     assert await case_status(db, case) == "cancelled"
     assert await open_tasks(db, case) == {}
-
-
-async def test_the_check_runs_on_the_rule_version_the_workflow_version_pins(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    """MPL-1083 AC7: the case's workflow version pins an approved contact_email rule version, and
-    the stopped release names that version."""
-    case = await release(client, db, "mail-pin-1", "jane.mail-pin-1@gmail.com")
-    pinned = await rows(
-        db,
-        "SELECT rv.version_no, rv.status FROM runtime.onboarding_case c "
-        "JOIN config.workflow_version_rule p ON p.workflow_version_uid = c.workflow_version_uid "
-        "JOIN config.rule r ON r.uid = p.rule_uid AND r.rule_key = 'contact_email' "
-        f"JOIN config.rule_version rv ON rv.uid = p.rule_version_uid WHERE c.uid = '{case}'",
-    )
-    assert pinned == [(1, "approved")]
-    assert (await check_result(db, case))["rule"] == "contact_email_v1"
-    snapshot = await rows(
-        db,
-        "SELECT v.definition_snapshot->'rule_versions' FROM runtime.onboarding_case c "
-        f"JOIN config.workflow_version v ON v.uid = c.workflow_version_uid WHERE c.uid = '{case}'",
-    )
-    versions = json.loads(snapshot[0][0]) if isinstance(snapshot[0][0], str) else snapshot[0][0]
-    assert [(r["rule"], r["version"]) for r in versions] == [("contact_email", 1)]

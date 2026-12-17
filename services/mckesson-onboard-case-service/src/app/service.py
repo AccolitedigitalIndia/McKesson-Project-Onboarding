@@ -104,6 +104,35 @@ class CaseService:
             duration_ms=watch.ms,
         )
 
+    async def set_owner(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> uuid.UUID | None:
+        """Give the case to this specialist; returns the one who had it before, if any. A later
+        assignment replaces the earlier one, and the same one again changes nothing. Who may be
+        given a case (which role) is the runner's decision, from user-service; this rechecks that
+        the user is active staff of the case's tenant with an active role, so a call that skipped
+        the runner cannot give a case to anyone else."""
+        watch = Stopwatch()
+        case = await self._case(case_uid, lock=True)
+        if not await self._repo.may_own_case(user_uid, case.uid):
+            log.warning("case_owner_refused", onboarding_case_uid=case.uid, owner_user_uid=user_uid)
+            raise ApiError(
+                422,
+                "owner_not_allowed",
+                "The owner must be an active internal user with a role in the case's tenant",
+            )
+        previous = await self._repo.case_owner(case.uid)
+        if previous != user_uid:
+            await self._repo.set_case_owner(case.uid, user_uid)
+        await self._repo.commit()
+        log.info(
+            "case_owner_assigned",
+            onboarding_case_uid=case.uid,
+            owner_user_uid=user_uid,
+            previous_owner_user_uid=previous,
+            changed=previous != user_uid,
+            duration_ms=watch.ms,
+        )
+        return previous
+
     # ------------------------------------------------------------------ accounts
     async def put_accounts(
         self, case_uid: uuid.UUID, accounts: list[AccountIn], source_system: str

@@ -47,7 +47,9 @@ async def retry_action(action_id: uuid.UUID, session: Session, scope: Scope) -> 
     repo = OutboxRepository(session)
     action = await repo.get(action_id)
     owner = (
-        await IntakeRepository(session).case_owner(action.onboarding_case_uid) if action else None
+        await IntakeRepository(session).owning_tenant_uid(action.onboarding_case_uid)
+        if action
+        else None
     )
     if action is None or owner is None or not scope.allows(owner):
         # the same answer for an action that is not there and one the caller's tenants may not see

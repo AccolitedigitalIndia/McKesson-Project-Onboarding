@@ -81,7 +81,7 @@ async def handoff_readiness(
     onboarding_id: uuid.UUID, session: Session, scope: Scope
 ) -> HandoffReadiness:
     started = time.perf_counter()
-    owner = await IntakeRepository(session).case_owner(onboarding_id)
+    owner = await IntakeRepository(session).owning_tenant_uid(onboarding_id)
     if owner is None or not scope.allows(owner):
         if owner is not None:
             log.warning(

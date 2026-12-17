@@ -215,6 +215,47 @@ class CaseRepository:
             {"u": user_uid, "c": case_uid, "sys": SYSTEM},
         )
 
+    async def case_owner(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+        """The specialist who owns the case now, if any."""
+        return (
+            await self.session.execute(
+                text("SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = :c"),
+                {"c": case_uid},
+            )
+        ).scalar_one_or_none()
+
+    async def set_case_owner(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> None:
+        await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case SET owner_user_uid = :u, updated_by = :sys, "
+                "updated_at = now() WHERE uid = :c"
+            ),
+            {"u": user_uid, "c": case_uid, "sys": SYSTEM},
+        )
+
+    async def may_own_case(self, user_uid: uuid.UUID, case_uid: uuid.UUID) -> bool:
+        """An active internal user who belongs to the tenant that works the case and holds an
+        active role in it: the kind of user a case may be given to. (Which role is the runner's
+        decision; this keeps the integrity check.)"""
+        return bool(
+            (
+                await self.session.execute(
+                    text(
+                        'SELECT 1 FROM onboard."user" u '
+                        "JOIN runtime.onboarding_case c ON c.uid = :c "
+                        "JOIN onboard.user_tenant ut "
+                        "  ON ut.user_uid = u.uid AND ut.tenant_uid = c.owning_tenant_uid "
+                        "JOIN onboard.user_group ug "
+                        "  ON ug.user_uid = u.uid AND ug.tenant_uid = c.owning_tenant_uid "
+                        "JOIN onboard.auth_group g ON g.uid = ug.group_uid AND g.is_active "
+                        "WHERE u.uid = :u AND u.user_type = 'internal' AND u.status = 'active' "
+                        "LIMIT 1"
+                    ),
+                    {"u": user_uid, "c": case_uid},
+                )
+            ).first()
+        )
+
     async def lock_case(self, case_uid: uuid.UUID) -> None:
         """Serialise the writers of one onboarding's records until the transaction ends, so a retry
         that arrives while the first attempt still runs waits instead of racing it."""

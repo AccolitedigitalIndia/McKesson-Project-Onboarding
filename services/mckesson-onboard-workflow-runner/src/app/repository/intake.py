@@ -18,7 +18,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels import INBOX_CHANNEL
-from app.errors import ApiError
 
 SYSTEM = str(SYSTEM_USER_UID)
 # The step that invites the customer's primary contact and waits for the sign-in: the one place
@@ -298,7 +297,7 @@ class IntakeRepository:
         ).first()
         return CaseRef(row[0], row[1]) if row else None
 
-    async def case_owner(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+    async def owning_tenant_uid(self, case_uid: uuid.UUID) -> uuid.UUID | None:
         """The internal tenant that owns the case (ADR-0008)."""
         return (
             await self.session.execute(
@@ -371,47 +370,6 @@ class IntakeRepository:
             {"sys": SYSTEM, "c": case.uid, "k": field_keys},
         )
         return len(cleared.all())
-
-    async def assign_owner(self, case: CaseRef, user_uid: uuid.UUID) -> uuid.UUID | None:
-        """Make this internal user the owner of the case. Returns the earlier owner, if any.
-
-        Only an active internal user who holds a role and belongs to the case's own internal tenant
-        (``owning_tenant_uid``) can own it (422 ``owner_not_allowed`` otherwise). Being in the
-        super tenant is visibility, not membership of the tenant that works the case.
-        """
-        ok = (
-            await self.session.execute(
-                text(
-                    'SELECT 1 FROM onboard."user" u '
-                    "WHERE u.uid = :u AND u.user_type = 'internal' AND u.status = 'active' "
-                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug WHERE ug.user_uid = u.uid) "
-                    "AND EXISTS (SELECT 1 FROM onboard.user_tenant ut WHERE ut.user_uid = u.uid "
-                    "AND ut.tenant_uid = (SELECT owning_tenant_uid FROM runtime.onboarding_case "
-                    "WHERE uid = :c))"
-                ),
-                {"u": user_uid, "c": case.uid},
-            )
-        ).first()
-        if ok is None:
-            raise ApiError(
-                422,
-                "owner_not_allowed",
-                "The owner must be an active internal user with a role in the case's tenant",
-            )
-        previous = (
-            await self.session.execute(
-                text("SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = :c"),
-                {"c": case.uid},
-            )
-        ).scalar_one_or_none()
-        await self.session.execute(
-            text(
-                "UPDATE runtime.onboarding_case SET owner_user_uid = :u, updated_by = :sys, "
-                "updated_at = now() WHERE uid = :c"
-            ),
-            {"u": user_uid, "sys": SYSTEM, "c": case.uid},
-        )
-        return previous
 
     async def record_value(
         self,

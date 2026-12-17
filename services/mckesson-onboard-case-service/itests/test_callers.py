@@ -14,6 +14,7 @@ ROUTES = [
     ("GET", "/cases/by-opportunity/006X"),
     ("GET", f"/cases/{uuid.uuid4()}"),
     ("PUT", f"/cases/{uuid.uuid4()}/primary-user"),
+    ("PUT", f"/cases/{uuid.uuid4()}/owner"),
     ("PUT", f"/cases/{uuid.uuid4()}/accounts"),
     ("PUT", f"/cases/{uuid.uuid4()}/start-values"),
     ("PUT", f"/cases/{uuid.uuid4()}/identifiers"),

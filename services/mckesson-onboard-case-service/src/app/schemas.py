@@ -143,3 +143,18 @@ class ValidateIn(BaseModel):
 
 class ValidateOut(BaseModel):
     problems: list[str]
+
+
+class OwnerPut(BaseModel):
+    """The specialist the case is given to. The runner has already checked, with user-service, that
+    the user may own it; this route keeps only the integrity check (an active staff user)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_uid: uuid.UUID
+
+
+class OwnerOut(BaseModel):
+    case_uid: uuid.UUID
+    owner_user_uid: uuid.UUID
+    previous_owner_user_uid: uuid.UUID | None

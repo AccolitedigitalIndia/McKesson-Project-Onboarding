@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.audit import Stopwatch, changed_fields
 from app.errors import InactiveDaysRequiredError, map_integrity_error
-from app.repository import BounceOutcome, OktaEventResult, UserRepository
+from app.repository import BounceOutcome, OktaEventResult, StaffInTenant, UserRepository
 from app.schemas import InactiveUserReport, InactiveUserReportItem, UserCreate, UserOut
 
 log = get_logger(__name__)
@@ -159,6 +159,9 @@ class UserService:
 
     async def primary_users_of_tenant(self, tenant_uid: uuid.UUID) -> tuple[list[uuid.UUID], int]:
         return await self._repo.primary_users_of_tenant(tenant_uid)
+
+    async def staff_in_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> StaffInTenant | None:
+        return await self._repo.staff_in_tenant(uid, tenant_uid)
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
