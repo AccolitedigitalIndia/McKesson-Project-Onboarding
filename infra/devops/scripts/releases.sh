@@ -82,7 +82,7 @@ case "$mode" in
       # shellcheck disable=SC2086
       mapfile -t flags < <(file_flags $files)
       if out=$(helm template "$name" "$chart" -n "${NAMESPACE:-ns}" "${flags[@]}" \
-        --set global.registry=example.azurecr.io --set global.imageTag=0000000 </dev/null 2>&1 >/dev/null); then
+        --set global.registry=example.azurecr.io --set-string global.imageTag=0000000 </dev/null 2>&1 >/dev/null); then
         echo "ok: release $name renders ($files)"
       else
         echo "::error::release $name does not render: ${out//$'\n'/ }"
@@ -132,7 +132,7 @@ case "$mode" in
       # shellcheck disable=SC2086
       mapfile -t flags < <(file_flags $files)
       helm upgrade --install "$name" "$chart" -n "$NAMESPACE" "${flags[@]}" \
-        --set global.registry="$REGISTRY" --set global.imageTag="$TAG" \
+        --set global.registry="$REGISTRY" --set-string global.imageTag="$TAG" \
         --wait --timeout 10m </dev/null >"$logdir/$name.log" 2>&1 &
       pids[$name]=$!
     done < <(releases)

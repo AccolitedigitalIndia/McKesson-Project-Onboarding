@@ -383,7 +383,7 @@ jobs:
         run: |
           helm upgrade --install "$RELEASE" "$CHART" -n "$NAMESPACE" \
             -f "$VALUES_FILE" \
-            --set global.registry="$REGISTRY" --set global.imageTag="$TAG" \
+            --set global.registry="$REGISTRY" --set-string global.imageTag="$TAG" \
             --wait --timeout 10m
 
       # The environment's other releases (EXTRA_RELEASES in its .conf: the staff app, the worker), at the same tag, one
