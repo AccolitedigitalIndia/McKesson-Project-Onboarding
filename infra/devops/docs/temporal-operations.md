@@ -33,8 +33,9 @@ The runner supports both with settings only: `TEMPORAL_TLS` with certificate fil
 1. Create the `temporal` and `temporal_visibility` databases and the `temporal` role on PostgreSQL (Terraform layer
    `20-data`; not written here because the server choice is open), and put the password in Key Vault.
 2. Issue the server and client certificates (cert-manager or the existing CA), store them in Key Vault.
-3. The chart's `secrets` list only maps secrets to environment variables: mounting the three certificate files needs a
-   small change in `templates/internal-services.yaml` and `secretproviderclass.yaml`.
+3. Put the three certificate secrets in Key Vault under the names in `values-workflow-temporal-dev.yaml`
+   (`dev-temporal-ca`, `dev-temporal-client-cert`, `dev-temporal-client-key`). The chart already mounts every listed
+   secret as a file under `/mnt/secrets-store`, so no chart change is needed.
 4. Put the Temporal web UI behind the staff sign-in (oauth2-proxy or ingress auth). It must not be public.
 5. Create the namespace per environment: `temporal operator namespace create onboard-dev --retention 7d`.
 6. Pin the chart and image versions.

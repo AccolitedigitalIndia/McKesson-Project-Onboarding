@@ -573,6 +573,51 @@ For the contact-approval step (S21) the seed gives its `create_task` action `"on
 `contact_approval = approved` is recorded and the controller finishes S21 on its next evaluation. Rejecting, claiming
 and cancelling a task have no API yet.
 
+## Task clocks: a deadline on one task
+
+An author puts a deadline on **one task** of a step, and says what happens when it runs out. Step-level SLA rules
+(`app/sla_rules.py`) put a reminder or expiry on a whole step; a task clock is on a single `create_task` action.
+
+```
+PUT    /configurator/steps/{id}/task-clocks/{name}     make or replace a clock (a draft version only)
+GET    /configurator/steps/{id}/task-clocks            the clocks of a step, read back
+DELETE /configurator/steps/{id}/task-clocks/{name}     remove one
+```
+
+```json
+{
+  "task_position": 30,
+  "after": "48 hours",
+  "calendar": "business_us",
+  "escalation": {
+    "role": "onboarding.team_lead",
+    "title": "Sales review is overdue: decide what to do",
+    "answers": [
+      {"status": "cancel", "label": "Cancel the case", "event": "command_center.onboarding.cancelled",
+       "reason": "terminated_by_person", "requires_note": true}
+    ],
+    "clock": {"after": "24 hours", "escalation": {"role": "onboarding.manager"}}
+  }
+}
+```
+
+- `task_position` is the position of the `create_task` action in the step. `after` is an interval ("48 hours",
+  "30 minutes", "1 day 4 hours"); `calendar` is optional (working time; left out: wall-clock time).
+- **The default escalation** (when `escalation` is left out) is a task for `onboarding.team_lead` with one answer:
+  **cancel the case**. Any other answers are configuration: each answer raises its own event, so "give 24 more hours",
+  "reassign" or "release anyway" are answers that raise events the workflow already responds to.
+- **Chains.** An escalation can carry its own `clock`: Sales, then the team lead after 48 hours, then a manager after
+  24 more. At most 5 levels.
+- **How it works.** The Configurator expands the clock into ordinary actions of the step (a `schedule_event`, and an
+  `on_event` `create_task` for the escalation), so the controller has no special case. The deadline starts when the
+  task is queued and is shown as the task's `due_at`.
+- **Completing the task stops the clock** (the pending event is cancelled, so nothing escalates). **A case on hold
+  stops it** and keeps the time that was left; the resume runs it again for that time (wall-clock seconds, whatever
+  calendar counted them). **Cancelling the case ends it.**
+- Rows: `runtime.scheduled_event` with `source_kind = 'task_clock'` and status `paused` while on hold;
+  `runtime.task.clock_name`. Migration `TCLK_0001`. Tests: `tests/test_task_clocks.py`,
+  `itests/test_temporal_task_clocks.py`.
+
 ## The Workflow Runner (development only)
 
 `WORKER_TEST_UI=true` (default `false`) serves a page at `GET /test-ui` and its read APIs under `/test-ui/api`.

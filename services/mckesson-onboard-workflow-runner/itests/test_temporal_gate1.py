@@ -17,6 +17,7 @@ recreated) and ``TEMPORAL_CLI_PATH`` (see ``test_temporal_hello.py``).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import subprocess
 import sys
 import uuid
@@ -26,7 +27,12 @@ from typing import Any
 import httpx
 import pytest_asyncio
 from mckesson_db import normalize_url
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from temporalio.client import WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 
@@ -182,23 +188,22 @@ async def until(condition: Callable[[], Awaitable[bool]], what: str, seconds: fl
         await asyncio.sleep(0.25)
 
 
-@pytest_asyncio.fixture
-async def rig(fresh_workflow_schema: str) -> AsyncIterator[Rig]:
-    """Empty workflow schemas with the v2 workflow seeded and published, committed, then taken
-    off again after the test (committed rows would block the next run's downgrade)."""
-    url = fresh_workflow_schema
+async def _seed_v2(
+    url: str, before_publish: Callable[[AsyncConnection], Awaitable[None]] | None
+) -> None:
+    """The v2 workflow, seeded and published, committed. ``before_publish`` may still change the
+    draft (a published version cannot change)."""
     engine = create_async_engine(normalize_url(url))
     async with engine.begin() as conn:
         for path in [*scripts(), *sorted((SCRIPTS_DIR / "v2").glob("*.sql"))]:
+            if path.name.startswith("190") and before_publish is not None:
+                await before_publish(conn)
             for statement in statements(path.read_text(encoding="utf-8")):
                 await conn.exec_driver_sql(statement)
     await engine.dispose()
-    async with await _environment() as env:
-        r = Rig(url, env)
-        try:
-            yield r
-        finally:
-            await r.close()
+
+
+async def _teardown(url: str) -> None:
     # empty every table first: the downgrade refuses to run over rows made after its migration
     engine = create_async_engine(normalize_url(url))
     async with engine.begin() as conn:
@@ -227,6 +232,31 @@ async def rig(fresh_workflow_schema: str) -> AsyncIterator[Rig]:
     await engine.dispose()
     _alembic(url, "downgrade", "MTIS_0001")
     _alembic(url, "upgrade", "head")
+
+
+@contextlib.asynccontextmanager
+async def running_rig(
+    url: str, before_publish: Callable[[AsyncConnection], Awaitable[None]] | None = None
+) -> AsyncIterator[Rig]:
+    """A rig on a seeded database, taken off again afterwards (committed rows would block the next
+    run's downgrade). ``before_publish`` changes the draft before it is published."""
+    await _seed_v2(url, before_publish)
+    try:
+        async with await _environment() as env:
+            r = Rig(url, env)
+            try:
+                yield r
+            finally:
+                await r.close()
+    finally:
+        await _teardown(url)
+
+
+@pytest_asyncio.fixture
+async def rig(fresh_workflow_schema: str) -> AsyncIterator[Rig]:
+    """Empty workflow schemas with the v2 workflow seeded and published, committed."""
+    async with running_rig(fresh_workflow_schema) as r:
+        yield r
 
 
 async def _review_is_open(r: Rig, case: str) -> bool:

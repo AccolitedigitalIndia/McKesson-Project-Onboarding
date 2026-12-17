@@ -201,7 +201,7 @@ class ScheduledEventOut(BaseModel):
 
     event_type: str
     due_at: datetime
-    status: str  # scheduled | delivered
+    status: str  # scheduled | delivered | cancelled | failed | paused (a task clock on hold)
     delivered_at: datetime | None = None
     # the step whose action asked for it, and why: an SLA clock it started or an SLA rule
     scheduled_by: str | None = None

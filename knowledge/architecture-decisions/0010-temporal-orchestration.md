@@ -65,7 +65,14 @@ Built and tested on the local Temporal CLI server and a local PostgreSQL (`itest
   `run_executor`, `run_scheduler`) and their flags. `scan_inbox`, `scan_outbox` and `deliver_due`
   stay as one-shot drivers for tests and operations. `WORKER_ENGINE=temporal` is the switch.
 
-Not verified, and the reason this is not yet "done" for production: a real Temporal cluster (Helm and
-Terraform are unrun), the self-hosted or Cloud choice, business-calendar timers, the Temporal
-Schedule for the sweep, and the v2 engine items of phase 6 (no written specification). One test of
-the worker swap failed once in a full run and could not be reproduced.
+Also built after the spike: per-task clocks (a deadline on one task, a team-lead escalation that can
+cancel the case, configurable answers and chained deadlines; the runner README has the details). Timers
+use the calendars the engine already reads, so business hours work; the daily sweep was never built in
+the old engine (`runtime/sweep.py` is a stub), so there was nothing to convert. The alert for overdue
+and failed scheduled events moved into the bridge.
+
+Not verified, and the reason this is not yet "done" for production: a real Temporal cluster (the
+chart overlay renders and lints with Helm, but nothing was applied; Terraform and the server values
+are unrun), the self-hosted or Cloud choice, and two v2 engine items (for-each and preconditions)
+that wait for answers on `docs/wf-engine-v2-items-draft.md`. One test of the worker swap failed once
+in a full run and could not be reproduced.

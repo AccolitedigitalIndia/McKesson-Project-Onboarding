@@ -23,6 +23,11 @@ from temporalio.client import Client
 
 from app.config import Settings
 from app.runtime.inbox_signal import InboxSignal
+from app.runtime.scheduled import (
+    DEFAULT_ALERT_EVERY_SECONDS,
+    DEFAULT_OVERDUE_GRACE_SECONDS,
+    alert_overdue,
+)
 from app.temporal.client import wake_case
 
 log = get_logger(__name__)
@@ -102,13 +107,22 @@ async def run_bridge(
     fallback_seconds: float,
     stop: asyncio.Event,
     adopt_on_start: bool = False,
+    overdue_grace_seconds: float = DEFAULT_OVERDUE_GRACE_SECONDS,
+    alert_every_seconds: float = DEFAULT_ALERT_EVERY_SECONDS,
 ) -> None:
     """Wake the due cases at start, on each signal and on the fallback timer, until ``stop``."""
     log.info("inbox_bridge_started", fallback_seconds=fallback_seconds)
     first = True
+    last_alert: float | None = None
     while not stop.is_set():
+        began = time.monotonic()
         try:
             await wake_due(client, settings, sessions, adopt=first and adopt_on_start)
+            # The alert the old scheduler loop gave: a scheduled event still waiting well past its
+            # time means its timer did not fire; a failed one is waiting for a person.
+            if last_alert is None or began - last_alert >= alert_every_seconds:
+                await alert_overdue(sessions, overdue_grace_seconds)
+                last_alert = began
         except Exception:
             log.exception("inbox_bridge_failed")  # the database is away: the next pass retries
         first = False

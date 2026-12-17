@@ -15,6 +15,9 @@ draft can be edited; the database refuses anything else and this API says so (40
 ``GET    /configurator/steps/{id}/sla-rules``         the SLA rules of a step (reminder, expiry)
 ``PUT    /configurator/steps/{id}/sla-rules/{name}``  make or replace a rule (it becomes actions)
 ``DELETE /configurator/steps/{id}/sla-rules/{name}``  remove a rule
+``GET    /configurator/steps/{id}/task-clocks``       the task clocks of a step
+``PUT    /configurator/steps/{id}/task-clocks/{name}``  make or replace a clock on one task
+``DELETE /configurator/steps/{id}/task-clocks/{name}``  remove a clock
 ``POST   /configurator/versions/{id}/validate``       the draft as the controller will read it
 ``POST   /configurator/versions/{id}/approve``        draft -> approved (a second person)
 ``POST   /configurator/versions/{id}/publish``        approved -> published, current
@@ -38,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from workflow_engine.snapshot import SnapshotError, parse_snapshot
 from workflow_engine.snapshot.conditions import shape_problems
 
-from app import sla_rules
+from app import sla_rules, task_clocks
 from app.callers import BFF_INTERNAL
 from app.db import get_session
 from app.deps import Actor, needs_any
@@ -379,6 +382,58 @@ async def delete_sla_rule(
         raise ApiError(404, "sla_rule_not_found", "The step has no such SLA rule")
     await session.commit()
     log.info("configurator_sla_rule_deleted", step_uid=str(step_id), rule=name)
+    return Changed(id=step_id, changed=[name])
+
+
+@router.get("/steps/{step_id}/task-clocks")
+@trusted_service_for(BFF_INTERNAL)
+async def get_task_clocks(
+    step_id: uuid.UUID, session: Session, actor: Who
+) -> dict[str, dict[str, Any]]:
+    repo = repo_of(session, actor)
+    if await repo.step_context(step_id) is None:
+        raise ApiError(404, "step_not_found", "No such step")
+    return await repo.task_clocks(step_id)
+
+
+@router.put("/steps/{step_id}/task-clocks/{name}", response_model=Changed)
+@trusted_service_for(BFF_INTERNAL)
+async def put_task_clock(
+    step_id: uuid.UUID,
+    name: Annotated[str, Path(pattern=task_clocks.NAME)],
+    body: task_clocks.TaskClock,
+    session: Session,
+    actor: Who,
+) -> Changed:
+    """Put a deadline on one task of the step, and say what happens when it runs out (a task for
+    the team lead who can cancel the case, by default; the answers and a further deadline are
+    configurable). It becomes actions of the step, so the controller needs no change; publish makes
+    it live."""
+    repo = repo_of(session, actor)
+    code = await _draft_step(repo, step_id)
+    problems = await repo.task_clock_problems(step_id, body)
+    if problems:
+        raise ApiError(422, "task_clock_not_valid", problems[0])
+    await repo.put_task_clock(step_id, code, name, body)
+    await session.commit()
+    log.info("configurator_task_clock_saved", step_uid=str(step_id), clock=name)
+    return Changed(id=step_id, changed=[name])
+
+
+@router.delete("/steps/{step_id}/task-clocks/{name}", response_model=Changed)
+@trusted_service_for(BFF_INTERNAL)
+async def delete_task_clock(
+    step_id: uuid.UUID,
+    name: Annotated[str, Path(pattern=task_clocks.NAME)],
+    session: Session,
+    actor: Who,
+) -> Changed:
+    repo = repo_of(session, actor)
+    await _draft_step(repo, step_id)
+    if not await repo.delete_task_clock(step_id, name):
+        raise ApiError(404, "task_clock_not_found", "The step has no such task clock")
+    await session.commit()
+    log.info("configurator_task_clock_deleted", step_uid=str(step_id), clock=name)
     return Changed(id=step_id, changed=[name])
 
 
