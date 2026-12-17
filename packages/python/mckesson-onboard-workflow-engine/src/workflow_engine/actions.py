@@ -103,7 +103,7 @@ def current_role(role: str) -> str:
 
 
 _ALLOWED = {
-    "call_adapter": {"inputs", "only_if", "when", "fields"},
+    "call_adapter": {"inputs", "only_if", "when", "fields", "generation_of"},
     "create_task": {
         "title",
         "context",

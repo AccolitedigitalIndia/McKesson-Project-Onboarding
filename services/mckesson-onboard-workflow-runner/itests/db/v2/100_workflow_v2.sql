@@ -216,8 +216,8 @@ CROSS JOIN (VALUES
   ('steps_4_to_7_not_built', 'Steps 4 to 7 are not built yet', '{"event_seen": "workflow.steps_4_to_7.not_built"}', 'Never true: keeps the case open until those steps are built.'),
   ('step4_done', 'Step 4 is done', '{"fact": "documents_complete"}', 'Every required document is valid: each was uploaded and then judged Valid by its owning team.'),
   ('step5_done', 'Step 5 is done', '{"fact": "step5_gate"}', 'Credit and MDM are green and pricing is loaded: the gate to Step 6.'),
-  ('step6_done', 'Step 6 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
-  ('step7_done', 'Step 7 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
+  ('step6_done', 'Step 6 is done', '{"all": [{"fact": "account_unlocked"}, {"fact": "test_order_done"}]}', 'The order block is lifted and the test order was placed.'),
+  ('step7_done', 'Step 7 is done', '{"fact": "handover_done"}', 'The hand-over was acknowledged.'),
   ('milestone_intake_complete', 'Customer intake complete', '{"fact": "step3_done"}', 'Handoff readiness milestone: reached when the intake was closed and classified.'),
   ('milestone_credit_documents_received', 'Credit documents received', '{"event_seen": "milestone.credit_documents_received.reached"}', 'Handoff readiness milestone: reached when the event milestone.credit_documents_received.reached has been seen.'),
   ('milestone_ready_for_credit_review', 'Ready for credit review', '{"event_seen": "milestone.ready_for_credit_review.reached"}', 'Handoff readiness milestone: reached when the event milestone.ready_for_credit_review.reached has been seen.'),
@@ -293,8 +293,8 @@ CROSS JOIN (VALUES
   ('step_3', 'S03', 'Step 3: Customer setup', '{customer,sales}', '{"fact": "step3_done"}', 'Step 3', 3, 'Starts when: the customer signed in. Done when: the primary user closed the intake task and the classifier sorted the answers (a mock). The primary user answers the intake form (the answers decide the required documents), may add secondary users (Sales approves them), and closes the intake once every document of Step 4 has passed.'),
   ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. Done when: every required document is valid. The customer uploads each document (a task for the primary contact); once it scans clean, a separate task goes to the team that owns that document type (config.document_type.owner_role): Valid, or Not valid with a note, which asks the customer to upload it again. The document set is a placeholder until the catalogue exists (open item Q3).'),
   ('step_5', 'S05', 'Step 5: Team review', '{system}', '{"fact": "step5_done"}', 'Step 5', 5, 'Starts when: the intake is classified. Done when: Credit and MDM are green and the approved pricing is loaded (Technology, GPO enrollment, Manufacturer Declaration and Customer Success do not block). Each function is a task for its team on its own start condition (MDM waits for Credit, pricing, the intake and GPO enrollment; GPO enrollment waits for the account number and the HIN). A failure gives the team lead a task (Terminate / Restart with a reason / Return to onboarding); a problem gives the case owner a task. Credit declined: Sales decides; the override is off for every customer type until Credit agrees.'),
-  ('step_6', 'S06', 'Step 6: Order block', '{mdm_specialist}', '{"fact": "step6_done"}', 'Step 6', 6, 'Starts when: Step 5 is done. NOT BUILT YET (see the flow page).'),
-  ('step_7', 'S07', 'Step 7: First order and close', '{system}', '{"fact": "step7_done"}', 'Step 7', 7, 'Starts when: Step 6 is done. NOT BUILT YET (see the flow page).')
+  ('step_6', 'S06', 'Step 6: Order block', '{mdm_specialist}', '{"fact": "step6_done"}', 'Step 6', 6, 'Starts when: Step 5 is done. Done when: the test order was placed after the order block was lifted. MDM confirms the lift; the server check refuses it with a new task for each refusal, listing what is missing (the HIN, the approved pricing, credit), or unlocks through Salesforce, once. The specialist then places the test order; Master data may reject the account (E18): MDM fixes it and the lift is asked again.'),
+  ('step_7', 'S07', 'Step 7: First order and close', '{system}', '{"fact": "step7_done"}', 'Step 7', 7, 'Starts when: Step 6 is done. Done when: Sales and Account Management acknowledged the hand-over. The first order (E27) records the success and starts the 10 day support period; 30 days with no first order only tells the team lead.')
 ) AS s(step_key, code, name, who, done_when, group_label, position, description)
 ON CONFLICT (workflow_version_uid, step_key) DO UPDATE SET
   code = EXCLUDED.code, name = EXCLUDED.name, who = EXCLUDED.who, done_when = EXCLUDED.done_when, group_label = EXCLUDED.group_label,
@@ -590,6 +590,113 @@ JOIN (VALUES
    '{"user_type": "external", "title": "Request Customer Center access (held until the paperwork is signed)", "role": "primary", "when": {"all": [{"fact": "intake_classified"}, {"fact": "paperwork_signed"}, {"not": {"fact": "customer_center_requested"}}]}, "answers": [{"status": "sent", "label": "Request sent", "event": "command_center.customer_center.requested"}]}')
 ) AS x(position, action_type, template_key, audience_key, params) ON true
 WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S05';
+
+
+-- ---------------------------------------------------------------- Step 6: the order block, and Step 7: the first order (V2.1)
+-- Step 6 starts at the gate of Step 5. MDM confirms the lift: the server check (facts lift_ready, with what is missing named) refuses it
+-- with a new task for each refusal, or unlocks through Salesforce (salesforce.unlock_account, once even if confirmed twice; E17 records
+-- it). A test order follows; Master data may reject the account (E18), which blocks it again until MDM fixes it. Step 7 waits for the
+-- first order (E27), starts the 10 day support period and ends with the hand-over. 30 days with no first order only tells the lead.
+INSERT INTO config.event_definition
+  (created_by, updated_by, event_type, source_system, topic, correlation_path, status_path, statuses, description)
+VALUES
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.order_block.lift_requested', 'command_center', NULL, '$.onboarding_id', '$.status', ARRAY['requested', 'recheck_a', 'recheck_b', 'reset']::text[],
+   'MDM asked to lift the order block (Step 6). The status alternates when MDM asks again after a refusal, so each refusal is a new decision.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.master_data.rejected', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E18 Master data rejects the account at the test order: the case stays blocked.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.master_data.fixed', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'MDM fixed what Master data rejected: the account is blocked again and the lift is asked again.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.handover.acknowledged', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Sales and Account Management took over after the support period (Step 7): the onboarding is complete.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s07_late_order.due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Scheduled by Step 7: 30 days passed (optional).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s07_support.due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Scheduled by Step 7: the 10 day support period is over.')
+ON CONFLICT (event_type) DO NOTHING;
+
+INSERT INTO config.event_prerequisite_action
+  (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, x.position, x.action_type, x.params::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM (VALUES
+  ('command_center.order_block.lift_requested', 1, 'record_decision', '{"kind": "order_block_lift", "outcome_from": "status"}'),
+  ('command_center.master_data.rejected', 1, 'record_decision', '{"kind": "master_data_rejection", "outcome": "rejected"}'),
+  ('command_center.master_data.fixed', 1, 'record_decision', '{"kind": "master_data_rejection", "outcome": "fixed"}'),
+  ('command_center.master_data.fixed', 2, 'record_decision', '{"kind": "master_data_unblock", "outcome": "blocked"}'),
+  ('command_center.master_data.fixed', 3, 'record_decision', '{"kind": "order_block_lift", "outcome": "reset"}'),
+  ('customer.first_order_placed', 1, 'record_decision', '{"kind": "onboarding_outcome", "outcome": "success"}')
+) AS x(event_type, position, action_type, params)
+JOIN config.event_definition d ON d.event_type = x.event_type
+ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDED.action_type, params = EXCLUDED.params, updated_by = EXCLUDED.updated_by;
+
+WITH v AS (
+  SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1
+)
+INSERT INTO config.fact_definition
+  (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, f.fact_key, f.label, 'onboarding', f.expression::jsonb, NULL, f.description
+FROM v
+CROSS JOIN (VALUES
+  ('lift_pending', '"A lift of the order block was asked"', '{"decision_is": {"kind": "order_block_lift", "outcomes": ["requested", "recheck_a", "recheck_b"]}}', '"MDM confirmed the lift and the server check has not unlocked yet."'),
+  ('lift_pending_a', '"The lift was asked (first variant)"', '{"decision_is": {"kind": "order_block_lift", "outcomes": ["requested", "recheck_b"]}}', '"Alternates with the second variant so that each refusal is a new decision."'),
+  ('lift_pending_b', '"The lift was asked (second variant)"', '{"decision_is": {"kind": "order_block_lift", "outcomes": ["recheck_a"]}}', '"Alternates with the first variant."'),
+  ('hin_present', '"The customer has a HIN"', '{"identifier_present": "hin"}', '"HIBCC issued or confirmed the HIN."'),
+  ('lift_ready', '"The account record is complete for the lift"', '{"all": [{"fact": "hin_present"}, {"fact": "pricing_loaded"}, {"fact": "credit_green"}]}', '"The server check of the lift: HIN, pricing and credit."'),
+  ('account_unlocked', '"The ordering block is lifted"', '{"decision_is": {"kind": "master_data_unblock", "outcomes": ["unblocked"]}}', '"Salesforce unlocked the account (E17)."'),
+  ('lift_open', '"MDM can lift the order block"', '{"all": [{"not": {"fact": "account_unlocked"}}, {"not": {"fact": "lift_pending"}}]}', '"Step 6 started, the block is on, and no lift is waiting for the check."'),
+  ('master_data_rejected', '"Master data rejected the account (E18)"', '{"decision_is": {"kind": "master_data_rejection", "outcomes": ["rejected"]}}', '"The test order was rejected: MDM fixes it."'),
+  ('test_order_done', '"The test order was placed"', '{"decision_is": {"kind": "test_order", "outcomes": ["done"]}}', '"The specialist placed and cancelled the $0.01 test order (E26)."'),
+  ('first_order_placed', '"The first order was placed"', '{"event_seen": "customer.first_order_placed"}', '"E27."'),
+  ('late_order_due', '"30 days passed"', '{"event_seen": "workflow.timer.s07_late_order.due"}', '"Scheduled by Step 7."'),
+  ('support_over', '"The support period is over"', '{"event_seen": "workflow.timer.s07_support.due"}', '"Scheduled by Step 7, 10 days after the first order."'),
+  ('handover_done', '"The hand-over was acknowledged"', '{"event_seen": "command_center.handover.acknowledged"}', '"Sales and Account Management took over."')
+) AS f(fact_key, label, expression, description)
+ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
+  label = EXCLUDED.label, scope = EXCLUDED.scope, expression = EXCLUDED.expression, rule_uid = EXCLUDED.rule_uid,
+  description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
+
+-- the actions of S06
+INSERT INTO config.workflow_step_action
+  (created_by, updated_by, workflow_step_uid, position, fires_when, action_type, queue_uid, adapter_operation_uid, params)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, NULL, o.uid, x.params::jsonb
+FROM config.workflow_step s
+JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
+JOIN config.workflow w ON w.uid = wv.workflow_uid
+JOIN (VALUES
+  (1, 'create_task', NULL, '{"user_type": "internal", "title": "Check the account record is complete and lift the order block", "role": "mdm.specialist", "when": {"fact": "lift_open"}, "generation_of": "order_block_lift", "answers": [{"status": "confirm", "label": "Confirm", "event": "command_center.order_block.lift_requested", "event_status": "requested"}]}'),
+  (2, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: the HIN is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_a"}, {"not": {"fact": "hin_present"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_a"}]}'),
+  (3, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: the HIN is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_b"}, {"not": {"fact": "hin_present"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_b"}]}'),
+  (4, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: approved pricing is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_a"}, {"not": {"fact": "pricing_loaded"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_a"}]}'),
+  (5, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: approved pricing is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_b"}, {"not": {"fact": "pricing_loaded"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_b"}]}'),
+  (6, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: credit is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_a"}, {"not": {"fact": "credit_green"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_a"}]}'),
+  (7, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: credit is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_b"}, {"not": {"fact": "credit_green"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_b"}]}'),
+  (8, 'call_adapter', 'salesforce.unlock_account', '{"inputs": {}, "when": {"all": [{"fact": "lift_pending"}, {"fact": "lift_ready"}, {"not": {"fact": "account_unlocked"}}]}, "generation_of": "master_data_unblock"}'),
+  (9, 'create_task', NULL, '{"user_type": "internal", "title": "Place and cancel the $0.01 test order and set the go-live date", "role": "onboarding.specialist", "when": {"all": [{"fact": "account_unlocked"}, {"not": {"fact": "test_order_done"}}, {"not": {"fact": "master_data_rejected"}}]}, "generation_of": "master_data_unblock", "answers": [{"status": "done", "label": "Test order done", "event": "command_center.test_order.placed"}, {"status": "rejected", "label": "Master data rejects the account (E18)", "event": "command_center.master_data.rejected"}]}'),
+  (10, 'create_task', NULL, '{"user_type": "internal", "title": "Master data rejection: fix it (the case stays blocked)", "role": "mdm.specialist", "when": {"fact": "master_data_rejected"}, "generation_of": "master_data_rejection", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.master_data.fixed"}]}'),
+  (11, 'create_task', NULL, '{"user_type": "internal", "title": "CUSTOMER_READY: the account is ready to order (read-only notice)", "role": "bd.sales_ae", "when": {"fact": "test_order_done"}, "answers": [{"status": "ack", "label": "Acknowledge"}]}')
+) AS x(position, action_type, operation, params) ON true
+LEFT JOIN config.adapter_operation o ON o.uid = (
+  SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
+  WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S06';
+
+-- the actions of S07
+INSERT INTO config.workflow_step_action
+  (created_by, updated_by, workflow_step_uid, position, fires_when, action_type, queue_uid, adapter_operation_uid, params)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, NULL, o.uid, x.params::jsonb
+FROM config.workflow_step s
+JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
+JOIN config.workflow w ON w.uid = wv.workflow_uid
+JOIN (VALUES
+  (1, 'schedule_event', NULL, '{"event": "workflow.timer.s07_late_order.due", "after": "30 days", "when": {"fact": "step6_done"}}'),
+  (2, 'schedule_event', NULL, '{"event": "workflow.timer.s07_support.due", "after": "10 days", "when": {"fact": "first_order_placed"}}'),
+  (3, 'create_task', NULL, '{"user_type": "internal", "title": "No first order yet (read-only, not a breach)", "role": "onboarding.team_lead", "when": {"all": [{"fact": "late_order_due"}, {"not": {"fact": "first_order_placed"}}]}, "answers": [{"status": "ack", "label": "Acknowledge"}]}'),
+  (4, 'create_task', NULL, '{"user_type": "internal", "title": "Hand-over to Sales and Account Management", "role": "bd.sales_ae", "when": {"fact": "support_over"}, "answers": [{"status": "ack", "label": "Acknowledge", "event": "command_center.handover.acknowledged"}]}')
+) AS x(position, action_type, operation, params) ON true
+LEFT JOIN config.adapter_operation o ON o.uid = (
+  SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
+  WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S07';
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type
