@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Deploying the Temporal workflow runner to Dev (self-hosted)</title>
+<style>
+  body{font:15px/1.5 system-ui,Segoe UI,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1rem;color:#1b1f24}
+  h1{font-size:1.6rem} h2{margin-top:2.2rem;border-bottom:1px solid #d0d7de;padding-bottom:.2rem}
+  h3{margin-top:1.4rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0}
+  th,td{border:1px solid #d0d7de;padding:.45rem .6rem;text-align:left;vertical-align:top}
+  th{background:#f6f8fa}
+  pre{background:#0d1117;color:#e6edf3;padding:1rem;overflow:auto;border-radius:6px}
+  code{font-family:Consolas,monospace;font-size:.92em}
+  .check{border-left:4px solid #1a7f37;background:#dafbe1;padding:.5rem 1rem;margin:.8rem 0}
+  .warn{border-left:4px solid #bf8700;background:#fff8c5;padding:.5rem 1rem;margin:.8rem 0}
+  .stop{border-left:4px solid #cf222e;background:#ffebe9;padding:.5rem 1rem;margin:.8rem 0}
+  .tag{display:inline-block;background:#ddf4ff;border-radius:10px;padding:0 .6rem;font-size:.85em}
+</style>
+</head>
+<body>
+<h1>Deploying the Temporal workflow runner to Dev (self-hosted)</h1>
+<p>Cluster <code>aks-mckesson-onboarding-dev</code>, namespace <code>bounteous-mack-onboard-dev</code>, Key Vault <code>kv-mckesson-dev01</code>,
+registry <code>acrmckessononboarardingdev</code>. Branch <code>wf-engine/temporal-spike</code>. No Temporal Cloud.</p>
+<div class="warn"><strong>Status:</strong> the Helm values and the runner's Temporal settings (TLS, namespace, tracing) are written but have <strong>never been applied in a cluster</strong>
+(see <code>infra/devops/docs/temporal-operations.md</code>). The runner code was tested only against the local Temporal CLI server and a local PostgreSQL.
+Expect first-install problems, most likely in TLS.</div>
+
+<h2>1. What gets deployed</h2>
+<table>
+<tr><th>Piece</th><th>Runs as</th><th>Database</th></tr>
+<tr><td>Temporal server (frontend, history, matching, worker services)</td><td>Pods, official <code>temporal/temporal</code> Helm chart, namespace <code>temporal</code></td><td>New databases <code>temporal</code> and <code>temporal_visibility</code> on the existing dev PostgreSQL Flexible Server</td></tr>
+<tr><td>Temporal web UI</td><td>One pod, not exposed publicly</td><td>None of its own</td></tr>
+<tr><td>Workflow runner (worker, bridge, activities, HTTP)</td><td>Existing release <code>onboarding-workflow</code>, with the Temporal overlay</td><td>The onboarding database (<code>DATABASE_URL</code>): <code>onboard</code>, <code>config</code>, <code>runtime</code> schemas</td></tr>
+</table>
+<p>Temporal stores only ids (<code>case_uid</code>); PostgreSQL stays the system of record (ADR-0010). Our tables are not changed by this deployment, apart from the pending migrations in phase 3.</p>
+
+<h2>2. Who is needed</h2>
+<table>
+<tr><th>Person</th><th>For</th></tr>
+<tr><td>Database admin on the dev PostgreSQL server</td><td>Phase 1</td></tr>
+<tr><td>Key Vault admin (Owner or User Access Administrator)</td><td>Phases 1 and 2: secrets and read access for the runner's identity</td></tr>
+<tr><td>Holder of AcrPush on the registry</td><td>Phase 3: the pipeline does not build the runner image</td></tr>
+<tr><td>Owner of cluster security rules</td><td>TLS decision, web UI access</td></tr>
+</table>
+
+<h2>3. Phase 0: prepare (no cluster needed)</h2>
+<ol>
+  <li>Push commit <code>115111cc</code> (release scripts <code>WFR_0002</code>, <code>WFR_0003</code>, <code>DOCT_0002</code>).</li>
+  <li>Pin the Temporal chart and image versions in <code>infra/devops/values/values-temporal-server-dev.yaml</code>.</li>
+  <li>Check that <code>values-workflow-dev.yaml</code> sets none of the removed flags (<code>WORKER_EXECUTOR_ENABLED</code> and the other loop flags). The runner refuses to start with them.</li>
+  <li>Decide TLS for the first attempt: mutual TLS (as in <code>values-workflow-temporal-dev.yaml</code>) or plain inside the cluster for a first test. Needs the cluster security owner's agreement.</li>
+</ol>
+<div class="check"><strong>Exit check:</strong> versions pinned, flags reviewed, TLS decision written down.</div>
+
+<h2>4. Phase 1: Temporal's database</h2>
+<p>Run as the database admin, connected to the maintenance database. Create a separate database for each; never reuse the onboarding database. Use a generated password from Key Vault, never type it into a file.</p>
+<pre>CREATE ROLE temporal LOGIN PASSWORD '&lt;from Key Vault&gt;';
+CREATE DATABASE temporal            OWNER temporal;
+CREATE DATABASE temporal_visibility OWNER temporal;</pre>
+<ol>
+  <li>Store the password in Key Vault and make it available to the cluster as the Kubernetes secret <code>temporal-db</code> (key as the chart expects).</li>
+  <li>In <code>values-temporal-server-dev.yaml</code> replace the host placeholder with the dev server's host.</li>
+  <li>Check the server's connection limit has room for Temporal's pools (<code>max_connections</code> versus the current use).</li>
+</ol>
+<div class="check"><strong>Exit check:</strong> the <code>temporal</code> role connects to both databases over TLS and cannot connect to the onboarding database.</div>
+
+<h2>5. Phase 2: Temporal server</h2>
+<ol>
+  <li>If TLS is on: issue the server and client certificates (cert-manager or the existing CA). Store <code>dev-temporal-ca</code>, <code>dev-temporal-client-cert</code>, <code>dev-temporal-client-key</code> in Key Vault. Give the runner's identity (<code>id-workflow-runner-dev</code>) read access (a Key Vault admin does this).</li>
+  <li>Install the server:
+<pre>helm repo add temporal https://go.temporal.io/helm-charts
+helm upgrade --install temporal temporal/temporal -n temporal --create-namespace \
+  -f infra/devops/values/values-temporal-server-dev.yaml --version &lt;pinned&gt;</pre></li>
+  <li>Create the namespace used by the runner:
+<pre>temporal operator namespace create onboard-dev --retention 7d</pre></li>
+  <li>Reach the web UI with <code>kubectl port-forward</code> only. Do not add a public ingress: it shows case ids and run history. Later put it behind the staff sign-in.</li>
+</ol>
+<div class="check"><strong>Exit check:</strong> all pods in namespace <code>temporal</code> are ready, <code>temporal operator namespace describe onboard-dev</code> works, the UI loads through the port-forward.</div>
+
+<h2>6. Phase 3: migrations and the runner</h2>
+<ol>
+  <li>Build and push the runner image (needs AcrPush and Docker), as in <code>infra/devops/docs/workflow-runner-dev.md</code>.</li>
+  <li>Run the migration job (<code>infra/devops/jobs/db-migrate.yaml</code> through <code>scripts/run-job.sh</code>) with <code>APPLY_WORKFLOW_RELEASES=true</code>. It applies:
+    <ul>
+      <li><code>TCLK_0001</code>: task-clock columns (<code>runtime.scheduled_event</code>, <code>runtime.task</code>)</li>
+      <li><code>DOCT_0001</code>: <code>config.document_type.owner_role</code> and the <code>rejected</code> status</li>
+      <li><code>DOCT_0002</code>: owner roles on five document types (data)</li>
+      <li><code>WFR_0002</code>: publishes <code>onboarding_v2</code> version 2 (data)</li>
+      <li><code>WFR_0003</code>: deletes version 1 only if it is retired and no case uses it; otherwise logs <code>workflow_version_delete_skipped</code> (not reversible)</li>
+    </ul></li>
+  <li>Deploy the runner with both values files:
+<pre>helm upgrade --install onboarding-workflow infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
+  -f infra/devops/values/values-workflow-dev.yaml \
+  -f infra/devops/values/values-workflow-temporal-dev.yaml \
+  --set global.registry=... --set global.imageTag=&lt;short SHA&gt; --rollback-on-failure --timeout 10m</pre></li>
+</ol>
+<div class="warn">Take a database backup (or a point-in-time marker) before step 2. <code>WFR_0003</code> deletes rows.</div>
+<div class="check"><strong>Exit check:</strong> <code>/ready</code> returns 200; the log shows <code>temporal_worker_started</code>; <code>onboarding_v2</code> version 2 is published; alembic head is <code>WFR_0003</code>.</div>
+
+<h2>7. Phase 4: test in Dev</h2>
+<table>
+<tr><th>#</th><th>Test</th><th>Pass when</th></tr>
+<tr><td>1</td><td>Run <code>itests/test_temporal_gate1.py</code> with <code>TEMPORAL_ADDRESS</code> set to the dev server</td><td>All pass</td></tr>
+<tr><td>2</td><td>Start a case on the runner test page (port-forward to the runner)</td><td>A workflow for the case appears in Temporal; the case reaches the first task</td></tr>
+<tr><td>3</td><td>Complete a task so an action is sent (adapters in manual mode)</td><td>The <code>outbox_action</code> row reaches <code>done</code></td></tr>
+<tr><td>4</td><td>A timer or task clock expires</td><td>The escalation task is raised for the team lead</td></tr>
+<tr><td>5</td><td>Delete the runner pod while a case is mid-run</td><td>The new pod continues the case; no duplicate send (idempotency key)</td></tr>
+<tr><td>6</td><td>Restart the runner with open cases</td><td>Every open case gets a workflow again at start-up</td></tr>
+<tr><td>7</td><td>Check logs and traces</td><td>Correlation ids present; no credentials, tokens or PII in the log lines</td></tr>
+</table>
+
+<h2>8. Rollback</h2>
+<ul>
+  <li><strong>Runner:</strong> <code>helm rollback onboarding-workflow</code>, or scale it to 0. Open cases keep their state in PostgreSQL.</li>
+  <li><strong>Going back to the pre-Temporal runner image</strong> also needs the old loop flags in its values file, because this branch removed the loops. That means the <code>dev</code> branch's code and values.</li>
+  <li><strong>Temporal server:</strong> <code>helm uninstall temporal -n temporal</code>; drop the two databases if you want a clean start. Only workflow history is lost.</li>
+  <li><strong>Migrations:</strong> <code>TCLK_0001</code> and <code>DOCT_0001</code> are additive. <code>WFR_0002</code> can be superseded by a later release. <code>WFR_0003</code> cannot be undone (restore from the backup).</li>
+</ul>
+
+<h2>9. Open decisions</h2>
+<ul>
+  <li>TLS between the runner and Temporal for the first dev test (certificates, or plain inside the cluster).</li>
+  <li>Who owns Temporal's database, its upgrades and backups after Dev.</li>
+  <li>Production: self-hosted or Temporal Cloud. Use the numbers from this test (history size, actions per case). Use a separate PostgreSQL server for QA and production.</li>
+  <li>Whether the Temporal web UI goes behind the staff sign-in (oauth2-proxy or ingress auth) before QA.</li>
+</ul>
+
+<h2>10. Known gaps</h2>
+<ul>
+  <li>The Terraform for Temporal's database is not written (the server choice was open).</li>
+  <li>The runner image is built and pushed by hand; the pipeline does not do it.</li>
+  <li>A flaky test, <code>test_the_case_survives_its_worker_being_replaced_mid_run</code>, failed once locally and never again. Watch test 5 above.</li>
+</ul>
+</body>
+</html>
