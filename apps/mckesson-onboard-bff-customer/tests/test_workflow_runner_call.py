@@ -130,6 +130,23 @@ def test_an_unreachable_runner_is_logged_and_okta_still_gets_200(
     assert "unreachable" in caplog.text
 
 
+def test_a_malformed_runner_url_is_logged_once_and_okta_still_gets_200(
+    services: dict[str, Any],
+    slept: list[float],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``httpx.InvalidURL`` is not an ``httpx.HTTPError``: it used to escape the background task."""
+    monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://runner.test:not-a-port")
+    assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
+    assert "bounce_not_forwarded" in caplog.text
+    assert "bad_url" in caplog.text and "InvalidURL" in caplog.text
+    assert "evt-bounce-1" in caplog.text
+    assert slept == []  # trying again cannot fix a URL
+    assert services["calls"]["runner.test"] == []
+    assert "Traceback" not in caplog.text and "Task exception" not in caplog.text
+
+
 def test_the_runner_call_has_a_timeout(services: dict[str, Any]) -> None:
     assert _post(_email_delivery("FAILURE", "bounce")).status_code == 200
     runner_client = services["clients"][-1]
