@@ -25,8 +25,6 @@ Non-secret, in the values file under `bffCustomer.config`:
 
 | Variable | Value in a deployed environment | Who supplies it |
 |---|---|---|
-| `DEMO_MODE` | `"false"` | fixed |
-| `MOCK_AUTH` | `"false"` (the chart refuses `true` outside dev) | fixed |
 | `LOG_FORMAT` / `SERVICE_NAME` | `json` / `bff-customer` | fixed |
 | `TRUSTED_PROXY_COUNT` | `"1"` (one ingress in front) | DevOps confirms |
 | `CORS_ORIGINS` | `https://<web host>` | DevOps (hostname) |
@@ -43,7 +41,7 @@ Non-secret, in the values file under `bffCustomer.config`:
 | `OIDC_AUDIENCE` | `api://default` (or the authorization server's audience) | Okta admin |
 | `STAFF_EMAIL_DOMAINS` + `STAFF_SIGNIN_URL` | Leave **unset** until the staff app is deployed. Then `mckesson.com` and `https://<staff host>/auth/login` | dev team |
 | `STAFF_APP_URL` | `https://<staff host>`, only once the staff app is deployed | DevOps |
-| `INTERNAL_GROUPS` | Okta groups that mark staff (local default `onboarding:admin`) | McKesson / Okta admin (TBC) |
+| `INTERNAL_GROUPS` | Not used for staff sign-in (staff access and roles come from the database). Only decides whether a Bearer-token caller of bff-customer (Swagger, API clients) counts as internal. Default `onboarding:admin` | dev team |
 | `ACS_SENDER_ADDRESS` | sender address for invite emails | whoever owns the Azure Communication Services resource |
 | `OKTA_ADMIN_ORG_URL` | the Okta org URL (`https://<org>.okta.com`), same as `invitation-service`'s `OKTA_ORG_URL`. Lost-passkey replacement (3.12) | Okta admin |
 | `OKTA_ADMIN_CLIENT_ID` | client id of the Okta **API service app** (the one `invitation-service` uses). **DevOps sets the real value at deploy time.** `values-customer-okta-dev.yaml` carries the placeholder `REPLACE-ME`, and the API treats a placeholder as not set: the pod will not start until it is replaced (see the note below the table) | Okta admin, passed on to DevOps |
@@ -68,16 +66,16 @@ Secrets (Kubernetes Secret or Key Vault, never git):
 |---|---|
 | `DATABASE_URL` | `postgresql://USER:PASSWORD@<server>.postgres.database.azure.com:5432/mckesson?sslmode=require` |
 | `OKTA_CLIENT_SECRET` | client secret of the customer Okta Web app |
-| `JWT_SECRET` | the current dev values file lists it in the Secret; keep it unless the dev team says it is no longer needed |
 | `SIGNIN_AUDIT_HMAC_KEY` | long random string. If unset, a random key is used per process |
 | `ANTHROPIC_API_KEY` | Claude API key (used by the AI features) |
 | `ACS_CONNECTION_STRING` | Azure Communication Services connection string (prod should move to Managed Identity) |
 | `OKTA_ADMIN_PRIVATE_KEY` | private key of the Okta API service app (the Key Vault entry `invitation-service` reads, `BFF-EXT-OKTA-PRIVATE-KEY`). **Required** with `SIGNIN_TRANSPORT=okta_js` outside local: the API refuses to start without `OKTA_ADMIN_*` unless `PASSKEY_REPLACEMENT_DISABLED=true`. The service app's admin role must be limited to the customer group (see `okta-setup.md` 7.2) |
 
-Defaults to leave alone unless there is a reason: `SESSION_BACKEND` unset means sessions are held in memory.
-That is why `replicas` must stay at 1. If `SESSION_BACKEND=db` is ever used it needs more settings
-(`SESSION_REFRESH_TOKEN_KEYS`, `SERVICE_TOKEN_KID`, `SERVICE_TOKEN_PRIVATE_KEY_PEM`) and the app refuses to
-start without them.
+Defaults to leave alone unless there is a reason: `SESSION_BACKEND` unset means `db`: sessions live in the
+database (`onboard.user_session`). That mode needs `SESSION_REFRESH_TOKEN_KEYS`, `SERVICE_TOKEN_KID` and
+`SERVICE_TOKEN_PRIVATE_KEY_PEM`, and the app refuses to start without them. `memory` is refused unless
+`ENVIRONMENT=local`. `replicas` must still stay at 1, because sign-in attempts (the steps between the email
+and the session) are held in memory.
 
 ## 3. `web-customer` build arguments (public values)
 
@@ -100,20 +98,29 @@ docker build -f infra/docker/web.Dockerfile --build-arg APP=web-customer \
 
 ## 4. Staff app (`bff-internal` + `web-internal`), when it is deployed
 
-Not in the Helm chart today. `values-customer-okta-dev.yaml` notes "bff-internal is not deployed", so the
-staff Command Center is not reachable in that environment. When it is added it needs:
+The staff app is in the Helm chart (`internalIngress`, the `web-internal` template and the `bffInternal`
+values). On the Bounteous dev cluster it is deployed as its own release from the overlay
+`values-staff-dev.yaml`, layered after `values-customer-okta-dev.yaml`. QA does not deploy it
+(`values-customer-okta-qa.yaml`). For another environment it needs:
 
 | Variable | Value | Secret? |
 |---|---|---|
 | `OKTA_ISSUER` | workforce Okta authorization server | no |
-| `OKTA_CLIENT_ID` | client id of the **staff** Okta Web app (a different app from the customer one) | no |
+| `OKTA_CLIENT_ID` | client id of the **staff** Okta Web app (dev temporarily reuses the customer app, see the overlay) | no |
 | `OKTA_CLIENT_SECRET` | its client secret | **yes** |
 | `OKTA_REDIRECT_URI` | `https://<staff host>/auth/callback`. Must be registered in Okta | no |
+| `OIDC_ISSUER` / `OIDC_JWKS_URL` / `OIDC_AUDIENCE` | the same server as `OKTA_ISSUER`; session-core checks the Okta access token at sign-in against them | no |
 | `WEB_ORIGIN` | `https://<staff host>` | no |
 | `COOKIE_SECURE` | `true` (required outside local/dev) | no |
 | `LOGIN_FAILURE_URL` | `https://<web host>/login/error?who=staff` | no |
+| `STAFF_PENDING_URL` | `https://<staff host>/role-pending`. Where a sign-in with no role yet lands | no |
 | `DATABASE_URL` | same database | **yes** |
-| `STAFF_ACCESS_GROUPS` / `STAFF_ROLE_GROUPS` | Okta groups that grant access and roles (TBC with McKesson) | no |
+| `SESSION_REFRESH_TOKEN_KEYS`, `SERVICE_TOKEN_PRIVATE_KEY_PEM`, `SERVICE_TOKEN_KID` | bff-internal's **own** session and service-token secrets, not bff-customer's. The app refuses to start without them | **yes** |
+| `USER_SERVICE_URL` / `USER_SERVICE_TOKEN` | the admin proxy's calls to user-service; the token is bff-internal's own entry there | token: **yes** |
+
+Staff access and roles are **not** configured in Okta. Staff are pre-provisioned in the database and an
+administrator gives them roles in the portal (`okta-setup.md` 5.2). There are no `STAFF_ACCESS_GROUPS` or
+`STAFF_ROLE_GROUPS` settings any more.
 
 Do not set `SIGNIN_GATEWAY=mock` (local dev only; refused outside dev).
 Outside dev the app refuses to start if Okta endpoint discovery fails and the four `OKTA_*_URL` overrides are not all set.
@@ -138,10 +145,11 @@ The hostname appears in many places, and a mismatch in any one breaks sign-in:
 
 ## 7. Current state of the repo's values files
 
-- `values-customer-okta-dev.yaml`: filled in for the Bounteous dev cluster (`onboard.4.187.181.218.nip.io`,
-  self-signed certificate). The closest to "deployed" in the repo.
-- `values-internal-dev.yaml`: older; has `MOCK_AUTH: "true"` and `http://` hosts.
+- `values-customer-okta-dev.yaml`: filled in for the Bounteous dev cluster (customer host
+  `mck-customer.dev-bounteous.com`, a Let's Encrypt certificate per host). The closest to "deployed" in the repo.
+- `values-staff-dev.yaml`: the staff app overlay for that cluster (host `mck.dev-bounteous.com`), layered after the file above.
+- `values-internal-dev.yaml`: older internal dev values; check it against `values-customer-okta-dev.yaml` before reusing it.
 - `values-dev.yaml`, `values-customer-okta-qa.yaml`, `values-prod.yaml`: skeletons with `REPLACE-ME` markers. The chart refuses
   to render until every one is filled in (hostnames, Key Vault name, tenant ID, workload identity client ID).
   They also omit the Okta, `WEB_ORIGIN` and sign-in settings from section 2, which need adding.
-- The `nip.io` hostname and self-signed certificate are placeholders for a real client environment.
+- The dev hostnames and certificates are Bounteous' own; a real client environment needs its own.
