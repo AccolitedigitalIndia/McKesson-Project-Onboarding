@@ -48,6 +48,14 @@ same request again resumes: it finds the `invited` user and the Okta user the
 failed attempt created (STAGED: activate it; PROVISIONED: re-send the email). An address that
 already has an account is given the tenant (see above) or answers 409.
 
+Repeats: both calls take an optional `Idempotency-Key` header (the workflow runner sends its outbox
+row's key). Once a key has sent the email, the same key for the same address sends nothing more and
+answers as the first call did (202 `accepted` with `X-Address-Had-Account: false`, or the user for a
+resend): so a caller that lost the answer, or failed while saving it, can repeat the request without
+the person getting a second email, and a repeat of the first invitation as a resend is covered too.
+A failed attempt is not remembered, so repeating it runs again. The same key for another address is
+422 `idempotency_key_reused`. The memory is in this process (see `app/idempotency.py`).
+
 Auth: a trusted internal caller only (`@trusted_service`): the shared interceptor needs
 `X-API-Key` to equal INTERNAL_API_KEY; with no key configured every call is refused, except when
 ENVIRONMENT is `local` (see app/authz.py).
@@ -61,11 +69,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import structlog
 from authz_core import trusted_service
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from mckesson_logging import get_logger
 from okta_client import (
     OktaAuthError,
@@ -78,6 +86,7 @@ from okta_client import (
     OktaValidationError,
 )
 
+from app.idempotency import MAX_KEY_LENGTH, KeyReused, SentInvitations, short
 from app.schemas.invitation import (
     FactorResetRequest,
     InvitationCreate,
@@ -147,6 +156,38 @@ def _okta(request: Request) -> OktaUsersApiClient:
 def _user_service(request: Request) -> UserServiceClient:
     client: UserServiceClient = request.app.state.user_service
     return client
+
+
+# The caller's key for a request that may be repeated (see "Repeats" above).
+IdempotencyKey = Annotated[
+    str | None, Header(alias="Idempotency-Key", min_length=1, max_length=MAX_KEY_LENGTH)
+]
+
+
+def _sent(request: Request) -> SentInvitations:
+    store: SentInvitations = request.app.state.sent_invitations
+    return store
+
+
+def _already_sent(request: Request, key: str | None, email: str, call: str) -> bool:
+    """Did this key already send the email to this address? (Logged; never the address.)"""
+    if not key:
+        return False
+    try:
+        if not _sent(request).was_sent(key, email):
+            return False
+    except KeyReused:
+        log.warning("idempotency_key_reused", call=call, key=short(key))
+        raise HTTPException(
+            422,
+            detail={
+                "code": "idempotency_key_reused",
+                "message": "This Idempotency-Key already sent an invitation to another address",
+                "retryable": False,
+            },
+        ) from None
+    log.info("invitation_replayed", call=call, key=short(key))
+    return True
 
 
 def _names(body: InvitationCreate) -> tuple[str, str]:
@@ -459,7 +500,10 @@ async def _record_invited(
 )
 @trusted_service
 async def create_invitation(
-    body: InvitationCreate, request: Request, response: Response
+    body: InvitationCreate,
+    request: Request,
+    response: Response,
+    idempotency_key: IdempotencyKey = None,
 ) -> InvitationResult:
     """Invite a person to a customer tenant.
 
@@ -475,6 +519,10 @@ async def create_invitation(
     started = time.monotonic()
 
     async with _one_at_a_time(email):
+        if _already_sent(request, idempotency_key, email, "invite"):
+            # the same request already sent the email: say what the first answer said, send nothing
+            response.headers[HAD_ACCOUNT_HEADER] = "false"
+            return InvitationResult()
         user, action = await _record_invited(
             users,
             body=body,
@@ -493,6 +541,8 @@ async def create_invitation(
         okta_user_id, resend = await _deliver_invitation(
             okta, users, user, email=email, first_name=first_name, last_name=last_name
         )
+        if idempotency_key:
+            _sent(request).record(idempotency_key, email)
 
     log.info(
         "invitation_sent",
@@ -528,7 +578,9 @@ async def create_invitation(
     },
 )
 @trusted_service
-async def resend_invitation(body: InvitationResend, request: Request) -> UserRecord:
+async def resend_invitation(
+    body: InvitationResend, request: Request, idempotency_key: IdempotencyKey = None
+) -> UserRecord:
     """Send a pending person a new invitation email (an expired or locked link).
 
     Needs only the email: the person, their tenants and their Okta user already exist.
@@ -547,12 +599,16 @@ async def resend_invitation(body: InvitationResend, request: Request) -> UserRec
         if user is None:
             log.info("invitation_resend_rejected", reason="no_invitation")
             raise HTTPException(status.HTTP_404_NOT_FOUND, "No pending invitation")
+        if _already_sent(request, idempotency_key, email, "resend"):
+            return user  # the same request already sent the email (even if they signed in since)
         if user.status != INVITED:
             log.info("invitation_resend_rejected", reason="already_active", user_uid=str(user.uid))
             raise _already_active()
         okta_user_id, _ = await _deliver_invitation(
             okta, users, user, email=email, first_name=first_name, last_name=last_name
         )
+        if idempotency_key:
+            _sent(request).record(idempotency_key, email)
 
     log.info(
         "invitation_resent",

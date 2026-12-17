@@ -1118,3 +1118,137 @@ def test_reset_factors_needs_one_valid_okta_id(env: Env, body: dict[str, Any]) -
 
     assert response.status_code == 422
     assert env.okta_calls == []
+
+
+# ---------------------------------------------------------------- repeats (Idempotency-Key)
+def keyed(key: str) -> dict[str, str]:
+    return {"Idempotency-Key": key}
+
+
+def invite_with(env: Env, key: str, email: str = "a@example.com") -> httpx.Response:
+    return env.client.post(
+        "/invitationService",
+        json={"email": email, "tenant_uid": TENANT},
+        headers=keyed(key),
+    )
+
+
+def resend_with(env: Env, key: str, email: str = "a@example.com") -> httpx.Response:
+    return env.client.post("/invitationService/resend", json={"email": email}, headers=keyed(key))
+
+
+def emails_sent(env: Env) -> int:
+    """How many times Okta was asked to send the invitation email."""
+    return sum(
+        1
+        for c in env.okta_calls
+        if c.url.path.endswith(("/lifecycle/activate", "/lifecycle/reactivate"))
+    )
+
+
+def test_the_same_key_sends_the_first_invitation_once(env: Env) -> None:
+    assert invite_with(env, "row-1").status_code == 202
+    again = invite_with(env, "row-1")
+
+    assert again.status_code == 202 and again.json() == {"status": "accepted"}
+    assert not had_account(again)  # the answer the first call gave
+    assert emails_sent(env) == 1
+    assert len(env.users.creates()) == 1
+
+
+def test_a_repeat_of_the_first_invitation_as_a_resend_sends_nothing(env: Env) -> None:
+    """The review finding: the first call succeeded but its answer was lost, so the caller finds the
+    contact `invited` and asks for a resend with the same key. No second email."""
+    assert invite_with(env, "row-2").status_code == 202
+    env.users.existing = user_json(status="invited")  # the user-service moved them to invited
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    repeated = resend_with(env, "row-2")
+
+    assert repeated.status_code == 200
+    assert emails_sent(env) == 1
+
+
+def test_a_resend_repeated_with_the_same_key_sends_once(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend_with(env, "row-3").status_code == 200
+    assert resend_with(env, "row-3").status_code == 200
+
+    assert emails_sent(env) == 1
+
+
+def test_a_resend_repeated_after_the_person_signed_in_is_still_a_success(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+    assert resend_with(env, "row-4").status_code == 200
+    env.users.existing = user_json(status="active")  # they used the link meanwhile
+
+    repeated = resend_with(env, "row-4")
+
+    assert repeated.status_code == 200  # not the 409 a new resend for an active account gets
+    assert emails_sent(env) == 1
+
+
+def test_another_key_is_another_send(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend_with(env, "row-5").status_code == 200
+    assert resend_with(env, "row-6").status_code == 200  # a restarted step: a new row, a new key
+
+    assert emails_sent(env) == 2
+
+
+def test_without_a_key_every_call_sends(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend(env).status_code == 200
+    assert resend(env).status_code == 200
+
+    assert emails_sent(env) == 2
+
+
+def test_a_failed_attempt_is_not_remembered_so_the_repeat_sends(env: Env) -> None:
+    env.okta["fn"] = lambda _: httpx.Response(500, json={}, headers={"retry-after": "0"})
+    assert invite_with(env, "row-7").status_code == 502
+    assert emails_sent(env) == 0
+
+    env.users.existing = user_json(status="invited")  # moved to invited before Okta failed
+    env.okta["fn"] = okta_user_exists("STAGED")
+    repeated = resend_with(env, "row-7")  # the caller sees an invited contact: a resend
+
+    assert repeated.status_code == 200
+    assert emails_sent(env) == 1
+
+
+def test_the_same_key_for_another_address_is_refused(env: Env) -> None:
+    assert invite_with(env, "row-8").status_code == 202
+
+    other = invite_with(env, "row-8", email="b@example.com")
+
+    assert other.status_code == 422
+    assert other.json()["detail"]["code"] == "idempotency_key_reused"
+    assert emails_sent(env) == 1
+
+
+def test_a_key_that_is_empty_or_too_long_is_refused(env: Env) -> None:
+    assert invite_with(env, "").status_code == 422
+    assert invite_with(env, "k" * 201).status_code == 422
+    assert env.okta_calls == []
+
+
+def test_a_repeat_is_logged_without_the_address_or_the_key(
+    env: Env, failure_logs: list[Any]
+) -> None:
+    assert invite_with(env, "row-secret-9", email="private.person@example.com").status_code == 202
+    failure_logs.clear()  # only the repeat
+
+    again = invite_with(env, "row-secret-9", email="private.person@example.com")
+
+    assert again.status_code == 202
+    replayed = [e for e in failure_logs if e.get("event") == "invitation_replayed"]
+    assert len(replayed) == 1 and replayed[0]["call"] == "invite"
+    assert "private.person" not in str(failure_logs) and "row-secret-9" not in str(failure_logs)

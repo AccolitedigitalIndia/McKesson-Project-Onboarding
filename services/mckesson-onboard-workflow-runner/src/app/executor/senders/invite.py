@@ -162,6 +162,13 @@ class InviteUserSender(ActionSender):
         ``POST /invitationService``, which moves them to ``invited``. Every later send (a retry
         after a temporary failure, a resend, a corrected bounce) finds them ``invited`` and is
         ``POST /invitationService/resend``.
+
+        The choice is made from the contact's status when the send starts, so a repeat of a send
+        that already reached the service (its answer was lost, or this transaction failed after
+        it) takes the resend branch. That is safe because both calls carry the row's idempotency
+        key and the invitation service remembers a key that already sent the email: the repeat
+        gets the first answer and no second email goes out (``app/idempotency.py`` there; it is
+        in that process's memory, so one replica until it moves to a shared store).
         """
         email, status = await self._primary_contact(ctx)
         try:
