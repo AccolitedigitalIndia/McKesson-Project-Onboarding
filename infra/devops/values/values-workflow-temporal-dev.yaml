@@ -34,4 +34,6 @@ services:
       #   TEMPORAL_TLS_CERT_FILE: /mnt/secrets-store/dev-temporal-client-cert
       #   TEMPORAL_TLS_KEY_FILE: /mnt/secrets-store/dev-temporal-client-key
       #   secrets: + { objectName: dev-temporal-ca, envName: TEMPORAL_CA_PEM } (and -client-cert, -client-key)
-      # TEMPORAL_UI_URL (the link on the runner page to the Temporal web UI) is not set: the UI is not exposed yet.
+      # The link on the runner page to a case's workflow in the Temporal web UI: the UI is served through the staff
+      # app at /temporal (bff-internal TEMPORAL_UI_PROXY, values-staff-dev.yaml).
+      TEMPORAL_UI_URL: https://mck.dev-bounteous.com/temporal

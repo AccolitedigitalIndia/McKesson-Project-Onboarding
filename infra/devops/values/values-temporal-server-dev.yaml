@@ -68,9 +68,12 @@ server:
 
 web:
   enabled: true
-  # No open UI: it shows case ids and run history. Put it behind the staff sign-in (oauth2-proxy or the
-  # ingress's auth), never on a public address. Until then reach it with kubectl port-forward.
+  # No open UI: it shows case ids and run history. It has no ingress of its own: staff reach it at /temporal on the
+  # staff host through bff-internal (TEMPORAL_UI_PROXY, read only, runner permission). It must serve under that path.
   ingress: { enabled: false }
+  additionalEnv:
+    - name: TEMPORAL_UI_PUBLIC_PATH
+      value: /temporal
 
 # TLS between the runner and the server (mutual TLS). Each secret is a kubernetes.io/tls secret (tls.crt, tls.key,
 # ca.crt), for instance made by cert-manager. Uncomment both sections to turn it on; serverName must be a name in
