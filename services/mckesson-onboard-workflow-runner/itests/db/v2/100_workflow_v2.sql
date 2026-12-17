@@ -209,12 +209,12 @@ CROSS JOIN (VALUES
   ('intake_submitted', 'The intake form was submitted', '{"event_seen": "portal.intake.submitted"}', 'The primary user submitted the answers: the documents Step 4 needs are known.'),
   ('secondary_users_invited', 'Secondary users were added', '{"event_seen": "portal.secondary_users.invited"}', 'The primary user added contacts.'),
   ('secondary_users_approved', 'Sales approved the contacts', '{"event_seen": "command_center.secondary_users.approved"}', 'Sales approved the contacts the customer added.'),
-  ('documents_complete', 'Every required document passed', '{"event_seen": "portal.documents.complete"}', 'Step 4 finished (a placeholder until Step 4 is built).'),
+  ('documents_complete', 'Every required document is valid', '{"all": [{"document_status": {"document": "w_9", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}, {"document_status": {"document": "credit_application", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}, {"document_status": {"document": "state_license_copy", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}, {"document_status": {"document": "dea_registration_copy", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}, {"document_status": {"document": "attestation_letter", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}]}', 'Each document of the intake set was uploaded, scanned clean and judged Valid by the team that owns it (Step 4). PLACEHOLDER set until the document catalogue (open item Q3) says which documents a case needs; the small intake set is not told apart yet.'),
   ('intake_closed', 'The intake is closed', '{"event_seen": "portal.intake.closed"}', 'The primary user closed the intake task.'),
   ('intake_classified', 'The intake answers are classified', '{"event_seen": "adapters.intake.classified"}', 'The classifier sorted the answers by data group: each team has its part.'),
   ('step3_done', 'Step 3 is done', '{"all": [{"fact": "intake_closed"}, {"fact": "intake_classified"}]}', 'The primary user closed the intake and the classifier sorted the answers.'),
   ('steps_4_to_7_not_built', 'Steps 4 to 7 are not built yet', '{"event_seen": "workflow.steps_4_to_7.not_built"}', 'Never true: keeps the case open until those steps are built.'),
-  ('step4_done', 'Step 4 is done', '{"fact": "documents_complete"}', 'Every required document passed. A placeholder: the event portal.documents.complete stands for the uploads and their validations until Step 4 is built.'),
+  ('step4_done', 'Step 4 is done', '{"fact": "documents_complete"}', 'Every required document is valid: each was uploaded and then judged Valid by its owning team.'),
   ('step5_done', 'Step 5 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
   ('step6_done', 'Step 6 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
   ('step7_done', 'Step 7 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
@@ -291,7 +291,7 @@ CROSS JOIN (VALUES
   ('step_2', 'S02', 'Step 2: Invitation', '{system,onboarding_specialist}', '{"fact": "step2_done"}', 'Step 2', 2,
    'Starts when: Sales released the case. Done when: the customer signed in. The invitation service invites the primary contact (valid 72 hours); a failed call gives a task (retry or terminate). After 48 hours without sign-in the customer gets a reminder and the Onboarding Specialist a task; after 72 hours the link is locked out and a task offers Resend or Terminate; a bounce gives a task to correct the address, then the step restarts. At the release, at the same time, a team lead assigns the case to an Onboarding Specialist and MDM creates the shell account in SAP. Material inputs: contact email. If an input changes: not defined yet.'),
   ('step_3', 'S03', 'Step 3: Customer setup', '{customer,sales}', '{"fact": "step3_done"}', 'Step 3', 3, 'Starts when: the customer signed in. Done when: the primary user closed the intake task and the classifier sorted the answers (a mock). The primary user answers the intake form (the answers decide the required documents), may add secondary users (Sales approves them), and closes the intake once every document of Step 4 has passed.'),
-  ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. Done when: every document passed (a placeholder: the event portal.documents.complete stands for it). The uploads and validations are NOT BUILT YET (see the flow page).'),
+  ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. Done when: every required document is valid. The customer uploads each document (a task for the primary contact); once it scans clean, a separate task goes to the team that owns that document type (config.document_type.owner_role): Valid, or Not valid with a note, which asks the customer to upload it again. The document set is a placeholder until the catalogue exists (open item Q3).'),
   ('step_5', 'S05', 'Step 5: Team review', '{system}', '{"fact": "step5_done"}', 'Step 5', 5, 'Starts when: the intake is classified. NOT BUILT YET (see the flow page).'),
   ('step_6', 'S06', 'Step 6: Order block', '{mdm_specialist}', '{"fact": "step6_done"}', 'Step 6', 6, 'Starts when: Step 5 is done. NOT BUILT YET (see the flow page).'),
   ('step_7', 'S07', 'Step 7: First order and close', '{system}', '{"fact": "step7_done"}', 'Step 7', 7, 'Starts when: Step 6 is done. NOT BUILT YET (see the flow page).')
@@ -299,6 +299,12 @@ CROSS JOIN (VALUES
 ON CONFLICT (workflow_version_uid, step_key) DO UPDATE SET
   code = EXCLUDED.code, name = EXCLUDED.name, who = EXCLUDED.who, done_when = EXCLUDED.done_when, group_label = EXCLUDED.group_label,
   position = EXCLUDED.position, description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
+
+-- the documents Step 4 needs: a stand-in for the catalogue (open item Q3, Connor), all of them for now
+UPDATE config.workflow_step s SET documents = '[{"type": "w_9"}, {"type": "credit_application"}, {"type": "state_license_copy"}, {"type": "dea_registration_copy"}, {"type": "attestation_letter"}]'::jsonb
+FROM config.workflow_version wv, config.workflow w
+WHERE wv.uid = s.workflow_version_uid AND w.uid = wv.workflow_uid
+  AND w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.step_key = 'step_4';
 
 -- when each step starts
 WITH d AS (
