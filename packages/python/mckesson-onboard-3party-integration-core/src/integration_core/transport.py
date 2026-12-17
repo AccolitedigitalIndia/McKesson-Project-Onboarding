@@ -73,6 +73,7 @@ class HttpTransport:
         timeouts: Timeouts | None = None,
         sink: ExchangeSink | None = None,
         audit: AuditConfig | None = None,
+        store_bodies: bool = False,
         limiter: RateLimiter | None = None,
         auth: RequestAuth | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
@@ -85,6 +86,10 @@ class HttpTransport:
         self._timeouts = timeouts or Timeouts()
         self._sink = sink
         self._audit = audit or AuditConfig()
+        # Bodies are archived only when the adapter says its data may be kept (public data, or
+        # cleared by a data-classification decision) AND the framework-wide setting allows it.
+        # Off for a new adapter: its bodies can hold personal data, and the archive keeps 7 years.
+        self._store_bodies = store_bodies and self._audit.store_bodies
         self._limiter = limiter
         self._auth = auth
         # The last three exist so tests can run the retry logic without really waiting.
@@ -274,13 +279,13 @@ class HttpTransport:
             request_body=capture_body(
                 request.content,
                 max_bytes=self._audit.max_body_bytes,
-                store=self._audit.store_bodies,
+                store=self._store_bodies,
             ),
             status_code=response.status_code if response is not None else None,
             response_body=capture_body(
                 response.content,
                 max_bytes=self._audit.max_body_bytes,
-                store=self._audit.store_bodies,
+                store=self._store_bodies,
             )
             if response is not None
             else None,

@@ -52,7 +52,7 @@ class FakeContainer:
         self.closed = True
 
 
-async def test_a_record_is_uploaded_as_json_in_the_configured_tier() -> None:
+async def test_a_record_is_uploaded_as_json_in_the_default_hot_tier() -> None:
     container = FakeContainer()
     sink = BlobExchangeSink(CONFIG, container_client=container)
     sink.start()
@@ -66,7 +66,8 @@ async def test_a_record_is_uploaded_as_json_in_the_configured_tier() -> None:
     body = json.loads(data)
     assert body["schema_version"] == 1 and body["status_code"] == 200 and body["adapter"] == "npi"
     assert container.kwargs[0]["overwrite"] is False
-    assert container.kwargs[0]["standard_blob_tier"].value == "Cold"
+    # written hot: the lifecycle rule moves it to cold after hot_days (no early-deletion charge)
+    assert "standard_blob_tier" not in container.kwargs[0]
     assert container.closed and sink.dropped == 0
 
 

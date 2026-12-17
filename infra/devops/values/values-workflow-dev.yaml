@@ -59,7 +59,8 @@ services:
       # The cluster's egress must allow it on port 443; check from the pod first.
       NPI_MODE: live
       # Archive of every third-party API call (request and response, secrets removed and bodies redacted) to Azure
-      # Blob cold storage (ADR-0010 D8; packages/python/blob-storage), container 3-party-api-logs. Needs the
+      # Blob storage (ADR-0010 D8; packages/python/blob-storage), container 3-party-api-logs. Records are written hot and
+      # the lifecycle rule in infra/terraform/envs/dev/data.tfvars moves them to cold after HOT_DAYS and deletes them. Needs the
       # container and "Storage Blob Data Contributor" for id-workflow-runner-dev on it, both from Terraform
       # (infra/terraform/envs/dev): apply that first, or every upload fails (logged as integration_archive_write_failed;
       # the lookup itself is not affected).

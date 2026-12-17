@@ -37,6 +37,13 @@ class RetryPolicy:
             raise ValueError("delays cannot be negative")
 
 
+def worst_case_seconds(attempt_total: float, policy: RetryPolicy) -> float:
+    """The longest one call can take: every attempt runs to its ceiling (``attempt_total``, from
+    ``Timeouts.total``) and all the retry waiting is used. For checking it against the time the
+    caller allows for the whole call, when the host starts."""
+    return (policy.max_retries + 1) * attempt_total + policy.max_total_wait
+
+
 def is_retryable_status(status_code: int) -> bool:
     return status_code in RETRYABLE_STATUSES
 

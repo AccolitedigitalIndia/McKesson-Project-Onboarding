@@ -101,6 +101,7 @@ module "storage_archive" {
   allowed_ip_ranges         = var.storage_archive.allowed_ip_ranges
   allowed_subnet_ids        = [for s in data.azurerm_subnet.storage_allowed : s.id]
   containers                = var.storage_archive.containers
+  lifecycle_rules           = var.storage_archive.lifecycle_rules
 
   diagnostics_enabled        = var.diagnostics_enabled
   log_analytics_workspace_id = data.azurerm_log_analytics_workspace.this.id

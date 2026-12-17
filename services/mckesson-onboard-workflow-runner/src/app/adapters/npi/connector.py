@@ -79,6 +79,8 @@ def build_npi_connector(
         retry=RetryPolicy(max_retries=settings.max_retries),
         timeouts=settings.timeouts,
         audit=audit,
+        # the registry is public data, so its bodies may be archived (no personal data)
+        store_bodies=True,
         sink=sink,
         limiter=RateLimiter(settings.rate_per_second, settings.rate_burst),
         # None unless NPI_OAUTH_TOKEN_URL is set: the public registry needs no token

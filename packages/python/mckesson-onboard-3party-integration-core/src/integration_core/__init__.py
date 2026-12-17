@@ -12,7 +12,7 @@ from integration_core.errors import (
 )
 from integration_core.exchange import ExchangeRecord, ExchangeSink
 from integration_core.ratelimit import RateLimiter
-from integration_core.retry import RetryPolicy
+from integration_core.retry import RetryPolicy, worst_case_seconds
 from integration_core.transport import HttpTransport, check_status
 
 __all__ = [
@@ -33,4 +33,5 @@ __all__ = [
     "Timeouts",
     "UnexpectedResponseError",
     "check_status",
+    "worst_case_seconds",
 ]

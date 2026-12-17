@@ -102,9 +102,17 @@ once so that adding a vendor is a configuration row, one connector and tests.
      from a case or a log line.
    - **Access, retention and encryption are Azure's.** Read access is an Azure RBAC role on the storage
      account, given to named people; the runner's workload identity may only write. Retention is a blob
-     lifecycle policy, and encryption is the platform's. Nothing in the application scopes the records
+     lifecycle policy (Terraform `lifecycle_rules` on the storage account: written hot, cold after
+   30 days, deleted after 7 years), and encryption is the platform's. Nothing in the application scopes the records
      by tenant or by the `portal.admin` permission. (An earlier version of this ADR stored the records
      in a database table with an admin-only read route; that was dropped.)
+   - **Best-effort, not guaranteed.** A record is lost when the queue (1000) is full, when an upload
+     fails, when shutdown takes more than 10 s, and when a pod restarts with records queued. That
+     protects the vendor call. Where an audit needs completeness, alert on `integration_archive_dropped`
+     and `integration_archive_write_failed`; who watches them is open.
+   - **Bodies are kept per adapter.** `HttpTransport(store_bodies=...)` is false unless the adapter sets
+     it, and `INTEGRATION_AUDIT_STORE_BODIES` can switch every adapter off. An adapter whose bodies hold
+     personal data (identity, DEA, licence) may set it only after a data-classification decision.
    - **It cannot fail a call.** The sink uses a bounded queue, drops and counts on overflow, never
      raises, and logs a failed write as `exchange_archive_failed` with the error class only. It is off
      unless configured (`INTEGRATION_ARCHIVE_ENABLED`, storage account URL, container: proposed names),

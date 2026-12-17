@@ -11,7 +11,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from integration_core import AuditConfig, Timeouts
+from integration_core import AuditConfig, RetryPolicy, Timeouts, worst_case_seconds
 
 from app.callers import KNOWN_CALLERS
 
@@ -23,6 +23,9 @@ DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
 
 
 NPI_DEFAULT_TIMEOUTS = Timeouts(connect=3.0, request=10.0, response=5.0, total=8.0)
+# The catalog timeout of npi.lookup (config.adapter_operation.default_timeout, a released seed). The
+# whole call, every attempt and wait, has to fit in it or the retries can never run.
+NPI_CATALOG_TIMEOUT_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -151,6 +154,23 @@ def _audit_config() -> AuditConfig:
         raise RuntimeError(str(exc)) from None
 
 
+def _check_npi_budget(npi: NpiSettings, send_timeout: int) -> None:
+    """Refuse to start when one NPI call can outlast the time it is given: the catalog timeout and
+    the executor's send timeout. A framework-wide INTEGRATION_TIMEOUT_TOTAL_SECONDS can raise the
+    per-attempt ceiling past the budget without anyone noticing; this is where it is caught."""
+    worst = worst_case_seconds(npi.timeouts.total, RetryPolicy(max_retries=npi.max_retries))
+    if os.environ.get("NPI_OAUTH_TOKEN_URL", "").strip():
+        worst += npi.timeouts.total  # a token request in front of the call
+    budget = min(NPI_CATALOG_TIMEOUT_SECONDS, float(send_timeout))
+    if npi.live and worst > budget:
+        raise RuntimeError(
+            f"the NPI call can take {worst:g} s in the worst case (attempts x "
+            f"NPI_TIMEOUT_TOTAL_SECONDS + retry waits) but only {budget:g} s are allowed (the "
+            "npi.lookup catalog timeout and EXECUTOR_SEND_TIMEOUT_SECONDS): lower "
+            "NPI_TIMEOUT_TOTAL_SECONDS or NPI_MAX_RETRIES"
+        )
+
+
 def _npi_settings() -> NpiSettings:
     defaults = NpiSettings()
     url = os.environ.get("NPI_BASE_URL", defaults.base_url).strip()
@@ -222,6 +242,8 @@ def get_settings() -> Settings:
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Runner must never run where real customers are"
         )
+    npi = _npi_settings()
+    _check_npi_budget(npi, send_timeout)
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
@@ -252,6 +274,6 @@ def get_settings() -> Settings:
         scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
-        npi=_npi_settings(),
+        npi=npi,
         audit=_audit_config(),
     )

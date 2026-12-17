@@ -30,6 +30,9 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
         "NPI_RATE_LIMIT_PER_SECOND",
         "NPI_RATE_LIMIT_BURST",
         "NPI_MAX_RETRIES",
+        "NPI_OAUTH_TOKEN_URL",
+        "INTEGRATION_TIMEOUT_TOTAL_SECONDS",
+        "EXECUTOR_SEND_TIMEOUT_SECONDS",
         "ENVIRONMENT",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -111,3 +114,43 @@ def test_the_audit_is_off_unless_switched_on(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("INTEGRATION_AUDIT_ENABLED", "true")
     monkeypatch.setenv("INTEGRATION_AUDIT_ACCOUNT_URL", "https://a.blob.core.windows.net")
     assert get_settings().audit.enabled is True
+
+
+def test_the_default_timeouts_fit_the_call_budget_when_live(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NPI_MODE", "live")
+    assert get_settings().npi.live  # 3 * 8 + 5 = 29 s, inside the 30 s catalog timeout
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        # a framework-wide total overrides the NPI default without anyone noticing
+        ("INTEGRATION_TIMEOUT_TOTAL_SECONDS", "20"),
+        ("NPI_TIMEOUT_TOTAL_SECONDS", "12"),
+        ("NPI_MAX_RETRIES", "5"),
+        ("EXECUTOR_SEND_TIMEOUT_SECONDS", "20"),
+    ],
+)
+def test_a_live_call_that_can_outlast_its_budget_stops_the_start(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv("NPI_MODE", "live")
+    monkeypatch.setenv(name, value)
+    with pytest.raises(RuntimeError, match="worst case"):
+        get_settings()
+
+
+def test_an_oauth_token_request_counts_against_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NPI_MODE", "live")
+    monkeypatch.setenv("NPI_OAUTH_TOKEN_URL", "https://login.example/token")
+    with pytest.raises(RuntimeError, match="worst case"):  # 29 + 8 > 30
+        get_settings()
+
+
+def test_the_budget_is_not_checked_when_the_lookup_is_not_live(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NPI_TIMEOUT_TOTAL_SECONDS", "25")
+    assert get_settings().npi.timeouts.total == 25.0

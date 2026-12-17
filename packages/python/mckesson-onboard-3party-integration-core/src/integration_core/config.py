@@ -10,7 +10,9 @@ Timeouts, most specific first: ``<VENDOR>_TIMEOUT_<PART>_SECONDS``, then the fra
 
 Audit (``INTEGRATION_AUDIT_*``): whether every attempt is archived, whether bodies are kept, the
 size cap, and how long a record stays in hot storage before it moves to the cold tier and before it
-is deleted. The settings describe the policy; a sink (the Blob sink, not built yet) carries it out.
+is deleted. The Blob sink writes each record to the account's default (hot) tier; the storage
+account's lifecycle rule (``AuditConfig.lifecycle_rule``, applied by Terraform) moves it to the cold
+tier after ``hot_days`` and deletes it after ``delete_after_days``.
 """
 
 from __future__ import annotations

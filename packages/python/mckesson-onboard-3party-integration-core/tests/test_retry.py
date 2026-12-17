@@ -14,6 +14,7 @@ from integration_core.retry import (
     is_retryable_status,
     retry_after_seconds,
     retry_delay,
+    worst_case_seconds,
 )
 
 NOW = 1_000_000.0
@@ -70,6 +71,11 @@ def test_jitter_stays_in_the_upper_half_of_the_range() -> None:
     for _ in range(50):
         wait = retry_delay(None, 1, RetryPolicy(), now=NOW, rng=rng)
         assert 0.5 <= wait <= 1.0
+
+
+def test_the_worst_case_is_every_attempt_to_its_ceiling_plus_all_the_waiting() -> None:
+    assert worst_case_seconds(8.0, RetryPolicy(max_retries=2, max_total_wait=5.0)) == 29.0
+    assert worst_case_seconds(8.0, RetryPolicy(max_retries=0, max_total_wait=5.0)) == 13.0
 
 
 def test_a_bad_policy_is_refused() -> None:

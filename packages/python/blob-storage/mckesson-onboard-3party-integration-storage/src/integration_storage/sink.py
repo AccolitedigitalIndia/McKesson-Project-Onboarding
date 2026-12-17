@@ -115,7 +115,7 @@ class BlobExchangeSink:
         log.info(
             "integration_archive_started",
             container=self._config.container,
-            tier=self._config.blob_tier,
+            tier="account default (hot)",
         )
 
     async def record(self, record: ExchangeRecord) -> None:
@@ -131,10 +131,9 @@ class BlobExchangeSink:
             self._pending += 1
 
     async def _run(self) -> None:
-        from azure.storage.blob import ContentSettings, StandardBlobTier
+        from azure.storage.blob import ContentSettings
 
         assert self._container is not None  # noqa: S101 - set by start()
-        tier = StandardBlobTier(self._config.blob_tier)
         while True:
             record, at = await self._queue.get()
             try:
@@ -142,7 +141,6 @@ class BlobExchangeSink:
                     blob_name(self._config, record, at),
                     _document(record, at),
                     overwrite=False,
-                    standard_blob_tier=tier,
                     content_settings=ContentSettings(content_type="application/json"),
                 )
             except Exception as exc:  # noqa: BLE001 - the uploader must outlive any one record

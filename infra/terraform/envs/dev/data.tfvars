@@ -38,6 +38,19 @@ storage_archive = {
   # 3-party-api-logs: the archive of third-party API calls (workflow-runner, ADR-0010 D8). Review the plan first:
   # the list above was not read, so confirm it only creates this container.
   containers = ["3-party-api-logs"]
+
+  # Retention of the archive (ADR-0010 D8): hot 30 days, then cold, deleted after 7 years. Keep these numbers equal to
+  # INTEGRATION_AUDIT_HOT_DAYS / _DELETE_AFTER_DAYS in the workflow-runner values; the app only writes, this carries it out.
+  # This creates the account's management policy: the plan must show no existing policy being replaced.
+  lifecycle_rules = [
+    {
+      name              = "integration-audit-retention"
+      prefix            = "3-party-api-logs/exchanges/"
+      cold_after_days   = 30
+      cold_tier         = "cold"
+      delete_after_days = 2555
+    }
+  ]
 }
 
 communication = {

@@ -65,6 +65,7 @@ class Fixture:
             audit=kwargs.pop(
                 "audit", AuditConfig(enabled=True, account_url="https://a.blob.core.windows.net")
             ),
+            store_bodies=kwargs.pop("store_bodies", True),
             sleep=sleep,
             rng=random.Random(1),
             clock=lambda: 1_000_000.0,
@@ -236,6 +237,30 @@ async def test_a_json_body_is_recorded() -> None:
     )
     assert "name" in (sink.records[0].request_body or "")
     assert sink.records[0].response_body == '{"id":"done"}'
+
+
+async def test_bodies_are_not_archived_unless_the_adapter_allows_it() -> None:
+    sink = Sink()
+    fx = Fixture(sequence(httpx.Response(200, json={"id": "done"})), sink, store_bodies=False)
+    await fx.transport.request(
+        "POST", URL, operation="x.create", idempotent=False, json={"name": "a"}
+    )
+    record = sink.records[0]
+    assert record.request_body is None and record.response_body is None
+    assert record.status_code == 200  # the metadata is still kept
+
+
+async def test_a_new_transport_does_not_archive_bodies_by_default() -> None:
+    sink = Sink()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
+    transport = HttpTransport(
+        http,
+        adapter="new",
+        sink=sink,
+        audit=AuditConfig(enabled=True, account_url="https://a.blob.core.windows.net"),
+    )
+    await transport.request("GET", URL, operation="new.read", idempotent=True)
+    assert sink.records[0].response_body is None
 
 
 def test_check_status() -> None:
