@@ -12,6 +12,12 @@
 # Temporal replaced the inbox consumer, the action executor and the scheduler (removed in phase 10).
 # The worker still takes events through the event door (POST /events) and still runs the runner page.
 
+# Only the runner (the gRPC port) and bff-internal (the web UI) may reach the Temporal pods; see templates/network-policies.yaml.
+networkPolicies:
+  temporal:
+    enabled: true
+    release: temporal
+
 services:
   workflow-runner:
     config:

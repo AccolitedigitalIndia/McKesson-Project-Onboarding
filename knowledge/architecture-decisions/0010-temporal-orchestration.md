@@ -84,5 +84,6 @@ identity is a Microsoft Entra administrator of the dev PostgreSQL server (`githu
 An administrator can read and change every database on the server, including `onboard`. This is accepted for
 **dev only**, where the identity can only be used by runs of `refs/heads/dev`. In QA and production the role and
 databases stay a one-time manual step (`TEMPORAL_DB_ADMIN` empty, `postgresql_admin` false) until a narrower
-mechanism is chosen. Temporal's frontend has no TLS or NetworkPolicy in dev (any pod in the namespace can reach it):
-both are required before QA.
+mechanism is chosen. Temporal's frontend has no TLS in dev; a NetworkPolicy (chart template `network-policies.yaml`) lets only
+Temporal's own pods, the workflow runner (7233) and bff-internal (the web UI, 8080, served to staff at `/temporal`)
+reach the Temporal pods. Mutual TLS is required before QA.
