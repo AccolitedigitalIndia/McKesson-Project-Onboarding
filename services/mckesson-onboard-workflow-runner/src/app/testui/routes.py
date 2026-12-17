@@ -42,11 +42,11 @@ from app.testui.schemas import (
 
 STATIC = Path(__file__).parent / "static"
 
+log = get_logger(__name__)
+
 page = APIRouter(tags=["test-ui"], include_in_schema=False)
 # The Runner raises any event and moves the clock: administrators and the wf_runner role only. The
 # workflow definition is not here: /configurator needs configurator.access.
-log = get_logger(__name__)
-
 api = APIRouter(prefix="/test-ui/api", tags=["test-ui"], dependencies=[Depends(needs_any(*RUNNER))])
 
 Session = Annotated[AsyncSession, Depends(get_session)]

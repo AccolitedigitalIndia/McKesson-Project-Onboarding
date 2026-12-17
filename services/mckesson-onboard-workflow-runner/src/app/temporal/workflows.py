@@ -21,6 +21,7 @@ with workflow.unsafe.imports_passed_through():
         DELIVER_ACTIVITY,
         EVALUATE_ACTIVITY,
         EXECUTE_ACTIVITY,
+        EXECUTE_TIMEOUT_SECONDS,
         WAKE_SIGNAL,
         EvaluationResult,
         TimerSpec,
@@ -33,7 +34,9 @@ EVALUATE_RETRY = RetryPolicy(maximum_attempts=3)
 EVALUATE_FAILURE_PAUSE = timedelta(seconds=5)
 # execute_action: back-off 1 s to 5 min, at most 5 tries. The activity itself dead-letters the
 # row on the last try; this policy stops Temporal retrying beyond that.
-EXECUTE_TIMEOUT = timedelta(seconds=150)  # longer than the claim of a row (2 x the send timeout)
+EXECUTE_TIMEOUT = timedelta(
+    seconds=EXECUTE_TIMEOUT_SECONDS
+)  # longer than the claim of a row (2 x the send timeout)
 MAX_BACKOFF = timedelta(minutes=5)
 
 

@@ -14,6 +14,11 @@ EXECUTE_ACTIVITY = "execute_action"
 DELIVER_ACTIVITY = "deliver_scheduled_event"
 WAKE_SIGNAL = "wake"
 
+# How long the workflow gives one send (the activity's start-to-close timeout). A row's claim lasts
+# twice the send timeout, so the claim must not outlast this: the send timeout is at most half.
+EXECUTE_TIMEOUT_SECONDS = 150
+MAX_SEND_TIMEOUT_SECONDS = EXECUTE_TIMEOUT_SECONDS // 2
+
 
 def run_url(ui_url: str, namespace: str, case_uid: str) -> str | None:
     """The page of a case's workflow in the Temporal web UI, or None if no UI is configured."""

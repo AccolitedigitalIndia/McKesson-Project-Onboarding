@@ -9,7 +9,9 @@
 #     server's Entra administrator). Delete it as soon as the job is done:
 #       kubectl -n bounteous-mack-onboard-dev create secret generic temporal-admin-token \
 #         --from-literal=token="$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)"
-#   * PGUSER below is that admin's sign-in name: set it with --set-env or edit the value before applying.
+#   * PGUSER and PGHOST below are placeholders (<the admin's sign-in name>, <the server host>): the pipeline
+#     (infra/devops/scripts/temporal-db.sh) fills them from TEMPORAL_DB_ADMIN and TEMPORAL_DB_HOST in the .conf.
+#     Applying the file by hand: edit both values first, or run it through the same sed as the script.
 #
 #   kubectl -n bounteous-mack-onboard-dev apply -f infra/devops/jobs/temporal-db-setup.yaml
 #   kubectl -n bounteous-mack-onboard-dev wait --for=condition=complete job/temporal-db-setup --timeout=180s

@@ -1,4 +1,4 @@
-"""The Temporal side of the runner as one task: connect once, run the worker and the bridge."""
+"""The Temporal side of the runner as one task: connect, run the worker and the bridge, retry."""
 
 from __future__ import annotations
 
@@ -58,12 +58,15 @@ async def _run_once(
     on_client: Callable[[Client], None] | None,
     on_state: Callable[[bool], None] | None,
 ) -> None:
-    """One connection: the worker and the bridge, until ``stop`` or a failure."""
+    """One attempt: connect, run the worker and the bridge, until ``stop`` (returns) or until
+    either ends or fails (raises, so ``run_temporal`` tries again). They run under a stop flag of
+    this attempt, so tearing one attempt down does not stop the next."""
     client = await connect(settings)
     if on_client is not None:
         on_client(client)  # for the routes that wake a case by hand (the dev move-time)
     signal = InboxSignal(settings.listen_dsn)
     await signal.start()
+    attempt_stop = asyncio.Event()
     bridge = asyncio.create_task(
         run_bridge(
             signal,
@@ -71,20 +74,38 @@ async def _run_once(
             settings,
             sessions,
             fallback_seconds=settings.fallback_scan_seconds,
-            stop=stop,
+            stop=attempt_stop,
             adopt_on_start=settings.temporal_adopt_on_start,
         ),
         name="temporal-bridge",
     )
+    worker = asyncio.create_task(
+        run_worker(
+            settings,
+            attempt_stop,
+            client=client,
+            activities=activities,
+            # up only once the worker polls (a namespace that does not exist fails before this)
+            on_started=(lambda: on_state(True)) if on_state is not None else None,
+        ),
+        name="temporal-worker",
+    )
+    outer = asyncio.create_task(stop.wait(), name="temporal-stop")
     try:
-        if on_state is not None:
-            on_state(True)
-        await run_worker(settings, stop, client=client, activities=activities)
+        await asyncio.wait({bridge, worker, outer}, return_when=asyncio.FIRST_COMPLETED)
     finally:
         if on_state is not None:
             on_state(False)
-        stop.set()
+        attempt_stop.set()
         signal.wake()
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(bridge, 10)
+        outer.cancel()
+        for task in (worker, bridge):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait_for(task, 10)
         await signal.close()
+    if stop.is_set():
+        return
+    for task in (worker, bridge):  # the first to have ended while we were not stopping
+        if task.done() and not task.cancelled() and task.exception() is not None:
+            raise task.exception()  # type: ignore[misc]
+    raise RuntimeError("the Temporal worker or bridge ended without being stopped")

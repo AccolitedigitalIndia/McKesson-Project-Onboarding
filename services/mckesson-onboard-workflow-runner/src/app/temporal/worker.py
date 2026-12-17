@@ -42,6 +42,7 @@ async def run_worker(
     stop: asyncio.Event,
     client: Client | None = None,
     activities: Sequence[Callable[..., Any]] | None = None,
+    on_started: Callable[[], None] | None = None,
 ) -> None:
     """Connect, run the worker until ``stop`` is set, then shut it down (running activities are
     given time to finish). A failure to connect ends the task with the error: the caller logs it."""
@@ -61,6 +62,9 @@ async def run_worker(
             namespace=settings.temporal_namespace,
             task_queue=settings.temporal_task_queue,
         )
+        if on_started is not None:
+            on_started()
+        # a fatal worker error cancels this task and is raised out of the ``async with``
         await stop.wait()
     log.info("temporal_worker_stopped", task_queue=settings.temporal_task_queue)
 

@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from app.callers import KNOWN_CALLERS
+from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
 
 MIN_TOKEN_LENGTH = 24
 # Where the Workflow Runner (the test page) may be switched on: where no real customer is.
@@ -157,10 +158,12 @@ def get_settings() -> Settings:
         raise RuntimeError("DATABASE_URL is required")
     tokens = _service_tokens(os.environ.get("WORKFLOW_RUNNER_TOKENS", ""))
     send_timeout = _whole_number("EXECUTOR_SEND_TIMEOUT_SECONDS", "60")
-    if 2 * send_timeout > 150:
-        # EXECUTE_TIMEOUT is 150 s, a claim lasts twice the send timeout: longer lets a retry
-        # start while the first send may still run
-        raise RuntimeError("EXECUTOR_SEND_TIMEOUT_SECONDS must be at most 75")
+    if send_timeout > MAX_SEND_TIMEOUT_SECONDS:
+        # a claim lasts twice the send timeout, the workflow gives a send EXECUTE_TIMEOUT_SECONDS:
+        # a longer claim lets a retry start while the first send may still run
+        raise RuntimeError(
+            f"EXECUTOR_SEND_TIMEOUT_SECONDS must be at most {MAX_SEND_TIMEOUT_SECONDS}"
+        )
     test_ui = os.environ.get("WORKER_TEST_UI", "false").strip().lower() == "true"
     # The Runner lets a person fire events and answer tasks: only where no real customer is. An
     # unset ENVIRONMENT counts as production (ADR-0007), like the other services. "dev" is the
