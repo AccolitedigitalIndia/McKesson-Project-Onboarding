@@ -24,18 +24,24 @@ of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's regi
 
 ## What `deploy.yml` does
 
-1. **prepare**: reads `environments/<env>.conf`, works out the tag (short commit SHA) and which images this
-   environment runs. `web-customer`, `bff-customer` and `db-migrate` always; `user-service`, `invitation-service`,
-   `bff-internal`, `onboard-rules` and `onboard-mcp` only where the environment's values file has
-   `services.<name>.enabled: true`, and `web-internal` only where it has `webInternal.enabled: true` (QA and dev both:
-   five images each today; the staff app and the rule services are off in both, and the dev staff app is still its
-   own hand-run release, `values-staff-dev.yaml`). `web-internal` is built with the customer app's URL
-   (`ingress.singleHost`) baked in.
-2. **build**: those images in parallel, pushed to the environment's registry with that tag. The web image's
+1. **prepare**: reads `environments/<env>.conf`, works out the tag (short commit SHA), the images to build and the
+   images this environment runs.
+   - **Built**: every image in [`environments/images.json`](../environments/images.json), on every run (ten
+     today), whether or not the environment runs it. A new service is added to `images.json` once; whether an
+     environment runs it is decided by its Helm values alone.
+   - **Run**: `web-customer`, `bff-customer` and `db-migrate` always; any other service only where one of the
+     environment's releases has `services.<name>.enabled: true`, and `web-internal` where one has
+     `webInternal.enabled: true` (see "Several releases per environment"). Today dev runs eight (everything but
+     `onboard-rules` and `onboard-mcp`) and QA five (no staff app, worker or rule services). Only these are checked
+     to exist at the tag before the release, so redeploying an older tag works even if it predates a newer image.
+2. **build**: every image in parallel, pushed to the environment's registry with that tag. The web image's
    `VITE_OKTA_ISSUER`, `VITE_OKTA_CLIENT_ID` and `VITE_SIGNIN_TRANSPORT` come from `bffCustomer.config` in the
-   environment's values file, so the browser and the API cannot disagree. The images are built per environment, not
-   promoted: the web image has the environment's Okta app baked in.
-3. **deploy**: check every image exists for the tag, run the `db-migrate` Job, `helm upgrade --install onboarding ...
+   environment's values file, so the browser and the API cannot disagree. `web-internal` is built with the customer
+   app's URL baked in (`https://<ingress.singleHost>`, or `webInternal.customerAppUrl` when `ingress.customerRoutes`
+   is false); where the environment does not run the staff app and gives no such URL, a placeholder is used, and
+   where it does run it, a missing URL fails the build. The images are built per environment, not promoted: the web
+   images have the environment's Okta app and URLs baked in.
+3. **deploy**: check every image the environment runs exists for the tag, run the `db-migrate` Job, `helm upgrade --install onboarding ...
    --set global.registry=... --set global.imageTag=<tag> --wait`, optionally seed, then `GET /api/health` and `/`
    through the public ingress. With Key Vault the Secret `bff-customer-env` is created by the API pod, so on a first
    install the migration runs after the release instead. That works because no readiness probe needs the schema
@@ -58,9 +64,10 @@ staff overlay, then `values-customer-parts-off.yaml`, so the two releases never 
 `onboarding-workflow` (the worker, `values-workflow-dev.yaml` on its own). QA has none.
 
 [`scripts/releases.sh`](../scripts/releases.sh) does the work for both workflows: `render` (every release, no
-cluster), `services` (which services any release enables, so which images to build) and `deploy-extra`. A deploy now:
+cluster), `services` (which services any release enables, so which images the environment runs) and `deploy-extra`.
+A deploy now:
 
-1. builds the images of **every** release at the tag (dev: eight, with the staff app and the worker);
+1. builds **every** image at the tag (all of `images.json`, not only the ones these releases run);
 2. checks that **every release renders** before anything changes (CI runs the same check on every pull request);
 3. migrates, then upgrades the main release as before;
 4. upgrades the extra releases, one after the other, at the same tag. A failure here leaves the customer app already
@@ -71,6 +78,7 @@ missing); to go back further than the extra releases' images, use `helm rollback
 
 `values-rules-dev.yaml` (onboard-rules, onboard-mcp) is written but **not listed** in dev's `EXTRA_RELEASES`: its
 identities and Key Vault secrets do not exist yet, and its header says what to create. Add it to the list once they do.
+Their images are already built and pushed on every run, so listing it is the only change needed.
 
 Manual inputs: `image_tag` (deploy an existing tag without building; a full SHA is accepted and cut to the 7 characters
 the images are tagged with), `migrate` (untick it to roll back to an older build, whose `alembic upgrade head` does
