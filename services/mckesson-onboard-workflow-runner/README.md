@@ -16,6 +16,7 @@ The library holds the decisions; this service holds everything around them:
 | `executor/dispatch.py` | by action type: `create_task`, `call_adapter`, `send_notice`, `flag_change` |
 | `repository/` | reads and writes the `config` and `runtime` tables, and converts rows to and from `workflow_engine` models |
 | `routes/events.py` | **`POST /events`**: the event listener (below) |
+| `routes/invitation_bounces.py` | **`POST /invitation-bounces`**: a bounced invitation email, sent to the cases that wait on it (below) |
 | `schemas.py` | the **input format** of the listener (`EventIn`) |
 | `runtime/inbox_signal.py`, `runtime/inbox.py` | **the signal and the scan**: receive the API's signal and scan the inbox table (below) |
 | `runtime/claim.py` | **the lock**: claims an onboarding with a row lock, so one evaluation runs at a time (below) |
@@ -102,7 +103,7 @@ controller sets. They never arrive here.
 | Variable | |
 |---|---|
 | `DATABASE_URL` | required |
-| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events`: Salesforce, Okta, adapters; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
+| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "...", "bff-customer": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events`: Salesforce, Okta, adapters; `bff-customer` only `POST /invitation-bounces`; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
 | `WORKER_ENABLE_DOCS` | `true` serves FastAPI's `/docs`, `/redoc` and `/openapi.json` (open to anyone, so off by default) |
 | `DB_POOL_SIZE` | default 5 |
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
@@ -202,6 +203,38 @@ are already keyed by data field, and what happens for an event is the prerequisi
 - **The unused columns** above could be dropped from the migration once the transformer's needs are known.
 - **The account** (the site) is not created yet: `create_account` is planned, and needs the start event to say what
   the site is.
+
+## A bounced invitation: `POST /invitation-bounces`
+
+Okta reports that an invitation email bounced. The report names an address, not a case, so the
+customer BFF records it on the user (user-service) and then calls this route with the **user's
+id** and Okta's event id (`user_uid`, `okta_event_id` up to 160 characters, `occurred_at` with a timezone: Okta's `published`; all three required). The runner finds
+the cases that wait on that person and gives each one `okta.invitation.bounced` through the same
+`accept_event` as `POST /events`:
+
+- **Which cases:** a tenant the person belongs to, where they are the **primary** contact, and the
+  invitation step (`S02`, `INVITATION_STEP_CODE`) is **started**: the customer has not signed in
+  (the sign-in ends the step). A held case counts (its events wait for the resume). A case still in
+  Step 1, a finished or cancelled one, and a secondary user's bounce get nothing: a bounce stored
+  early would raise the bounce task the moment Step 2 starts.
+- **One event per case**, key `<okta_event_id>:<case_uid>`: a bounce for a person with two cases
+  reaches both, and the same webhook sent twice changes nothing.
+- **Answer:** `200 {"case_uids": [...]}`; an empty list when no case waits (nothing is stored).
+- **Caller:** only `bff-customer`, with a key of its own that opens no other route (the customer
+  BFF is internet-facing: its key must not open `POST /events`; a leaked key can raise bounce
+  tasks on waiting Step 2 cases, so rotate it with the others). The staff BFF, the `event-source`
+  key and people get a 403.
+- **Late bounces:** a case whose current run of Step 2 began after it is
+  skipped: a late hook for an address that was corrected and invited again is not a new bounce.
+- **The BFF retries:** a connection error or a 5xx is tried again (4 tries in all, 0.5 s, 1 s, 2 s
+  apart; safe because of the per-case key). It stops there: it logs `bounce_not_forwarded` with the
+  Okta event id, and nothing is kept for later (a durable outbox can follow).
+- What follows is the workflow's: the bounce task, and "address corrected" restarts Step 2.
+
+A bounce names an address, not a case. The invitation is sent once per person, so the case is found
+from the tenant: the person is the primary contact and the invitation step is started. The invitation
+sender does not record which case an invitation was for, so a person with two waiting cases would
+get an event on each.
 
 ## How the API triggers the controller: signal, then scan
 
