@@ -40,3 +40,17 @@ The runner supports both with settings only: `TEMPORAL_TLS` with certificate fil
 5. Create the namespace per environment: `temporal operator namespace create onboard-dev --retention 7d`.
 6. Pin the chart and image versions.
 7. Run the Gate 1 tests (`itests/test_temporal_gate1.py`) against that server by setting `TEMPORAL_ADDRESS`.
+
+## What the pipeline does (deploy.yml)
+
+For an environment whose `.conf` has `TEMPORAL_VALUES` (dev today), `deploy.yml` runs, after the main release and before
+the extra releases: `scripts/temporal-db.sh` (creates the Secret `temporal-db` if missing and runs
+`jobs/temporal-db-setup.yaml`, only when `TEMPORAL_DB_ADMIN` names a PostgreSQL Entra administrator the pipeline can act
+as; else that is a one-time manual step), then `releases.sh <env> temporal-deploy` (the pinned `temporal/temporal`
+chart). After the extra releases, `releases.sh <env> temporal-check` fails the run unless the Temporal pods are ready,
+the runner's Temporal namespace exists and the runner logged `temporal_worker_started`. `releases.sh <env> render`
+(also run by CI) renders the Temporal chart with its values, so a chart or values change that no longer fits fails
+before anything is deployed.
+
+Still by hand: making the deploy identity a PostgreSQL Entra administrator (Terraform, `30-cluster`; not written, no
+Terraform on the machine this was written on), and the certificates if TLS is turned on.
