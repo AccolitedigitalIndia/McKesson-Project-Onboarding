@@ -119,6 +119,7 @@ _ALLOWED = {
         "part",
         "clock",
         "clock_root",
+        "generation_of",
     },
     "send_notice": {"variables", "only_if", "when", "rule", "part"},
     "invite_user": {"only_if", "when"},
@@ -320,7 +321,9 @@ def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any],
     return filled, tuple(missing)
 
 
-def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> str:
+def _key(
+    step: Step, action: Action, run_no: int, payload: dict[str, Any], generation: int | None = None
+) -> str:
     # An ``on_event`` action is one send for the event that triggers it: the key is the step, the
     # run, the position and the triggering condition, NOT the payload. Hashing the payload meant a
     # corrected input queued a second send. (What was sent first stands; a correction is a new run.)
@@ -333,7 +336,18 @@ def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> st
     digest = hashlib.sha256(
         json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:16]
-    return f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
+    key = f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
+    # a task that may be asked again (a restart): one send for each version of the decision
+    return key if generation is None else f"{key}:g{generation}"
+
+
+def _generation(action: Action, ctx: EvalContext) -> int | None:
+    """``generation_of``: a decision kind. The action is sent once for each version of that
+    decision, so a restart (a new version) raises a task that was raised before, again."""
+    kind = action.params.get("generation_of")
+    if not kind:
+        return None
+    return int(ctx.state.decision_versions.get(str(kind), 0))
 
 
 def _answers_problems(answers: Any) -> list[str]:
@@ -499,7 +513,7 @@ def plan_actions(
                 target,
                 payload,
                 missing,
-                _key(step, action, run_no, payload),
+                _key(step, action, run_no, payload, _generation(action, ctx)),
                 action.params.get("while_held"),
             )
         )
