@@ -15,6 +15,7 @@ from integration_core import (
     AuditConfig,
     ExchangeSink,
     HttpTransport,
+    OAuthClientCredentials,
     RateLimiter,
     RetryPolicy,
     UnexpectedResponseError,
@@ -80,6 +81,8 @@ def build_npi_connector(
         audit=audit,
         sink=sink,
         limiter=RateLimiter(settings.rate_per_second, settings.rate_burst),
+        # None unless NPI_OAUTH_TOKEN_URL is set: the public registry needs no token
+        auth=OAuthClientCredentials.from_env(ADAPTER, http, timeouts=settings.timeouts),
     )
     return NpiConnector(
         transport, base_url=settings.base_url, api_version=settings.api_version, parser=parser

@@ -138,6 +138,23 @@ vendor sees the sum.
 **Deployment note.** `values-workflow-dev.yaml` says "nothing leaves the cluster". With `NPI_MODE=live` the runner
 calls `npiregistry.cms.hhs.gov` on port 443, so the cluster's egress must allow it. Check it from the pod first.
 
+### Authentication: OAuth client credentials
+
+Every vendor that needs a token uses `OAuthClientCredentials` (`auth.py`) through the transport, so a connector never
+touches a token: `HttpTransport(..., auth=OAuthClientCredentials.from_env("ACME", http))`. It is None when
+`ACME_OAUTH_TOKEN_URL` is unset (the NPI registry is public).
+
+| Variable (`<VENDOR>_OAUTH_`) | Meaning |
+| --- | --- |
+| `TOKEN_URL`, `CLIENT_ID`, `CLIENT_SECRET` | Required together; the URL must be https. The id and secret come from Key Vault. |
+| `SCOPE`, `AUDIENCE` | Optional, sent when set. |
+| `CLIENT_AUTH` | `basic` (default) or `body` (id and secret in the form). |
+| `REFRESH_MARGIN_SECONDS` | Renew this long before expiry (default 60). |
+
+The token is cached and renewed before it expires; one token request at a time. A 401 from the vendor drops the token,
+gets a new one and repeats the call once, then fails as `AuthError`. A token endpoint that refuses the credentials is an
+`AuthError`; one that is down is a `RetryableError`. The token request is not archived and nothing logs a token or secret.
+
 ## What happens when a call fails
 
 | What the vendor does | Error | The runner |

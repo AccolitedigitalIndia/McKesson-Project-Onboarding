@@ -7,6 +7,8 @@
 * the split between "the request never left" (always safe to repeat) and "the request may have
   been processed" (repeated only when the operation is idempotent);
 * the shared error classes (``errors.py``), so the runner never reads a vendor's status code;
+* authentication: with ``auth`` (OAuth client credentials, ``auth.py``) every attempt carries a
+  current token, and a 401 renews it once;
 * the correlation id, an optional idempotency key, and one ``ExchangeRecord`` per attempt
   when the audit (``config.AuditConfig``) is enabled and a sink is given.
 
@@ -29,6 +31,7 @@ from typing import Any
 import httpx
 from mckesson_logging import correlation_headers, get_logger
 
+from integration_core.auth import RequestAuth
 from integration_core.config import AuditConfig, Timeouts
 from integration_core.errors import (
     AuthError,
@@ -71,6 +74,7 @@ class HttpTransport:
         sink: ExchangeSink | None = None,
         audit: AuditConfig | None = None,
         limiter: RateLimiter | None = None,
+        auth: RequestAuth | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
         rng: random.Random | None = None,
         clock: Callable[[], float] | None = None,
@@ -82,6 +86,7 @@ class HttpTransport:
         self._sink = sink
         self._audit = audit or AuditConfig()
         self._limiter = limiter
+        self._auth = auth
         # The last three exist so tests can run the retry logic without really waiting.
         self._sleep = sleep or asyncio.sleep
         self._rng = rng or random.Random()
@@ -128,10 +133,14 @@ class HttpTransport:
         )
         waited = 0.0
         attempt = 0
+        token_renewed = False
         while True:
             attempt += 1
             if self._limiter is not None:
                 await self._limiter.acquire()
+            if self._auth is not None:
+                # per attempt, so a token that expired while we waited is never sent
+                request.headers.update(await self._auth.headers())
             began = time.monotonic()
             response: httpx.Response | None = None
             failure: Exception | None = None
@@ -159,6 +168,17 @@ class HttpTransport:
             )
 
             if response is not None and not is_retryable_status(response.status_code):
+                if response.status_code == 401 and self._auth is not None and not token_renewed:
+                    # the token may have been revoked or expired early: one new token, one more try
+                    token_renewed = True
+                    await self._auth.invalidate()
+                    log.warning(
+                        "integration_token_refused",
+                        adapter=self._adapter,
+                        operation=operation,
+                        duration_ms=duration_ms,
+                    )
+                    continue
                 if response.status_code in (401, 403):
                     raise AuthError(
                         "the credentials were refused",

@@ -1,5 +1,6 @@
 """The shared layer for calling third-party APIs from workflow steps (ADR-0010)."""
 
+from integration_core.auth import OAuthClientCredentials, OAuthConfig, RequestAuth
 from integration_core.config import AuditConfig, Timeouts
 from integration_core.errors import (
     AuthError,
@@ -21,9 +22,12 @@ __all__ = [
     "ExchangeSink",
     "HttpTransport",
     "IntegrationError",
+    "OAuthClientCredentials",
+    "OAuthConfig",
     "OutcomeUnknownError",
     "PermanentError",
     "RateLimiter",
+    "RequestAuth",
     "RetryPolicy",
     "RetryableError",
     "Timeouts",
