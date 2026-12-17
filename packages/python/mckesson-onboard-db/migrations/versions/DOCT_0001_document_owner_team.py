@@ -38,7 +38,9 @@ def _check(table: str, name: str, values: str) -> None:
 
 def upgrade() -> None:
     op.execute("ALTER TABLE config.document_type ADD COLUMN IF NOT EXISTS owner_role text")
-    op.execute("ALTER TABLE config.document_type DROP CONSTRAINT IF EXISTS document_type_owner_role_ck")
+    op.execute(
+        "ALTER TABLE config.document_type DROP CONSTRAINT IF EXISTS document_type_owner_role_ck"
+    )
     op.execute(
         "ALTER TABLE config.document_type ADD CONSTRAINT document_type_owner_role_ck "
         "CHECK (owner_role IS NULL OR owner_role ~ '^[a-z][a-z0-9_.]*$')"
@@ -62,5 +64,7 @@ def downgrade() -> None:
             f"UPDATE {table} SET validation_status = 'discrepancy' WHERE validation_status = 'rejected'"
         )
         _check(table, name, _OLD)
-    op.execute("ALTER TABLE config.document_type DROP CONSTRAINT IF EXISTS document_type_owner_role_ck")
+    op.execute(
+        "ALTER TABLE config.document_type DROP CONSTRAINT IF EXISTS document_type_owner_role_ck"
+    )
     op.execute("ALTER TABLE config.document_type DROP COLUMN IF EXISTS owner_role")

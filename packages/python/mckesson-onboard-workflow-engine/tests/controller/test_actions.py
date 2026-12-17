@@ -393,7 +393,9 @@ def test_customer_type_in_decides_by_the_type_of_the_onboarding() -> None:
 def test_generation_of_sends_a_task_again_for_each_version_of_a_decision() -> None:
     def ask() -> dict[str, Any]:
         task = action(
-            "create_task", 1, {"title": "Review", "when": {"event_seen": "e.start"}, "generation_of": "k"}
+            "create_task",
+            1,
+            {"title": "Review", "when": {"event_seen": "e.start"}, "generation_of": "k"},
         )
         task["fires_when"] = "on_event"
         return task
