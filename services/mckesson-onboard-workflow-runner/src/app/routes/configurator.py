@@ -411,7 +411,7 @@ async def put_task_clock(
     it live."""
     repo = repo_of(session, actor)
     code = await _draft_step(repo, step_id)
-    problems = await repo.task_clock_problems(step_id, body)
+    problems = await repo.task_clock_problems(step_id, body, name)
     if problems:
         raise ApiError(422, "task_clock_not_valid", problems[0])
     await repo.put_task_clock(step_id, code, name, body)

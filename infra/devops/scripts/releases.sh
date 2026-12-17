@@ -155,6 +155,10 @@ case "$mode" in
     fi
     # The runner (an extra release) needs the server, so this runs before deploy-extra. Needs the Secret
     # temporal-db (the role's password) and the role and databases: infra/devops/jobs/temporal-db-setup.yaml.
+    if ! kubectl -n "$NAMESPACE" get secret temporal-db >/dev/null 2>&1; then
+      echo "::error::the Secret temporal-db is missing in $NAMESPACE: Temporal's role and databases were not prepared. Set TEMPORAL_DB_ADMIN in $env.conf (the pipeline does it) or do the one-time manual step in infra/devops/jobs/temporal-db-setup.yaml, then run again."
+      exit 1
+    fi
     temporal_repo
     helm upgrade --install "$temporal_release" temporal/temporal --version "${TEMPORAL_CHART_VERSION:?}" \
       -n "$NAMESPACE" -f "$values_dir/$TEMPORAL_VALUES" --wait --timeout 10m
@@ -173,18 +177,23 @@ case "$mode" in
     done
     ns_name=${TEMPORAL_NAMESPACE_NAME:-}
     if [ -n "$ns_name" ]; then
-      if kubectl -n "$NAMESPACE" exec "deploy/$temporal_release-admintools" -- \
-        temporal operator namespace list --address "$temporal_release-frontend:7233" 2>/dev/null |
-        grep -Eq "NamespaceInfo.Name +$ns_name[[:space:]]*\$"; then
-        echo "ok: Temporal namespace $ns_name exists"
+      # Capture first: `grep -q` closing the pipe early can fail the pipeline under pipefail.
+      if listed=$(kubectl -n "$NAMESPACE" exec "deploy/$temporal_release-admintools" -- \
+        temporal operator namespace list --address "$temporal_release-frontend:7233" 2>&1); then
+        if grep -Eq "NamespaceInfo.Name +$ns_name[[:space:]]*\$" <<<"$listed"; then
+          echo "ok: Temporal namespace $ns_name exists"
+        else
+          echo "::error::the Temporal namespace $ns_name does not exist"; fail=1
+        fi
       else
-        echo "::error::the Temporal namespace $ns_name does not exist"; fail=1
+        echo "::error::could not list the Temporal namespaces (admintools exec failed): ${listed//$'\n'/ }"; fail=1
       fi
     fi
     # The runner takes a moment to connect after its rollout: look for up to a minute.
     started=false
     for _ in $(seq 1 12); do
-      if kubectl -n "$NAMESPACE" logs deploy/workflow-runner --tail=1000 2>/dev/null | grep -q temporal_worker_started; then
+      runner_log=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --tail=1000 2>/dev/null || true)
+      if grep -q temporal_worker_started <<<"$runner_log"; then
         started=true; break
       fi
       sleep 5

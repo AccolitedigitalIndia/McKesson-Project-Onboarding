@@ -53,7 +53,12 @@ token=$(az account get-access-token --resource-type oss-rdbms --query accessToke
 echo "::add-mask::$token"
 kubectl -n "$NAMESPACE" create secret generic temporal-admin-token --from-literal=token="$token" >/dev/null
 
-sed "s|<the admin's sign-in name>|$TEMPORAL_DB_ADMIN|" "$root/infra/devops/jobs/temporal-db-setup.yaml" |
+if ! [[ "${TEMPORAL_DB_HOST:-}" =~ ^[A-Za-z0-9.-]+$ ]]; then
+  echo "::error::TEMPORAL_DB_HOST is not set (or not a host name) in $env.conf."
+  exit 1
+fi
+
+sed -e "s|<the admin's sign-in name>|$TEMPORAL_DB_ADMIN|" -e "s|<the server host>|$TEMPORAL_DB_HOST|" "$root/infra/devops/jobs/temporal-db-setup.yaml" |
   kubectl -n "$NAMESPACE" apply -f -
 if kubectl -n "$NAMESPACE" wait --for=condition=complete job/temporal-db-setup --timeout=240s; then
   kubectl -n "$NAMESPACE" logs job/temporal-db-setup | tail -8

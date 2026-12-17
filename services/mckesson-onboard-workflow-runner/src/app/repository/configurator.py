@@ -13,6 +13,7 @@ No function here does I/O other than SQL. Nothing is committed: the route commit
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any
 
@@ -898,7 +899,7 @@ class ConfiguratorRepository:
         }
 
     async def task_clock_problems(
-        self, step_uid: uuid.UUID, clock: taskclocks.TaskClock
+        self, step_uid: uuid.UUID, clock: taskclocks.TaskClock, name: str | None = None
     ) -> list[str]:
         """What the clock names that does not exist or cannot take a clock: the task action, a
         calendar."""
@@ -908,6 +909,16 @@ class ConfiguratorRepository:
             problems.append(f"action {clock.task_position} of the step is not a create_task action")
         elif "clock_root" in task["params"]:
             problems.append("a clock cannot be put on a task that a clock made")
+        elif task["fires_when"] == "on_event" and task["params"].get("when") is None:
+            problems.append("the task is on_event but has no 'when': a clock needs a start")
+        if name is not None:
+            # a chain's levels are <name>, <name>_l1 ...: no other clock may use one of those names
+            for other in await self.task_clocks(step_uid):
+                if other != name and (
+                    re.fullmatch(re.escape(name) + r"_l\d+", other)
+                    or re.fullmatch(re.escape(other) + r"_l\d+", name)
+                ):
+                    problems.append(f"the clock name {name!r} collides with the clock {other!r}")
         calendars: set[str] = set()
         node: Any = clock
         while node is not None:

@@ -1,7 +1,7 @@
 # Self-hosted Temporal server for the dev cluster, with the official chart (helm repo add temporal
 # https://go.temporal.io/helm-charts). Pinned: chart 1.9.0 (server and admin-tools 1.32.3, web UI 2.59.0).
 # Rendered with `helm template` against chart 1.9.0 (the values schema changed at 1.0: the cassandra, elasticsearch,
-# prometheus and grafana sub-charts and `server.config.persistence.default.sql` no longer exist). NOT run in a cluster.
+# prometheus and grafana sub-charts and `server.config.persistence.default.sql` no longer exist). Installed by the pipeline (releases.sh temporal-deploy).
 #
 #   helm upgrade --install temporal temporal/temporal -n bounteous-mack-onboard-dev \
 #     -f infra/devops/values/values-temporal-server-dev.yaml --version 1.9.0
@@ -11,8 +11,8 @@
 #     Server (not the onboarding database), and the Kubernetes secret `temporal-db` holds the role's password under the
 #     key `password` (created in the cluster by temporal-db.sh with a random value; not in Key Vault). Fill in the host below.
 #   * numHistoryShards cannot be changed after the first install. 512 is the chart's default and is plenty for dev.
-#   * TLS (see the commented block at the end): values-workflow-temporal-dev.yaml turns TLS on for the runner. For a
-#     first test either enable server.tls.frontend here too, or set TEMPORAL_TLS to "false" in that overlay.
+#   * TLS (see the commented block at the end): values-workflow-temporal-dev.yaml has TLS off for the runner (the first dev
+#     test), so leave server.tls.frontend off here too; turn both on together.
 
 server:
   replicaCount: 1

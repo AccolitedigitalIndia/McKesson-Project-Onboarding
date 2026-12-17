@@ -15,12 +15,12 @@ postgresql = {
   # Not set on purpose: no high availability, the system-managed maintenance window, and the existing admin
   # login and password (Terraform never touches them on this server).
 
-  # Charset and collation are fixed at creation. These are Azure's defaults; if the plan says the database
-  # must be replaced, set them to the database's real values.
   # azure.extensions on the server. BTREE_GIST was already set; BTREE_GIN is for Temporal's visibility schema
   # (set by hand on 2026-12-17, so the first plan after this change imports the parameter, or shows no change).
   allowed_extensions = ["BTREE_GIST", "BTREE_GIN"]
 
+  # Charset and collation are fixed at creation. These are Azure's defaults; if the plan says the database
+  # must be replaced, set them to the database's real values.
   databases = {
     onboard = {}
 

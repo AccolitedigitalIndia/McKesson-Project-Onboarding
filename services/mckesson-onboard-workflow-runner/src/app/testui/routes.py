@@ -14,6 +14,7 @@ from typing import Annotated
 from authz_core import public, trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
+from mckesson_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.simulated import has_a_hin
@@ -44,6 +45,8 @@ STATIC = Path(__file__).parent / "static"
 page = APIRouter(tags=["test-ui"], include_in_schema=False)
 # The Runner raises any event and moves the clock: administrators and the wf_runner role only. The
 # workflow definition is not here: /configurator needs configurator.access.
+log = get_logger(__name__)
+
 api = APIRouter(prefix="/test-ui/api", tags=["test-ui"], dependencies=[Depends(needs_any(*RUNNER))])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -118,7 +121,15 @@ async def move_time(
     client = request.app.state.temporal_client
     if client is not None and moved:
         # the workflow keeps a timer for each event at its old time: have it look again now
-        await wake_case(client, request.app.state.temporal_settings, str(onboarding_id))
+        try:
+            await wake_case(client, request.app.state.temporal_settings, str(onboarding_id))
+        except Exception as exc:
+            # the move is committed: report it, the bridge's next pass wakes the case
+            log.warning(
+                "workflow_wake_failed",
+                case_uid=str(onboarding_id),
+                error_type=type(exc).__name__,
+            )
     return {"events_moved": moved, "events_delivered": delivered}
 
 

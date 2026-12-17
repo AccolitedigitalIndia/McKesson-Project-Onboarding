@@ -106,7 +106,7 @@ class OnboardingWorkflow:
             self._wake = True
         except ActivityError:
             # delivery gave up (the activity itself sets a bad event aside): look at the case again
-            workflow.logger.warning("timer_delivery_failed scheduled_event_id=%s", spec.id)
+            workflow.logger.warning("timer_delivery_failed", extra={"scheduled_event_id": spec.id})
             self._wake = True
         finally:
             self._timers.pop(key, None)
@@ -128,7 +128,7 @@ class OnboardingWorkflow:
                 )
             except ActivityError:
                 # the events stay new in PostgreSQL: pause (a durable timer), then look again
-                workflow.logger.warning("evaluation_failed case_uid=%s", case_uid)
+                workflow.logger.warning("evaluation_failed", extra={"case_uid": case_uid})
                 await workflow.sleep(EVALUATE_FAILURE_PAUSE)
                 self._wake = True
                 continue
@@ -151,7 +151,7 @@ class OnboardingWorkflow:
                         # a send that gave up must not end the case: the controller sees the
                         # failure (an event) at the next look and decides
                         workflow.logger.warning(
-                            "action_gave_up case_uid=%s action_id=%s", case_uid, action_id
+                            "action_gave_up", extra={"case_uid": case_uid, "action_id": action_id}
                         )
                     elif isinstance(outcome, BaseException):
                         raise outcome
