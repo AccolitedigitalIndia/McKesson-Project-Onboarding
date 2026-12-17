@@ -22,6 +22,8 @@ log = get_logger(__name__)
 # How long to wait before trying again after the server was away or the worker failed.
 RETRY_PAUSE_SECONDS = 5.0
 MAX_RETRY_PAUSE_SECONDS = 60.0
+# How long the worker and the bridge get to finish when an attempt ends (the app waits 30 s).
+TEARDOWN_SECONDS = 10.0
 
 
 async def run_temporal(
@@ -29,21 +31,24 @@ async def run_temporal(
     stop: asyncio.Event,
     sessions: async_sessionmaker[AsyncSession],
     activities: Sequence[Callable[..., Any]],
-    on_client: Callable[[Client], None] | None = None,
+    on_client: Callable[[Client | None], None] | None = None,
     on_state: Callable[[bool], None] | None = None,
 ) -> None:
     """Run until ``stop`` is set, and keep running: a server that is away at start, or a worker that
     fails later, is logged (``temporal_unavailable``, ERROR) and tried again with a growing pause,
-    so a Temporal outage is seen when it happens and ends by itself. ``on_state`` is told whether
-    the worker is up (shown by ``/ready``)."""
-    pause = RETRY_PAUSE_SECONDS
+    so a Temporal outage is seen when it happens and ends by itself. The pause starts again at the
+    first value once an attempt has got as far as a running worker. ``on_state`` is told whether the
+    worker is up (shown by ``/ready``); ``on_client`` gets the client, and None when it is gone."""
+    first_pause = RETRY_PAUSE_SECONDS
+    pause = first_pause
     while not stop.is_set():
+        started = asyncio.Event()
         try:
-            await _run_once(settings, stop, sessions, activities, on_client, on_state)
+            await _run_once(settings, stop, sessions, activities, on_client, on_state, started)
             return
         except Exception:
-            if on_state is not None:
-                on_state(False)
+            if started.is_set():
+                pause = first_pause  # it ran: this is a new outage, not a longer one
             log.error("temporal_unavailable", retry_in_seconds=pause, exc_info=True)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), pause)
@@ -55,57 +60,81 @@ async def _run_once(
     stop: asyncio.Event,
     sessions: async_sessionmaker[AsyncSession],
     activities: Sequence[Callable[..., Any]],
-    on_client: Callable[[Client], None] | None,
+    on_client: Callable[[Client | None], None] | None,
     on_state: Callable[[bool], None] | None,
+    started: asyncio.Event,
 ) -> None:
     """One attempt: connect, run the worker and the bridge, until ``stop`` (returns) or until
     either ends or fails (raises, so ``run_temporal`` tries again). They run under a stop flag of
-    this attempt, so tearing one attempt down does not stop the next."""
+    this attempt, so tearing one attempt down does not stop the next. ``started`` is set once the
+    worker is running."""
     client = await connect(settings)
-    if on_client is not None:
-        on_client(client)  # for the routes that wake a case by hand (the dev move-time)
     signal = InboxSignal(settings.listen_dsn)
-    await signal.start()
     attempt_stop = asyncio.Event()
-    bridge = asyncio.create_task(
-        run_bridge(
-            signal,
-            client,
-            settings,
-            sessions,
-            fallback_seconds=settings.fallback_scan_seconds,
-            stop=attempt_stop,
-            adopt_on_start=settings.temporal_adopt_on_start,
-        ),
-        name="temporal-bridge",
-    )
-    worker = asyncio.create_task(
-        run_worker(
-            settings,
-            attempt_stop,
-            client=client,
-            activities=activities,
-            # up only once the worker polls (a namespace that does not exist fails before this)
-            on_started=(lambda: on_state(True)) if on_state is not None else None,
-        ),
-        name="temporal-worker",
-    )
-    outer = asyncio.create_task(stop.wait(), name="temporal-stop")
+    tasks: set[asyncio.Task[None]] = set()
+    outer: asyncio.Task[Any] | None = None
+
+    def worker_started() -> None:
+        if attempt_stop.is_set():
+            return  # the attempt is already being torn down: do not report up again
+        started.set()
+        if on_state is not None:
+            on_state(True)
+
     try:
+        if on_client is not None:
+            on_client(client)  # for the routes that wake a case by hand (the dev move-time)
+        await signal.start()
+        bridge = asyncio.create_task(
+            run_bridge(
+                signal,
+                client,
+                settings,
+                sessions,
+                fallback_seconds=settings.fallback_scan_seconds,
+                stop=attempt_stop,
+                adopt_on_start=settings.temporal_adopt_on_start,
+            ),
+            name="temporal-bridge",
+        )
+        worker = asyncio.create_task(
+            run_worker(
+                settings,
+                attempt_stop,
+                client=client,
+                activities=activities,
+                on_started=worker_started,
+            ),
+            name="temporal-worker",
+        )
+        tasks = {bridge, worker}
+        outer = asyncio.create_task(stop.wait(), name="temporal-stop")
         await asyncio.wait({bridge, worker, outer}, return_when=asyncio.FIRST_COMPLETED)
     finally:
-        if on_state is not None:
-            on_state(False)
+        # Stop both, give them a bounded time together, then cancel what is left. A cancel of this
+        # task is not swallowed: it propagates after the cleanup.
         attempt_stop.set()
         signal.wake()
-        outer.cancel()
-        for task in (worker, bridge):
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await asyncio.wait_for(task, 10)
-        await signal.close()
+        if outer is not None:
+            outer.cancel()
+        try:
+            if tasks:
+                _done, pending = await asyncio.wait(tasks, timeout=TEARDOWN_SECONDS)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.wait(pending, timeout=TEARDOWN_SECONDS)
+            with contextlib.suppress(Exception):
+                await signal.close()
+        finally:
+            # only now: nothing can report "up" any more, and the client is dead
+            if on_state is not None:
+                on_state(False)
+            if on_client is not None:
+                on_client(None)
     if stop.is_set():
         return
-    for task in (worker, bridge):  # the first to have ended while we were not stopping
+    for task in tasks:  # the first to have ended while we were not stopping
         if task.done() and not task.cancelled() and task.exception() is not None:
             raise task.exception()  # type: ignore[misc]
     raise RuntimeError("the Temporal worker or bridge ended without being stopped")

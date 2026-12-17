@@ -15,9 +15,11 @@ DELIVER_ACTIVITY = "deliver_scheduled_event"
 WAKE_SIGNAL = "wake"
 
 # How long the workflow gives one send (the activity's start-to-close timeout). A row's claim lasts
-# twice the send timeout, so the claim must not outlast this: the send timeout is at most half.
+# twice the send timeout and a retry may start the moment a claim expires, so the claim must end
+# well before the activity does: CLAIM_MARGIN_SECONDS of room, send timeout at most half the rest.
 EXECUTE_TIMEOUT_SECONDS = 150
-MAX_SEND_TIMEOUT_SECONDS = EXECUTE_TIMEOUT_SECONDS // 2
+CLAIM_MARGIN_SECONDS = 30
+MAX_SEND_TIMEOUT_SECONDS = (EXECUTE_TIMEOUT_SECONDS - CLAIM_MARGIN_SECONDS) // 2
 
 
 def run_url(ui_url: str, namespace: str, case_uid: str) -> str | None:
