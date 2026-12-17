@@ -7,6 +7,10 @@
 #   releases.sh <env> services         JSON array of the services every release enables (what images are needed)
 #   releases.sh <env> deploy-extra     helm upgrade --install every EXTRA release, all at once (needs REGISTRY, TAG,
 #                                      NAMESPACE, a kubeconfig); the main release is deployed by deploy.yml itself
+#   releases.sh <env> temporal-deploy  install or upgrade the Temporal server (TEMPORAL_* in the .conf; nothing when
+#                                      TEMPORAL_VALUES is empty). Needs NAMESPACE and a kubeconfig
+#   releases.sh <env> temporal-check   the Temporal pods are ready, the Temporal namespace exists, and the runner
+#                                      logged temporal_worker_started. Needs NAMESPACE and a kubeconfig
 #
 # EXTRA_RELEASES is a space-separated list of <release>=<values file>[,<values file>...]; the files are layered in
 # order (later wins), exactly as `helm -f a -f b` does:
@@ -15,7 +19,7 @@
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-  echo "usage: $0 <env> render|services|deploy-extra" >&2
+  echo "usage: $0 <env> render|services|deploy-extra|temporal-deploy|temporal-check" >&2
   exit 2
 fi
 env=$1 mode=$2
@@ -34,6 +38,12 @@ set +a
 chart=infra/devops/charts/onboarding
 values_dir=infra/devops/values
 main_release=${RELEASE:-onboarding}
+
+temporal_release=${TEMPORAL_RELEASE:-temporal}
+temporal_repo() {
+  helm repo add temporal https://go.temporal.io/helm-charts --force-update >/dev/null
+  helm repo update temporal >/dev/null
+}
 
 # Prints "<release> <file>[ <file>...]" for the main release, then one line per extra release.
 releases() {
@@ -79,6 +89,18 @@ case "$mode" in
         status=1
       fi
     done < <(releases)
+    # The Temporal server (an external chart): its values must render with the pinned chart, or a chart upgrade that
+    # changes the values layout is found here, not in the cluster.
+    if [ -n "${TEMPORAL_VALUES:-}" ]; then
+      temporal_repo
+      if out=$(helm template "$temporal_release" temporal/temporal --version "${TEMPORAL_CHART_VERSION:?}" \
+        -n "${NAMESPACE:-ns}" -f "$values_dir/$TEMPORAL_VALUES" </dev/null 2>&1 >/dev/null); then
+        echo "ok: temporal server renders (chart $TEMPORAL_CHART_VERSION, $TEMPORAL_VALUES)"
+      else
+        echo "::error::the Temporal server does not render: ${out//$'\n'/ }"
+        status=1
+      fi
+    fi
     exit $status
     ;;
 
@@ -125,8 +147,67 @@ case "$mode" in
     exit "$failed"
     ;;
 
+  temporal-deploy)
+    : "${NAMESPACE:?}"
+    if [ -z "${TEMPORAL_VALUES:-}" ]; then
+      echo "::notice::No Temporal in $env (TEMPORAL_VALUES is empty)."
+      exit 0
+    fi
+    # The runner (an extra release) needs the server, so this runs before deploy-extra. Needs the Secret
+    # temporal-db (the role's password) and the role and databases: infra/devops/jobs/temporal-db-setup.yaml.
+    if ! kubectl -n "$NAMESPACE" get secret temporal-db >/dev/null 2>&1; then
+      echo "::error::the Secret temporal-db is missing in $NAMESPACE: Temporal's role and databases were not prepared. Set TEMPORAL_DB_ADMIN in $env.conf (the pipeline does it) or do the one-time manual step in infra/devops/jobs/temporal-db-setup.yaml, then run again."
+      exit 1
+    fi
+    temporal_repo
+    helm upgrade --install "$temporal_release" temporal/temporal --version "${TEMPORAL_CHART_VERSION:?}" \
+      -n "$NAMESPACE" -f "$values_dir/$TEMPORAL_VALUES" --wait --timeout 10m
+    ;;
+
+  temporal-check)
+    : "${NAMESPACE:?}"
+    [ -n "${TEMPORAL_VALUES:-}" ] || exit 0
+    fail=0
+    for part in frontend history matching worker; do
+      if kubectl -n "$NAMESPACE" rollout status "deploy/$temporal_release-$part" --timeout=300s; then
+        echo "ok: $temporal_release-$part is ready"
+      else
+        echo "::error::$temporal_release-$part is not ready"; fail=1
+      fi
+    done
+    ns_name=${TEMPORAL_NAMESPACE_NAME:-}
+    if [ -n "$ns_name" ]; then
+      # Capture first: `grep -q` closing the pipe early can fail the pipeline under pipefail.
+      if listed=$(kubectl -n "$NAMESPACE" exec "deploy/$temporal_release-admintools" -- \
+        temporal operator namespace list --address "$temporal_release-frontend:7233" 2>&1); then
+        if grep -Eq "NamespaceInfo.Name +$ns_name[[:space:]]*\$" <<<"$listed"; then
+          echo "ok: Temporal namespace $ns_name exists"
+        else
+          echo "::error::the Temporal namespace $ns_name does not exist"; fail=1
+        fi
+      else
+        echo "::error::could not list the Temporal namespaces (admintools exec failed): ${listed//$'\n'/ }"; fail=1
+      fi
+    fi
+    # The runner takes a moment to connect after its rollout: look for up to a minute.
+    started=false
+    for _ in $(seq 1 12); do
+      runner_log=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --tail=1000 2>/dev/null || true)
+      if grep -q temporal_worker_started <<<"$runner_log"; then
+        started=true; break
+      fi
+      sleep 5
+    done
+    if $started; then
+      echo "ok: the workflow runner logged temporal_worker_started"
+    else
+      echo "::error::the workflow runner did not log temporal_worker_started"; fail=1
+    fi
+    exit "$fail"
+    ;;
+
   *)
-    echo "usage: $0 <env> render|services|deploy-extra" >&2
+    echo "usage: $0 <env> render|services|deploy-extra|temporal-deploy|temporal-check" >&2
     exit 2
     ;;
 esac

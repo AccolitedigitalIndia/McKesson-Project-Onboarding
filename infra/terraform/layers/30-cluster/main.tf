@@ -144,3 +144,24 @@ module "github_deploy" {
   cluster_id            = module.aks.id
   namespace             = var.github_deploy.namespace
 }
+
+# The deploy identity as a PostgreSQL administrator (Microsoft Entra), so the pipeline can create Temporal's role and
+# databases from inside the cluster (infra/devops/scripts/temporal-db.sh). Its sign-in name is the identity's name:
+# TEMPORAL_DB_ADMIN in infra/devops/environments/<env>.conf. The server comes from 20-data.
+data "azurerm_postgresql_flexible_server" "this" {
+  count = try(var.github_deploy.postgresql_admin, false) ? 1 : 0
+
+  name                = local.names.postgresql
+  resource_group_name = data.azurerm_resource_group.this.name
+}
+
+resource "azurerm_postgresql_flexible_server_active_directory_administrator" "github_deploy" {
+  count = try(var.github_deploy.postgresql_admin, false) ? 1 : 0
+
+  server_name         = data.azurerm_postgresql_flexible_server.this[0].name
+  resource_group_name = data.azurerm_resource_group.this.name
+  tenant_id           = data.azurerm_client_config.current.tenant_id
+  object_id           = module.github_deploy[0].principal_id
+  principal_name      = format(module.conventions.identity_name_format, "github-deploy")
+  principal_type      = "ServicePrincipal"
+}

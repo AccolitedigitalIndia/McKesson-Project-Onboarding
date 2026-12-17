@@ -375,3 +375,36 @@ def test_an_identifier_source_must_name_a_type() -> None:
     with pytest.raises(SnapshotError) as caught:
         parse_snapshot(snapshot_with(bad))
     assert any("identifier source names a type" in p for p in caught.value.problems)
+
+
+def test_customer_type_in_decides_by_the_type_of_the_onboarding() -> None:
+    notice = action(
+        "send_notice",
+        1,
+        {"only_if": {"customer_type_in": ["gpo", "ltc_facility"]}},
+        template="t",
+        audience="customer",
+    )
+    assert len(plan(snapshot_with(notice))) == 1, "the state is a gpo"
+    other = OnboardingState(attributes={"customer_type": "other"})
+    assert plan(snapshot_with(notice), other) == []
+
+
+def test_generation_of_sends_a_task_again_for_each_version_of_a_decision() -> None:
+    def ask() -> dict[str, Any]:
+        task = action(
+            "create_task",
+            1,
+            {"title": "Review", "when": {"event_seen": "e.start"}, "generation_of": "k"},
+        )
+        task["fires_when"] = "on_event"
+        return task
+
+    def keys(version: int) -> str:
+        state = OnboardingState(
+            events_seen=frozenset({"e.start"}), decision_versions={"k": version}
+        )
+        return plan(snapshot_with(ask()), state, when="on_event")[0].idempotency_key
+
+    assert keys(1) == keys(1)
+    assert keys(1) != keys(2), "a restart is a new version of the decision: asked again"
