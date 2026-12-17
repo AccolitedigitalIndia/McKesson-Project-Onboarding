@@ -1,7 +1,7 @@
 # ruff: noqa: E501
 """Migrations CCD_0003 and CCD_0004: the columns and the table the Command Center dashboard needs.
 
-CCD_0003 adds ``case_number`` and ``priority_score`` (``runtime.onboarding_case``), ``due_at``
+CCD_0003 adds ``priority_score`` (``runtime.onboarding_case``), ``due_at``
 (``runtime.exception_instance``), ``read_at`` (``runtime.outbox_action``) and ``action_label``
 (``config.notification_template``). CCD_0004 adds ``runtime.sync_run``. The behaviour tests run in a
 transaction that is rolled back; the round-trip test downgrades and upgrades the shared test database
@@ -11,7 +11,6 @@ transaction that is rolled back; the round-trip test downgrades and upgrades the
 from __future__ import annotations
 
 import importlib.util
-import re
 from pathlib import Path
 
 import pytest
@@ -35,7 +34,6 @@ HAS_TABLE = (
 )
 
 NEW_COLUMNS = [
-    ("runtime", "onboarding_case", "case_number"),
     ("runtime", "onboarding_case", "priority_score"),
     ("runtime", "exception_instance", "due_at"),
     ("runtime", "outbox_action", "read_at"),
@@ -95,9 +93,6 @@ async def _case(conn: AsyncConnection, tenant: str, opportunity: str) -> str:
 
 
 async def test_the_new_columns_exist_with_the_proposed_types(conn: AsyncConnection) -> None:
-    case_number = str(await scalar(conn, COLUMN, s="runtime", t="onboarding_case", c="case_number"))
-    # Postgres stores the default as ('CASE-'::text || lpad(nextval(...)::text, 6, '0'::text)).
-    assert case_number.startswith("text/NO/(") and "onboarding_case_number_seq" in case_number
     assert await scalar(conn, COLUMN, s="runtime", t="onboarding_case", c="priority_score") == (
         "integer/NO/0"
     )
@@ -107,32 +102,6 @@ async def test_the_new_columns_exist_with_the_proposed_types(conn: AsyncConnecti
         ("config", "notification_template", "action_label", "text/YES/"),
     ]:
         assert await scalar(conn, COLUMN, s=schema, t=table, c=name) == kind
-
-
-async def test_every_case_gets_its_own_readable_number(conn: AsyncConnection) -> None:
-    tenant = await new_tenant(conn, "CCD1")
-    first = await _case(conn, tenant, "ccd-0003-a")
-    second = await _case(conn, tenant, "ccd-0003-b")
-    numbers = [
-        await scalar(conn, "SELECT case_number FROM runtime.onboarding_case WHERE uid = :u", u=u)
-        for u in (first, second)
-    ]
-    assert all(re.fullmatch(r"CASE-\d{6,}", str(n)) for n in numbers), numbers
-    assert numbers[0] != numbers[1]
-
-
-async def test_a_case_number_cannot_be_used_twice(conn: AsyncConnection) -> None:
-    tenant = await new_tenant(conn, "CCD2")
-    first = await _case(conn, tenant, "ccd-0003-c")
-    second = await _case(conn, tenant, "ccd-0003-d")
-    await must_fail(
-        conn,
-        "UPDATE runtime.onboarding_case SET case_number = (SELECT case_number FROM runtime.onboarding_case WHERE uid = :a) "
-        "WHERE uid = :b",
-        "onboarding_case_case_number_uk",
-        a=first,
-        b=second,
-    )
 
 
 async def test_the_priority_score_starts_at_zero_and_is_never_negative(
@@ -262,13 +231,6 @@ async def test_the_downgrade_takes_the_columns_and_the_table_away_and_upgrade_br
             assert await scalar(c, HAS_TABLE, s="runtime", t="sync_run") == 0
             for schema, table, column in NEW_COLUMNS:
                 assert await scalar(c, HAS_COLUMN, s=schema, t=table, c=column) == 0
-            assert (
-                await scalar(
-                    c,
-                    "SELECT count(*) FROM pg_class WHERE relname = 'onboarding_case_number_seq'",
-                )
-                == 0
-            )
     finally:
         alembic("upgrade", "head")
     async with engine.connect() as c:

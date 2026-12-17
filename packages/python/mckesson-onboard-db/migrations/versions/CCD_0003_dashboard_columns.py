@@ -1,16 +1,16 @@
 # ruff: noqa: E501
 """Database migration (Alembic), not a test: applies this schema change to the real database.
 
-Five columns the Command Center dashboard and its case panel show but the database did not hold (MPL-943).
+Four columns the Command Center dashboard and its case panel show but the database did not hold (MPL-943).
 
 They come from the UI-to-database mapping of the Onboarding Specialist dashboard against the workflow
 engine's tables. Every column is new and optional or has a default, so no existing row, query or insert
 changes. The types are PROPOSED: whoever wires the dashboard to the database may adjust them.
 
-* ``runtime.onboarding_case.case_number`` (text, unique): the readable number people search by
-  (``CASE-000042``). ``opportunity_id`` is the Salesforce id, not something a person types. It is
-  filled from a sequence, so existing cases get a number now and new cases get one without the
-  insert naming it.
+There is deliberately no case number column: no screen shows one and the case data sent to the UI has
+no such field, so nobody could type one into the search. If a visible case number is wanted later, it
+is designed together with the screen that shows it.
+
 * ``runtime.onboarding_case.priority_score`` (integer, default 0): the score behind "High" and
   "Standard" priority. The dashboard compares it with a threshold that belongs in ``config_parameter``
   (no row is added here: the threshold is a product decision).
@@ -29,7 +29,7 @@ Every step is safe to repeat: the release retry Job stamps the database back to 
 WFR_0001 and upgrades again, which runs this revision a second time on a database that already has the
 columns. The constraints are dropped and added again, never added twice.
 
-Downgrade removes the columns, the constraints and the sequence; the values in them are lost.
+Downgrade removes the columns and the constraint; the values in them are lost.
 
 The ``CCD_`` prefix (Command Center Dashboard) keeps the revision id from clashing with another
 team's migration, like CCD_0002.
@@ -46,12 +46,6 @@ branch_labels = None
 depends_on = None
 
 _UPGRADE = (
-    # The case number: a sequence gives every existing and every new case a number.
-    "CREATE SEQUENCE IF NOT EXISTS runtime.onboarding_case_number_seq",
-    "ALTER TABLE runtime.onboarding_case ADD COLUMN IF NOT EXISTS case_number text NOT NULL "
-    "DEFAULT 'CASE-' || lpad(nextval('runtime.onboarding_case_number_seq')::text, 6, '0')",
-    "ALTER TABLE runtime.onboarding_case DROP CONSTRAINT IF EXISTS onboarding_case_case_number_uk",
-    "ALTER TABLE runtime.onboarding_case ADD CONSTRAINT onboarding_case_case_number_uk UNIQUE (case_number)",
     # The priority score.
     "ALTER TABLE runtime.onboarding_case ADD COLUMN IF NOT EXISTS priority_score integer NOT NULL DEFAULT 0",
     "ALTER TABLE runtime.onboarding_case DROP CONSTRAINT IF EXISTS onboarding_case_priority_score_ck",
@@ -68,9 +62,6 @@ _DOWNGRADE = (
     "ALTER TABLE runtime.exception_instance DROP COLUMN IF EXISTS due_at",
     "ALTER TABLE runtime.onboarding_case DROP CONSTRAINT IF EXISTS onboarding_case_priority_score_ck",
     "ALTER TABLE runtime.onboarding_case DROP COLUMN IF EXISTS priority_score",
-    "ALTER TABLE runtime.onboarding_case DROP CONSTRAINT IF EXISTS onboarding_case_case_number_uk",
-    "ALTER TABLE runtime.onboarding_case DROP COLUMN IF EXISTS case_number",
-    "DROP SEQUENCE IF EXISTS runtime.onboarding_case_number_seq",
 )
 
 
