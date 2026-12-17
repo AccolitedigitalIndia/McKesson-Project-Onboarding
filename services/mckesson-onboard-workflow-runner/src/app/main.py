@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
@@ -110,8 +111,15 @@ def create_app(
                     sessions,
                     activities.all(),
                     on_client=lambda c: setattr(app.state, "temporal_client", c),
+                    on_state=lambda up: setattr(app.state, "temporal_up", up),
                 ),
                 name="temporal-worker",
+            )
+        elif os.environ.get("ENVIRONMENT", "").strip().lower() != "local":
+            # Nothing evaluates, sends or times the cases without Temporal (ADR-0010): say so loudly
+            log.error(
+                "worker_engine_off",
+                detail="WORKER_ENGINE is not temporal: events are stored, not processed",
             )
         log.info(
             "worker_started",
@@ -152,6 +160,7 @@ def create_app(
     app.state.max_payload_bytes = resolved.max_payload_bytes
     app.state.action_factory = action_factory or default_factory()
     app.state.rules = rules
+    app.state.temporal_up = False  # whether the Temporal worker is connected and running
     app.state.temporal_client = None  # set once the Temporal worker has connected
     app.state.temporal_settings = resolved
     app.state.temporal_run_url = (

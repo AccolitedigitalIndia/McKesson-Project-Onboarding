@@ -3,13 +3,13 @@
 # Rendered with `helm template` against chart 1.9.0 (the values schema changed at 1.0: the cassandra, elasticsearch,
 # prometheus and grafana sub-charts and `server.config.persistence.default.sql` no longer exist). NOT run in a cluster.
 #
-#   helm upgrade --install temporal temporal/temporal -n temporal --create-namespace \
+#   helm upgrade --install temporal temporal/temporal -n bounteous-mack-onboard-dev \
 #     -f infra/devops/values/values-temporal-server-dev.yaml --version 1.9.0
 #
 # Before installing:
 #   * The databases `temporal` and `temporal_visibility` and the role `temporal` exist on the PostgreSQL Flexible
 #     Server (not the onboarding database), and the Kubernetes secret `temporal-db` holds the role's password under the
-#     key `password` (from Key Vault). Fill in the host below.
+#     key `password` (created in the cluster by temporal-db.sh with a random value; not in Key Vault). Fill in the host below.
 #   * numHistoryShards cannot be changed after the first install. 512 is the chart's default and is plenty for dev.
 #   * TLS (see the commented block at the end): values-workflow-temporal-dev.yaml turns TLS on for the runner. For a
 #     first test either enable server.tls.frontend here too, or set TEMPORAL_TLS to "false" in that overlay.
@@ -32,7 +32,7 @@ server:
             connectAddr: "psql-mckesson-onboarding-dev.postgres.database.azure.com:5432"
             connectProtocol: tcp
             user: temporal
-            existingSecret: temporal-db # password from Key Vault, mounted as a Kubernetes secret
+            existingSecret: temporal-db # the role's password: a Kubernetes secret made by temporal-db.sh
             secretKey: password
             # The dev server (B1ms) allows 50 connections in all (max_connections): four Temporal services each open
             # these pools, and the other dev services need the rest. Raise them only with a bigger server.
