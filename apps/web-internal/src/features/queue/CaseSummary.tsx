@@ -85,7 +85,9 @@ export function CaseSummary({
           </SummaryColumn>
           <SummaryColumn>
             <SummaryField label={EXPANDED.specialty}>{c.specialty}</SummaryField>
-            <SummaryField label={EXPANDED.goLive}>{isoDate(c.goLiveDate)}</SummaryField>
+            <SummaryField label={EXPANDED.goLive}>
+              {c.goLiveDate ? isoDate(c.goLiveDate) : NONE}
+            </SummaryField>
           </SummaryColumn>
         </SummaryColumns>
       </SummaryCard>

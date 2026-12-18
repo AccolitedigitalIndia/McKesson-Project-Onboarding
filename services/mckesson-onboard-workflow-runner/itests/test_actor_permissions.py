@@ -25,11 +25,20 @@ STAFF_ROUTES = [
     ("GET", "/tasks"),
     ("GET", "/staff?role=onboarding.specialist"),
     ("POST", f"/tasks/{uuid.uuid4()}/approve"),
+    ("POST", f"/tasks/{uuid.uuid4()}/assign"),
     ("POST", f"/outbox/{uuid.uuid4()}/retry"),
     ("GET", f"/onboardings/{uuid.uuid4()}/milestones"),
+    ("GET", f"/cases/{uuid.uuid4()}/view"),
+    ("GET", "/case-views"),
+    ("PUT", "/case-views/credit/draft"),
     ("POST", "/documents/upload"),
     ("GET", "/configurator/workflows"),
     ("POST", f"/configurator/versions/{uuid.uuid4()}/publish"),
+    ("GET", "/configurator/step2-settings"),
+    ("GET", "/configurator/step2-settings/history"),
+    ("PUT", "/configurator/step2-settings/timers"),
+    ("PUT", "/configurator/step2-settings/link-lifetime"),
+    ("PUT", "/configurator/step2-settings/sender"),
 ]
 
 

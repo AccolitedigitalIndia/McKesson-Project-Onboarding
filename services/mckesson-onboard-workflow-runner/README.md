@@ -43,7 +43,7 @@ The format is also in the OpenAPI document (`/openapi.json`, schema `EventIn`).
 ```json
 {
   "event_type": "salesforce.opportunity.secure_voc",
-  "dedupe_key": "salesforce:evt-90611",
+  "dedupe_key": "salesforce:salesforce.opportunity.secure_voc:006-4411",
   "occurred_at": "2026-11-28T09:30:00Z",
   "subject": {"opportunity_id": "006-4411"},
   "customer_type": "independent_pharmacy",
@@ -103,7 +103,7 @@ controller sets. They never arrive here.
 | Variable | |
 |---|---|
 | `DATABASE_URL` | required |
-| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "...", "bff-customer": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events`: Salesforce, Okta, adapters; `bff-customer` only `POST /invitation-bounces`; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
+| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "...", "timer-listener": "...", "bff-customer": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `timer-listener` only `POST /timer-events`; `event-source` only `POST /events`: Salesforce, Okta, adapters; `bff-customer` only `POST /invitation-bounces`; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
 | `WORKER_ENABLE_DOCS` | `true` serves FastAPI's `/docs`, `/redoc` and `/openapi.json` (open to anyone, so off by default) |
 | `DB_POOL_SIZE` | default 5 |
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
@@ -187,6 +187,94 @@ tables that describe a source message are for it, not for the listener, and the 
 `event_definition.correlation_path`, `status_path` and `topic`. The listener uses from the definition only
 `event_type`, `source_system` and `statuses`. (The trigger table and its start map are gone: the envelope's `values`
 are already keyed by data field, and what happens for an event is the prerequisite actions.)
+
+### The ingest process: Kafka to `POST /events` (`app/ingest/`)
+
+The transformer above. Salesforce calls MuleSoft, MuleSoft publishes to Kafka, and this **separate process**
+(`python -m app.ingest`, the same image, no database) reads the topic, maps each message to the canonical envelope
+and posts it to `POST /events` with the `event-source` key. Step 1 maps one event, E01
+(`salesforce.opportunity.secure_voc`).
+
+```
+Salesforce -> MuleSoft -> Kafka topic -> ingest: parse -> map -> POST /events -> inbox -> controller
+                                            \-> <topic>.dead-letter   (a message that can never be accepted)
+```
+
+**Kafka is not this service's.** Connection (TLS, SASL), consuming, commit, dead letters and replay are the shared
+package `packages/python/mckesson-onboard-kafka` (`mckesson_kafka`), which any service that needs Kafka uses. What is
+in `app/ingest/` is only what is the ingest's own:
+
+| Part | |
+|---|---|
+| `contract.py` | the wrapper MuleSoft publishes (`type`, `schema_version`, `occurred_at`, `data`, and an optional `id` that nothing reads) and E01's `data`. **Provisional**: the Salesforce field names are not agreed yet. The five fields S01 requires (`legal_name`, `address`, contact email, `specialty`, `location_count`) are all in it, and so is the organization `npi` (sent on as the unverified `npi` identifier: step S02 looks the organization up by it and cannot finish without it) |
+| `mapper.py` | message to `EventIn`, pure. `dedupe_key` is built per event type from business attributes (`Rule.key`; for E01 `salesforce:<type>:<opportunity id>`), never from a sender id or the Kafka offset: one onboarding starts for an opportunity, so a MuleSoft retry, a redelivery and a flow that fires again are one event. A new event type brings its own rule (a status change needs the new status and the source time in its key). A missing `legal_name` or `address` is **not** filled in from another field: S01 then asks Sales, which is what it is for. Add an event by adding a rule to `_RULES` |
+| `forwarder.py` | the HTTP call and how the answer is read (below). Redirects are never followed |
+| `processor.py` | one message: map, forward, retry, commit or dead-letter. The offset is committed only after the runner answered |
+| `health.py` | `/health` and `/ready` on `INGEST_HEALTH_PORT` (8008): the loop's heartbeat, since the process has no API |
+| `settings.py` | the environment, refusing anything missing or unsafe |
+| `replay.py` | `python -m app.ingest.replay`: put dead letters back on the topic, on purpose |
+
+The source reads **one message at a time** (`max_records=1`): one round trip to the runner per message, in order, with the offset committed after each. That is deliberate (the simplest commit and retry), and the throughput limit; batching comes only if the volume needs it.
+
+What the runner's answer does: **200, 202** delivered, commit. **400, 413, 422**, and only these (the event itself
+is refused): dead-letter as `runner_<status>_<code>`, commit. **409**, or **404 `onboarding_not_found`**: retry, then
+dead-letter as `retries_exhausted_<code>` after `INGEST_MAX_CONFLICT_ATTEMPTS` (5 tries with delays of 1, 2, 4 and 8 s: up to about 15 s of waiting, plus the calls). That is enough for E01, which makes its own onboarding and so never gets `onboarding_not_found`; an event type that can arrive before its onboarding needs its own, longer budget when it is mapped. **Everything else** (401, 403, other
+404, 3xx, 408, 429, 5xx, a timeout, no connection): the runner or our setup is the problem, not the message: retry
+without limit, never dead-letter. A message that is not JSON, not the wrapper, has bad `data` or a type with no
+mapper is dead-lettered (`invalid_message`, `invalid_data`, `unsupported_type`), and so is a message that breaks the
+reader itself (`processing_error`, for example JSON nested far too deep), because a crash would restart and read it
+again for ever.
+
+A long wait does not lose the partition: while it retries, the process stays in the consumer group (`idle` pauses the
+partitions and keeps polling). It also means **one message that keeps failing holds up the topic**: that is on
+purpose (order, no loss), and it is why `ingest_message_stuck` is an ERROR.
+
+| Variable | |
+|---|---|
+| `RUNNER_URL` | required: the runner. Plain `http` only for loopback or an in-cluster service name; anything else must be `https` |
+| `INGEST_RUNNER_OAUTH_TOKEN_URL`, `INGEST_RUNNER_OAUTH_CLIENT_ID`, `INGEST_RUNNER_OAUTH_CLIENT_SECRET` | required (the token URL must be `https`): the OAuth 2.0 client-credentials client the ingest uses to call the runner. `INGEST_RUNNER_OAUTH_SCOPE`, `_AUDIENCE`, `_CLIENT_AUTH` (`basic` or `body`) and `_REFRESH_MARGIN_SECONDS` (60) are optional. The token is cached until shortly before it expires, sent as `Authorization: Bearer`, and on a 401 renewed once and the call repeated (`integration_core.OAuthClientCredentials`) |
+| `EVENT_SOURCE_OIDC_JWKS_URL`, `_ISSUER`, `_AUDIENCE`, `_CLIENT_ID` | on the **runner**, all four or none: it then accepts that access token as the `event-source` caller (signature, issuer, audience, expiry, and the token's `cid`/`azp` is the client). The other callers keep their `X-Service-Token` |
+| `INGEST_TOPIC` | required. `INGEST_DEAD_LETTER_TOPIC` defaults to `<topic>.dead-letter`, `INGEST_GROUP_ID` to `workflow-runner-ingest` |
+| `KAFKA_*` | the connection, from `mckesson_kafka`: `KAFKA_BOOTSTRAP_SERVERS` (required), `KAFKA_SECURITY_PROTOCOL` (`SSL`, `SASL_SSL`; `PLAINTEXT` and `SASL_PLAINTEXT` only with `ENVIRONMENT=local`), `KAFKA_SASL_MECHANISM` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`), `KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`, `KAFKA_SSL_CAFILE`, `KAFKA_SSL_CERTFILE` + `KAFKA_SSL_KEYFILE` |
+| `INGEST_REQUEST_TIMEOUT_SECONDS`, `INGEST_RETRY_BASE_SECONDS`, `INGEST_RETRY_CAP_SECONDS`, `INGEST_MAX_CONFLICT_ATTEMPTS`, `INGEST_ESCALATE_EVERY` | 10, 1, 60, 5, 10 |
+| `INGEST_MAX_POLL_INTERVAL_SECONDS`, `INGEST_HEALTH_PORT`, `INGEST_LIVENESS_SECONDS` | 300, 8008, 180 |
+
+```bash
+# from this folder (the image sets PYTHONPATH itself)
+PYTHONPATH=src ENVIRONMENT=local RUNNER_URL=http://localhost:8004 INGEST_RUNNER_OAUTH_TOKEN_URL=https://... \
+  INGEST_RUNNER_OAUTH_CLIENT_ID=... INGEST_RUNNER_OAUTH_CLIENT_SECRET=... \
+  KAFKA_BOOTSTRAP_SERVERS=localhost:9092 INGEST_TOPIC=salesforce.opportunity poetry run python -m app.ingest
+```
+
+**Dead letters.** A message set aside keeps its body as it came and gets the headers `dead_letter_reason`,
+`dead_lettered_at`, `source_topic`, `source_partition`, `source_offset`. The body holds the same data as the source
+topic (names, emails, addresses), unredacted, because a replay needs it: the dead-letter topic needs the same access
+control as the source topic and a retention of days (7), not months. After the cause is fixed, replay them (counts
+only without `--yes`; the `dedupe_key` stops a message that was already handled from being handled twice). Run it
+with a **replay identity** of its own (DESCRIBE and READ on the dead-letter topic, WRITE on the source topic), from the
+on-call group's machine, not from the pod: the ingest's identity cannot read dead letters, by design
+(`infra/devops/docs/workflow-ingest-dev.md`):
+
+```bash
+PYTHONPATH=src poetry run python -m app.ingest.replay                                   # how many
+PYTHONPATH=src poetry run python -m app.ingest.replay --reason invalid_data --limit 10 --yes
+```
+
+Logging (ADR-0005), with topic, partition, offset, the opportunity id (an id, not personal data) and `duration_ms`, never the message:
+`ingest_message_received`, `ingest_event_forwarded`, `ingest_forward_failed`, `ingest_retry_scheduled`,
+`ingest_message_unreadable`, `ingest_message_unmappable`, `ingest_started`, `ingest_stopped`, and at **ERROR**, the
+ones to alert on: `ingest_message_dead_lettered`, `ingest_message_stuck`, `ingest_commit_failed`,
+`ingest_dead_letter_failed`, `ingest_crashed`. The call to the runner carries `x-request-id` (a hash of the dedupe
+key) so the runner's `event_accepted` line can be matched to the message.
+
+**Local development and tests.** `docker compose -f infra/docker/docker-compose.kafka.yml up -d` starts one Kafka with
+the topics (the dead-letter topic with 7-day retention). `scripts/dev_mulesoft.py` is a stand-in for MuleSoft (it
+refuses to run outside `ENVIRONMENT=local`): `POST http://127.0.0.1:8081/api/salesforce/opportunities/secure-voc`
+with the contract's `data` as the body. Tests: `tests/test_ingest_*.py` use a scripted source (`testing/ingest_fakes.py`)
+because a broker cannot be made to fail a commit on demand; `itests/test_ingest_kafka.py` runs the real source and loop
+against a real broker (`KAFKA_TEST_BOOTSTRAP=localhost:9092`, skipped without it); what Kafka itself does is tested in
+`packages/python/mckesson-onboard-kafka/itests`. Deployment (disabled until a cluster exists):
+`infra/devops/docs/workflow-ingest-dev.md`.
 
 ### Open points
 
@@ -303,8 +391,12 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | Variable | |
 |---|---|
 | `WORKER_ADAPTERS` | `off` (default), `simulated` or `manual`: which adapters the executor can call (see "The adapters") |
+| `INVITATION_SERVICE_URL`, `INVITATION_SERVICE_API_KEY` | Where the invitation service is and the key it admits this service with (its `INTERNAL_API_KEY`, from the secret store). Set together or not at all. Set: `invite_user` makes the real call. Unset: the mock, or in `manual` mode a task for a person. Outside `ENVIRONMENT=local`, the executor with `WORKER_ADAPTERS=off` refuses to start without them (the invitation would be a mock) |
+| `INVITATION_SERVICE_TIMEOUT_SECONDS` | One call to the invitation service (default 20); must be less than `EXECUTOR_SEND_TIMEOUT_SECONDS` |
 | `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
 | `WORKER_ENGINE` | `temporal` starts the workflows, the bridge and the activities in this process (unset: HTTP only; `WORKER_TEMPORAL_ENABLED=true` does the same). `legacy` and the old loop flags are refused. `TEMPORAL_ADDRESS` (`localhost:7233`), `TEMPORAL_NAMESPACE` (`default`), `TEMPORAL_TASK_QUEUE` (`onboarding`), `TEMPORAL_UI_URL` (link on the runner page), `TEMPORAL_TLS` with `TEMPORAL_TLS_CA_FILE`, `TEMPORAL_TLS_CERT_FILE`, `TEMPORAL_TLS_KEY_FILE` (mutual TLS) or `TEMPORAL_API_KEY` (Cloud), `TEMPORAL_ADOPT_ON_START` (default true: wake every open case at start). `EXECUTOR_SEND_TIMEOUT_SECONDS` (60) bounds one send. Retry limit and back-off come from `outbox_max_attempts` and `outbox_retry_base_seconds`. Local server: `temporal server start-dev`. See `infra/devops/docs/temporal-operations.md` |
+| `BOUNCE_RECONCILE_SECONDS` | default `300`; `0` switches it off. Every this many seconds (and once at start-up) the runner passes on invitation bounces that are on record but never reached their case. The customer BFF records a bounce on the contact (`onboard.user_addon_info.invitation_bounced_at` and the Okta event id) and then calls `POST /invitation-bounces` with a few quick tries; if the runner was down for that moment the call is lost and Okta never sends the bounce again. The reconciler reads the record, finds the cases that still wait on that contact's invitation (Step 2 started, the run not newer than the bounce) and gives each the event with the same key as the route (`<Okta event id>:<case>`), so a bounce that was passed on is counted once. A contact who was sent a new invitation since (the record is cleared) is skipped (`runtime/bounces.py`) |
+| `WORKER_TIMER_CARRIER` | `none` (default) or `servicebus`. What holds a scheduled event (`schedule_event`: the 48 and 72 hour timers of Step 2) until it is due. `none`: the row in `runtime.scheduled_event` is the only record and the Temporal workflow's timers deliver it (ADR-0010). `servicebus`: the sender also publishes one scheduled Azure Service Bus message per timer (`app/carriers/servicebus.py`; `message_id` is the dedupe key, body `{"event_type", "onboarding_id", "dedupe_key"}`, no names or emails), and the **timer-listener** service (`services/mckesson-onboard-timer-listener`) posts it to `POST /timer-events` when the message is due (that door delivers only a timer the runner recorded: 409 `timer_not_recorded` otherwise, and the listener tries again; the `timer-listener` key opens that route and no other). The queue should have duplicate detection on. With Temporal driving the runner the carrier is **optional and redundant**: its timers and the workflow's arrive as the same event with the same key, and the door counts it once. Needs `WORKER_SERVICEBUS_QUEUE` and `WORKER_SERVICEBUS_NAMESPACE` (the runner signs in with its managed identity); `WORKER_SERVICEBUS_CONNECTION_STRING` is accepted only with `ENVIRONMENT=local`. **Cut-over:** rows saved while the carrier was `none` were never published and nothing re-publishes them. Start once with `WORKER_TIMER_REPUBLISH_ON_START=true` (every row still `scheduled` is published; repeating is harmless: the key is the message id and the door counts it once), then switch it off again. A `due_at` without a timezone is refused. The Service Bus message of a cancelled timer is not cancelled (its sequence number is not kept): it still arrives and is answered `ignored` |
 | `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below); the service refuses to start unless `ENVIRONMENT=local` |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
@@ -384,6 +476,38 @@ event arriving (the moment the reminder task is made). An SLA clock that a step 
 `workflow.sla.<clock>.warning` and `.breach` (a step can watch for them; none does yet). Event types are registered in
 `config.event_definition` like any other.
 
+**Round-robin tasks (`assign_round_robin`).** A `create_task` action may carry `"assign_round_robin": "<role key>"`.
+The task sender then gives the task to one person: the active internal user who holds that role, belongs to the internal
+tenant that works the case, and was given a task least recently (someone never given one goes first; ties go to who holds
+fewer tasks, then by name). The turn is read under an advisory lock held to the end of the transaction, so two tasks made
+at once go to two people. The person is stored in `runtime.task.for_user_uid` (migration `WFE_0010`) and returned as
+`assigned_to` and `assigned_to_name` (`GET /tasks?assigned_to=<user>` keeps one person's tasks). **A task given to a person is theirs to complete:** `POST /tasks/{id}/approve` answers 403 (`task_assigned_to_someone_else`) to anyone else, except a person who holds `task.reassign` (the Team Lead, for the person who is away); a task given to no one is open to everyone who may act on tasks, as before, and the local Runner (no person) is not held to it. The role stays on the task as its fallback address, so if nobody holds the role the
+task goes to the role as any other (`task_assignment_fell_back_to_role` is logged). Release `onboarding_v2` version 3
+(`WFR_0003`) uses it for the four invitation tasks of Step 2 (48-hour reach-out, invitation failed, bounce, 72-hour
+lock-out): round robin over `onboarding.specialist`, fallback `onboarding.team_lead`.
+
+**The case owner, picked by the system (`auto_assign_owner`).** The task "Assign the case: pick the Onboarding Specialist
+who owns it" carries `"auto_assign_owner": "onboarding.specialist"` (release version 4, `WFR_0004`). When its row runs, the
+sender picks the owner instead of a person: the same people as above, the one who owns the fewest open cases (active, on
+hold or postponed) first, ties to who was given a case longest ago, then by name (`StaffRepository.next_owner`, under a
+lock). The owner is set through the event `command_center.case.assigned`, the event and checks a person's answer would
+use, inside a savepoint; the task is kept in the history as done with the outcome `auto_assigned`. If nobody holds the
+role, or the owner is refused, the task is made as before and the Team Lead picks (`case_owner_left_to_a_person` is
+logged); a case that already has an owner gets no task. The shell account task is not round robin. Not built: skipping a person who is away, or weighting by open work.
+
+**Step 2 settings (`app/step2_settings.py`, Configurator routes `/configurator/step2-settings`).** The reach-out
+(48 hours) and lock-out (72 hours) timers of step S02 are `schedule_event` actions, so they are part of the workflow
+version: `PUT .../timers` writes them into the open draft (one is made if there is none), approve and publish make them
+live, a running onboarding keeps the times it started on. The activation link lifetime (`invitation_link_lifetime`,
+hours, default 72, the same as the lock-out) and the sender (`invitation_sender`) are `config.config_parameter` rows saved at once through
+`PUT .../link-lifetime` and `PUT .../sender`; every save writes a `config.config_change_log` row with the old value, the
+person and an optional reason (`GET .../history`). A value is refused (422 `step2_setting_not_valid`, with the reason)
+if a time is not above zero, the reach-out time is not earlier than the lock-out time, or the reach-out time is not
+earlier than the link lifetime; the generic action editor, validate, approve and publish apply the same rules. The
+`invite_user` sender reads the lifetime when it sends. Okta owns the link and sends the email, so the lifetime and sender
+are recorded values: the Okta organisation's own activation-email lifetime has to be set to match. All routes need
+`configurator.access`. The Configurator tab of the test page has a "Step 2 settings" view.
+
 **SLA rules (reminder and expiry on any step, no code change).** An author does not write the actions by hand: the
 Configurator takes one rule (`app/sla_rules.py`) and expands it into the `schedule_event` and response actions of the
 step, and registers the event types (`workflow.timer.<step>_<name>.reminder_due` and `.expiry_due`).
@@ -432,7 +556,7 @@ off, giving up), so a sender only sends.
 | `create_task` | `CreateTaskSender`: makes the task in the queue, links the step instance (`task_ref`), and the row is marked `done` **in the same transaction**, so there is never a task with a pending row, or a done row without its task | written |
 | `call_adapter` | `CallAdapterSender`: asks the outside system through the adapter factory (see "The adapters"), and raises the answer as an event | written; the operations are the S02 lookups, simulated |
 | `send_notice` | `SendNoticeSender`: meant to render the template and send it to the audience | **mock** (`TODO(notice)`): sends nothing, answers `NOTICE_SENT`, the row is marked `done` |
-| `invite_user` | `InviteUserSender`: meant to ask the invitation service to invite the primary contact | **mock** (`TODO(invitation)`): sends nothing, answers `INVITATION_SENT`, the row is marked `done` |
+| `invite_user` | `InviteUserSender`: asks the invitation service to invite the primary contact (the tenant's primary user, made at Step 1) | **real when `INVITATION_SERVICE_URL` is set** (the row's `idempotency_key` goes as `Idempotency-Key`; the event `okta.invitation.sent` is raised only when an invitation really went out; a temporary failure is retried, a refusal or an address that already had an account is a permanent failure and raises Step 2's "invitation failed" task). Otherwise the mock (`TODO(invitation)`): sends nothing, answers `INVITATION_SENT`. **Dependency** (`TODO(invitation-pending-approval)`): the contact is `pending_approval`; the invitation service must accept that status before the first invitation can go out |
 | `create_credit_application` | `CreateCreditApplicationSender`: meant to create the Credit Application in Salesforce (S10 starts) | **mock** (`TODO(credit-application)`): creates nothing, answers `CREDIT_APPLICATION_CREATED`, the row is marked `done` |
 | `send_credit_package` | `SendCreditPackageSender`: meant to build the credit package and send it to the credit team (S10 starts) | **mock** (`TODO(credit-package)`): builds and sends nothing, answers `CREDIT_PACKAGE_SENT`, the row is marked `done` |
 
@@ -836,7 +960,8 @@ adapter mode.
 **Invalid records.** `validate_records` fails for good with the codes of the problems (`ValidationFailed`, never values), and
 staff get the task **"The onboarding details need correcting"** (queue `onboarding_specialist`). That is the chance to
 correct the details and restart S01: send the corrected request for the opportunity again (the actions read the latest start
-event), then **complete the task**. Completing it raises `onboard.setup.restarted`, whose prerequisite action `restart_step`
+event), then **complete the task**. Send it straight to `POST /events` with a **new** `dedupe_key`: through the Kafka ingest a
+message for the same opportunity has the same key, so the runner answers 200 `event_duplicate_ignored` and the correction never arrives. Completing it raises `onboard.setup.restarted`, whose prerequisite action `restart_step`
 bumps S01's run number (the database allows one instance of a step for each scope; the actions carry the run number in
 their key, so they are queued again) and the `onboard.*` events of the earlier run stop counting, so the actions wait for each other again in order.
 The records the first run created stay: the actions are idempotent, a corrected value becomes the next version, but a corrected

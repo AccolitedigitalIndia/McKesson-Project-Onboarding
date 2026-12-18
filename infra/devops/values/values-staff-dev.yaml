@@ -83,6 +83,10 @@ services:
       TEMPORAL_UI_PROXY: "true"
       TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
       WORKFLOW_RUNNER_URL: http://workflow-runner:8004
+      # The staff queue reads cases from the database (runtime.onboarding_case), the same one the workflow runner
+      # writes to (dev-database-url). Unset, ENVIRONMENT=dev falls back to the made-up mock cases
+      # (app/cases/__init__.py, DEFAULT_LOCAL), so runner-created cases never reach the Team Lead's queue.
+      CASE_SOURCE: db
     # SESSION_BACKEND unset = db. Secret names follow dev-<purpose>; the values are put in kv-mckesson-dev01 by
     # hand. The session and service-token secrets are bff-internal's OWN (not bff-customer's).
     secrets:

@@ -45,6 +45,7 @@ class FakeUserService:
         self.clear_bounce_response: httpx.Response | None = None
         self.appears_on_conflict: dict[str, Any] | None = None
         self.tenant_response: httpx.Response | None = None
+        self.invite_response: httpx.Response | None = None
         self.calls: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -72,6 +73,11 @@ class FakeUserService:
             return httpx.Response(
                 200, json={**current, "tenant_uids": [*current["tenant_uids"], wanted]}
             )
+        if request.method == "POST" and request.url.path.endswith("/invite"):
+            if self.invite_response is not None:
+                return self.invite_response
+            current = self.existing or user_json()
+            return httpx.Response(200, json={**current, "status": "invited"})
         if request.method == "PATCH" and request.url.path.endswith("/okta"):
             if self.okta_response is not None:
                 return self.okta_response
@@ -100,6 +106,12 @@ class FakeUserService:
             json.loads(c.content)
             for c in self.calls
             if c.method == "POST" and c.url.path.endswith("/tenants")
+        ]
+
+    def invites(self) -> list[str]:
+        """The path of every call that moved a pending user to `invited`."""
+        return [
+            c.url.path for c in self.calls if c.method == "POST" and c.url.path.endswith("/invite")
         ]
 
     def okta_updates(self) -> list[dict[str, Any]]:
@@ -287,6 +299,119 @@ def assert_no_email(env: Env) -> None:
 def assert_already_member(response: httpx.Response) -> None:
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "already_member"
+
+
+def okta_paths(env: Env) -> list[tuple[str, str]]:
+    return [(c.method, c.url.path) for c in env.okta_calls]
+
+
+def test_a_contact_the_onboarding_recorded_is_invited_for_the_first_time(env: Env) -> None:
+    """pending_approval is what the onboarding makes its contact: no account, no invitation yet."""
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+
+    response = env.invite(tenant_uid=TENANT, is_primary=True)
+
+    assert (response.status_code, response.json()) == (202, ACCEPTED)
+    assert not had_account(response), "they have no account yet"
+    assert len(env.users.invites()) == 1, "moved to invited through the user service"
+    assert env.users.creates() == [], "the person already exists: no second user"
+    assert okta_paths(env) == [
+        ("POST", "/api/v1/users"),
+        ("POST", "/api/v1/users/00u1/lifecycle/activate"),
+    ], "Okta creates them and emails the invitation"
+    assert env.okta_calls[1].url.params.get("sendEmail") == "true"
+
+
+def test_a_pending_contact_is_given_the_requested_tenant_when_they_lack_it(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+
+    response = env.invite(tenant_uid=NEW_TENANT)
+
+    assert response.status_code == 202 and not had_account(response)
+    assert env.users.tenant_links() == [{"tenant_uid": NEW_TENANT}]
+    assert len(env.users.invites()) == 1
+    assert len(env.okta_calls) == 2
+
+
+def test_a_pending_contact_is_marked_invited_before_anything_goes_to_okta(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+    env.users.invite_response = httpx.Response(502, json={"code": "boom", "message": "x"})
+
+    response = env.invite(tenant_uid=TENANT)
+
+    assert response.status_code == 502
+    assert env.okta_calls == [], "nothing is sent while the status could not be recorded"
+
+
+def test_a_pending_contact_whose_tenant_is_refused_is_not_invited(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+    env.users.tenant_response = httpx.Response(
+        422, json={"code": "tenant_mismatch", "message": "x"}
+    )
+
+    response = env.invite(tenant_uid=NEW_TENANT)
+
+    assert response.status_code == 422
+    assert env.users.invites() == [] and env.okta_calls == []
+
+
+def test_a_contact_who_signed_up_meanwhile_is_not_emailed(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+    env.users.invite_response = httpx.Response(
+        409, json={"code": "not_pending_approval", "message": "x"}
+    )
+
+    response = env.invite(tenant_uid=TENANT)
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "already_active"
+    assert env.okta_calls == []
+
+
+def test_an_okta_failure_for_a_pending_contact_leaves_them_invited_for_a_resend(env: Env) -> None:
+    env.users.existing = user_json(status="pending_approval", tenant=TENANT)
+    env.okta["fn"] = lambda request: httpx.Response(
+        503, json={"errorCode": "E0000047", "errorSummary": "rate"}
+    )
+
+    response = env.invite(tenant_uid=TENANT)
+
+    assert response.status_code in (502, 503)
+    assert len(env.users.invites()) == 1, "recorded first, as for a new address"
+
+
+def test_a_repeated_invitation_after_a_failed_okta_send_delivers_instead_of_409(env: Env) -> None:
+    """The failed first send left them `invited` with no Okta status: nobody was emailed."""
+    env.users.existing = {
+        **user_json(status="invited", tenant=TENANT),
+        "addon_info": {"is_primary": False, "okta_status": None},
+    }
+
+    response = env.invite(tenant_uid=TENANT)
+
+    assert response.status_code == 202
+    assert any(path.endswith("/lifecycle/activate") for _, path in okta_paths(env))
+
+
+def test_an_invited_user_with_an_okta_status_asked_for_the_same_tenant_is_still_a_409(
+    env: Env,
+) -> None:
+    env.users.existing = {
+        **user_json(status="invited", tenant=TENANT),
+        "addon_info": {"is_primary": False, "okta_status": "PROVISIONED"},
+    }
+
+    assert_already_member(env.invite(tenant_uid=TENANT))
+
+    assert env.okta_calls == []
+
+
+def test_a_pending_contact_response_says_nothing_about_the_person(env: Env) -> None:
+    env.users.existing = user_json(email="secret@example.com", status="pending_approval")
+
+    body = env.invite(email="secret@example.com", tenant_uid=TENANT).text
+
+    assert "secret@example.com" not in body and "pending_approval" not in body
 
 
 def test_a_pending_user_asked_for_the_same_tenant_again_is_a_409(env: Env) -> None:
@@ -1016,6 +1141,184 @@ def test_reset_factors_for_an_okta_user_that_is_gone_is_404(env: Env) -> None:
 )
 def test_reset_factors_needs_one_valid_okta_id(env: Env, body: dict[str, Any]) -> None:
     response = env.client.post("/invitationService/reset-factors", json=body)
+
+    assert response.status_code == 422
+    assert env.okta_calls == []
+
+
+# ---------------------------------------------------------------- repeats (Idempotency-Key)
+def keyed(key: str) -> dict[str, str]:
+    return {"Idempotency-Key": key}
+
+
+def invite_with(env: Env, key: str, email: str = "a@example.com") -> httpx.Response:
+    return env.client.post(
+        "/invitationService",
+        json={"email": email, "tenant_uid": TENANT},
+        headers=keyed(key),
+    )
+
+
+def resend_with(env: Env, key: str, email: str = "a@example.com") -> httpx.Response:
+    return env.client.post("/invitationService/resend", json={"email": email}, headers=keyed(key))
+
+
+def emails_sent(env: Env) -> int:
+    """How many times Okta was asked to send the invitation email."""
+    return sum(
+        1
+        for c in env.okta_calls
+        if c.url.path.endswith(("/lifecycle/activate", "/lifecycle/reactivate"))
+    )
+
+
+def test_the_same_key_sends_the_first_invitation_once(env: Env) -> None:
+    assert invite_with(env, "row-1").status_code == 202
+    again = invite_with(env, "row-1")
+
+    assert again.status_code == 202 and again.json() == {"status": "accepted"}
+    assert not had_account(again)  # the answer the first call gave
+    assert emails_sent(env) == 1
+    assert len(env.users.creates()) == 1
+
+
+def test_a_repeat_of_the_first_invitation_as_a_resend_sends_nothing(env: Env) -> None:
+    """The review finding: the first call succeeded but its answer was lost, so the caller finds the
+    contact `invited` and asks for a resend with the same key. No second email."""
+    assert invite_with(env, "row-2").status_code == 202
+    env.users.existing = user_json(status="invited")  # the user-service moved them to invited
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    repeated = resend_with(env, "row-2")
+
+    assert repeated.status_code == 200
+    assert emails_sent(env) == 1
+
+
+def test_a_resend_repeated_with_the_same_key_sends_once(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend_with(env, "row-3").status_code == 200
+    assert resend_with(env, "row-3").status_code == 200
+
+    assert emails_sent(env) == 1
+
+
+def test_a_resend_repeated_after_the_person_signed_in_is_still_a_success(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+    assert resend_with(env, "row-4").status_code == 200
+    env.users.existing = user_json(status="active")  # they used the link meanwhile
+
+    repeated = resend_with(env, "row-4")
+
+    assert repeated.status_code == 200  # not the 409 a new resend for an active account gets
+    assert emails_sent(env) == 1
+
+
+def test_another_key_is_another_send(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend_with(env, "row-5").status_code == 200
+    assert resend_with(env, "row-6").status_code == 200  # a restarted step: a new row, a new key
+
+    assert emails_sent(env) == 2
+
+
+def test_without_a_key_every_call_sends(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_user_exists("PROVISIONED")
+
+    assert resend(env).status_code == 200
+    assert resend(env).status_code == 200
+
+    assert emails_sent(env) == 2
+
+
+def test_a_failed_attempt_is_not_remembered_so_the_repeat_sends(env: Env) -> None:
+    env.okta["fn"] = lambda _: httpx.Response(500, json={}, headers={"retry-after": "0"})
+    assert invite_with(env, "row-7").status_code == 502
+    assert emails_sent(env) == 0
+
+    env.users.existing = user_json(status="invited")  # moved to invited before Okta failed
+    env.okta["fn"] = okta_user_exists("STAGED")
+    repeated = resend_with(env, "row-7")  # the caller sees an invited contact: a resend
+
+    assert repeated.status_code == 200
+    assert emails_sent(env) == 1
+
+
+def test_the_same_key_for_another_address_is_refused(env: Env) -> None:
+    assert invite_with(env, "row-8").status_code == 202
+
+    other = invite_with(env, "row-8", email="b@example.com")
+
+    assert other.status_code == 422
+    assert other.json()["detail"]["code"] == "idempotency_key_reused"
+    assert emails_sent(env) == 1
+
+
+def test_a_key_that_is_empty_or_too_long_is_refused(env: Env) -> None:
+    assert invite_with(env, "").status_code == 422
+    assert invite_with(env, "k" * 201).status_code == 422
+    assert env.okta_calls == []
+
+
+def test_a_repeat_is_logged_without_the_address_or_the_key(
+    env: Env, failure_logs: list[Any]
+) -> None:
+    assert invite_with(env, "row-secret-9", email="private.person@example.com").status_code == 202
+    failure_logs.clear()  # only the repeat
+
+    again = invite_with(env, "row-secret-9", email="private.person@example.com")
+
+    assert again.status_code == 202
+    replayed = [e for e in failure_logs if e.get("event") == "invitation_replayed"]
+    assert len(replayed) == 1 and replayed[0]["call"] == "invite"
+    assert "private.person" not in str(failure_logs) and "row-secret-9" not in str(failure_logs)
+
+
+# ---------------------------------------------------------------- the name on a resend
+def okta_profile(env: Env) -> dict[str, Any]:
+    """The profile of the Okta user a request created (the body of POST /api/v1/users)."""
+    created = [c for c in env.okta_calls if c.method == "POST" and c.url.path == "/api/v1/users"]
+    assert len(created) == 1
+    profile: dict[str, Any] = json.loads(created[0].content)["profile"]
+    return profile
+
+
+def test_a_resend_that_makes_the_okta_user_again_uses_the_name_it_is_given(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_ok()  # no Okta user yet: the resend makes one
+
+    response = env.client.post(
+        "/invitationService/resend",
+        json={"email": "a@example.com", "first_name": "Amit", "last_name": "Patel"},
+    )
+
+    assert response.status_code == 200
+    profile = okta_profile(env)
+    assert (profile["firstName"], profile["lastName"]) == ("Amit", "Patel")
+
+
+def test_a_resend_without_a_name_keeps_the_placeholders(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_ok()
+
+    assert resend(env).status_code == 200
+
+    profile = okta_profile(env)
+    assert (profile["firstName"], profile["lastName"]) == ("Test", "User")
+
+
+def test_a_resend_with_a_name_okta_would_refuse_is_a_422_and_sends_nothing(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+
+    response = env.client.post(
+        "/invitationService/resend", json={"email": "a@example.com", "first_name": "<b>Amit</b>"}
+    )
 
     assert response.status_code == 422
     assert env.okta_calls == []

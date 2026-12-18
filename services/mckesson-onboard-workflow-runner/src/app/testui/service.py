@@ -555,12 +555,34 @@ def describe_prerequisite(action: dict[str, object]) -> str:
     return name
 
 
+def describe_recorded(
+    action: dict[str, object], values_sent: list[str], identifiers_sent: list[str]
+) -> str:
+    """What one prerequisite action recorded for one event, in words.
+
+    The configuration of an event type lists everything it *may* record (``describe_prerequisite``);
+    one event usually carries only part of it (a lookup records its own answer). Only the field and
+    identifier names the event carried are shown, never a value.
+    """
+    kind = str(action["action_type"])
+    params = action["params"]
+    assert isinstance(params, dict)
+    if kind not in ("record_values", "record_identifier"):
+        return describe_prerequisite(action)
+    allowed = params.get("fields") or params.get("types")
+    sent = values_sent if kind == "record_values" else identifiers_sent
+    recorded = [k for k in sent if not allowed or k in allowed]
+    name = kind.replace("_", " ")
+    if not recorded:
+        return f"{name}: none in this event"
+    extra = f" as {params['status']}" if params.get("status") else ""
+    return f"{name}: {', '.join(recorded)}{extra}"
+
+
 async def list_inbox(repo: ViewRepository, case_uid: uuid.UUID | None) -> list[InboxItem]:
-    # what each event type does when it arrives is configuration (config.event_prerequisite_action)
-    by_type = {
-        e.event_type: [describe_prerequisite(a) for a in e.actions]
-        for e in await repo.event_catalog()
-    }
+    # what each event type does when it arrives is configuration (config.event_prerequisite_action);
+    # what one event recorded is the part of it that the event carried
+    catalog = {e.event_type: e.actions for e in await repo.event_catalog()}
     return [
         InboxItem(
             inbox_uid=i.uid,
@@ -571,7 +593,10 @@ async def list_inbox(repo: ViewRepository, case_uid: uuid.UUID | None) -> list[I
             received_at=i.received_at,
             opportunity_id=i.opportunity_id,
             description=i.description,
-            actions=by_type.get(i.event_type, []),
+            actions=[
+                describe_recorded(a, i.values_sent, i.identifiers_sent)
+                for a in catalog.get(i.event_type, [])
+            ],
         )
         for i in await repo.inbox(case_uid)
     ]
