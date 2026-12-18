@@ -196,10 +196,17 @@ jobs:
             if [ "$(yq -r '.ingress.customerRoutes' "$VALUES_FILE")" = false ]; then
               customer_url=$(yq -e '.webInternal.customerAppUrl' "$VALUES_FILE")
             fi
+            # Design documents at /docs/ without sign-in: dev and QA only. Anything else (production) fails the build.
+            docs=$(yq -r '.webInternal.designDocs // false' "$VALUES_FILE")
+            if [ "$docs" = true ] && [ "${{ needs.prepare.outputs.suffix }}" != DEV ] && [ "${{ needs.prepare.outputs.suffix }}" != QA ]; then
+              echo "webInternal.designDocs is true in $VALUES_FILE: design documents are allowed in dev and QA only" >&2
+              exit 1
+            fi
             {
               echo "args<<EOF"
               echo "APP=web-internal"
               echo "VITE_CUSTOMER_APP_URL=$customer_url"
+              echo "INCLUDE_DESIGN_DOCS=$docs"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
             exit 0

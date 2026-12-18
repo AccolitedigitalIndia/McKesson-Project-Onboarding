@@ -25,7 +25,7 @@ from app.errors import ApiError
 from app.permissions import RUNNER
 from app.repository.view import ViewRepository
 from app.runtime.scheduled import deliver_due
-from app.temporal.client import wake_case
+from app.temporal.client import load_labels, wake_case
 from app.tenant_code import tenant_code_for
 from app.testui import service
 from app.testui.schemas import (
@@ -122,7 +122,8 @@ async def move_time(
     if client is not None and moved:
         # the workflow keeps a timer for each event at its old time: have it look again now
         try:
-            await wake_case(client, request.app.state.temporal_settings, str(onboarding_id))
+            labels = await load_labels(request.app.state.session_factory, str(onboarding_id))
+            await wake_case(client, request.app.state.temporal_settings, str(onboarding_id), labels)
         except Exception as exc:
             # the move is committed: report it, the bridge's next pass wakes the case
             log.warning(

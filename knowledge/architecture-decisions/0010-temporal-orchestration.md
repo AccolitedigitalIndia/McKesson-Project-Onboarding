@@ -88,3 +88,16 @@ mechanism is chosen. Temporal's frontend has no TLS in dev; a NetworkPolicy (cha
 Temporal's own pods, the workflow runner (7233) and bff-internal (the web UI, 8080, served to staff at `/temporal`)
 reach the Temporal pods. Mutual TLS is required before QA.
 The list for DevOps to close before QA is in `infra/devops/docs/temporal-operations.md` ("TODO for DevOps before QA").
+
+## 7. What a case's workflow shows in the Temporal UI (decided 18 December 2026)
+
+Section 2 kept customer data out of Temporal: ids only. For the people who watch the Temporal UI (`/temporal`, staff
+with `roles.manage` or `wf_runner.access`) that made a workflow a bare `case-<id>`, so the runner now starts each case's
+workflow with search attributes and a memo naming it: the **customer's name**, the tenant code, the opportunity id,
+the customer type, the workflow version and the case's status (kept up to date by the workflow). The customer's name
+is the one item that breaks "ids only"; it was accepted on purpose, because the UI is behind the staff sign-in. It is
+kept in workflow history for the namespace's retention (7 days) and in Temporal's own databases. Search attributes are
+registered by `releases.sh temporal-deploy`; a namespace that does not know them still starts the workflow (with the
+memo alone, `search_attributes_not_registered` in the runner log). Workflows that were already running keep what they
+had.
+

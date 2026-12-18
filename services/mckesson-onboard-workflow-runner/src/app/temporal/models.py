@@ -45,6 +45,36 @@ class TimerSpec:
     seconds: float
 
 
+# What the Temporal UI shows for a case's workflow (list columns and filters): the name and type of
+# each search attribute. They must exist in the Temporal namespace: infra/devops/scripts/releases.sh
+# registers them after the server is installed (a test keeps the two lists equal). ``CaseStatus``
+# follows the case; the rest are set when the workflow starts. The customer's name is here on
+# purpose (decided 18 December 2026, ADR-0010 section 7).
+SEARCH_ATTRIBUTES: tuple[tuple[str, str], ...] = (
+    ("CaseId", "Keyword"),
+    ("CustomerName", "Text"),
+    ("TenantCode", "Keyword"),
+    ("OpportunityId", "Keyword"),
+    ("CustomerType", "Keyword"),
+    ("WorkflowVersion", "Int"),
+    ("CaseStatus", "Keyword"),
+)
+CASE_STATUS_ATTRIBUTE = "CaseStatus"
+
+
+@dataclass
+class CaseLabels:
+    """The words and ids that identify a case in the Temporal UI, read when its workflow starts."""
+
+    case_id: str
+    customer_name: str
+    tenant_code: str
+    opportunity_id: str
+    customer_type: str
+    workflow_version: int
+    status: str
+
+
 @dataclass
 class EvaluationResult:
     """What ``evaluate_and_apply`` returns: the ids of the ``outbox_action`` rows to send, and
@@ -58,3 +88,5 @@ class EvaluationResult:
     timers: list[TimerSpec] = field(default_factory=list)
     max_attempts: int = 5
     retry_base_seconds: int = 1
+    # the case's status after this look (active, on_hold, complete ...): shown as a search attribute
+    status: str = ""
