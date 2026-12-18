@@ -583,12 +583,14 @@ async def resend_invitation(
 ) -> UserRecord:
     """Send a pending person a new invitation email (an expired or locked link).
 
-    Needs only the email: the person, their tenants and their Okta user already exist.
+    Needs only the email: the person, their tenants and their Okta user already exist. The name
+    (optional) is used only if the Okta user has to be made again.
     """
     okta = _okta(request)
     users = _user_service(request)
     email = str(body.email)
-    first_name, last_name = DEFAULT_FIRST_NAME, DEFAULT_LAST_NAME
+    first_name = body.first_name or DEFAULT_FIRST_NAME
+    last_name = body.last_name or DEFAULT_LAST_NAME
     started = time.monotonic()
 
     async with _one_at_a_time(email):

@@ -27,6 +27,7 @@ from itests.test_executor import queue_row, row
 pytestmark = pytest.mark.usefixtures("clean")
 
 SENT = "okta.invitation.sent"
+NAME = "Amit Patel"  # the name Step 1 recorded for the contact
 
 
 @pytest_asyncio.fixture
@@ -40,7 +41,7 @@ async def contact(world: World, request: pytest.FixtureRequest) -> AsyncIterator
         user = (
             await conn.exec_driver_sql(
                 'INSERT INTO onboard."user" (user_type, email, display_name, status, created_by, '
-                f"updated_by) VALUES ('external', '{email}', 'Contact', '{status}', "
+                f"updated_by) VALUES ('external', '{email}', '{NAME}', '{status}', "
                 f"'{SYSTEM}', '{SYSTEM}') RETURNING uid"
             )
         ).scalar_one()
@@ -109,6 +110,8 @@ async def test_the_contact_is_invited_and_step_2_hears_it(world: World, contact:
         "email": contact,
         "tenant_uid": str(world.tenant),
         "is_primary": True,
+        "first_name": "Amit",
+        "last_name": "Patel",
     }
     async with world.engine.connect() as conn:
         key = (
@@ -252,7 +255,11 @@ async def test_a_contact_who_is_already_invited_is_sent_a_resend(
     assert (await row(world, uid))["status"] == "done"
     (request,) = seen
     assert request.url.path == "/invitationService/resend"
-    assert json.loads(request.content) == {"email": contact}
+    assert json.loads(request.content) == {
+        "email": contact,
+        "first_name": "Amit",
+        "last_name": "Patel",
+    }
     assert [e for e in await events(world, case) if e[0] == SENT] == [(SENT, None)]
 
 
@@ -290,3 +297,47 @@ async def test_a_contact_who_cannot_be_invited_makes_no_call(world: World, conta
     assert (await row(world, uid))["status"] == "dead_letter"
     assert called == []
     assert [e for e in await events(world, case) if e[0] == SENT] == []
+
+
+async def set_name(world: World, email: str, name: str) -> None:
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            f"UPDATE onboard.\"user\" SET display_name = '{name}' WHERE email = '{email}'"
+        )
+
+
+async def sent_body(world: World, case: uuid.UUID) -> dict[str, object]:
+    uid = await invite_row(world, case)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return accepted()(request)
+
+    await run(world, services_for(handler))
+    assert (await row(world, uid))["status"] == "done"
+    (request,) = seen
+    body: dict[str, object] = json.loads(request.content)
+    return body
+
+
+async def test_a_contact_with_no_name_is_sent_without_one(world: World, contact: str) -> None:
+    """Step 1 stores the email's local part when the event gave no name: that is not a name."""
+    await set_name(world, contact, contact.split("@", 1)[0])
+    body = await sent_body(world, await world.case())
+    assert "first_name" not in body and "last_name" not in body
+
+
+async def test_a_name_okta_would_refuse_is_left_out_and_the_invitation_still_goes(
+    world: World, contact: str
+) -> None:
+    await set_name(world, contact, "Amit 2 Patel")  # a digit: the service would answer 422
+    body = await sent_body(world, await world.case())
+    assert body.get("first_name") is None and body["last_name"] == "Patel"
+
+
+async def test_the_name_is_never_logged(
+    world: World, contact: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    await sent_body(world, await world.case())
+    assert "Amit" not in caplog.text and "Patel" not in caplog.text

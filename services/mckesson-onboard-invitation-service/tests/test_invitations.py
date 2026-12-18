@@ -1252,3 +1252,47 @@ def test_a_repeat_is_logged_without_the_address_or_the_key(
     replayed = [e for e in failure_logs if e.get("event") == "invitation_replayed"]
     assert len(replayed) == 1 and replayed[0]["call"] == "invite"
     assert "private.person" not in str(failure_logs) and "row-secret-9" not in str(failure_logs)
+
+
+# ---------------------------------------------------------------- the name on a resend
+def okta_profile(env: Env) -> dict[str, Any]:
+    """The profile of the Okta user a request created (the body of POST /api/v1/users)."""
+    created = [c for c in env.okta_calls if c.method == "POST" and c.url.path == "/api/v1/users"]
+    assert len(created) == 1
+    profile: dict[str, Any] = json.loads(created[0].content)["profile"]
+    return profile
+
+
+def test_a_resend_that_makes_the_okta_user_again_uses_the_name_it_is_given(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_ok()  # no Okta user yet: the resend makes one
+
+    response = env.client.post(
+        "/invitationService/resend",
+        json={"email": "a@example.com", "first_name": "Amit", "last_name": "Patel"},
+    )
+
+    assert response.status_code == 200
+    profile = okta_profile(env)
+    assert (profile["firstName"], profile["lastName"]) == ("Amit", "Patel")
+
+
+def test_a_resend_without_a_name_keeps_the_placeholders(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+    env.okta["fn"] = okta_ok()
+
+    assert resend(env).status_code == 200
+
+    profile = okta_profile(env)
+    assert (profile["firstName"], profile["lastName"]) == ("Test", "User")
+
+
+def test_a_resend_with_a_name_okta_would_refuse_is_a_422_and_sends_nothing(env: Env) -> None:
+    env.users.existing = user_json(status="invited")
+
+    response = env.client.post(
+        "/invitationService/resend", json={"email": "a@example.com", "first_name": "<b>Amit</b>"}
+    )
+
+    assert response.status_code == 422
+    assert env.okta_calls == []

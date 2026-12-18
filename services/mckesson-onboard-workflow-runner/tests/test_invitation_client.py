@@ -195,3 +195,31 @@ async def test_a_resend_error_says_whether_trying_again_can_help(
     with pytest.raises(InvitationServiceError) as caught:
         await client.resend(email=EMAIL, tenant_uid=TENANT, idempotency_key="row-2")
     assert (caught.value.code, caught.value.retryable) == (code, retryable)
+
+
+async def test_the_names_go_in_the_body_of_both_calls_and_only_when_there_are_any() -> None:
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200 if request.url.path.endswith("/resend") else 202,
+            json={"uid": "u", "status": "invited"},
+            headers={"x-address-had-account": "false"},
+        )
+
+    client = client_for(handler)
+    await client.invite(
+        email=EMAIL, tenant_uid=TENANT, idempotency_key="k1", first_name="Amit", last_name="Patel"
+    )
+    await client.invite(email=EMAIL, tenant_uid=TENANT, idempotency_key="k2")
+    await client.resend(
+        email=EMAIL, tenant_uid=TENANT, idempotency_key="k3", first_name="Amit", last_name="Patel"
+    )
+    await client.resend(email=EMAIL, tenant_uid=TENANT, idempotency_key="k4", last_name="Patel")
+
+    invited_with, invited_without, resent_with, resent_last_only = bodies
+    assert (invited_with["first_name"], invited_with["last_name"]) == ("Amit", "Patel")
+    assert "first_name" not in invited_without and "last_name" not in invited_without
+    assert (resent_with["first_name"], resent_with["last_name"]) == ("Amit", "Patel")
+    assert resent_last_only == {"email": EMAIL, "last_name": "Patel"}

@@ -44,6 +44,7 @@ from sqlalchemy import text
 
 from app import step2_settings as step2
 from app.adapters.base import ADAPTER_ROLE, ADAPTER_USER_TYPE
+from app.contact_names import person_names
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.invitation_client import InvitationClient, InvitationServiceError
@@ -137,12 +138,13 @@ class InviteUserSender(ActionSender):
             return
         await self._invite(ctx, client)
 
-    async def _primary_contact(self, ctx: SendContext) -> tuple[str, str]:
-        """The email and status of the tenant's primary user (made at Step 1). Never logged."""
+    async def _primary_contact(self, ctx: SendContext) -> tuple[str, str, str]:
+        """The email, status and name of the tenant's primary user (made at Step 1). Personal data:
+        never logged."""
         found = (
             await ctx.session.execute(
                 text(
-                    'SELECT u.email, u.status FROM onboard."user" u '
+                    'SELECT u.email, u.status, u.display_name FROM onboard."user" u '
                     "JOIN onboard.user_tenant ut ON ut.user_uid = u.uid AND ut.tenant_uid = :t "
                     "JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
                     "WHERE u.user_type = 'external' AND a.is_primary "
@@ -153,7 +155,7 @@ class InviteUserSender(ActionSender):
         ).first()
         if found is None:
             raise PermanentFailure("the onboarding has no primary contact to invite")
-        return str(found[0]), str(found[1])
+        return str(found[0]), str(found[1]), str(found[2] or "")
 
     async def _invite(self, ctx: SendContext, client: InvitationClient) -> None:
         """The real call. Raises the event only when an invitation really went out.
@@ -170,19 +172,25 @@ class InviteUserSender(ActionSender):
         gets the first answer and no second email goes out (``app/idempotency.py`` there; it is
         in that process's memory, so one replica until it moves to a shared store).
         """
-        email, status = await self._primary_contact(ctx)
+        email, status, display_name = await self._primary_contact(ctx)
+        # the name Step 1 recorded, so Okta and the activation email use it (not "Test User")
+        first_name, last_name = person_names(display_name, email)
         try:
             if status == PENDING_APPROVAL:
                 result = await client.invite(
                     email=email,
                     tenant_uid=ctx.item.tenant_uid,
                     idempotency_key=ctx.item.idempotency_key,
+                    first_name=first_name,
+                    last_name=last_name,
                 )
             elif status == INVITED:
                 result = await client.resend(
                     email=email,
                     tenant_uid=ctx.item.tenant_uid,
                     idempotency_key=ctx.item.idempotency_key,
+                    first_name=first_name,
+                    last_name=last_name,
                 )
             else:
                 # signed up already, or disabled: there is nobody to invite

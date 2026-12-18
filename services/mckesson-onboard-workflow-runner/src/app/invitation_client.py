@@ -97,29 +97,44 @@ class InvitationClient:
         tenant_uid: uuid.UUID,
         idempotency_key: str,
         is_primary: bool = True,
+        first_name: str | None = None,
+        last_name: str | None = None,
     ) -> InviteResult:
-        """The first invitation of a ``pending_approval`` contact.
+        """The first invitation of a ``pending_approval`` contact. The names (personal data: in
+        the body only, never logged) are what Okta shows; left out, the service uses placeholders.
 
         Raises ``InvitationServiceError``.
         """
         return await self._call(
             INVITATION_PATH,
-            {"email": email, "tenant_uid": str(tenant_uid), "is_primary": is_primary},
+            {
+                "email": email,
+                "tenant_uid": str(tenant_uid),
+                "is_primary": is_primary,
+                **_names(first_name, last_name),
+            },
             idempotency_key,
             tenant_uid,
             ok_status=httpx.codes.ACCEPTED,
         )
 
     async def resend(
-        self, *, email: str, tenant_uid: uuid.UUID, idempotency_key: str
+        self,
+        *,
+        email: str,
+        tenant_uid: uuid.UUID,
+        idempotency_key: str,
+        first_name: str | None = None,
+        last_name: str | None = None,
     ) -> InviteResult:
-        """Another invitation email for a contact who is already ``invited``.
+        """Another invitation email for a contact who is already ``invited``. The names are used
+        only if the service has to make the Okta user again.
 
         ``tenant_uid`` is only for the log. Raises ``InvitationServiceError``.
         """
         return await self._call(
             RESEND_PATH,
-            {"email": email},
+            {"email": email, **_names(first_name, last_name)},
             idempotency_key,
             tenant_uid,
             ok_status=httpx.codes.OK,
@@ -190,6 +205,14 @@ class InvitationClient:
             duration_ms=round((time.monotonic() - started) * 1000, 1),
         )
         return InvitationServiceError(code, retryable=retryable, status_code=status_code)
+
+
+def _names(first_name: str | None, last_name: str | None) -> dict[str, str]:
+    """The name fields of a request body, only those there are (the service defaults the rest)."""
+    return {
+        **({"first_name": first_name} if first_name else {}),
+        **({"last_name": last_name} if last_name else {}),
+    }
 
 
 def _classify(response: httpx.Response) -> tuple[str, bool]:
