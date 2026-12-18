@@ -497,7 +497,7 @@ def to_queue_case(c: CaseRecord, ctx: _Ctx) -> QueueCase:
         owner=owner,
         owner_is_me=c.owner_id == ctx.me.id,
         reassigned=c.reassigned and c.owner_id is None,
-        sales_rep=ctx.names.get(c.sales_rep_id, c.sales_rep_id) if c.sales_rep_id else None,
+        sales_rep=ctx.names.get(c.sales_rep_id) if c.sales_rep_id else None,
         status=c.status,
         # A case whose clock is stopped for this role only (Credit waiting on Onboarding) is not
         # late for that role: its own lateness is counted where the work now sits.

@@ -23,8 +23,7 @@ from typing import Any
 from app.cases.records import CaseRecord, IncomingRecord, StaffRecord
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
 from app.db.engine import get_sessionmaker
-from mckesson_db.models import AuthGroup, OnboardingCase, Task, Tenant, User, UserGroup
-from mckesson_db.models.runtime import TASK_OPEN_STATUSES
+from mckesson_db.models import AuthGroup, OnboardingCase, Tenant, User, UserGroup
 from mckesson_logging import get_logger
 from shared_api import (
     CaseHealth,
@@ -92,20 +91,6 @@ def _case_query() -> Select[Any]:
     )
 
 
-async def _open_task_counts(
-    db: AsyncSession, case_uid: uuid.UUID | None = None
-) -> dict[uuid.UUID, int]:
-    """Open tasks per case (status open or in_progress), for every case or for one."""
-    query = (
-        select(Task.onboarding_case_uid, func.count(Task.uid))
-        .where(Task.status.in_(TASK_OPEN_STATUSES))
-        .group_by(Task.onboarding_case_uid)
-    )
-    if case_uid is not None:
-        query = query.where(Task.onboarding_case_uid == case_uid)
-    return {uid: n for uid, n in (await db.execute(query)).all()}
-
-
 def _status(raw: str) -> CaseStatus:
     if raw == "complete":
         return CaseStatus.complete
@@ -152,12 +137,13 @@ def aggregate_staff(rows: Iterable[Mapping[str, Any]]) -> list[StaffRecord]:
             roles=_staff_roles(sorted(p.groups)),
             tenant_uid=min(p.specialist_tenants or p.tenants),
             assignable_tenant_uids=frozenset(p.specialist_tenants),
+            tenant_uids=frozenset(p.tenants),
         )
         for uid, p in sorted(people.items(), key=lambda item: (item[1].email.lower(), item[0]))
     ]
 
 
-def to_case_record(r: Mapping[str, Any], today: date, open_tasks: int = 0) -> CaseRecord:
+def to_case_record(r: Mapping[str, Any], today: date) -> CaseRecord:
     """A `runtime.onboarding_case` row (from `_case_query`) as the BFF's `CaseRecord`."""
     started_on = r["started_at"].astimezone(UTC).date()
     return CaseRecord(
@@ -178,7 +164,6 @@ def to_case_record(r: Mapping[str, Any], today: date, open_tasks: int = 0) -> Ca
         stages={fn: 0 for fn in WorkFunction},
         waiting_party=WaitingOnParty.nobody,
         tenant_uid=r["owning_tenant_uid"],
-        open_tasks=open_tasks,
     )
 
 
@@ -208,7 +193,8 @@ async def _refusal_reason(db: AsyncSession, case_uid: uuid.UUID) -> str:
 class DbCaseSource:
     name = "db"
 
-    async def _staff_rows(self) -> list[StaffRecord]:
+    async def _staff_rows(self, email: str | None = None) -> list[StaffRecord]:
+        """Every active internal staff member, or only the one with this (lower-case) email."""
         started = time.perf_counter()
         async with get_sessionmaker()() as db:
             rows = (
@@ -225,6 +211,7 @@ class DbCaseSource:
                         .join(User, User.uid == UserGroup.user_uid)
                         .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
                         .where(User.user_type == "internal", User.status == "active")
+                        .where(func.lower(User.email) == email if email else True)
                         .order_by(User.email, User.uid, UserGroup.tenant_uid, AuthGroup.group_name)
                     )
                 )
@@ -246,9 +233,8 @@ class DbCaseSource:
                 .mappings()
                 .all()
             )
-            open_tasks = await _open_task_counts(db)
         today = datetime.now(UTC).date()
-        cases = [to_case_record(r, today, open_tasks.get(r["uid"], 0)) for r in rows]
+        cases = [to_case_record(r, today) for r in rows]
         log.info("case_list_read", case_count=len(cases), duration_ms=_ms(started))
         return cases
 
@@ -261,7 +247,7 @@ class DbCaseSource:
 
     async def identify(self, *, role: StaffRole, email: str) -> StaffRecord:
         wanted = email.strip().lower()
-        for person in await self._staff_rows():
+        for person in await self._staff_rows(email=wanted):
             if person.email.lower() == wanted and role in person.roles:
                 return person
         raise StaffNotFoundError(role.value)
@@ -314,16 +300,15 @@ class DbCaseSource:
                     .mappings()
                     .one()
                 )
-                open_tasks = (await _open_task_counts(db, case_uid)).get(case_uid, 0)
                 await db.commit()
                 log.info(
-                    "case_owner_assigned",
+                    "case_owner_written",
                     case_id=case_id,
                     owner_id=owner_id,
                     actor_id=actor_id,
                     duration_ms=_ms(started),
                 )
-                return to_case_record(row, datetime.now(UTC).date(), open_tasks)
+                return to_case_record(row, datetime.now(UTC).date())
             await db.rollback()
             # Nothing changed: find out which precondition failed, for the caller.
             lookup_started = time.perf_counter()

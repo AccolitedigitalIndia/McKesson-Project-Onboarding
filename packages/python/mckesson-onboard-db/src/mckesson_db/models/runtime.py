@@ -73,7 +73,7 @@ class Task(RuntimeStandardColumns, RuntimeBase):
 
     tenant_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     onboarding_case_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
-    workflow_step_instance_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    workflow_step_instance_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     outbox_action_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     queue_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     title: Mapped[str] = mapped_column(Text)

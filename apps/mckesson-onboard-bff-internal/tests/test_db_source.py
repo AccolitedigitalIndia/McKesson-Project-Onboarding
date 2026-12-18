@@ -112,14 +112,23 @@ def test_staff_are_one_record_per_person_in_a_stable_order() -> None:
 
 
 def test_a_case_row_maps_to_a_record_with_neutral_values() -> None:
-    record = to_case_record(_case_row(), TODAY, open_tasks=2)
+    record = to_case_record(_case_row(), TODAY)
     assert record.status is CaseStatus.in_progress
     assert record.sales_rep_id == str(BOB)
     assert record.go_live is None
     assert record.days_in_queue == 8
-    assert record.open_tasks == 2
     assert record.owner_id is None
     assert record.tenant_uid == PROVIDER_SOLUTIONS_TENANT_UID
+
+
+def test_a_person_is_in_scope_by_every_tenant_they_belong_to() -> None:
+    [alice] = aggregate_staff(
+        [
+            _row(ALICE, ASSIGNABLE_GROUP, PROVIDER_SOLUTIONS_TENANT_UID),
+            _row(ALICE, StaffRole.credit_specialist.value, SES_TENANT_UID),
+        ]
+    )
+    assert alice.member_tenant_uids() == {PROVIDER_SOLUTIONS_TENANT_UID, SES_TENANT_UID}
 
 
 def test_the_rep_is_unknown_when_the_creator_is_not_a_sales_ae() -> None:

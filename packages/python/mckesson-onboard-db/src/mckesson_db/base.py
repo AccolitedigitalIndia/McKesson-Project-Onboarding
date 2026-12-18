@@ -117,7 +117,8 @@ def _audit_column(cls: object, column: str) -> Mapped[uuid.UUID | None]:
 class RuntimeStandardColumns(StandardColumns):
     """The six standard columns for a ``runtime`` table (``RuntimeBase``).
 
-    ``created_by`` / ``updated_by`` are plain uuid columns here, with no ``ForeignKey``: the
+    ``created_by`` / ``updated_by`` are NOT NULL in the runtime tables (every row has a real writer,
+    the system user at least), and are plain uuid columns here with no ``ForeignKey``: the
     ``onboard.user`` table they refer to is in ``Base.metadata``, not ``RuntimeBase.metadata``, so a
     foreign key would make ``create_all``, flush ordering and model checks raise
     ``NoReferencedTableError``. The database still enforces it (the foreign keys are in the
@@ -125,12 +126,12 @@ class RuntimeStandardColumns(StandardColumns):
     """
 
     @declared_attr
-    def created_by(cls) -> Mapped[uuid.UUID | None]:
-        return mapped_column(UUID(as_uuid=True))
+    def created_by(cls) -> Mapped[uuid.UUID]:
+        return mapped_column(UUID(as_uuid=True), nullable=False)
 
     @declared_attr
-    def updated_by(cls) -> Mapped[uuid.UUID | None]:
-        return mapped_column(UUID(as_uuid=True))
+    def updated_by(cls) -> Mapped[uuid.UUID]:
+        return mapped_column(UUID(as_uuid=True), nullable=False)
 
 
 def retention_days_check() -> CheckConstraint:

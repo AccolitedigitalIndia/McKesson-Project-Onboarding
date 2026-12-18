@@ -1,8 +1,9 @@
 """Command Center case data: the `CaseSource` seam, its mock, and the per-role queue rules.
 
-`CASE_SOURCE` picks the source. Only `mock` exists today and it is allowed only in
-ENVIRONMENT=local|development|dev, where it is also the default. Elsewhere, with no real source
-configured yet, the queue routes answer 503 instead of showing made-up customers.
+`CASE_SOURCE` picks the source: `mock` (made-up data, allowed only in
+ENVIRONMENT=local|development|dev, where it is the default) or `db` (the portal database; needs
+DATABASE_URL, checked at start-up). With no source configured, the queue routes answer 503 instead
+of showing made-up customers.
 """
 
 from __future__ import annotations
@@ -59,7 +60,10 @@ def _mock() -> CaseSource:
 # rules and the web app do not change. See README.md in this folder.
 def _db() -> CaseSource:
     from app.cases.db_source import DbCaseSource
+    from app.db.engine import is_db_enabled
 
+    if not is_db_enabled():
+        raise ConfigError("CASE_SOURCE=db needs DATABASE_URL: the cases are read from the database")
     log.info("db_case_source_selected")
     return DbCaseSource()
 

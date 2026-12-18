@@ -86,10 +86,16 @@ class StaffRecord:
     # per tenant fills it (the db source: every tenant where the person holds
     # onboarding.specialist); empty means `tenant_uid` alone.
     assignable_tenant_uids: frozenset[uuid.UUID] = frozenset()
+    # Every internal tenant the person belongs to (empty: `tenant_uid` alone).
+    tenant_uids: frozenset[uuid.UUID] = frozenset()
 
     def assignable_in(self, tenant_uid: uuid.UUID) -> bool:
         """Whether a case owned by `tenant_uid` may be assigned to this person."""
         return tenant_uid in (self.assignable_tenant_uids or {self.tenant_uid})
+
+    def member_tenant_uids(self) -> frozenset[uuid.UUID]:
+        """Every tenant the person is in, for the queue's scope check."""
+        return frozenset({self.tenant_uid}) | self.assignable_tenant_uids | self.tenant_uids
 
 
 @dataclass(frozen=True)
@@ -176,7 +182,6 @@ class CaseRecord:
     gpo: GpoInfo = field(default_factory=GpoInfo)
     mdm: MdmInfo = field(default_factory=MdmInfo)
     release_issues: int = 0  # Sales: enrichment differences to review (highlighted, not blocking)
-    open_tasks: int = 0  # the case's open workflow tasks (runtime.task: open or in progress)
     archived: CaseOutcome | None = None
     # When the next action on the case is due (the source says; None when nothing is dated).
     next_action_due: date | None = None

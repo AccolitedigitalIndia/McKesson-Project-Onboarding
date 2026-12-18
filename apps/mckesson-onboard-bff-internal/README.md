@@ -65,8 +65,9 @@ database through a fake Okta), see `testing/support.py` and `testing/db_fixtures
 
 ### Command Center case data
 
-The My Queue dashboards read cases through one seam, `CaseSource`; today it is a mock
-(`CASE_SOURCE=mock`, local and dev only). What is real, what is mock and how to plug in the real
+The My Queue dashboards read cases through one seam, `CaseSource`; today it is either the
+mock (`CASE_SOURCE=mock`, local and dev only) or the database (`CASE_SOURCE=db`, which needs
+`DATABASE_URL`, checked at start-up). What is real, what is mock and how to plug in the real
 case system: [`src/app/cases/README.md`](src/app/cases/README.md). After sign-in each role lands
 on its own dashboard address (`/internal/dashboard/<role>`), decided in the staff app from
 `GET /api/access`.

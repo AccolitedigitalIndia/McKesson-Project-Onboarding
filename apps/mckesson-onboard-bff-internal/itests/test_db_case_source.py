@@ -1,5 +1,5 @@
 """`DbCaseSource` against a real database built by the migrations: the conditional-UPDATE assign,
-the staff it offers, the sales rep and the open-task counts."""
+the staff it offers and the sales rep."""
 
 from __future__ import annotations
 
@@ -143,18 +143,6 @@ async def world(engine: AsyncEngine) -> AsyncIterator[dict[str, str]]:
     await _case(engine, "trashed", created_by=people["rep"], trashed=True)
     await _case(engine, "system", created_by=people["lead"])
     await _case(engine, "ses_case", created_by=people["rep"], owning=SES)
-    async with engine.begin() as c:
-        await c.execute(
-            text(
-                "INSERT INTO runtime.task (created_by, updated_by, tenant_uid, "
-                "onboarding_case_uid, title, status, cancelled_at) "
-                "SELECT :s, :s, :practice, :live, t.title, t.status, "
-                "CASE WHEN t.status = 'cancelled' THEN now() END "
-                "FROM (VALUES ('a', 'open'), ('b', 'in_progress'), ('c', 'cancelled')) "
-                "AS t(title, status)"
-            ),
-            params,
-        )
     yield people
     async with engine.begin() as c:
         for statement in _CLEANUP:
@@ -165,7 +153,6 @@ async def test_assign_sets_the_owner(world: dict[str, str]) -> None:
     source = DbCaseSource()
     case = await source.assign_owner(IDS["live"], world["alice"], actor_id=world["lead"])
     assert case.owner_id == world["alice"]
-    assert case.open_tasks == 2
     [stored] = [c for c in await source.cases() if c.id == IDS["live"]]
     assert stored.owner_id == world["alice"]
 
@@ -216,5 +203,3 @@ async def test_the_rep_is_the_creator_only_when_a_sales_ae(world: dict[str, str]
     # The rep is a Sales AE of Provider Solutions, not of SES, which owns this case.
     assert cases[IDS["ses_case"]].sales_rep_id is None
     assert IDS["trashed"] not in cases
-    assert cases[IDS["live"]].open_tasks == 2
-    assert cases[IDS["closed"]].open_tasks == 0

@@ -23,5 +23,5 @@ def test_runtime_tables_keep_the_audit_columns() -> None:
         table = model.__table__
         for name in ("created_by", "updated_by"):
             column = table.c[name]
-            assert column.nullable
+            assert not column.nullable
             assert not column.foreign_keys

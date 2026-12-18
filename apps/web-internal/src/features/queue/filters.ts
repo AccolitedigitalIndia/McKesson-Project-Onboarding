@@ -168,6 +168,11 @@ export function sortCases(
     (key && Object.hasOwn(SORT_VALUE, key) ? SORT_VALUE[key] : null) ?? SORT_VALUE.priority!;
   const sign = dir === "desc" ? -1 : 1;
   return [...cases].sort((a, b) => {
+    // A case with no go-live date is last in both directions, not first when descending.
+    if (key === "goLive" && (!a.goLiveDate || !b.goLiveDate)) {
+      if (!a.goLiveDate && !b.goLiveDate) return 0;
+      return a.goLiveDate ? -1 : 1;
+    }
     const x = value(a);
     const y = value(b);
     const order = x > y ? 1 : x < y ? -1 : 0;
