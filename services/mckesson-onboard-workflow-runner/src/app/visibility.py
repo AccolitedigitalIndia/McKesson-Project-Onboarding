@@ -18,10 +18,14 @@ it, the caller's roles decide:
 
 A caller with no roles, no tenants or no owned case sees nothing. The local Runner has no sign-in
 (``Actor.dev``) and sees everything its tenant scope allows. The rules live here only. The task
-routes (list, read, approve, assign), ``GET /cases/{id}/view`` and the handoff-readiness
-route ask this module (a case or task the caller may not see is a 404, the same as one that does
-not exist). The outbox retry, the events routes and the document upload still check only the
-tenant scope and the permission of the route: a role-level rule on them is not built yet.
+routes (list, read, approve, assign), the outbox retry, ``GET /cases/{id}/view`` and the
+handoff-readiness route ask this module (a case or task the caller may not see is a 404, the same
+as one that does not exist). The events routes and the document upload still check only the tenant
+scope and the permission of the route: a role-level rule on them is not built yet.
+
+A person's roles are added together over every internal tenant they belong to (ADR-0008), so a
+lead of a department in one tenant is a lead of it in every tenant of their scope. That is
+intended; ``user_group.tenant_uid`` does not narrow it.
 """
 
 from __future__ import annotations

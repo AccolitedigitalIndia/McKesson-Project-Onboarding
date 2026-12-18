@@ -268,6 +268,8 @@ async def save_draft(code: str, body: DraftIn, session: Session, person: Manager
 async def publish(code: str, session: Session, person: Manager) -> TemplateOut:
     started = time.perf_counter()
     repo = _repo(session, person)
+    # the lock first: the draft that is checked is the draft that goes live
+    await repo.lock(code)
     draft = await repo.get(code, "draft")
     if draft is None:
         raise ApiError(409, "no_draft", "There is no draft to publish")

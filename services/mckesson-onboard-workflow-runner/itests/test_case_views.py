@@ -27,6 +27,7 @@ from itests.test_task_visibility import (
     owning_tenant,
 )
 from itests.test_tasks import make_task
+from itests.test_tenant_scope import _dead_letter
 from testing.seed_defaults import seed_defaults
 
 MANAGE = "roles.manage"
@@ -193,3 +194,18 @@ async def test_a_person_in_two_departments_sees_the_fields_of_both_templates(
     assert {"location_count", "services"} <= keys  # credit
     assert "sap_account_number" in keys or "ship_to_confirmed" in keys  # mdm
     assert body["header"]["own_progress"]["total"] == 1
+
+
+async def test_a_department_lead_retries_only_the_actions_of_a_case_they_may_see(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "007-view-6")
+    await seeded(db)
+    scope = await owning_tenant(db, case)
+    action = await _dead_letter(db, case)
+    async with person(db, CREDIT_LEAD, scope) as lead:
+        # task.reassign is enough for the permission, but the case has no credit task
+        assert (await lead.post(f"/outbox/{action}/retry")).status_code == 404
+        await make_task(db, case, event_type=None, role="credit.specialist")
+        assert (await lead.post(f"/outbox/{action}/retry")).status_code == 200

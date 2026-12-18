@@ -104,7 +104,8 @@ _FIELDS = {
 
 
 def _applies() -> bool:
-    return (os.environ.get("APPLY_WORKFLOW_RELEASES") or "").strip().lower() == "true"
+    # the same values as the WFR_* releases accept
+    return (os.environ.get("APPLY_WORKFLOW_RELEASES") or "").strip().lower() in ("1", "true", "yes")
 
 
 def _restore_system_user(bind: sa.engine.Connection) -> None:
