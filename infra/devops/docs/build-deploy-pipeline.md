@@ -31,8 +31,8 @@ of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's regi
      environment runs it is decided by its Helm values alone.
    - **Run**: `web-customer`, `bff-customer` and `db-migrate` always; any other service only where one of the
      environment's releases has `services.<name>.enabled: true`, and `web-internal` where one has
-     `webInternal.enabled: true` (see "Several releases per environment"). Today dev runs eight (everything but
-     `onboard-rules` and `onboard-mcp`) and QA five (no staff app, worker or rule services). Only these are checked
+     `webInternal.enabled: true` (see "Several releases per environment"). Today dev runs all ten and QA five (no
+     staff app, worker or rule services). Only these are checked
      to exist at the tag before the release, so redeploying an older tag works even if it predates a newer image.
 2. **build**: every image in parallel, pushed to the environment's registry with that tag. The web image's
    `VITE_OKTA_ISSUER`, `VITE_OKTA_CLIENT_ID` and `VITE_SIGNIN_TRANSPORT` come from `bffCustomer.config` in the
@@ -66,9 +66,11 @@ works from a laptop. `link-user` stays manual: it takes a person's email, which 
 
 An environment can run more than one Helm release in the same namespace. `environments/<env>.conf` lists the extra
 ones in `EXTRA_RELEASES` (`<release>=<values file>[,<values file>...]`, files in `infra/devops/values/`, layered in
-order like `helm -f a -f b`). Dev has two: `onboarding-staff` (bff-internal and web-internal: the customer values, the
-staff overlay, then `values-customer-parts-off.yaml`, so the two releases never own the same object) and
-`onboarding-workflow` (the worker, `values-workflow-dev.yaml` on its own). QA has none.
+order like `helm -f a -f b`). Dev has three: `onboarding-staff` (bff-internal and web-internal: the customer values,
+the staff overlay, then `values-customer-parts-off.yaml`, so the two releases never own the same object),
+`onboarding-workflow` (the worker: `values-workflow-dev.yaml`, then its Temporal overlay) and `onboarding-rules`
+(onboard-rules and onboard-mcp, `values-rules-dev.yaml` on its own). QA has none. The Temporal server is a release of
+its own too (`temporal`, from the upstream chart), but it is not in `EXTRA_RELEASES`: see the Temporal note above.
 
 [`scripts/releases.sh`](../scripts/releases.sh) does the work for both workflows: `render` (every release, no
 cluster), `services` (which services any release enables, so which images the environment runs) and `deploy-extra`.
@@ -77,15 +79,16 @@ A deploy now:
 1. builds **every** image at the tag (all of `images.json`, not only the ones these releases run);
 2. checks that **every release renders** before anything changes (CI runs the same check on every pull request);
 3. migrates, then upgrades the main release as before;
-4. upgrades the extra releases, one after the other, at the same tag. A failure here leaves the customer app already
-   updated, so read the step's log, fix, and run the deploy again.
+4. upgrades the extra releases at the same tag, all at once (`releases.sh deploy-extra` starts them together and fails
+   the step if any failed). A failure here leaves the customer app already updated, so read the step's log, fix, and
+   run the deploy again.
 
 A manual `image_tag` run needs every release's images to exist at that tag (the "Images exist" step says which are
 missing); to go back further than the extra releases' images, use `helm rollback` on the main release only.
 
-`values-rules-dev.yaml` (onboard-rules, onboard-mcp) is written but **not listed** in dev's `EXTRA_RELEASES`: its
-identities and Key Vault secrets do not exist yet, and its header says what to create. Add it to the list once they do.
-Their images are already built and pushed on every run, so listing it is the only change needed.
+`onboarding-rules` was installed by hand on 2026-12-15 with the same values; listing it in `EXTRA_RELEASES` makes the
+pipeline upgrade that release in place. Its identities and Key Vault secrets are in the header of
+`values-rules-dev.yaml`.
 
 Manual inputs: `image_tag` (deploy an existing tag without building; a full SHA is accepted and cut to the 7 characters
 the images are tagged with), `migrate` (untick it to roll back to an older build, whose `alembic upgrade head` does

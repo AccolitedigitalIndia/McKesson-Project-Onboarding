@@ -411,8 +411,8 @@ jobs:
             --set global.registry="$REGISTRY" --set-string global.imageTag="$TAG" \
             --wait --timeout 10m
 
-      # The environment's other releases (EXTRA_RELEASES in its .conf: the staff app, the worker), at the same tag, one
-      # after the other. After the main release on purpose: a failure here leaves the customer app already updated.
+      # The environment's other releases (EXTRA_RELEASES in its .conf: the staff app, the worker, the rule services), at the
+      # same tag, all at once. After the main release on purpose: a failure here leaves the customer app already updated.
       - name: Helm releases (extra)
         if: steps.current.outputs.deploy == 'true'
         run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" deploy-extra
