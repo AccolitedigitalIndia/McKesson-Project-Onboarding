@@ -13,6 +13,11 @@ the check failed                   a task for a person to review it
 checked and passed, or resolved    nothing: it is verified
 =================================  ========================================================
 
+A document type that names an owning team (``Snapshot.document_owners``, from the catalogue) is
+decided by a person, always: after the automatic check, whatever it said, a task for that team asks
+"valid or not valid". Valid verifies the document. Not valid (with a note) asks the customer to
+upload it again, as a new version. A type with no owning team keeps the table above.
+
 A document that two steps need is asked for once. Each action is keyed by the document type and
 its version, so a repeat evaluation plans nothing new, and a new version (a new upload) is a new
 request. Pure: no I/O.
@@ -44,18 +49,26 @@ SCANNING = "scanning"
 INFECTED = "infected"
 CHECKING = "checking"
 FAILED = "failed"
+DECIDING = "deciding"  # the owning team decides whether it is valid
+REJECTED = "rejected"  # the team said it is not valid: asked for again
 VERIFIED = "verified"
 
 
-def stage(doc: DocumentState | None) -> str:
-    """Where one document stands."""
+def stage(doc: DocumentState | None, *, owned: bool = False) -> str:
+    """Where one document stands. ``owned``: a team decides this type (see the module docstring)."""
     if doc is None:
         return MISSING
     if doc.scan_status == "infected":
         return INFECTED
     if doc.scan_status != "clean":
         return SCANNING
-    if doc.validation_status in ("passed", "resolved"):
+    if doc.validation_status == "rejected":
+        return REJECTED
+    if doc.validation_status == "resolved":
+        return VERIFIED
+    if owned and doc.validation_status in ("passed", "discrepancy"):
+        return DECIDING
+    if doc.validation_status == "passed":
         return VERIFIED
     if doc.validation_status == "discrepancy":
         return FAILED
@@ -95,12 +108,13 @@ def plan(
     planned: list[PlannedAction] = []
     for position, (key, steps) in enumerate(required(snapshot, state, rules, started).items()):
         doc = state.documents.get(key)
-        where = stage(doc)
+        owner = snapshot.document_owners.get(key)
+        where = stage(doc, owned=owner is not None)
         version = doc.version_no if doc else 0
         name = snapshot.document_names.get(key, key)
         step = steps[0]
         at = 100 + position
-        if where in (MISSING, INFECTED):
+        if where in (MISSING, INFECTED, REJECTED):
             context = {
                 "Document": name,
                 "Document type": key,
@@ -110,6 +124,8 @@ def plan(
             }
             if where == INFECTED:
                 context["Why"] = "The last file did not pass the virus scan. Upload it again."
+            if where == REJECTED:
+                context["Why"] = "The team said the last file is not valid. Upload it again."
             payload: dict[str, Any] = {
                 "title": f"Upload {name}",
                 "context": context,
@@ -128,6 +144,40 @@ def plan(
                 },
             }
             kind, target, tag = "call_adapter", OPERATION_CHECK, f"doc-check:{key}:v{version}"
+        elif where == DECIDING and owner is not None:
+            payload = {
+                "title": f"Validate {name}",
+                "context": {
+                    "Document": name,
+                    "Document type": key,
+                    "Version": str(version),
+                    "File": (doc.file_name or "") if doc else "",
+                    "Automatic check": "failed"
+                    if doc and doc.validation_status == "discrepancy"
+                    else "passed",
+                    "Needed by": ", ".join(steps),
+                },
+                "answers": [
+                    {
+                        "status": "valid",
+                        "label": "Valid",
+                        "event": CHECK_EVENT,
+                        "event_status": "resolved",
+                    },
+                    {
+                        "status": "not_valid",
+                        "label": "Not valid",
+                        "event": CHECK_EVENT,
+                        "event_status": "rejected",
+                        "requires_note": True,
+                    },
+                ],
+                "on_complete": {"event": CHECK_EVENT, "data": {"document_type": key}},
+                "step": step,
+                "role": owner,
+                "user_type": USER_TYPE_REVIEW,
+            }
+            kind, target, tag = "create_task", owner, f"doc-decision:{key}:v{version}"
         elif where == FAILED:
             payload = {
                 "title": f"Review the failed check of {name}",
@@ -158,6 +208,6 @@ def stages(
 ) -> Mapping[str, tuple[str, list[str]]]:
     """For the Workflow Runner: document type -> (stage, the steps that need it)."""
     return {
-        k: (stage(state.documents.get(k)), steps)
+        k: (stage(state.documents.get(k), owned=k in snapshot.document_owners), steps)
         for k, steps in required(snapshot, state, rules, started).items()
     }

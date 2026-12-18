@@ -44,8 +44,10 @@ cluster_access = {
 # by a manual run from dev, so only refs/heads/dev may use it (same as ALLOWED_REF in
 # infra/devops/environments/qa.conf). After the apply, `terraform output github_deploy_variables` lists the
 # GitHub repository variables to set.
+# repository is written as it appears in the OIDC subject: this repository uses GitHub's immutable subjects
+# (owner and repo ids), and Entra ID matches the subject exactly.
 github_deploy = {
-  repository = "AccolitedigitalIndia/McKesson-Project-Onboarding"
+  repository = "AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083"
   refs       = ["refs/heads/dev"]
   namespace  = "bounteous-mack-onboard-qa"
 }

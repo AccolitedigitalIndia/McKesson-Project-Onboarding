@@ -415,3 +415,10 @@ async def test_the_release_is_offered_first_and_then_what_step_two_waits_for(
     after = {e["event_type"] for e in (await detail(screen, onboarding))["expected_events"]}
     assert "portal.customer.signed_in" in after, "released: the customer can now sign in"
     assert RELEASED not in after, "and the release is not offered again"
+
+
+async def test_the_detail_has_no_temporal_link_when_the_runner_is_not_on_temporal(
+    screen: httpx.AsyncClient,
+) -> None:
+    body = await detail(screen, await begin(screen, "006-ui-temporal-link"))
+    assert body["temporal_url"] is None

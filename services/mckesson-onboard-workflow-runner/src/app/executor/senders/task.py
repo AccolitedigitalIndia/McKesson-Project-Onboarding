@@ -45,6 +45,8 @@ class CreateTaskPayload(BaseModel):
     answers: list[dict[str, Any]] | None = None
     # what is not decided about this task: shown as a red alert next to it (kept in the context)
     open_question: str | None = None
+    # the task clock it runs (``app/task_clocks.py``): completing the task stops that clock
+    clock: str | None = None
 
 
 class CreateTaskSender(ActionSender):
@@ -75,6 +77,7 @@ class CreateTaskSender(ActionSender):
                 },
                 step_instance_uid=ctx.item.workflow_step_instance_uid,
                 outbox_action_uid=ctx.item.uid,
+                clock_name=self.payload.clock,
                 completion_event_type=self.payload.on_complete.event
                 if self.payload.on_complete
                 else None,

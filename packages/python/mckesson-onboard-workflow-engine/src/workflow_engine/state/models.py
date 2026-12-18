@@ -52,6 +52,8 @@ class OnboardingState:
     values: Mapping[str, Any] = field(default_factory=dict)
     value_statuses: Mapping[str, str] = field(default_factory=dict)
     decisions: Mapping[str, str] = field(default_factory=dict)
+    # the version number of the current decision of each kind (it counts the changes of outcome)
+    decision_versions: Mapping[str, int] = field(default_factory=dict)
     events_seen: frozenset[str] = frozenset()
     documents: Mapping[str, DocumentState] = field(default_factory=dict)
     exists: bool = True  # the onboarding record exists
