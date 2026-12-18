@@ -52,6 +52,9 @@ class Settings:
     rules_mode: str = "off"
     # Temporal (ADR-0010, spike): the worker that runs the workflows and activities, in this
     # process. Off by default: nothing runs on Temporal yet, and a worker needs a server.
+    # How often the worker looks for department tasks that wait too long for an assignee, and for
+    # assignees who left (seconds; 0: never). See ``app/task_types.py``.
+    assignment_alert_seconds: float = 0.0
     temporal_enabled: bool = False
     temporal_address: str = "localhost:7233"
     temporal_namespace: str = "default"
@@ -205,6 +208,11 @@ def get_settings() -> Settings:
         executor_send_timeout_seconds=send_timeout,
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        assignment_alert_seconds=(
+            _seconds("ASSIGNMENT_ALERT_SECONDS", 300.0)
+            if _flag("ASSIGNMENT_ALERTS", "true")
+            else 0.0
+        ),
         temporal_enabled=on_temporal,
         temporal_address=_text("TEMPORAL_ADDRESS", "localhost:7233"),
         temporal_namespace=_text("TEMPORAL_NAMESPACE", "default"),

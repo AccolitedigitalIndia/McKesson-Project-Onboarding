@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.repository.tasks import TaskRepository
+from app.task_types import TaskTypeRepository
 
 
 class OnComplete(BaseModel):
@@ -78,6 +79,13 @@ class CreateTaskSender(ActionSender):
                 step_instance_uid=ctx.item.workflow_step_instance_uid,
                 outbox_action_uid=ctx.item.uid,
                 clock_name=self.payload.clock,
+                task_type=(
+                    await TaskTypeRepository(ctx.session).resolve(
+                        self.payload.role, self.payload.title
+                    )
+                    if self.payload.user_type == "internal"
+                    else None
+                ),
                 completion_event_type=self.payload.on_complete.event
                 if self.payload.on_complete
                 else None,

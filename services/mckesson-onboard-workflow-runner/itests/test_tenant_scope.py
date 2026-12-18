@@ -26,6 +26,10 @@ from itests.test_tasks import RELEASED, approve_body, make_task
 
 PS = "00000000-0000-0000-0000-000000020000"  # Provider Solutions, owns the cases of phase 1
 SES = "00000000-0000-0000-0000-000000030000"  # another internal tenant
+# The tenant scope is the first rule; inside it the caller's roles decide (app.visibility).
+# These tests are about the scope, so the person is an Onboarding Team Lead.
+ONBOARDING_LEAD = "00000000-0000-0000-0002-000000000102"
+AS_LEAD = {"actor": ONBOARDING_LEAD, "also_permitted": frozenset({ONBOARDING_LEAD})}
 
 
 async def two_cases(api: httpx.AsyncClient, conn: AsyncConnection) -> tuple[str, str, str, str]:
@@ -65,13 +69,15 @@ async def test_a_caller_sees_only_the_tasks_of_the_cases_their_tenants_own(
 ) -> None:
     async with build_client(db) as admin:
         _, ps_task, _, ses_task = await two_cases(admin, db)
-    async with build_client(db, scope=PS) as ps_user:
+    async with build_client(db, scope=PS, **AS_LEAD) as ps_user:
         assert open_ids(await ps_user.get("/tasks")) >= {ps_task}
         assert ses_task not in open_ids(await ps_user.get("/tasks"))
-    async with build_client(db, scope=SES) as ses_user:
+    async with build_client(db, scope=SES, **AS_LEAD) as ses_user:
         assert ses_task in open_ids(await ses_user.get("/tasks"))
         assert ps_task not in open_ids(await ses_user.get("/tasks"))
-    async with build_client(db, scope=f"{PS},{SES}") as both:  # one person in two tenants
+    async with build_client(
+        db, scope=f"{PS},{SES}", **AS_LEAD
+    ) as both:  # one person in two tenants
         assert {ps_task, ses_task} <= open_ids(await both.get("/tasks"))
 
 
@@ -81,7 +87,7 @@ async def test_a_member_of_the_super_tenant_sees_every_tenants_tasks(
     async with build_client(db) as admin:
         _, ps_task, _, ses_task = await two_cases(admin, db)
         assert {ps_task, ses_task} <= open_ids(await admin.get("/tasks"))
-    async with build_client(db, scope=f"{PS},{SUPER_SCOPE}") as also_in_ps:
+    async with build_client(db, scope=f"{PS},{SUPER_SCOPE}", **AS_LEAD) as also_in_ps:
         assert {ps_task, ses_task} <= open_ids(await also_in_ps.get("/tasks"))
 
 
@@ -111,7 +117,7 @@ async def test_a_task_of_another_tenant_cannot_be_approved_and_looks_missing(
 ) -> None:
     async with build_client(db) as admin:
         _, ps_task, _, ses_task = await two_cases(admin, db)
-    async with build_client(db, scope=PS) as ps_user:
+    async with build_client(db, scope=PS, **AS_LEAD) as ps_user:
         refused = await ps_user.post(f"/tasks/{ses_task}/approve", json=approve_body())
         missing = await ps_user.post(f"/tasks/{uuid.uuid4()}/approve", json=approve_body())
         # the same answer as for a task that does not exist: another tenant's is not revealed
@@ -137,7 +143,7 @@ async def test_an_event_about_a_case_of_another_tenant_is_refused(
     def validated(subject: dict[str, str]) -> dict[str, object]:
         return event("onboard.records.validated", subject, status="passed")
 
-    async with build_client(db, scope=PS) as ps_user:
+    async with build_client(db, scope=PS, **AS_LEAD) as ps_user:
         assert (await post(ps_user, validated({"onboarding_id": ses_case}))).status_code == 404
         by_opportunity = validated({"opportunity_id": "006-scope-ses"})
         assert (await post(ps_user, by_opportunity)).status_code == 404
@@ -177,7 +183,7 @@ async def test_an_action_of_another_tenant_cannot_be_retried_and_looks_missing(
     async with build_client(db) as admin:
         ps_case, _, ses_case, _ = await two_cases(admin, db)
     ps_action, ses_action = await _dead_letter(db, ps_case), await _dead_letter(db, ses_case)
-    async with build_client(db, scope=PS) as ps_user:
+    async with build_client(db, scope=PS, **AS_LEAD) as ps_user:
         refused = await ps_user.post(f"/outbox/{ses_action}/retry")
         assert refused.status_code == 404 and refused.json()["error"]["code"] == "action_not_found"
         assert (await ps_user.post(f"/outbox/{uuid.uuid4()}/retry")).status_code == 404
@@ -221,7 +227,7 @@ async def test_a_start_event_lands_in_a_tenant_the_caller_may_see_or_nothing_is_
 ) -> None:
     """A new case is owned by Provider Solutions: SES staff may not start one, and nothing of the
     refused event (the case, the inbox row) is kept."""
-    async with build_client(db, scope=SES) as ses_user:
+    async with build_client(db, scope=SES, **AS_LEAD) as ses_user:
         refused = await post(ses_user, start_event("006-ses-start"))
     assert refused.status_code == 404
     found = (
@@ -230,7 +236,7 @@ async def test_a_start_event_lands_in_a_tenant_the_caller_may_see_or_nothing_is_
         )
     ).scalar_one()
     assert found == 0
-    async with build_client(db, scope=PS) as ps_user:
+    async with build_client(db, scope=PS, **AS_LEAD) as ps_user:
         assert (await post(ps_user, start_event("006-ps-start"))).status_code == 202
 
 
@@ -240,10 +246,10 @@ async def test_a_repeated_dedupe_key_does_not_reveal_a_case_of_another_tenant(
     async with build_client(db) as admin:
         first = start_event("006-dup")
         assert (await post(admin, first)).status_code == 202
-    async with build_client(db, scope=SES) as ses_user:
+    async with build_client(db, scope=SES, **AS_LEAD) as ses_user:
         again = await post(ses_user, first)
     assert again.status_code == 404
-    async with build_client(db, scope=PS) as ps_user:
+    async with build_client(db, scope=PS, **AS_LEAD) as ps_user:
         assert (await post(ps_user, first)).status_code == 200
 
 
@@ -252,7 +258,7 @@ async def test_a_scoped_caller_cannot_store_an_event_for_a_case_that_does_not_ex
 ) -> None:
     """It would be attached to whichever case later starts with that opportunity."""
     future = event("onboard.records.validated", {"opportunity_id": "006-future"}, status="passed")
-    async with build_client(db, scope=PS) as ps_user:
+    async with build_client(db, scope=PS, **AS_LEAD) as ps_user:
         refused = await post(ps_user, future)
     assert refused.status_code == 404
     stored = (

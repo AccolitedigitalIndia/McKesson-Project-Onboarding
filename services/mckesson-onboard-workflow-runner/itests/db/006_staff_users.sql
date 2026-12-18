@@ -1,4 +1,4 @@
--- One internal test user for each internal role, so a task for a role (and "assign the case") has someone to pick. Safe to run again.
+-- One internal test user for each internal role (the five department team leads are 110 to 114), so a task for a role (and "assign the case") has someone to pick. Safe to run again.
 -- Each is active, a member of Provider Solutions (the tenant that works the cases of phase 1, ADR-0008) and holds its one role there.
 -- They cannot be reached: .invalid never resolves. The roles are the ones migration ROLE_0001 made (auth_group, role_type internal); Sales is bd.sales_ae since ROLE_0004.
 
@@ -12,7 +12,12 @@ VALUES
   ('00000000-0000-0000-0002-000000000106', 'internal', 'dev.sales.account_manager@example.invalid', 'Sanjay Sales (test)', 'active'),
   ('00000000-0000-0000-0002-000000000107', 'internal', 'dev.customer_success.specialist@example.invalid', 'Cleo Customer Success (test)', 'active'),
   ('00000000-0000-0000-0002-000000000108', 'internal', 'dev.technology.specialist@example.invalid', 'Theo Technology (test)', 'active'),
-  ('00000000-0000-0000-0002-000000000109', 'internal', 'dev.portal.admin@example.invalid', 'Priya Portal Admin (test)', 'active')
+  ('00000000-0000-0000-0002-000000000109', 'internal', 'dev.portal.admin@example.invalid', 'Priya Portal Admin (test)', 'active'),
+  ('00000000-0000-0000-0002-000000000110', 'internal', 'dev.credit.team_lead@example.invalid', 'Clara Credit Lead (test)', 'active'),
+  ('00000000-0000-0000-0002-000000000111', 'internal', 'dev.mdm.team_lead@example.invalid', 'Marco MDM Lead (test)', 'active'),
+  ('00000000-0000-0000-0002-000000000112', 'internal', 'dev.gpo.team_lead@example.invalid', 'Gina GPO Lead (test)', 'active'),
+  ('00000000-0000-0000-0002-000000000113', 'internal', 'dev.technology.team_lead@example.invalid', 'Toni Technology Lead (test)', 'active'),
+  ('00000000-0000-0000-0002-000000000114', 'internal', 'dev.customer_success.team_lead@example.invalid', 'Cara Customer Success Lead (test)', 'active')
 ON CONFLICT (uid) DO NOTHING;
 
 INSERT INTO onboard.user_tenant (user_uid, tenant_uid)
@@ -32,7 +37,12 @@ FROM (VALUES
   ('00000000-0000-0000-0002-000000000106', 'bd.sales_ae'),
   ('00000000-0000-0000-0002-000000000107', 'customer_success.specialist'),
   ('00000000-0000-0000-0002-000000000108', 'technology.specialist'),
-  ('00000000-0000-0000-0002-000000000109', 'portal.admin')
+  ('00000000-0000-0000-0002-000000000109', 'portal.admin'),
+  ('00000000-0000-0000-0002-000000000110', 'credit.team_lead'),
+  ('00000000-0000-0000-0002-000000000111', 'mdm.team_lead'),
+  ('00000000-0000-0000-0002-000000000112', 'gpo.team_lead'),
+  ('00000000-0000-0000-0002-000000000113', 'technology.team_lead'),
+  ('00000000-0000-0000-0002-000000000114', 'customer_success.team_lead')
 ) AS x(user_uid, group_name)
 JOIN onboard.auth_group g ON g.group_name = x.group_name
 ON CONFLICT (user_uid, group_uid, tenant_uid) DO NOTHING;

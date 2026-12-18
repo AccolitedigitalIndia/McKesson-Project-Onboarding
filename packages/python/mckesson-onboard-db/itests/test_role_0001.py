@@ -34,9 +34,15 @@ INTERNAL = {
     "customer_success.specialist",
     "technology.specialist",
     "portal.admin",
+    # added by TASK_0001: a team lead for every department but onboarding (it already had one)
+    "credit.team_lead",
+    "mdm.team_lead",
+    "gpo.team_lead",
+    "technology.team_lead",
+    "customer_success.team_lead",
 }
 EXTERNAL = {"primary", "secondary"}
-REMOVED = ("credit.team_lead", "onboarding.reviewer", "onboarding.viewer")
+REMOVED = ("onboarding.reviewer", "onboarding.viewer")
 
 
 async def _types(conn: AsyncConnection) -> dict[str, str]:
@@ -62,7 +68,10 @@ async def test_the_roles_left_out_of_the_list_are_gone(conn: AsyncConnection) ->
 
 
 # ROLE_0003 (it takes back what ROLE_0002 mapped) and CCD_0002 (case.release for Sales).
-_MAPPED_SINCE = "('primary', 'secondary', 'bd.sales_ae')"
+_MAPPED_SINCE = (
+    "('primary', 'secondary', 'bd.sales_ae', 'credit.team_lead', 'mdm.team_lead', 'gpo.team_lead', "
+    "'technology.team_lead', 'customer_success.team_lead')"
+)
 _OTHER_MAPPINGS = (
     "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
     f"ON g.uid = gp.group_uid WHERE g.group_name NOT IN {_MAPPED_SINCE}"
@@ -192,7 +201,8 @@ async def test_upgrading_a_database_with_roles_in_use(engine: AsyncEngine) -> No
             }
             assert rows[held] == ("internal", False)
             assert rows["admin.made"] == ("internal", False)
-            assert "credit.team_lead" not in rows
+            # ROLE_0001 deleted it (unheld); TASK_0001 made it again, as a team lead role
+            assert rows["credit.team_lead"] == ("internal", True)
             assert rows["mdm.specialist"] == (
                 "internal",
                 False,

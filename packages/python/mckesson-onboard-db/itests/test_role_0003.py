@@ -12,6 +12,13 @@ CUSTOMER = ("primary", "secondary")
 STAFF = ("sales.account_manager", "customer_success.specialist", "technology.specialist")
 RENAMED = {"sales.account_manager": "bd.sales_ae"}
 # What a staff role holds at head: only what CCD_0002 (after ROLE_0003) gave Sales.
+TEAM_LEADS = (
+    "credit.team_lead",
+    "mdm.team_lead",
+    "gpo.team_lead",
+    "technology.team_lead",
+    "customer_success.team_lead",
+)  # TASK_0001 maps four permissions to each
 AT_HEAD = {"bd.sales_ae": ["case.release"]}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
@@ -45,7 +52,7 @@ async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
         "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:skip)",
-        skip=[*CUSTOMER, *AT_HEAD],
+        skip=[*CUSTOMER, *AT_HEAD, *TEAM_LEADS],
     )
     assert others == 0
     for role, codes in AT_HEAD.items():

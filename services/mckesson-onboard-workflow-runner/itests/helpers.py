@@ -92,6 +92,7 @@ def build_client(
     caller: str = BFF_INTERNAL,
     permissions: frozenset[str] = ALL_PERMISSIONS,
     actor: str | None = TEST_ACTOR,
+    also_permitted: frozenset[str] = frozenset(),
     **settings: Any,
 ) -> httpx.AsyncClient:
     """A client of the app over ``db``. ``scope`` is sent as ``X-Tenant-Scope`` (None: no header,
@@ -118,7 +119,7 @@ def build_client(
                 raise
 
     async def held(_session: AsyncSession, user_uid: uuid.UUID) -> frozenset[str]:
-        return permissions if str(user_uid) == TEST_ACTOR else frozenset()
+        return permissions if str(user_uid) in {TEST_ACTOR, *also_permitted} else frozenset()
 
     app.state.permission_loader = held  # the database lookup has its own test (test_permissions)
     app.dependency_overrides[get_session] = session

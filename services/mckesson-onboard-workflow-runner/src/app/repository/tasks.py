@@ -15,12 +15,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from mckesson_db.access import TenantScope
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from workflow_engine.documents import ROLE_REQUEST, USER_TYPE_REQUEST
 
 from app.repository.intake import SYSTEM
+from app.visibility import Viewer, scope_condition, task_condition
 
 OPEN_STATUSES = ("open", "in_progress")
 
@@ -54,6 +54,13 @@ class TaskRow:
     for_user_type: str | None = None
     # The choices the task is completed with, when its action named them (retry, ignore ...).
     answers: list[dict[str, Any]] | None = None
+    # The person the department's team lead assigned the task to (None: in the lead's queue).
+    assigned_to: uuid.UUID | None = None
+    # The kind of department task it is (config.task_type) and how often the lead was alerted that
+    # it waits unassigned.
+    task_type: str | None = None
+    unassigned_alert_count: int = 0
+    unassigned_alert_at: datetime | None = None
 
 
 _SELECT = (
@@ -61,7 +68,8 @@ _SELECT = (
     "t.title, t.context, t.status, t.priority, t.due_at, t.completion_event_type, t.outcome, "
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
     "t.completion_event_data, t.outbox_action_uid, c.owning_tenant_uid, t.for_role, "
-    "t.for_user_type, t.answers FROM runtime.task t "
+    "t.for_user_type, t.answers, t.assigned_to, t.task_type, t.unassigned_alert_count, "
+    "t.unassigned_alert_at FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
     "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
@@ -93,6 +101,10 @@ def _row(r: Any) -> TaskRow:
         for_role=r[19],
         for_user_type=r[20],
         answers=json.loads(r[21]) if isinstance(r[21], str) else r[21],
+        assigned_to=r[22],
+        task_type=r[23],
+        unassigned_alert_count=r[24] or 0,
+        unassigned_alert_at=r[25],
     )
 
 
@@ -117,6 +129,7 @@ class TaskRepository:
         due_at: datetime | None = None,
         answers: list[dict[str, Any]] | None = None,
         clock_name: str | None = None,
+        task_type: str | None = None,
     ) -> uuid.UUID:
         """A task for an onboarding, addressed to a role and a kind of user (``internal`` or
         ``external``), with a priority (higher is more urgent). The tenant is the onboarding's.
@@ -135,10 +148,10 @@ class TaskRepository:
                 "onboarding_case_uid, workflow_step_instance_uid, outbox_action_uid, "
                 "title, context, completion_event_type, completion_event_status, "
                 "completion_event_data, priority, due_at, for_role, for_user_type, answers, "
-                "clock_name) "
+                "clock_name, task_type) "
                 "VALUES (:sys, :sys, :t, :c, :i, :o, "
                 ":title, CAST(:ctx AS jsonb), :ev, :evs, CAST(:evd AS jsonb), :p, :due, "
-                ":role, :utype, CAST(:answers AS jsonb), :clock) "
+                ":role, :utype, CAST(:answers AS jsonb), :clock, :ttype) "
                 "RETURNING uid"
             ),
             {
@@ -158,6 +171,7 @@ class TaskRepository:
                 "utype": user_type,
                 "answers": json.dumps(answers) if answers else None,
                 "clock": clock_name,
+                "ttype": task_type,
             },
         )
         uid: uuid.UUID = created.scalar_one()
@@ -261,16 +275,16 @@ class TaskRepository:
         self,
         case_uid: uuid.UUID | None,
         status: str | None,
-        scope: TenantScope,
+        viewer: Viewer,
         limit: int = 100,
     ) -> list[TaskRow]:
-        """Tasks of the cases ``scope`` may see. The scope is required: an empty one finds nothing
-        (it is never read as "no filter")."""
-        where: list[str] = []
-        params: dict[str, Any] = {"n": limit}
-        if not scope.everything:
-            where.append("c.owning_tenant_uid = ANY(CAST(:own AS uuid[]))")
-            params["own"] = sorted(scope.tenant_uids)
+        """Tasks the viewer may see: those of the cases their tenant scope allows (an empty scope
+        finds nothing, it is never read as "no filter"), narrowed by their roles
+        (``app.visibility``)."""
+        scope_sql, scope_params = scope_condition(viewer)
+        role_sql, role_params = task_condition(viewer)
+        where: list[str] = [scope_sql, role_sql]
+        params: dict[str, Any] = {"n": limit, **scope_params, **role_params}
         if case_uid is not None:
             where.append("t.onboarding_case_uid = :c")
             params["c"] = case_uid
@@ -285,6 +299,34 @@ class TaskRepository:
             params,
         )
         return [_row(r) for r in rows]
+
+    async def is_visible(self, task_uid: uuid.UUID, viewer: Viewer) -> bool:
+        """Whether the viewer may see the task (tenant scope and role rules, ``app.visibility``)."""
+        scope_sql, scope_params = scope_condition(viewer)
+        role_sql, role_params = task_condition(viewer)
+        row = await self.session.execute(
+            text(
+                "SELECT 1 FROM runtime.task t JOIN runtime.onboarding_case c "
+                f"ON c.uid = t.onboarding_case_uid WHERE t.uid = :u AND {scope_sql} AND {role_sql}"
+            ),
+            {"u": task_uid, **scope_params, **role_params},
+        )
+        return row.first() is not None
+
+    async def assign(
+        self, task_uid: uuid.UUID, assignee: uuid.UUID | None, actor: uuid.UUID
+    ) -> None:
+        """Assign the task to a person, or (``assignee`` None) put it back in the lead's queue.
+        The caller has checked who may do it."""
+        await self.session.execute(
+            text(
+                "UPDATE runtime.task SET assigned_to = :a, "
+                "assigned_at = CASE WHEN CAST(:a AS uuid) IS NULL THEN NULL ELSE now() END, "
+                "unassigned_alert_at = NULL, unassigned_alert_count = 0, "
+                "updated_by = :by WHERE uid = :u"
+            ),
+            {"a": assignee, "by": actor, "u": task_uid},
+        )
 
     async def complete_document_requests(
         self, case_uid: uuid.UUID, document_type: str, actor: str
