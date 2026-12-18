@@ -33,7 +33,7 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from contextlib import ExitStack
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 
 from mckesson_logging import get_logger, log_context
@@ -122,7 +122,7 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
     tried: list[uuid.UUID] = []
     while limit is None or len(tried) < limit:
         began = time.monotonic()
-        async with sessions() as session, ExitStack() as scope:
+        async with sessions() as session, AsyncExitStack() as scope:
             case_uid = await claim_next(session, exclude=tried)
             if case_uid is None:
                 return result

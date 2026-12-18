@@ -19,7 +19,7 @@ watches for it: the controller ignores it, so nothing has to be cancelled.
 from __future__ import annotations
 
 import uuid
-from contextlib import ExitStack
+from contextlib import AsyncExitStack
 from datetime import datetime
 
 from mckesson_logging import get_logger, log_context
@@ -58,7 +58,7 @@ async def deliver_due(
     delivered = 0
     skip: list[uuid.UUID] = []  # failed in this call: not picked again, whatever marking them did
     while True:
-        async with sessions() as session, ExitStack() as scope:
+        async with sessions() as session, AsyncExitStack() as scope:
             row = (
                 await session.execute(text(_DUE), {"now": now, "case": case_uid, "skip": skip})
             ).first()
