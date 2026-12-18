@@ -8,7 +8,9 @@ that same transaction, so there is never a task whose row is still pending, or a
 its task. A retry (a row claimed again after a crash) finds the task it made and does nothing.
 
 ``assign_round_robin`` (a role key) gives the task to one person: the active internal user of that
-role, in the tenant that works the case, who was given a task least recently (round robin). If
+role, in the tenant that works the case, who was given a task least recently (round robin). The
+task is then theirs: ``POST /tasks/{id}/approve`` refuses anyone else, except a person who may
+reassign tasks (``routes/tasks.py``). If
 nobody holds the role the task is addressed to ``role`` as any other, so it is never lost.
 
 ``auto_assign_owner`` (a role key) is for the task that asks a person to pick the case owner

@@ -17,7 +17,7 @@ from typing import Annotated, Any
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
 from mckesson_db.access import TenantScope
-from mckesson_logging import get_logger
+from mckesson_logging import AccessDenied, get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -215,10 +215,12 @@ async def list_tasks(
     scope: Scope,
     onboarding_id: Annotated[uuid.UUID | None, Query()] = None,
     status: Annotated[str | None, Query(pattern="^(open|in_progress|done|cancelled)$")] = "open",
+    assigned_to: Annotated[uuid.UUID | None, Query()] = None,
 ) -> list[TaskOut]:
     """Tasks, highest priority first. ``status`` is ``open`` (open or in progress) by default.
-    Only the tasks of cases the caller's tenants own (``X-Tenant-Scope``, ADR-0008); no scope,
-    none."""
+    ``assigned_to`` keeps only the tasks given to that person (round robin gives a task to one
+    person: ``TaskOut.assigned_to``). Only the tasks of cases the caller's tenants own
+    (``X-Tenant-Scope``, ADR-0008); no scope, none."""
     return [
         _out(
             t,
@@ -226,8 +228,31 @@ async def list_tasks(
             await _asks_values(session, t.completion_event_type),
             await _options(session, t),
         )
-        for t in await TaskRepository(session).find(onboarding_id, status, scope)
+        for t in await TaskRepository(session).find(
+            onboarding_id, status, scope, assigned_to=assigned_to
+        )
     ]
+
+
+# A task given to one person (round robin: ``for_user_uid``) is theirs to complete. Someone who may
+# reassign tasks (the Team Lead) can still complete it, for the person who is away. A task given
+# to no one (its role only) is open to everyone who may act on tasks, as before. The local Runner
+# has no person and no permissions: it is not held to this.
+REASSIGN_PERMISSION = "task.reassign"
+
+
+def _check_assignee(task: TaskRow, person: Actor | None) -> None:
+    if task.for_user_uid is None or person is None or person.uid is None:
+        return
+    if person.uid == task.for_user_uid or REASSIGN_PERMISSION in person.permissions:
+        return
+    log.warning(
+        "access_denied",
+        reason="task_assigned_to_someone_else",
+        task_id=str(task.uid),
+        user_id=str(person.uid),
+    )
+    raise AccessDenied(reason="task_assigned_to_someone_else", logged=True)
 
 
 @router.post("/tasks/{task_id}/approve", response_model=Approved)
@@ -254,6 +279,7 @@ async def approve_task(
         raise ApiError(404, "task_not_found", "No such task")
     if task.status not in OPEN_STATUSES:
         raise ApiError(409, "task_not_open", f"The task is already {task.status}")
+    _check_assignee(task, person)
     options = await _options(session, task)
     chosen: dict[str, Any] | None = None
     if options:

@@ -273,11 +273,15 @@ class TaskRepository:
         status: str | None,
         scope: TenantScope,
         limit: int = 100,
+        assigned_to: uuid.UUID | None = None,
     ) -> list[TaskRow]:
-        """Tasks of the cases ``scope`` may see. The scope is required: an empty one finds nothing
-        (it is never read as "no filter")."""
+        """Tasks of the cases ``scope`` may see, optionally only those given to one person. The
+        scope is required: an empty one finds nothing (it is never read as "no filter")."""
         where: list[str] = []
         params: dict[str, Any] = {"n": limit}
+        if assigned_to is not None:
+            where.append("t.for_user_uid = :au")
+            params["au"] = assigned_to
         if not scope.everything:
             where.append("c.owning_tenant_uid = ANY(CAST(:own AS uuid[]))")
             params["own"] = sorted(scope.tenant_uids)
