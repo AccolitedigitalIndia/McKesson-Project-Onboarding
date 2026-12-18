@@ -45,6 +45,8 @@ INVITATION_ROUTES = [
     ("GET", "/users"),
     ("POST", "/users"),
     ("PATCH", f"/users/{UID}/okta"),
+    # The first invitation of a contact the onboarding recorded as pending_approval.
+    ("POST", f"/users/{UID}/invite"),
     ("DELETE", f"/users/{UID}/invitation-bounce"),
     # An address that already has an account is given the tenant it is invited to (shared with
     # the admin service; removing a tenant stays the admin service's alone).

@@ -100,13 +100,13 @@ def task_condition(viewer: Viewer) -> tuple[str, dict[str, Any]]:
         return "TRUE", {}
     if viewer.uid is None:
         return "FALSE", {}
-    parts = ["c.owner_user_uid = :me", "t.assigned_to = :me"]
+    parts = ["c.owner_user_uid = :me", "t.for_user_uid = :me"]
     params: dict[str, Any] = {"me": viewer.uid}
     if viewer.lead_departments:
         parts.append(f"{DEPT} = ANY(CAST(:lead_depts AS text[]))")
         params["lead_depts"] = viewer.lead_departments
     if viewer.other_roles:
-        parts.append("(t.for_role = ANY(CAST(:other_roles AS text[])) AND t.assigned_to IS NULL)")
+        parts.append("(t.for_role = ANY(CAST(:other_roles AS text[])) AND t.for_user_uid IS NULL)")
         params["other_roles"] = viewer.other_roles
     return "(" + " OR ".join(parts) + ")", params
 
@@ -120,7 +120,7 @@ def case_condition(viewer: Viewer) -> tuple[str, dict[str, Any]]:
     parts = [
         "c.owner_user_uid = :me",
         "EXISTS (SELECT 1 FROM runtime.task t "
-        "WHERE t.onboarding_case_uid = c.uid AND t.assigned_to = :me)",
+        "WHERE t.onboarding_case_uid = c.uid AND t.for_user_uid = :me)",
     ]
     params: dict[str, Any] = {"me": viewer.uid}
     if viewer.departments:

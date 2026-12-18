@@ -21,7 +21,7 @@ from itests.helpers import (  # noqa: F401  (fixtures)
     rows,
 )
 from itests.test_evaluation import begin
-from itests.test_task_assignment import (
+from itests.test_task_visibility import (
     CREDIT_LEAD,
     CREDIT_SPECIALIST,
     PEOPLE,
@@ -152,15 +152,16 @@ async def test_a_task_goes_back_to_the_lead_when_its_assignee_is_disabled(
     await seeded(db)
     task = await credit_task(db, case)
     await db.exec_driver_sql(
-        f"UPDATE runtime.task SET assigned_to = '{CREDIT_SPECIALIST}', assigned_at = now() "
-        f"WHERE uid = '{task}'"
+        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_SPECIALIST}' WHERE uid = '{task}'"
     )
     assert await sweep(db) == (0, 0), "an active specialist keeps the task"
     await db.exec_driver_sql(
         f"UPDATE onboard.\"user\" SET status = 'disabled' WHERE uid = '{CREDIT_SPECIALIST}'"
     )
     assert (await sweep(db))[1] == 1
-    assert await rows(db, f"SELECT assigned_to FROM runtime.task WHERE uid = '{task}'") == [(None,)]
+    assert await rows(db, f"SELECT for_user_uid FROM runtime.task WHERE uid = '{task}'") == [
+        (None,)
+    ]
 
 
 async def test_a_task_goes_back_to_the_lead_when_the_assignee_loses_the_role(
@@ -171,8 +172,7 @@ async def test_a_task_goes_back_to_the_lead_when_the_assignee_loses_the_role(
     await seeded(db)
     task = await credit_task(db, case)
     await db.exec_driver_sql(
-        f"UPDATE runtime.task SET assigned_to = '{CREDIT_SPECIALIST}', assigned_at = now() "
-        f"WHERE uid = '{task}'"
+        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_SPECIALIST}' WHERE uid = '{task}'"
     )
     await db.exec_driver_sql(
         f"DELETE FROM onboard.user_group WHERE user_uid = '{CREDIT_SPECIALIST}'"

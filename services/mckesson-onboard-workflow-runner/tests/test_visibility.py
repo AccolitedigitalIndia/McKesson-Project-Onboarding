@@ -37,7 +37,7 @@ def test_a_caller_with_no_person_or_no_role_sees_only_what_is_theirs() -> None:
     assert task_condition(nobody()) == ("FALSE", {})
     assert case_condition(nobody()) == ("FALSE", {})
     sql, params = task_condition(viewer())
-    assert "c.owner_user_uid = :me" in sql and "t.assigned_to = :me" in sql
+    assert "c.owner_user_uid = :me" in sql and "t.for_user_uid = :me" in sql
     assert set(params) == {"me"}, "no role adds nothing to the owner and assignee rules"
 
 
@@ -64,7 +64,7 @@ def test_an_onboarding_specialist_is_not_given_every_task_addressed_to_the_role(
 def test_other_roles_see_only_unassigned_tasks_addressed_to_the_role() -> None:
     sql, params = task_condition(viewer("bd.sales_ae"))
     assert params["other_roles"] == ["bd.sales_ae"]
-    assert "t.assigned_to IS NULL" in sql
+    assert "t.for_user_uid IS NULL" in sql
 
 
 def test_the_tenant_scope_is_applied_first_and_an_empty_scope_matches_nothing() -> None:

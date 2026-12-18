@@ -19,14 +19,14 @@ The downgrade drops ``task_type`` and the index, removes the mapping, and remove
 nobody holds them.
 
 Revision ID: TASK_0001
-Revises: WFR_0003
+Revises: WFR_0004
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "TASK_0001"
-down_revision = "WFR_0003"
+down_revision = "WFR_0004"
 branch_labels = None
 depends_on = None
 

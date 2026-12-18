@@ -6,6 +6,19 @@ approving the task raises. The task is created in the executor's
 transaction, linked to its step instance (``task_ref``), and the outbox row is then marked done in
 that same transaction, so there is never a task whose row is still pending, or a done row without
 its task. A retry (a row claimed again after a crash) finds the task it made and does nothing.
+
+``assign_round_robin`` (a role key) gives the task to one person: the active internal user of that
+role, in the tenant that works the case, who was given a task least recently (round robin). The
+task is then theirs: ``POST /tasks/{id}/approve`` refuses anyone else, except a person who may
+reassign tasks (``routes/tasks.py``). If
+nobody holds the role the task is addressed to ``role`` as any other, so it is never lost.
+
+``auto_assign_owner`` (a role key) is for the task that asks a person to pick the case owner
+("Assign the case"). The system picks instead: the person of that role who owns the fewest open
+cases becomes the owner, through the event ``command_center.case.assigned`` (the same event, with
+the same checks, as when a person answers the task), and the task is recorded as done
+(``auto_assigned``). If nobody holds the role, or the owner is refused, the task is made as any
+other and a person picks. A case that already has an owner needs neither.
 """
 
 from __future__ import annotations
@@ -13,11 +26,20 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from mckesson_db.workflow_constants import ActionType
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 
+from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
+from app.repository.intake import IntakeRepository
+from app.repository.staff import StaffRepository
 from app.repository.tasks import TaskRepository
+from app.runtime.intake import accept_event
+from app.schemas import EventIn, Subject
 from app.task_types import TaskTypeRepository
+
+log = get_logger(__name__)
 
 
 class OnComplete(BaseModel):
@@ -46,8 +68,16 @@ class CreateTaskPayload(BaseModel):
     answers: list[dict[str, Any]] | None = None
     # what is not decided about this task: shown as a red alert next to it (kept in the context)
     open_question: str | None = None
+    # a role key: give the task to the person of that role whose turn it is (round robin)
+    assign_round_robin: str | None = None
+    # a role key: the system picks the case owner from the people of that role (round robin)
+    auto_assign_owner: str | None = None
     # the task clock it runs (``app/task_clocks.py``): completing the task stops that clock
     clock: str | None = None
+
+
+OWNER_ASSIGNED_EVENT = "command_center.case.assigned"
+OUTCOME_AUTO_ASSIGNED = "auto_assigned"
 
 
 class CreateTaskSender(ActionSender):
@@ -60,6 +90,30 @@ class CreateTaskSender(ActionSender):
         repo = TaskRepository(ctx.session)
         if await repo.for_outbox(ctx.item.uid) is not None:
             return  # a retry: the task is there already
+        auto_owner = False
+        if self.payload.auto_assign_owner:
+            picked = await self._pick_owner(ctx, self.payload.auto_assign_owner)
+            if picked is None:
+                return  # the case has an owner already: nobody has to pick one
+            auto_owner = picked
+        # TODO: round robin is the first way to pick the person for a task. The rule for choosing
+        # may change (skip people who are away, weigh by open work, follow the case owner, ...):
+        # change it in ``StaffRepository.next_round_robin`` and keep this call the one place.
+        # If nobody is found the task stays addressed to ``payload.role`` (the Team Lead for the
+        # Step 2 tasks), so it is never lost.
+        person = None
+        if self.payload.assign_round_robin:
+            person = await StaffRepository(ctx.session).next_round_robin(
+                self.payload.assign_round_robin, ctx.item.onboarding_case_uid
+            )
+            if person is None:
+                log.info(
+                    "task_assignment_fell_back_to_role",
+                    reason="nobody_holds_the_role",
+                    pool_role=self.payload.assign_round_robin,
+                    role=self.payload.role,
+                    onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                )
         try:
             task_uid = await repo.create(
                 ctx.item.onboarding_case_uid,
@@ -68,6 +122,7 @@ class CreateTaskSender(ActionSender):
                 user_type=self.payload.user_type,
                 priority=self.payload.priority,
                 answers=self.payload.answers,
+                for_user_uid=person.user_uid if person else None,
                 context={
                     **self.payload.context,
                     **(
@@ -100,3 +155,70 @@ class CreateTaskSender(ActionSender):
             raise PermanentFailure("the onboarding does not exist") from None
         if ctx.item.workflow_step_instance_uid is not None:
             await repo.link_to_step(ctx.item.workflow_step_instance_uid, task_uid)
+        if auto_owner:
+            # the system picked the owner: the task stays in the history, already done
+            await repo.complete(
+                task_uid, OUTCOME_AUTO_ASSIGNED, "system", "The owner was picked by round robin"
+            )
+        if person is not None:
+            log.info(
+                "task_assigned_round_robin",
+                task_uid=str(task_uid),
+                assigned_user_uid=str(person.user_uid),
+                pool_role=self.payload.assign_round_robin,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            )
+
+    async def _pick_owner(self, ctx: SendContext, role: str) -> bool | None:
+        """Let the system pick the case owner. None: the case has an owner already (no task is
+        needed). True: the system made someone the owner (the task is recorded as done). False:
+        nobody could be picked, so a person has to (the task is made as any other)."""
+        case = ctx.item.onboarding_case_uid
+        current = (
+            await ctx.session.execute(
+                text("SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = :c"),
+                {"c": case},
+            )
+        ).scalar_one_or_none()
+        if current is not None:
+            log.info("case_owner_already_set", onboarding_case_uid=str(case))
+            return None
+        person = await StaffRepository(ctx.session).next_owner(role, case)
+        if person is None:
+            log.info(
+                "case_owner_left_to_a_person",
+                reason="nobody_holds_the_role",
+                pool_role=role,
+                onboarding_case_uid=str(case),
+            )
+            return False
+        try:
+            # a savepoint: a refused owner leaves nothing of the event in this transaction
+            async with ctx.session.begin_nested():
+                await accept_event(
+                    IntakeRepository(ctx.session),
+                    EventIn(
+                        event_type=OWNER_ASSIGNED_EVENT,
+                        dedupe_key=f"owner:{ctx.item.uid}",
+                        subject=Subject(onboarding_id=case),
+                        data={"owner_user_uid": str(person.user_uid), "owner_role": role},
+                    ),
+                    ctx.services.event_actions,
+                    commit=False,
+                    description="The case owner was picked by round robin",
+                )
+        except ApiError as exc:
+            log.warning(
+                "case_owner_left_to_a_person",
+                reason=exc.code,
+                pool_role=role,
+                onboarding_case_uid=str(case),
+            )
+            return False
+        log.info(
+            "case_owner_assigned_round_robin",
+            owner_user_uid=str(person.user_uid),
+            pool_role=role,
+            onboarding_case_uid=str(case),
+        )
+        return True

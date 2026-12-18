@@ -54,8 +54,11 @@ class TaskRow:
     for_user_type: str | None = None
     # The choices the task is completed with, when its action named them (retry, ignore ...).
     answers: list[dict[str, Any]] | None = None
-    # The person the department's team lead assigned the task to (None: in the lead's queue).
-    assigned_to: uuid.UUID | None = None
+    # The person the task was given to: by round robin when it was made, or by the department's team
+    # lead (``POST /tasks/{id}/assign``). Then it is theirs, and ``for_role`` is only who it would have
+    # gone to. None: everyone who holds the role (a department task waits in the lead's queue).
+    for_user_uid: uuid.UUID | None = None
+    for_user_name: str | None = None
     # The kind of department task it is (config.task_type) and how often the lead was alerted that
     # it waits unassigned.
     task_type: str | None = None
@@ -68,9 +71,10 @@ _SELECT = (
     "t.title, t.context, t.status, t.priority, t.due_at, t.completion_event_type, t.outcome, "
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
     "t.completion_event_data, t.outbox_action_uid, c.owning_tenant_uid, t.for_role, "
-    "t.for_user_type, t.answers, t.assigned_to, t.task_type, t.unassigned_alert_count, "
-    "t.unassigned_alert_at FROM runtime.task t "
+    "t.for_user_type, t.answers, t.for_user_uid, au.display_name, t.task_type, "
+    "t.unassigned_alert_count, t.unassigned_alert_at FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
+    'LEFT JOIN onboard."user" au ON au.uid = t.for_user_uid '
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
     "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
 )
@@ -101,10 +105,11 @@ def _row(r: Any) -> TaskRow:
         for_role=r[19],
         for_user_type=r[20],
         answers=json.loads(r[21]) if isinstance(r[21], str) else r[21],
-        assigned_to=r[22],
-        task_type=r[23],
-        unassigned_alert_count=r[24] or 0,
-        unassigned_alert_at=r[25],
+        for_user_uid=r[22],
+        for_user_name=r[23],
+        task_type=r[24],
+        unassigned_alert_count=r[25] or 0,
+        unassigned_alert_at=r[26],
     )
 
 
@@ -128,11 +133,13 @@ class TaskRepository:
         completion_event_data: dict[str, Any] | None = None,
         due_at: datetime | None = None,
         answers: list[dict[str, Any]] | None = None,
+        for_user_uid: uuid.UUID | None = None,
         clock_name: str | None = None,
         task_type: str | None = None,
     ) -> uuid.UUID:
         """A task for an onboarding, addressed to a role and a kind of user (``internal`` or
-        ``external``), with a priority (higher is more urgent). The tenant is the onboarding's.
+        ``external``), with a priority (higher is more urgent), and given to one person when
+        ``for_user_uid`` is set. The tenant is the onboarding's.
         Raises ``LookupError`` if the onboarding does not exist."""
         row = (
             await self.session.execute(
@@ -148,10 +155,10 @@ class TaskRepository:
                 "onboarding_case_uid, workflow_step_instance_uid, outbox_action_uid, "
                 "title, context, completion_event_type, completion_event_status, "
                 "completion_event_data, priority, due_at, for_role, for_user_type, answers, "
-                "clock_name, task_type) "
+                "for_user_uid, clock_name, task_type) "
                 "VALUES (:sys, :sys, :t, :c, :i, :o, "
                 ":title, CAST(:ctx AS jsonb), :ev, :evs, CAST(:evd AS jsonb), :p, :due, "
-                ":role, :utype, CAST(:answers AS jsonb), :clock, :ttype) "
+                ":role, :utype, CAST(:answers AS jsonb), :foruser, :clock, :ttype) "
                 "RETURNING uid"
             ),
             {
@@ -170,6 +177,7 @@ class TaskRepository:
                 "role": role,
                 "utype": user_type,
                 "answers": json.dumps(answers) if answers else None,
+                "foruser": for_user_uid,
                 "clock": clock_name,
                 "ttype": task_type,
             },
@@ -277,14 +285,18 @@ class TaskRepository:
         status: str | None,
         viewer: Viewer,
         limit: int = 100,
+        assigned_to: uuid.UUID | None = None,
     ) -> list[TaskRow]:
-        """Tasks the viewer may see: those of the cases their tenant scope allows (an empty scope
-        finds nothing, it is never read as "no filter"), narrowed by their roles
-        (``app.visibility``)."""
+        """Tasks of the cases the viewer's tenant scope allows (an empty scope finds nothing, it is
+        never read as "no filter"), narrowed by their roles (``app.visibility``), optionally only those
+        given to one person."""
         scope_sql, scope_params = scope_condition(viewer)
         role_sql, role_params = task_condition(viewer)
         where: list[str] = [scope_sql, role_sql]
         params: dict[str, Any] = {"n": limit, **scope_params, **role_params}
+        if assigned_to is not None:
+            where.append("t.for_user_uid = :au")
+            params["au"] = assigned_to
         if case_uid is not None:
             where.append("t.onboarding_case_uid = :c")
             params["c"] = case_uid
@@ -320,8 +332,7 @@ class TaskRepository:
         The caller has checked who may do it."""
         await self.session.execute(
             text(
-                "UPDATE runtime.task SET assigned_to = :a, "
-                "assigned_at = CASE WHEN CAST(:a AS uuid) IS NULL THEN NULL ELSE now() END, "
+                "UPDATE runtime.task SET for_user_uid = :a, "
                 "unassigned_alert_at = NULL, unassigned_alert_count = 0, "
                 "updated_by = :by WHERE uid = :u"
             ),

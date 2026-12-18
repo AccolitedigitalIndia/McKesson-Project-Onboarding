@@ -18,7 +18,7 @@ from itests.helpers import (  # noqa: F401  (fixtures)
     rows,
 )
 from itests.test_evaluation import begin
-from itests.test_task_assignment import (
+from itests.test_task_visibility import (
     CREDIT_LEAD,
     CREDIT_SPECIALIST,
     MDM_SPECIALIST,
@@ -55,7 +55,7 @@ async def test_a_department_user_gets_only_the_fields_of_their_template(
     scope = await owning_tenant(db, case)
     task = await make_task(db, case, event_type=None, role="credit.specialist")
     await db.exec_driver_sql(
-        f"UPDATE runtime.task SET assigned_to = '{CREDIT_SPECIALIST}' WHERE uid = '{task}'"
+        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_SPECIALIST}' WHERE uid = '{task}'"
     )
     async with person(db, CREDIT_SPECIALIST, scope) as c:
         response = await c.get(f"/cases/{case}/view")

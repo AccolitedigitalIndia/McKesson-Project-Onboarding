@@ -196,7 +196,7 @@ class AssignmentAlerts:
                     "k.code, k.name, k.department, k.match_title, k.assign_within_minutes, "
                     "k.repeat_every_minutes, k.business_hours_only, k.enabled "
                     "FROM runtime.task t JOIN config.task_type k ON k.code = t.task_type "
-                    "WHERE k.enabled AND t.assigned_to IS NULL AND t.for_user_type = 'internal' "
+                    "WHERE k.enabled AND t.for_user_uid IS NULL AND t.for_user_type = 'internal' "
                     "AND t.status IN ('open', 'in_progress')"
                 )
             )
@@ -233,14 +233,14 @@ class AssignmentAlerts:
         rows = (
             await self.session.execute(
                 text(
-                    "UPDATE runtime.task t SET assigned_to = NULL, assigned_at = NULL, "
+                    "UPDATE runtime.task t SET for_user_uid = NULL, "
                     "unassigned_alert_at = NULL, unassigned_alert_count = 0, updated_by = :sys "
-                    "WHERE t.assigned_to IS NOT NULL AND t.status IN ('open', 'in_progress') "
+                    "WHERE t.for_user_uid IS NOT NULL AND t.status IN ('open', 'in_progress') "
                     "AND t.for_user_type = 'internal' AND NOT EXISTS ("
                     'SELECT 1 FROM onboard."user" u '
                     "JOIN onboard.user_group ug ON ug.user_uid = u.uid "
                     "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
-                    "WHERE u.uid = t.assigned_to AND u.status = 'active' AND g.is_active "
+                    "WHERE u.uid = t.for_user_uid AND u.status = 'active' AND g.is_active "
                     "AND g.group_name = split_part(t.for_role, '.', 1) || '.specialist') "
                     "AND split_part(t.for_role, '.', 1) = ANY(CAST(:depts AS text[])) "
                     "RETURNING t.uid, split_part(t.for_role, '.', 1)"
