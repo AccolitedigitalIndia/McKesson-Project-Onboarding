@@ -27,4 +27,9 @@ async def ready(request: Request) -> JSONResponse:
     except Exception:  # any failure means "not ready"; the reason is not exposed
         log.warning("readiness_check_failed")
         return JSONResponse({"status": "not_ready"}, status_code=503)
-    return JSONResponse({"status": "ready"})
+    # Temporal being away does not make the pod not ready: the event door must keep storing events
+    # (the bridge wakes them when the server is back). It is shown so an outage is visible.
+    body = {"status": "ready"}
+    if request.app.state.temporal_settings.temporal_enabled:
+        body["temporal"] = "up" if request.app.state.temporal_up else "down"
+    return JSONResponse(body)

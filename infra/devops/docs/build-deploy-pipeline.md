@@ -42,7 +42,7 @@ of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's regi
    where it does run it, a missing URL fails the build. The images are built per environment, not promoted: the web
    images have the environment's Okta app and URLs baked in.
 3. **deploy**: check every image the environment runs exists for the tag, run the `db-migrate` Job, `helm upgrade --install onboarding ...
-   --set global.registry=... --set global.imageTag=<tag> --wait`, optionally seed, then `GET /api/health` and `/`
+   --set global.registry=... --set-string global.imageTag=<tag> --wait`, optionally seed, then `GET /api/health` and `/`
    through the public ingress. With Key Vault the Secret `bff-customer-env` is created by the API pod, so on a first
    install the migration runs after the release instead. That works because no readiness probe needs the schema
    (bff-customer's `/health` does not touch the database, user-service's `/ready` is `SELECT 1`, invitation-service
@@ -50,6 +50,13 @@ of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's regi
    cannot complete. The post-release migration runs even if the release step failed. One deploy per environment runs at a time; a push-triggered
    deploy whose commit is no longer the tip of `dev` when its turn comes is skipped (the newer push's run deploys), so
    a slow build of an older commit never overwrites a newer one.
+
+**Temporal is not built here.** The server is installed from the upstream `temporal/temporal` Helm chart (pinned in
+`TEMPORAL_CHART_VERSION`), so it has no entry in `images.json`, is not in the "built" or "run" lists above, and is
+not part of the "images exist" check. In an environment whose `.conf` sets `TEMPORAL_VALUES` (dev today), `deploy.yml`
+runs three more steps after the extra releases: `scripts/temporal-db.sh`, `releases.sh <env> temporal-deploy` and
+`releases.sh <env> temporal-check`. QA has none, so they do nothing there. See
+[temporal-operations.md](temporal-operations.md).
 
 The release passes no per-component tags, so the first run for an environment replaces any set by hand (QA currently
 runs `web-customer:okta-9693938`). The Jobs run through [`scripts/run-job.sh`](../scripts/run-job.sh), which also

@@ -32,6 +32,14 @@ together. A frozen folder and an applied revision are never edited.
 
 Cases keep the version they started on in both. Flow v2.1 is `WFR_0001_release_onboarding_v2_1`.
 
+**Deleting the version a release replaced.** `--replaces K` only retires version K: its row and snapshot stay. `WFR_0003`
+(`delete_previous_workflow_version`) goes one step further for `onboarding_v2` version 1 (the one `WFR_0002` retired): it deletes
+the version and everything it owns (steps, actions, dependencies, facts, milestones, pinned rules and SLA targets). It deletes only
+when `APPLY_WORKFLOW_RELEASES` is true, the version is **retired**, **no onboarding runs it** and it is not the current version;
+otherwise it logs `workflow_version_delete_skipped reason=...` and changes nothing. A database whose cases still run version 1
+keeps it retired. Copy the revision for a later version (change `_VERSION_NO`); the guard triggers are switched off inside its
+transaction only. The downgrade does nothing.
+
 Rules of a release:
 
 - **Reference data is insert-only.** Every `ON CONFLICT ... DO UPDATE` of these scripts becomes `DO NOTHING` in the frozen copy, so a

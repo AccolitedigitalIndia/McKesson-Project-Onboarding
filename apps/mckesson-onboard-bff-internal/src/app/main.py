@@ -9,7 +9,7 @@ from app.cases import load_case_source
 from app.db.engine import check_db_configuration, dispose_engine, get_sessionmaker
 from app.deps import Staff
 from app.mock import users as mock_staff
-from app.routes import admin, me, password_users, queue, wf_runner, workflow
+from app.routes import admin, me, password_users, queue, temporal_ui, wf_runner, workflow
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
     SessionStore,
@@ -128,6 +128,8 @@ def create_app(
     app.include_router(workflow.router)
     if wf_runner.enabled():  # a dev and demo tool: off unless WF_RUNNER_UI=true
         app.include_router(wf_runner.router)
+    if temporal_ui.enabled():  # the Temporal web UI, read only: off unless TEMPORAL_UI_PROXY=true
+        app.include_router(temporal_ui.router)
 
     @app.get("/api/access")
     @authenticated

@@ -91,6 +91,22 @@ class CompleteAccount(AdapterOperation):
         return AdapterResult("found")
 
 
+class UnlockAccount(AdapterOperation):
+    """Lift the ordering block of the account through Salesforce, SAP updated (Step 6).
+
+    TODO(mdm): MOCK, like the requests above: nothing is sent. The answer is E17
+    (``salesforce.account.unblocked``), which records the decision ``master_data_unblock``.
+    """
+
+    key = "salesforce.unlock_account"
+    inputs_model = NoInputs
+    client: RequestClient
+
+    async def call(self, ctx: AdapterContext) -> AdapterResult:
+        await self.client.submit("salesforce", "unlock_account", tenant_code=ctx.tenant_code)
+        return AdapterResult("found")
+
+
 class SendPrefilledForm(AdapterOperation):
     """Send the prefilled GPO enrollment form to the customer to sign (step S12)."""
 

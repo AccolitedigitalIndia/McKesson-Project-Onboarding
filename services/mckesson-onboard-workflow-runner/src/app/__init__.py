@@ -17,10 +17,23 @@ from pathlib import Path
 
 __version__ = "0.1.0"
 
-_here = Path(__file__).resolve()
-for _parent in _here.parents[: min(6, len(_here.parents))]:
-    _candidate = _parent / "packages" / "python" / "mckesson-onboard-logging" / "src"
-    if _candidate.is_dir():
-        if str(_candidate) not in sys.path:
-            sys.path.insert(0, str(_candidate))
-        break
+
+def _in_workflow_sandbox() -> bool:
+    """Temporal re-imports a workflow's modules in a sandbox that forbids ``Path.resolve``. The
+    path was already set up by the host's own import of this package, and workflow code does not
+    log, so the walk below is skipped there."""
+    try:
+        from temporalio.workflow import unsafe
+    except ImportError:
+        return False
+    return bool(unsafe.in_sandbox())
+
+
+if not _in_workflow_sandbox():
+    _here = Path(__file__).resolve()
+    for _parent in _here.parents[: min(6, len(_here.parents))]:
+        _candidate = _parent / "packages" / "python" / "mckesson-onboard-logging" / "src"
+        if _candidate.is_dir():
+            if str(_candidate) not in sys.path:
+                sys.path.insert(0, str(_candidate))
+            break
