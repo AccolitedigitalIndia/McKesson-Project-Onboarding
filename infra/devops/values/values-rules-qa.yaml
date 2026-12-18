@@ -1,0 +1,66 @@
+# The rule service (services/mckesson-onboard-rules) and the MCP server (services/mckesson-onboard-mcp) on QA,
+# aks-mckesson-onboarding-qa, namespace bounteous-mack-onboard-qa. Non-secret values only. Same as
+# values-rules-dev.yaml with QA's names.
+#
+# Deployed by the QA pipeline run (EXTRA_RELEASES in environments/qa.conf), at the same tag as the rest.
+# What it needs:
+#   - Identities id-onboard-rules-qa and id-onboard-mcp-qa (Terraform, infra/terraform/envs/qa/workloads.tfvars),
+#     each federated to the ServiceAccount of the same name as its service in this namespace, with
+#     "Key Vault Secrets User" on kv-mckesson-onboard-qa. Their client IDs (not secret) are below.
+#   - Secrets in kv-mckesson-onboard-qa (the values are made up by whoever sets them up, never written in this repo):
+#        qa-onboard-rules-tokens       JSON {"onboard-mcp": "<key>", "bff-internal": "<key>"}, each key 24+ characters
+#        qa-onboard-mcp-service-key    the same <key> as onboard-mcp's entry above
+#        qa-onboard-mcp-client-tokens  JSON {"<credential, 24+ characters>": "<that person's onboard.user uid>"},
+#                                      one entry per person; the server will not start with none
+#      qa-database-url is shared by every service.
+#   A missing secret leaves the pod in ContainerCreating and fails the deploy.
+#
+# STANDALONE and its OWN release, onboarding-rules, as in dev: it is not layered on the customer values, it switches
+# the customer parts off, and it must never be used with the `onboarding` release.
+#
+#   helm upgrade --install onboarding-rules infra/devops/charts/onboarding -n bounteous-mack-onboard-qa \
+#     -f infra/devops/values/values-rules-qa.yaml \
+#     --set global.registry=acrmckessononboardingqa.azurecr.io --set-string global.imageTag=<short SHA> \
+#     --rollback-on-failure --timeout 10m
+#
+# Both services are internal-only (ClusterIP, no ingress). Nothing calls them yet: bff-internal has no setting for
+# the rule service, and QA has no worker. The MCP server is reached from a developer's machine with
+# `kubectl port-forward svc/onboard-mcp 8005:8005` (its Host check allows localhost; the in-cluster name is added
+# below for other pods).
+
+global:
+  environment: qa
+
+# This release owns only these two services.
+bffCustomer: { enabled: false }
+webCustomer: { enabled: false }
+ingress: { enabled: false }
+
+keyVault:
+  enabled: true
+  name: kv-mckesson-onboard-qa
+  tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
+  # The chart's guard requires it with keyVault.enabled; nothing reads it here (bff-customer is off).
+  workloadIdentityClientId: d2ae3f44-a71a-418d-8efe-4e9079ead926 # id-onboard-rules-qa
+
+services:
+  onboard-rules:
+    enabled: true
+    workloadIdentityClientId: d2ae3f44-a71a-418d-8efe-4e9079ead926 # id-onboard-rules-qa
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: onboard-rules
+    secrets:
+      - { objectName: qa-database-url, envName: DATABASE_URL } # shared: same database
+      - { objectName: qa-onboard-rules-tokens, envName: ONBOARD_RULES_TOKENS }
+  onboard-mcp:
+    enabled: true
+    workloadIdentityClientId: 750bd0a6-7348-4e41-8bbd-1646fabdc277 # id-onboard-mcp-qa
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: onboard-mcp
+      ONBOARD_MCP_RULE_SERVICE_URL: http://onboard-rules:8006
+      ONBOARD_MCP_ALLOWED_HOSTS: onboard-mcp:8005 # the in-cluster Host header; localhost is always allowed
+    secrets:
+      - { objectName: qa-onboard-mcp-service-key, envName: ONBOARD_MCP_SERVICE_KEY }
+      - { objectName: qa-onboard-mcp-client-tokens, envName: ONBOARD_MCP_CLIENT_TOKENS }

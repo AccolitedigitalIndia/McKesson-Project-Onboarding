@@ -31,8 +31,8 @@ of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's regi
      environment runs it is decided by its Helm values alone.
    - **Run**: `web-customer`, `bff-customer` and `db-migrate` always; any other service only where one of the
      environment's releases has `services.<name>.enabled: true`, and `web-internal` where one has
-     `webInternal.enabled: true` (see "Several releases per environment"). Today dev runs all ten and QA five (no
-     staff app, worker or rule services). Only these are checked
+     `webInternal.enabled: true` (see "Several releases per environment"). Today dev runs all ten and QA nine (no
+     worker). Only these are checked
      to exist at the tag before the release, so redeploying an older tag works even if it predates a newer image.
 2. **build**: every image in parallel, pushed to the environment's registry with that tag. The web image's
    `VITE_OKTA_ISSUER`, `VITE_OKTA_CLIENT_ID` and `VITE_SIGNIN_TRANSPORT` come from `bffCustomer.config` in the
@@ -69,7 +69,8 @@ ones in `EXTRA_RELEASES` (`<release>=<values file>[,<values file>...]`, files in
 order like `helm -f a -f b`). Dev has three: `onboarding-staff` (bff-internal and web-internal: the customer values,
 the staff overlay, then `values-customer-parts-off.yaml`, so the two releases never own the same object),
 `onboarding-workflow` (the worker: `values-workflow-dev.yaml`, then its Temporal overlay) and `onboarding-rules`
-(onboard-rules and onboard-mcp, `values-rules-dev.yaml` on its own). QA has none. The Temporal server is a release of
+(onboard-rules and onboard-mcp, `values-rules-dev.yaml` on its own). QA has one, `onboarding-rules`
+(`values-rules-qa.yaml`); its staff app is in the main release (`values-customer-okta-qa.yaml`). The Temporal server is a release of
 its own too (`temporal`, from the upstream chart), but it is not in `EXTRA_RELEASES`: see the Temporal note above.
 
 [`scripts/releases.sh`](../scripts/releases.sh) does the work for both workflows: `render` (every release, no
