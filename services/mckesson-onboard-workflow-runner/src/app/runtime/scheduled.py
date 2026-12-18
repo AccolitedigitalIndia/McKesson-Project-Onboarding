@@ -32,6 +32,7 @@ from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.inbox import Sessions
 from app.runtime.intake import accept_event
+from app.runtime.owner_release import release_cases_of_lost_owners
 from app.schemas import EventIn, Subject
 
 log = get_logger(__name__)
@@ -183,12 +184,15 @@ async def run_scheduler(
             if last_alert is None or began - last_alert >= alert_every_seconds:
                 await alert_overdue(sessions, overdue_grace_seconds)
                 last_alert = began
+            # a case whose owner lost access goes back to the Team Lead (AC8)
+            released = await release_cases_of_lost_owners(sessions)
         except Exception:
             log.exception("scheduler_pass_failed")  # the database is unreachable, most likely
         else:
-            (log.info if delivered else log.debug)(
+            (log.info if delivered or released else log.debug)(
                 "scheduler_passed",
                 delivered=delivered,
+                released_cases=released,
                 duration_ms=round((time.monotonic() - began) * 1000, 2),
             )
         try:
