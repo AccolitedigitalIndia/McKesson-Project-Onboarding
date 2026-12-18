@@ -7,11 +7,11 @@ import {
   codeIn,
   activationLink,
   activationToken,
-  newTestmailInbox,
+  newInbox,
   waitForEmail,
-  type TestmailEmail,
-  type TestmailInbox,
-} from "./testmail";
+  type MailMessage,
+  type MailInbox,
+} from "./mailbox";
 import { addVirtualAuthenticator } from "./webauthn";
 
 // A real, active customer on a deployed target (real Okta), for specs that need an account to
@@ -19,7 +19,7 @@ import { addVirtualAuthenticator } from "./webauthn";
 // two test emails: the invitation, and (where the org asks for it) the setup code.
 
 export interface RealCustomer {
-  inbox: TestmailInbox;
+  inbox: MailInbox;
   email: string;
   /** The password the customer set at activation. Random per run, never written anywhere. */
   password: string;
@@ -30,9 +30,9 @@ export function newPassword(): string {
   return `Qa-${randomBytes(6).toString("hex")}-Zz9!`;
 }
 
-/** Invites a new testmail address and activates it through OnBoard's pages (no passkey). */
+/** Invites a new test alias (support/mailbox.ts) and activates it through OnBoard's pages (no passkey). */
 export async function createActiveCustomer(page: Page, prefix = "reset"): Promise<RealCustomer> {
-  const inbox = newTestmailInbox(prefix);
+  const inbox = newInbox(prefix);
   const password = newPassword();
   const invitedAt = new Date(Date.now() - 5_000);
   await inviteCustomer(inbox.email, invitationData.activationTenantCode);
@@ -51,4 +51,4 @@ export async function createActiveCustomer(page: Page, prefix = "reset"): Promis
 // Signing in as a real customer is in support/auth/customer.ts; re-exported so older imports work.
 export { signInReal, toCodeScreen } from "./auth/customer";
 export { codeIn };
-export type { TestmailEmail };
+export type { MailMessage };

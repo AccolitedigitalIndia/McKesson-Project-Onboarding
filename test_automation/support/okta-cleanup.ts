@@ -2,16 +2,19 @@
 // the QA runs created. The QA org (integrator-9693938) allows only 10 users, and
 // once it is full every invitation fails with 502 "Okta request failed".
 //
-// What it removes: users whose login is a test address of this suite
-// (<TESTMAIL_NAMESPACE>.<tag>@inbox.testmail.app, qa-invite+<n>@example.com or
-// @example.invalid) and whose status is one that takes a slot: ACTIVE (and
-// RECOVERY, PASSWORD_EXPIRED, LOCKED_OUT), PROVISIONED (invited, not yet
-// activated), STAGED, SUSPENDED. In Okta a user is removed in two calls:
-// deactivate, then delete.
+// What it removes: users whose login is a test address of this suite and whose
+// status is one that takes a slot: ACTIVE (and RECOVERY, PASSWORD_EXPIRED,
+// LOCKED_OUT), PROVISIONED (invited, not yet activated), STAGED, SUSPENDED.
+// Test addresses are:
+//   - a plus-alias of a protected person, e.g. ankur.siddharth+e2e-inv-1@bounteous.com
+//     (the QA org accepts only @bounteous.com invitees, so test users are aliases; the suite's
+//     own are +e2e-…, made by support/mailbox.ts);
+//   - the older pattern qa-invite+<n>@example.com / @example.invalid.
+// In Okta a user is removed in two calls: deactivate, then delete.
 //
-// Never removes: an address in PROTECTED_LOGINS, any @bounteous.com or
-// @mckesson.com login, any user holding an Okta admin role, or anything that
-// does not match a test pattern.
+// Never removes: an address in PROTECTED_LOGINS (the real people), any other
+// @bounteous.com login that is not a plus-alias, any @mckesson.com login, any
+// user holding an Okta admin role, or anything that does not match a test pattern.
 //
 // When: only when the org's users in those statuses reach OKTA_CLEANUP_AT
 // (default 8 of OKTA_USER_LIMIT, default 10), unless --force is given.
@@ -20,8 +23,10 @@
 //   npm run okta:cleanup              dry run: lists what would be removed
 //   npm run okta:cleanup -- --apply   removes them (when the threshold is reached)
 //   npm run okta:cleanup -- --apply --force   removes them whatever the count
+//   add --e2e-only to touch only the suite's own +e2e- aliases
 // It also runs before every suite run on a deployed target (support/global-setup.ts)
-// when OKTA_ADMIN_API_TOKEN is set; OKTA_CLEANUP=off turns that off.
+// when OKTA_ADMIN_API_TOKEN is set, and after it (support/global-teardown.ts, +e2e- aliases
+// only, whatever the count); OKTA_CLEANUP=off turns both off.
 //
 // Needs OKTA_ADMIN_API_TOKEN (an Okta API token of a QA-org admin) in
 // test_automation/.env. The token is never printed or written anywhere.
@@ -39,9 +44,19 @@ const COUNTED_STATUSES = [
   "SUSPENDED",
 ];
 
-// Logins that are never removed, whatever else matches.
-const PROTECTED_LOGINS = new Set(["ankur.siddharth@bounteous.com"]);
-const PROTECTED_DOMAINS = [/@bounteous\.com$/i, /@mckesson\.com$/i];
+// The real people in the QA org: never removed, whatever else matches. Their
+// plus-aliases (name+tag@bounteous.com) are the suite's test users and can be removed.
+const PROTECTED_LOGINS = new Set([
+  "ankur.siddharth@bounteous.com",
+  "nikhil.rawat@bounteous.com",
+  "saiman.qureshi@bounteous.com",
+  "udhaya.s@bounteous.com",
+]);
+const PROTECTED_DOMAINS = [/@mckesson\.com$/i];
+const COMPANY_DOMAIN = /@bounteous\.com$/i;
+
+/** The part before "@" of each protected login, e.g. "ankur.siddharth". */
+const ALIAS_BASES = [...PROTECTED_LOGINS].map((l) => l.split("@")[0]);
 
 interface OktaUser {
   id: string;
@@ -59,6 +74,11 @@ export interface CleanupOptions {
    * another spec is still using. Before a run starts nothing is in use: leave it unset.
    */
   keepNewerThanMinutes?: number;
+  /**
+   * Remove only aliases whose tag starts with this (e.g. "e2e-": the suite's own test users), and
+   * leave other aliases, such as one made by hand for a manual retest. Used at the end of a run.
+   */
+  onlyTagPrefix?: string;
   log?: (line: string) => void;
 }
 
@@ -75,8 +95,7 @@ export interface CleanupResult {
 
 function settings() {
   const { orgUrl, adminToken: token, userLimit: limit, cleanupAt: threshold } = config.okta;
-  const namespace = config.testmail.namespace.toLowerCase();
-  return { orgUrl, token, limit, threshold, namespace };
+  return { orgUrl, token, limit, threshold };
 }
 
 /** True when the cleanup can run (an admin token is configured). */
@@ -88,19 +107,20 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function testPatterns(namespace: string): RegExp[] {
-  const patterns = [/^qa-invite\+[0-9]+@example\.(com|invalid)$/i];
-  if (namespace) {
-    patterns.push(
-      new RegExp(`^${escapeRegex(namespace)}\\.[a-z0-9._+-]+@inbox\\.testmail\\.app$`, "i"),
-    );
-  }
+function testPatterns(onlyTagPrefix?: string): RegExp[] {
+  const tag = onlyTagPrefix ? `${escapeRegex(onlyTagPrefix.toLowerCase())}[a-z0-9._-]*` : "[a-z0-9._-]+";
+  const patterns = ALIAS_BASES.map(
+    (base) => new RegExp(`^${escapeRegex(base)}\\+${tag}@bounteous\\.com$`, "i"),
+  );
+  if (!onlyTagPrefix) patterns.push(/^qa-invite\+[0-9]+@example\.(com|invalid)$/i);
   return patterns;
 }
 
 function protectedReason(login: string): string | null {
   if (PROTECTED_LOGINS.has(login.toLowerCase())) return "on the protected list";
   if (PROTECTED_DOMAINS.some((d) => d.test(login))) return "company domain";
+  // A company address is only a test user when it is a plus-alias.
+  if (COMPANY_DOMAIN.test(login) && !login.split("@")[0].includes("+")) return "company account";
   return null;
 }
 
@@ -171,7 +191,7 @@ async function removeUser(user: OktaUser): Promise<void> {
 
 export async function cleanupOktaTestUsers(options: CleanupOptions): Promise<CleanupResult> {
   const log = options.log ?? ((line: string) => console.log(line));
-  const { token, orgUrl, limit, threshold, namespace } = settings();
+  const { token, orgUrl, limit, threshold } = settings();
   if (!token) {
     throw new Error("OKTA_ADMIN_API_TOKEN is not set (test_automation/.env): nothing was checked");
   }
@@ -181,8 +201,11 @@ export async function cleanupOktaTestUsers(options: CleanupOptions): Promise<Cle
   const triggered = options.force === true || counted >= threshold;
   log(`Okta ${orgUrl}: ${counted} users take a slot (limit ${limit}, clean-up from ${threshold}).`);
 
-  const patterns = testPatterns(namespace);
-  const prefixes = ["qa-invite+", ...(namespace ? [`${namespace}.`] : [])];
+  const patterns = testPatterns(options.onlyTagPrefix);
+  const prefixes = [
+    ...(options.onlyTagPrefix ? [] : ["qa-invite+"]),
+    ...ALIAS_BASES.map((b) => `${b}+${options.onlyTagPrefix ?? ""}`),
+  ];
   const seen = new Map<string, OktaUser>();
   for (const prefix of prefixes) {
     for (const u of await searchUsers(`profile.login sw "${prefix}"`)) seen.set(u.id, u);
@@ -259,7 +282,11 @@ const invokedDirectly =
   typeof process.argv[1] === "string" && /okta-cleanup\.ts$/.test(process.argv[1]);
 if (invokedDirectly) {
   const args = new Set(process.argv.slice(2));
-  cleanupOktaTestUsers({ apply: args.has("--apply"), force: args.has("--force") })
+  cleanupOktaTestUsers({
+    apply: args.has("--apply"),
+    force: args.has("--force"),
+    onlyTagPrefix: args.has("--e2e-only") ? "e2e-" : undefined,
+  })
     .then((r) => {
       process.exitCode = r.failed.length ? 1 : 0;
     })

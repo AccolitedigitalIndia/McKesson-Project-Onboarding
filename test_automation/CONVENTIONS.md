@@ -14,6 +14,7 @@ written, so a new test looks like the ones around it. No BDD or Gherkin: tests a
 | `support/auth/` | Every way the suite signs in: customer (mock and real Okta), staff, and the session helpers |
 | `support/config.ts` | The one place that reads environment variables |
 | `support/test-data.ts` | Test data (`test-data/*.json`) and the target's profile (`environments.json`) |
+| `support/mailbox.ts` | Test addresses (`+e2e-` aliases of `E2E_MAIL_BASE`) and reading their emails (Outlook, `support/ms-graph.ts`) |
 | `support/known-defect.ts` | The expected-failure wrapper for open defects |
 | `support/summary-reporter.ts` | The summary written after every run (`test-output/summary.md`) |
 | `.env` (git-ignored) | Your local settings; `.env.example` lists them all |
@@ -24,8 +25,8 @@ written, so a new test looks like the ones around it. No BDD or Gherkin: tests a
   helper. A new setting is added to `config.ts` and to `.env.example`, and nowhere else.
 - Which target the run uses is `E2E_ENV` (`local` or `testing`). Local starts the apps itself; a
   deployed target is shared with other people, so it runs with fewer workers.
-- Secrets (`OKTA_ADMIN_API_TOKEN`, `TESTMAIL_API_KEY`, the invitation key) come from `.env` and are
-  never printed, logged or put in evidence.
+- Secrets (`OKTA_ADMIN_API_TOKEN`, the invitation key, the database URL) come from `.env`, and the
+  mailbox sign-in from `.auth/` (`npm run mail:login`); they are never printed, logged or put in evidence.
 
 ## Writing a test
 
@@ -40,15 +41,22 @@ written, so a new test looks like the ones around it. No BDD or Gherkin: tests a
   `signOut`) are in the same module. Do not write new sign-in steps in a spec: add them to `support/auth`,
   so a change of identity provider, or a temporary bypass, is made in one place.
 - **Real customers:** `createActiveCustomer` creates an invited, activated customer in Okta and
-  uses a user slot (the QA org allows 10; `support/okta-slots.ts` cleans up). Create one only
-  where the test needs a real account.
+  uses a user slot. The QA org allows 10 users and 4 are real people, so 6 are left for tests;
+  `support/okta-slots.ts` cleans up during a run and `support/global-teardown.ts` removes the run's
+  `+e2e-` aliases after it. Create one only where the test needs a real account.
+- **Test addresses:** always `newInbox("<purpose>")` from `support/mailbox.ts`
+  (`first.last+e2e-<purpose>-<id>@bounteous.com`; the QA Okta org accepts only `@bounteous.com`).
+  Each is checked against Okta and the database before its first invitation. Guard tests that
+  invite with `aliasEnabled` (`SKIP_NO_ALIAS`) and tests that read the mail with `mailboxEnabled`
+  (`SKIP_NO_MAILBOX`).
 - **Serial groups:** use `mode: "serial"` only when tests truly share state. One failure then skips
   the rest of the group, which hides results. Prefer independent tests.
 - **Skips:** give the reason with a constant from `test-data.ts` (`SKIP_NO_...`). The summary groups
   skipped tests by reason, so a switch that is off is visible.
 - **Waits:** wait for a visible condition, not a fixed time. A fixed wait is allowed only to
   space out requests the service rate-limits, and needs a comment saying so.
-- **No personal data:** use test addresses (`support/testmail.ts`) and generated passwords.
+- **No personal data:** use test aliases (`support/mailbox.ts`) and generated passwords. Messages
+  name an alias by its `+tag`, not the full address.
 
 ## Open defects
 
@@ -68,6 +76,7 @@ E2E_ENV=local npx playwright test <file>         # local apps; E2E_WEB_PORT=5183
 npx playwright test --list                       # what would run, without running
 npm run report:tc -- MPL349 1-38                 # results by test case for a ticket
 npm run okta:cleanup                             # dry run; add -- --apply to remove old test users
+npm run mail:login                               # once: lets the suite read the test mailbox
 ```
 
 Do not run two Playwright suites at the same time against one target: they share the Okta user

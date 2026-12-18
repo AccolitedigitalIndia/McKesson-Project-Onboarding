@@ -1,5 +1,6 @@
 import { config } from "./config";
 import { request, type APIRequestContext, type APIResponse } from "@playwright/test";
+import { checkBeforeFirstInvite } from "./mailbox";
 import { withFreedSlot } from "./okta-slots";
 import { environment, invitationApiKey, invitationData, urls } from "./test-data";
 
@@ -51,12 +52,16 @@ function rateLimited(res: APIResponse): boolean {
   return res.status() === 503 && !(res.headers()["content-type"] ?? "").includes("json");
 }
 
-/** POST with a short wait-and-retry when the ingress rate limit answers. */
+/**
+ * POST with a short wait-and-retry when the ingress rate limit answers. Before the first invitation
+ * of a new test address (support/mailbox.ts) it checks that Okta and the database do not know it.
+ */
 export async function post(
   api: APIRequestContext,
   path: string,
   data: unknown,
 ): Promise<APIResponse> {
+  if (path === INVITE) await checkBeforeFirstInvite((data as { email?: unknown } | null)?.email);
   for (let attempt = 1; ; attempt++) {
     const res = await api.post(path, { data });
     if (!rateLimited(res) || attempt === 4) return res;

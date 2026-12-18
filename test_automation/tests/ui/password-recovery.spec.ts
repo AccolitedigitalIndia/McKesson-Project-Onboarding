@@ -25,12 +25,13 @@ import {
   urls,
 } from "../../support/test-data";
 import {
-  newTestmailInbox,
-  SKIP_NO_TESTMAIL,
-  testmailEnabled,
+  aliasEnabled,
+  newInbox,
+  SKIP_NO_MAILBOX,
+  mailboxEnabled,
   waitForEmail,
-  type TestmailEmail,
-} from "../../support/testmail";
+  type MailMessage,
+} from "../../support/mailbox";
 
 // MPL-349 E5-04 Password reset and account recovery, against real Okta (QA). Test case ids of
 // "MPL-349 QA Test Cases" are in brackets.
@@ -141,7 +142,8 @@ test.describe("password recovery: screens that need no account", () => {
     await page.goto("/forgot-password");
     await page.keyboard.press("Tab");
     await expect(page.getByLabel("Email address")).toBeFocused();
-    await page.keyboard.type(newTestmailInbox("kbd").email);
+    // An address no account has (nothing is sent); a real domain, as reserved ones are refused.
+    await page.keyboard.type(aliasEnabled ? newInbox("kbd").email : "no.such.user@bounteous.com");
     const asked = page.waitForRequest((r) => /recovery/i.test(r.url()) && r.method() === "POST");
     noteRequest();
     await page.keyboard.press("Enter");
@@ -164,7 +166,7 @@ test.describe("password recovery: screens that need no account", () => {
 // [TC-12, 38] No account is created for these: nothing is sent, and the answer is the same.
 test.describe("password recovery: addresses with no customer account", () => {
   test.skip(!real(), SKIP_NO_CUSTOMER_SIGNIN);
-  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  test.skip(!mailboxEnabled, SKIP_NO_MAILBOX);
 
   async function asksForCode(page: Page, email: string): Promise<string> {
     await roomForRequests();
@@ -182,7 +184,7 @@ test.describe("password recovery: addresses with no customer account", () => {
     page,
   }) => {
     knownDefect("MPL-1029", DEFECT_NOT_FOUND);
-    const inbox = newTestmailInbox("nouser");
+    const inbox = newInbox("nouser");
     const at = new Date();
     const text = await asksForCode(page, inbox.email);
     expect(text).toContain("Check your email");
@@ -207,14 +209,14 @@ test.describe("password recovery: addresses with no customer account", () => {
 test.describe("password recovery: a real customer", () => {
   test.skip(!real(), SKIP_NO_CUSTOMER_SIGNIN);
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
-  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  test.skip(!mailboxEnabled, SKIP_NO_MAILBOX);
   test.describe.configure({ mode: "serial", retries: 0 });
 
   let c: RealCustomer;
   // The customer's password right now: the one set at activation until a reset changes it.
   let current = "";
   let original = "";
-  let resetMail: TestmailEmail;
+  let resetMail: MailMessage;
   // The code that finished the first reset (used up).
   let usedCode = "";
   let registeredScreen = "";

@@ -79,7 +79,7 @@ export const invitationData: InvitationData = loadInvitations();
 // (the request is refused, or answers before Okta is called). Locally it is on
 // .invalid, which never resolves; a deployed service refuses .invalid as an
 // email address, so there it is on the profile's inviteEmailDomain. For a test
-// that really sends an invitation, use a testmail.app inbox (support/testmail.ts).
+// that really sends an invitation, use a test alias (newInbox, support/mailbox.ts).
 export function newInviteEmail(): string {
   const { inviteEmailPrefix } = invitationData;
   const domain = environment.inviteEmailDomain ?? invitationData.inviteEmailDomain;

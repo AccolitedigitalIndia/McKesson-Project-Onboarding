@@ -45,12 +45,12 @@ import {
 import {
   activationLink,
   activationToken,
-  newTestmailInbox,
-  SKIP_NO_TESTMAIL,
-  testmailEnabled,
+  newInbox,
+  SKIP_NO_MAILBOX,
+  mailboxEnabled,
   waitForEmail,
-  type TestmailInbox,
-} from "../../support/testmail";
+  type MailInbox,
+} from "../../support/mailbox";
 import {
   addPasskeys,
   addVirtualAuthenticator,
@@ -69,11 +69,11 @@ import {
 //    state in memory, so the one full activation of pending.invite runs last;
 //    restart the API to run them again.
 // 3. "a real invitation" runs on a deployed target with real Okta
-//    (E2E_ENV=testing): it invites a new testmail.app address through the
+//    (E2E_ENV=testing): it invites a new test alias (support/mailbox.ts) through the
 //    invitation service, reads Okta's activation email, and activates the
 //    account through OnBoard's pages. Every run creates one user in Okta and
 //    the database and uses two activation emails. Needs E2E_INVITATION_SEND=true,
-//    E2E_INVITATION_API_KEY and TESTMAIL_API_KEY / TESTMAIL_NAMESPACE.
+//    E2E_INVITATION_API_KEY and the test mailbox (E2E_MAIL_BASE, MS_GRAPH_CLIENT_ID).
 //    The password is random per run and is never written anywhere.
 
 const { invites, customer, signin } = authData;
@@ -309,11 +309,11 @@ test.describe("activation: mock invitations", () => {
 test.describe("activation: a real invitation", () => {
   test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
-  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  test.skip(!mailboxEnabled, SKIP_NO_MAILBOX);
   // One person through the whole flow, in order. A retry would invite again.
   test.describe.configure({ mode: "serial", retries: 0 });
 
-  let inbox: TestmailInbox;
+  let inbox: MailInbox;
   let firstToken = "";
   let token = "";
   let resendError: string | null = null;
@@ -334,7 +334,7 @@ test.describe("activation: a real invitation", () => {
 
   test.beforeAll(async () => {
     test.setTimeout(240_000);
-    inbox = newTestmailInbox(invitationData.activationEmailPrefix);
+    inbox = newInbox(invitationData.activationEmailPrefix);
     const invitedAt = new Date(Date.now() - 5_000);
     await inviteCustomer(inbox.email, invitationData.activationTenantCode);
     firstToken = activationToken(
@@ -642,7 +642,7 @@ test.describe("activation: a real invitation with a passkey", () => {
   test.skip(!passkeysInScope, SKIP_PASSKEY_OUT_OF_SCOPE);
   test.skip(!features.customerSignin, SKIP_NO_CUSTOMER_SIGNIN);
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
-  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  test.skip(!mailboxEnabled, SKIP_NO_MAILBOX);
   test.describe.configure({ mode: "serial", retries: 0 });
 
   let customer: PasskeyCustomer;

@@ -3,11 +3,12 @@ import { expect, request, test } from "@playwright/test";
 import {
   activationLink,
   activationToken,
-  newTestmailInbox,
-  SKIP_NO_TESTMAIL,
-  testmailEnabled,
+  assertAddressUnused,
+  newInbox,
+  SKIP_NO_MAILBOX,
+  mailboxEnabled,
   waitForEmail,
-} from "../../support/testmail";
+} from "../../support/mailbox";
 import { INVITE_ACCEPTED, expectInvitationBody } from "../../support/invitation";
 import {
   environment,
@@ -19,14 +20,14 @@ import {
 
 // Invite a new customer and get their activation token from the Okta email.
 //
-//   1. POST /invitationService (X-API-Key) for a new testmail.app address on the
+//   1. POST /invitationService (X-API-Key) for a new test alias (support/mailbox.ts) on the
 //      activation tenant (PATEL_OPHTHALMOLOGY by default).
-//   2. Okta sends the activation email; read it from testmail.app.
+//   2. Okta sends the activation email; read it from the test mailbox (Outlook, through Microsoft Graph).
 //   3. Take the token from the "Activate Account" link; the customer app's
 //      activation page is then  <web>/activate?token=<token>.
 //
 // Creates a real user in Okta and the database on every run, so it is opt-in:
-//   TESTMAIL_API_KEY, TESTMAIL_NAMESPACE   the inbox (support/testmail.ts)
+//   E2E_MAIL_BASE, MS_GRAPH_CLIENT_ID     the mailbox (support/mailbox.ts; npm run mail:login once)
 //   E2E_INVITATION_API_KEY                 the invitation service's X-API-Key
 // Locally the invitation service is not started by Playwright: also set
 // E2E_INVITATION=true with it running.
@@ -41,7 +42,7 @@ const INVITE = "/invitationService";
 const OUTPUT_DIR = "test-output";
 
 test.describe("invitation: activation token from the Okta email", () => {
-  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  test.skip(!mailboxEnabled, SKIP_NO_MAILBOX);
   test.skip(
     environment.startServers && !invitationEnabled,
     "the invitation service is not started locally: set E2E_INVITATION=true with it running",
@@ -56,7 +57,7 @@ test.describe("invitation: activation token from the Okta email", () => {
   test.setTimeout(180_000);
 
   test("an invited customer receives an activation token", async () => {
-    const inbox = newTestmailInbox(invitationData.activationEmailPrefix);
+    const inbox = newInbox(invitationData.activationEmailPrefix);
     const { email } = inbox;
     const sentAt = new Date(Date.now() - 5_000); // small allowance for clock skew
 
@@ -65,6 +66,7 @@ test.describe("invitation: activation token from the Okta email", () => {
       ignoreHTTPSErrors: environment.ignoreHttpsErrors,
       extraHTTPHeaders: invitationApiKey ? { "X-API-Key": invitationApiKey } : {},
     });
+    await test.step("check the address is not in use", () => assertAddressUnused(email));
     const res = await test.step("invite the address", () =>
       api.post(INVITE, {
         data: { email, tenant_code: invitationData.activationTenantCode, is_primary: true },

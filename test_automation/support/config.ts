@@ -96,9 +96,21 @@ export const config = {
     hookSecret: read("E2E_OKTA_HOOK_SECRET"),
   },
 
-  testmail: {
-    apiKey: text("TESTMAIL_API_KEY"),
-    namespace: text("TESTMAIL_NAMESPACE"),
+  /**
+   * The test mailbox (support/mailbox.ts). Test users are plus-aliases of `base`
+   * (name+e2e-<tag>@bounteous.com: the QA Okta org accepts only @bounteous.com), so their
+   * emails land in that Outlook mailbox, which the suite reads through Microsoft Graph.
+   */
+  mail: {
+    /** The real address the aliases are made from, e.g. first.last@bounteous.com. */
+    base: text("E2E_MAIL_BASE").trim().toLowerCase(),
+    /** An Entra app registration (public client, delegated Mail.Read). */
+    graphClientId: text("MS_GRAPH_CLIENT_ID"),
+    graphTenant: text("MS_GRAPH_TENANT_ID", "organizations"),
+    /** Where `npm run mail:login` keeps the refresh token (git-ignored), relative to test_automation. */
+    graphTokenFile: text("MS_GRAPH_TOKEN_FILE", ".auth/ms-graph-token.json"),
+    /** Read only this mail folder (e.g. an Outlook rule moves +e2e- mail there). Unset: all mail. */
+    folder: text("E2E_MAIL_FOLDER"),
   },
 
   staff: {

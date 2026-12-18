@@ -4,26 +4,26 @@ import { INVITE, INVITE_ACCEPTED, RESEND, invitationApi, post } from "../../supp
 import { withFreedSlot } from "../../support/okta-slots";
 import { environment, invitationApiKey, invitationData, invitationEnabled } from "../../support/test-data";
 import {
-  SKIP_NO_TESTMAIL,
-  newTestmailInbox,
-  testmailEnabled,
+  SKIP_NO_MAILBOX,
+  newInbox,
+  mailboxEnabled,
   waitForEmail,
-  type TestmailEmail,
-} from "../../support/testmail";
+  type MailMessage,
+} from "../../support/mailbox";
 
 // MPL-344 (E10-01, Okta Management API client): what the invitation service really leaves in Okta.
 // It invites real test customers on a deployed target and reads them back from Okta with an admin
-// API token (profile, status, groups) and from the testmail inbox (the activation email). Nothing
+// API token (profile, status, groups) and from the test mailbox (the activation email). Nothing
 // here needs the service's own read calls (recovery-state), so it also runs while those fail.
 //
-// Needs OKTA_ADMIN_API_TOKEN, E2E_INVITATION_SEND=true, a testmail inbox and a deployed target.
+// Needs OKTA_ADMIN_API_TOKEN, E2E_INVITATION_SEND=true, the test mailbox and a deployed target.
 // Uses 5 Okta user slots (removed by the clean-up like every other test user).
 
 const ORG = config.okta.orgUrl;
 const TOKEN = config.okta.adminToken;
 const CUSTOMER_GROUP = config.okta.customerGroup;
 const SKIP =
-  "needs a deployed target, the invitation API key, E2E_INVITATION_SEND=true, OKTA_ADMIN_API_TOKEN and a testmail inbox";
+  "needs a deployed target, the invitation API key, E2E_INVITATION_SEND=true, OKTA_ADMIN_API_TOKEN and the test mailbox";
 
 interface OktaUser {
   id: string;
@@ -68,12 +68,12 @@ test.describe("Okta Management API client: users created in Okta", () => {
     environment.startServers || !TOKEN || !invitationEnabled || !invitationApiKey,
     SKIP,
   );
-  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  test.skip(!mailboxEnabled, SKIP_NO_MAILBOX);
 
-  const primary = newTestmailInbox("m344-primary");
-  const secondary = newTestmailInbox("m344-secondary");
-  const plain = newTestmailInbox("m344-plain");
-  let primaryMail: TestmailEmail | undefined;
+  const primary = newInbox("m344-primary");
+  const secondary = newInbox("m344-secondary");
+  const plain = newInbox("m344-plain");
+  let primaryMail: MailMessage | undefined;
 
   test("[MPL344-TC-AC1-01, AC1-04] a primary contact with a name is created in Okta as PROVISIONED with the given profile", async () => {
     const sentAt = new Date(Date.now() - 2_000);
@@ -141,7 +141,7 @@ test.describe("Okta Management API client: users created in Okta", () => {
   });
 
   test("[MPL344-TC-AC1-11] a first and last name of exactly 50 characters (Okta's maximum) are created as given", async () => {
-    const inbox = newTestmailInbox("m344-max");
+    const inbox = newInbox("m344-max");
     const name = "A".repeat(50);
     const res = await invite({ email: inbox.email, first_name: name, last_name: name });
     expect(INVITE_ACCEPTED).toContain(res.status);
@@ -153,7 +153,7 @@ test.describe("Okta Management API client: users created in Okta", () => {
   });
 
   test("[MPL344-TC-AC1-10] accents, hyphens, apostrophes and punctuation in a name reach Okta as given", async () => {
-    const inbox = newTestmailInbox("m344-intl");
+    const inbox = newInbox("m344-intl");
     const res = await invite({ email: inbox.email, first_name: "Zoë-Marie", last_name: "St. John, Jr." });
     expect(INVITE_ACCEPTED).toContain(res.status);
     const api = await okta();
@@ -164,7 +164,7 @@ test.describe("Okta Management API client: users created in Okta", () => {
   });
 
   test("[MPL344-TC-AC1-12] a name one character over Okta's maximum (51) is answered 422 and no Okta user is created", async () => {
-    const inbox = newTestmailInbox("m344-over");
+    const inbox = newInbox("m344-over");
     const res = await invite({ email: inbox.email, first_name: "A".repeat(51) });
     expect(res.status).toBe(422);
     const api = await okta();
@@ -173,7 +173,7 @@ test.describe("Okta Management API client: users created in Okta", () => {
   });
 
   test("[MPL344-TC-AC1-12, AC1-18] a name Okta would refuse is answered 422 and no Okta user is created (MPL344-D2)", async () => {
-    const inbox = newTestmailInbox("m344-bad");
+    const inbox = newInbox("m344-bad");
     const res = await invite({ email: inbox.email, first_name: "<script>alert(1)</script>" });
     expect(res.status).toBe(422);
     const api = await okta();

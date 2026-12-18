@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 // Also trust the operating system's certificate store. On machines behind a
 // TLS-inspecting corporate proxy, Node's bundled CA list alone rejects every
 // external HTTPS call (UNABLE_TO_GET_ISSUER_CERT_LOCALLY), e.g. to
-// testmail.app. Needs Node 22.19+; older Node keeps its default list.
+// Microsoft Graph. Needs Node 22.19+; older Node keeps its default list.
 function trustSystemCertificates(): void {
   const t = tls as typeof tls & {
     getCACertificates?: (type: "default" | "system") => string[];
@@ -25,7 +25,7 @@ function trustSystemCertificates(): void {
 trustSystemCertificates();
 
 // Loads test_automation/.env (git-ignored) into process.env, so local secrets
-// (TESTMAIL_API_KEY, E2E_INVITATION_API_KEY, ...) need not be set in every
+// (OKTA_ADMIN_API_TOKEN, E2E_INVITATION_API_KEY, ...) need not be set in every
 // shell. A variable already set in the environment wins over the file.
 // Imported for its side effect by the support modules that read process.env.
 // See .env.example for the variables.

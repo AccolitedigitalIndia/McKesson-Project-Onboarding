@@ -37,6 +37,8 @@ export default defineConfig({
   testDir: "./tests",
   // Seeds and links the test customers in the database (E2E_DB=true only).
   globalSetup: "./support/global-setup.ts",
+  // Deployed target: removes the run's +e2e- test users from Okta (frees the slots).
+  globalTeardown: "./support/global-teardown.ts",
   fullyParallel: true,
   forbidOnly: config.ci,
   retries: config.ci ? 2 : remote ? 1 : 0,

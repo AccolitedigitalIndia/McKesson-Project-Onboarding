@@ -20,7 +20,7 @@ import {
   SKIP_NO_INVITATION_SEND,
   SKIP_NO_INVITATION_V2,
 } from "../../support/test-data";
-import { newTestmailInbox, testmailEnabled } from "../../support/testmail";
+import { aliasEnabled, newInbox, SKIP_NO_ALIAS } from "../../support/mailbox";
 
 // invitation-service API (services/mckesson-onboard-invitation-service): invites a person to a
 // customer tenant. It records them through the user-service, and Okta sends
@@ -32,8 +32,8 @@ import { newTestmailInbox, testmailEnabled } from "../../support/testmail";
 // deployed target (E2E_ENV=testing) the specs run whenever
 // E2E_INVITATION_API_KEY is set.
 //   E2E_INVITATION_SEND=true   also create real invitations in Okta. They go to a
-//                              testmail.app inbox when TESTMAIL_* is set, else to
-//                              a never-sent address.
+//                              test alias (E2E_MAIL_BASE, support/mailbox.ts); without one those
+//                              specs are skipped (the QA Okta org accepts only @bounteous.com).
 // Tenant codes and addresses: test-data/invitations.json and the profile's
 // inviteTenantCode / inviteEmailDomain (test-data/environments.json).
 
@@ -258,11 +258,10 @@ test.describe("invitation service: Okta account state (read only)", () => {
 test.describe("invitation service: sending invitations", () => {
   test.describe.configure({ mode: "serial" });
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
-  // One address through invite -> invite again -> resend.
+  test.skip(!aliasEnabled, SKIP_NO_ALIAS);
+  // One address through invite -> invite again -> resend. Only the address is needed, not its mail.
 
-  const email = testmailEnabled
-    ? newTestmailInbox(invitationData.inviteEmailPrefix).email
-    : newInviteEmail();
+  const email = aliasEnabled ? newInbox(invitationData.inviteEmailPrefix).email : newInviteEmail();
 
   test("[MPL348-TC-1] inviting a new address records them as invited", async () => {
     const api = await invitationApi();
@@ -315,11 +314,10 @@ test.describe("invitation service: sending invitations", () => {
 test.describe("invitation service: primary and secondary contacts", () => {
   test.describe.configure({ mode: "serial" });
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
+  test.skip(!aliasEnabled, SKIP_NO_ALIAS);
 
   const address = (role: string) =>
-    testmailEnabled
-      ? newTestmailInbox(`${invitationData.inviteEmailPrefix}-${role}`).email
-      : newInviteEmail();
+    aliasEnabled ? newInbox(`${invitationData.inviteEmailPrefix}-${role}`).email : newInviteEmail();
   const primary = address("primary");
   const secondary = address("secondary");
   let tenantUids: string[] = [];

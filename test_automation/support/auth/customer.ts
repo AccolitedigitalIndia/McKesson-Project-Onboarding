@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import type { RealCustomer } from "../customer";
 import { LoginPage } from "../pages/login-page";
 import { authData } from "../test-data";
-import { codeIn, waitForEmail } from "../testmail";
+import { codeIn, waitForEmail } from "../mailbox";
 
 // Customer sign-in, two ways:
 //

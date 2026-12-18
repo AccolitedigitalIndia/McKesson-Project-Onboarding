@@ -8,10 +8,10 @@ import { invitationData } from "./test-data";
 import {
   activationLink,
   activationToken,
-  newTestmailInbox,
+  newInbox,
   waitForEmail,
-  type TestmailInbox,
-} from "./testmail";
+  type MailInbox,
+} from "./mailbox";
 import { addPasskeys, addVirtualAuthenticator, getPasskeys, type VirtualPasskey } from "./webauthn";
 
 // Passkeys for real test customers (deployed target, real Okta).
@@ -35,7 +35,7 @@ import { addPasskeys, addVirtualAuthenticator, getPasskeys, type VirtualPasskey 
 
 export interface PasskeyCustomer {
   email: string;
-  inbox: TestmailInbox;
+  inbox: MailInbox;
   password: string;
   passkeys: VirtualPasskey[];
 }
@@ -45,10 +45,10 @@ const codeOf = (mail: { subject?: string; text?: string }) =>
   `${mail.subject ?? ""} ${mail.text ?? ""}`.match(/\b(\d{6})\b/)?.[1];
 
 /**
- * Invites a new customer (testmail.app inbox) and sets the account up on
+ * Invites a new customer (a test alias, support/mailbox.ts) and sets the account up on
  * OnBoard's pages with a password and a passkey made by a virtual
  * authenticator in `page`. Needs a deployed target with the invitation
- * service, testmail.app and E2E_INVITATION_SEND=true.
+ * service, the test mailbox and E2E_INVITATION_SEND=true.
  */
 export async function createCustomerWithPasskey(
   page: Page,
@@ -57,7 +57,7 @@ export async function createCustomerWithPasskey(
     tenantCode = invitationData.activationTenantCode,
   }: { prefix?: string; tenantCode?: string } = {},
 ): Promise<PasskeyCustomer> {
-  const inbox = newTestmailInbox(prefix);
+  const inbox = newInbox(prefix);
   // Meets Okta's default policy; random per customer, never logged.
   const password = `Qa-${randomBytes(6).toString("hex")}-Zz9!`;
   const invitedAt = new Date(Date.now() - 5_000);

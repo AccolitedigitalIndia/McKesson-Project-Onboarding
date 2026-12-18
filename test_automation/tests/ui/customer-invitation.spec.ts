@@ -22,12 +22,12 @@ import {
 import {
   activationLink,
   activationToken,
-  newTestmailInbox,
-  SKIP_NO_TESTMAIL,
-  testmailEnabled,
+  newInbox,
+  SKIP_NO_MAILBOX,
+  mailboxEnabled,
   waitForEmail,
-  type TestmailInbox,
-} from "../../support/testmail";
+  type MailInbox,
+} from "../../support/mailbox";
 
 // Customer account creation and invitation (MPL-348 E5-03): the invitation
 // request, the emailed link, the expired page and a new invitation. Test case
@@ -37,7 +37,7 @@ import {
 //
 // The API specs need the invitation service (E2E_INVITATION_API_KEY on a
 // deployed target); the ones that send need E2E_INVITATION_SEND=true and a
-// testmail.app inbox. A full run creates one Okta user and sends 2 emails.
+// test mailbox (support/mailbox.ts). A full run creates one Okta user and sends 2 emails.
 
 test.describe("invitation requests that are refused send nothing", () => {
   test.skip(!invitationEnabled, "needs the invitation service: set E2E_INVITATION_API_KEY");
@@ -115,11 +115,11 @@ test.describe("invitation requests that are refused send nothing", () => {
 
 test.describe("a new primary contact is invited, and can ask for a new invitation", () => {
   test.skip(!invitationSendEnabled, SKIP_NO_INVITATION_SEND);
-  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  test.skip(!mailboxEnabled, SKIP_NO_MAILBOX);
   // One person, in order. A retry would invite again.
   test.describe.configure({ mode: "serial", retries: 0 });
 
-  let inbox: TestmailInbox;
+  let inbox: MailInbox;
   let firstToken = "";
   let newToken = "";
   let invited: Record<string, unknown> = {};
@@ -128,7 +128,7 @@ test.describe("a new primary contact is invited, and can ask for a new invitatio
 
   test.beforeAll(async () => {
     test.setTimeout(180_000);
-    inbox = newTestmailInbox(`${invitationData.activationEmailPrefix}-e503`);
+    inbox = newInbox(`${invitationData.activationEmailPrefix}-e503`);
     const sentAt = new Date(Date.now() - 5_000);
     const api = await invitationApi();
     const res = await post(api, INVITE, {

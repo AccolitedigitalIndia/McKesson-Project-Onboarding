@@ -3,14 +3,14 @@ import { createActiveCustomer, type RealCustomer } from "../../support/customer"
 import { expect, request, test, type APIRequestContext, type Page } from "@playwright/test";
 import { enterEmail } from "../../support/signin";
 import { environment, invitationApiKey, invitationEnabled, invitationSendEnabled } from "../../support/test-data";
-import { SKIP_NO_TESTMAIL, testmailEnabled } from "../../support/testmail";
+import { SKIP_NO_MAILBOX, mailboxEnabled } from "../../support/mailbox";
 
 // MPL-344 AC4 / MPL344-D1: OnBoard follows what happens to a customer in Okta. A real active customer
 // is suspended in Okta (admin API) and OnBoard has to stop letting them sign in; unsuspended, it has
 // to let them in again. Seen from the sign-in page: the password step opens for an active customer
 // and not for a disabled one. The hook delivery is asynchronous, so each check polls.
 //
-// Needs a deployed target, OKTA_ADMIN_API_TOKEN, E2E_INVITATION_SEND=true and a testmail inbox; the
+// Needs a deployed target, OKTA_ADMIN_API_TOKEN, E2E_INVITATION_SEND=true and the test mailbox; the
 // Okta event hook on that target must be subscribed to user.lifecycle.suspend and .unsuspend.
 // Uses one Okta user slot (removed by the clean-up like every other test user).
 
@@ -42,7 +42,7 @@ test.describe("Okta lifecycle events reach OnBoard (MPL344-D1)", () => {
     environment.startServers || !TOKEN || !invitationEnabled || !invitationApiKey || !invitationSendEnabled,
     "needs a deployed target, OKTA_ADMIN_API_TOKEN, the invitation API key and E2E_INVITATION_SEND=true",
   );
-  test.skip(!testmailEnabled, SKIP_NO_TESTMAIL);
+  test.skip(!mailboxEnabled, SKIP_NO_MAILBOX);
 
   let customer: RealCustomer;
   let oktaId = "";

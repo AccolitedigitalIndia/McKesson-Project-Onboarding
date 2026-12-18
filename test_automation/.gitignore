@@ -7,3 +7,5 @@ test-results/
 # Local secrets (see .env.example) and activation tokens: never commit.
 .env
 test-output/
+# The test mailbox's Microsoft sign-in (npm run mail:login).
+.auth/
