@@ -369,6 +369,7 @@ async function loadDetail() {
 function caseStateCard(d) {
   const card = el("div", { class: "card" }, el("h2", {}, "Case state"),
     el("div", {}, "Status: ", el("b", {}, d.status), " \u00a0 Owning team: ", el("b", {}, d.owning_tenant)),
+    d.temporal_url ? el("div", {}, el("a", { href: d.temporal_url, target: "_blank", rel: "noopener" }, "Open this case's run in Temporal")) : "",
     el("div", { class: "mute" }, "Started ", when(d.started_at), d.completed_at ? " | finished " + when(d.completed_at) : ""));
   // The case can be cancelled at any point, whatever step it is in: one event of the command center, with a reason
   // code and a note. It cancels the open tasks, the scheduled events and the queued actions with it.

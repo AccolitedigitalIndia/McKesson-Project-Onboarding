@@ -70,6 +70,7 @@ module "postgresql" {
   high_availability_mode       = var.postgresql.high_availability_mode
   maintenance_window           = var.postgresql.maintenance_window
   databases                    = var.postgresql.databases
+  allowed_extensions           = var.postgresql.allowed_extensions
 
   delegated_subnet_id = data.azurerm_subnet.db.id
   private_dns_zone_id = data.azurerm_private_dns_zone.postgresql.id

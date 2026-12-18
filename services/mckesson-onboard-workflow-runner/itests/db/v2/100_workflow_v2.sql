@@ -37,7 +37,7 @@ VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-fffffff
 ON CONFLICT (workflow_key) DO NOTHING;
 
 INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no, status)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 4, 'draft'
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 3, 'draft'
 FROM config.workflow w WHERE w.workflow_key = 'onboarding_v2'
 ON CONFLICT (workflow_uid, version_no) DO NOTHING;
 
@@ -162,7 +162,7 @@ ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDE
 -- ---------------------------------------------------------------- facts
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -210,15 +210,15 @@ CROSS JOIN (VALUES
   ('intake_submitted', 'The intake form was submitted', '{"event_seen": "portal.intake.submitted"}', 'The primary user submitted the answers: the documents Step 4 needs are known.'),
   ('secondary_users_invited', 'Secondary users were added', '{"event_seen": "portal.secondary_users.invited"}', 'The primary user added contacts.'),
   ('secondary_users_approved', 'Sales approved the contacts', '{"event_seen": "command_center.secondary_users.approved"}', 'Sales approved the contacts the customer added.'),
-  ('documents_complete', 'Every required document passed', '{"event_seen": "portal.documents.complete"}', 'Step 4 finished (a placeholder until Step 4 is built).'),
+  ('documents_complete', 'Every required document is valid', '{"all": [{"document_status": {"document": "w_9", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}, {"document_status": {"document": "credit_application", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}, {"document_status": {"document": "state_license_copy", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}, {"document_status": {"document": "dea_registration_copy", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}, {"document_status": {"document": "attestation_letter", "scan_any_of": ["clean"], "validation_any_of": ["resolved"]}}]}', 'Each document of the intake set was uploaded, scanned clean and judged Valid by the team that owns it (Step 4). PLACEHOLDER set until the document catalogue (open item Q3) says which documents a case needs; the small intake set is not told apart yet.'),
   ('intake_closed', 'The intake is closed', '{"event_seen": "portal.intake.closed"}', 'The primary user closed the intake task.'),
   ('intake_classified', 'The intake answers are classified', '{"event_seen": "adapters.intake.classified"}', 'The classifier sorted the answers by data group: each team has its part.'),
   ('step3_done', 'Step 3 is done', '{"all": [{"fact": "intake_closed"}, {"fact": "intake_classified"}]}', 'The primary user closed the intake and the classifier sorted the answers.'),
   ('steps_4_to_7_not_built', 'Steps 4 to 7 are not built yet', '{"event_seen": "workflow.steps_4_to_7.not_built"}', 'Never true: keeps the case open until those steps are built.'),
-  ('step4_done', 'Step 4 is done', '{"fact": "documents_complete"}', 'Every required document passed. A placeholder: the event portal.documents.complete stands for the uploads and their validations until Step 4 is built.'),
-  ('step5_done', 'Step 5 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
-  ('step6_done', 'Step 6 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
-  ('step7_done', 'Step 7 is done', '{"fact": "steps_4_to_7_not_built"}', 'Not built yet.'),
+  ('step4_done', 'Step 4 is done', '{"fact": "documents_complete"}', 'Every required document is valid: each was uploaded and then judged Valid by its owning team.'),
+  ('step5_done', 'Step 5 is done', '{"fact": "step5_gate"}', 'Credit and MDM are green and pricing is loaded: the gate to Step 6.'),
+  ('step6_done', 'Step 6 is done', '{"all": [{"fact": "account_unlocked"}, {"fact": "test_order_done"}]}', 'The order block is lifted and the test order was placed.'),
+  ('step7_done', 'Step 7 is done', '{"fact": "handover_done"}', 'The hand-over was acknowledged.'),
   ('milestone_intake_complete', 'Customer intake complete', '{"fact": "step3_done"}', 'Handoff readiness milestone: reached when the intake was closed and classified.'),
   ('milestone_credit_documents_received', 'Credit documents received', '{"event_seen": "milestone.credit_documents_received.reached"}', 'Handoff readiness milestone: reached when the event milestone.credit_documents_received.reached has been seen.'),
   ('milestone_ready_for_credit_review', 'Ready for credit review', '{"event_seen": "milestone.ready_for_credit_review.reached"}', 'Handoff readiness milestone: reached when the event milestone.ready_for_credit_review.reached has been seen.'),
@@ -244,7 +244,7 @@ INSERT INTO config.milestone
   (created_by, updated_by, workflow_version_uid, function_key, function_label, function_position, position, milestone_key, label, fact_key)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, m.function_key, m.function_label, m.function_position, m.position, m.milestone_key, m.label, m.fact_key
 FROM (SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4) v
+      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3) v
 CROSS JOIN (VALUES
   ('credit', 'Credit', 1, 1, 'intake_complete', 'Customer intake complete', 'milestone_intake_complete'),
   ('credit', 'Credit', 1, 2, 'credit_documents_received', 'Credit documents received', 'milestone_credit_documents_received'),
@@ -270,17 +270,17 @@ ON CONFLICT (workflow_version_uid, function_key, milestone_key) DO UPDATE SET
 DELETE FROM config.dependency_fact WHERE dependency_uid IN (
   SELECT d.uid FROM config.dependency d JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
   JOIN config.workflow_version v ON v.uid = s.workflow_version_uid JOIN config.workflow w ON w.uid = v.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 4);
+  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 3);
 DELETE FROM config.dependency WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 4);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 3);
 DELETE FROM config.workflow_step_action WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 4);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 3);
 
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
 )
 INSERT INTO config.workflow_step
   (created_by, updated_by, workflow_version_uid, step_key, code, name, scope, who, done_when, group_label, position, description, documents)
@@ -292,14 +292,20 @@ CROSS JOIN (VALUES
   ('step_2', 'S02', 'Step 2: Invitation', '{system,onboarding_specialist}', '{"fact": "step2_done"}', 'Step 2', 2,
    'Starts when: Sales released the case. Done when: the customer signed in. The invitation service invites the primary contact (valid 72 hours); a failed call gives a task (retry or terminate). After 48 hours without sign-in the team lead gets a task to reach out (no email goes to the customer); after 72 hours the link is locked out and a team lead task offers Resend or Terminate; a bounce gives the team lead a task to correct the address, then the step restarts. At the release, at the same time, a team lead assigns the case to an Onboarding Specialist and MDM creates the shell account in SAP. Material inputs: contact email. If an input changes: not defined yet.'),
   ('step_3', 'S03', 'Step 3: Customer setup', '{customer,sales}', '{"fact": "step3_done"}', 'Step 3', 3, 'Starts when: the customer signed in. Done when: the primary user closed the intake task and the classifier sorted the answers (a mock). The primary user answers the intake form (the answers decide the required documents), may add secondary users (Sales approves them), and closes the intake once every document of Step 4 has passed.'),
-  ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. Done when: every document passed (a placeholder: the event portal.documents.complete stands for it). The uploads and validations are NOT BUILT YET (see the flow page).'),
-  ('step_5', 'S05', 'Step 5: Team review', '{system}', '{"fact": "step5_done"}', 'Step 5', 5, 'Starts when: the intake is classified. NOT BUILT YET (see the flow page).'),
-  ('step_6', 'S06', 'Step 6: Order block', '{mdm_specialist}', '{"fact": "step6_done"}', 'Step 6', 6, 'Starts when: Step 5 is done. NOT BUILT YET (see the flow page).'),
-  ('step_7', 'S07', 'Step 7: First order and close', '{system}', '{"fact": "step7_done"}', 'Step 7', 7, 'Starts when: Step 6 is done. NOT BUILT YET (see the flow page).')
+  ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. Done when: every required document is valid. The customer uploads each document (a task for the primary contact); once it scans clean, a separate task goes to the team that owns that document type (config.document_type.owner_role): Valid, or Not valid with a note, which asks the customer to upload it again. The document set is a placeholder until the catalogue exists (open item Q3).'),
+  ('step_5', 'S05', 'Step 5: Team review', '{system}', '{"fact": "step5_done"}', 'Step 5', 5, 'Starts when: the intake is classified. Done when: Credit and MDM are green and the approved pricing is loaded (Technology, GPO enrollment, Manufacturer Declaration and Customer Success do not block). Each function is a task for its team on its own start condition (MDM waits for Credit, pricing, the intake and GPO enrollment; GPO enrollment waits for the account number and the HIN). A failure gives the team lead a task (Terminate / Restart with a reason / Return to onboarding); a problem gives the case owner a task. Credit declined: Sales decides; the override is off for every customer type until Credit agrees.'),
+  ('step_6', 'S06', 'Step 6: Order block', '{mdm_specialist}', '{"fact": "step6_done"}', 'Step 6', 6, 'Starts when: Step 5 is done. Done when: the test order was placed after the order block was lifted. MDM confirms the lift; the server check refuses it with a new task for each refusal, listing what is missing (the HIN, the approved pricing, credit), or unlocks through Salesforce, once. The specialist then places the test order; Master data may reject the account (E18): MDM fixes it and the lift is asked again.'),
+  ('step_7', 'S07', 'Step 7: First order and close', '{system}', '{"fact": "step7_done"}', 'Step 7', 7, 'Starts when: Step 6 is done. Done when: Sales and Account Management acknowledged the hand-over. The first order (E27) records the success and starts the 10 day support period; 30 days with no first order only tells the team lead.')
 ) AS s(step_key, code, name, who, done_when, group_label, position, description)
 ON CONFLICT (workflow_version_uid, step_key) DO UPDATE SET
   code = EXCLUDED.code, name = EXCLUDED.name, who = EXCLUDED.who, done_when = EXCLUDED.done_when, group_label = EXCLUDED.group_label,
   position = EXCLUDED.position, description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
+
+-- the documents Step 4 needs: a stand-in for the catalogue (open item Q3, Connor), all of them for now
+UPDATE config.workflow_step s SET documents = '[{"type": "w_9"}, {"type": "credit_application"}, {"type": "state_license_copy"}, {"type": "dea_registration_copy"}, {"type": "attestation_letter"}]'::jsonb
+FROM config.workflow_version wv, config.workflow w
+WHERE wv.uid = s.workflow_version_uid AND w.uid = wv.workflow_uid
+  AND w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.step_key = 'step_4';
 
 -- when each step starts
 WITH d AS (
@@ -317,7 +323,7 @@ WITH d AS (
     ('step_6', 'Step 5 is done', '{"fact": "step5_done"}', 'step5_done'),
     ('step_7', 'Step 6 is done', '{"fact": "step6_done"}', 'step6_done')
   ) AS x(step_key, label, condition, fact_key) ON x.step_key = s.step_key
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
   RETURNING uid, workflow_step_uid, label
 )
 INSERT INTO config.dependency_fact (created_by, updated_by, dependency_uid, fact_definition_uid)
@@ -373,7 +379,7 @@ LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
 LEFT JOIN config.queue q ON q.queue_key = x.queue_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4 AND s.code = 'S01';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S01';
 
 -- ---------------------------------------------------------------- the actions of S02 (the invitation)
 INSERT INTO config.notification_template (created_by, updated_by, template_key, channel, language, subject, body)
@@ -411,7 +417,7 @@ JOIN (VALUES
 ) AS x(position, action_type, template_key, audience_key, params) ON true
 LEFT JOIN config.notification_template t ON t.template_key = x.template_key AND t.channel = 'email' AND t.language = 'en'
 LEFT JOIN config.notification_audience au ON au.audience_key = x.audience_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4 AND s.code = 'S02';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S02';
 
 -- ---------------------------------------------------------------- the actions of S03 (customer setup: the intake)
 INSERT INTO config.workflow_step_action
@@ -436,7 +442,261 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4 AND s.code = 'S03';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S03';
+
+
+-- ---------------------------------------------------------------- Step 5: the team review (V2.1)
+-- Each function (Credit, MDM, GPO enrollment, Manufacturer Declaration, Technology, Customer Success) starts on its own
+-- start condition (a fact <function>_start: V2.1 defaults, until the conditions Connor is working on replace them, open item Q3),
+-- and reports its outcome with the event command_center.<function>.reported, recorded as the decision <function>_function:
+-- green, failed, exception, restarted (credit also declined and green_overridden). A failed function gives the team lead a task
+-- (Terminate the case / Restart the task, with a reason / Return to onboarding). An exception gives the case owner a task (send
+-- the work back, or terminate). A restart is a new version of the decision, so the function's task is asked again (generation_of).
+-- The gate to Step 6 is Credit and MDM green and pricing loaded: Technology, GPO and Customer Success never block.
+INSERT INTO config.event_definition
+  (created_by, updated_by, event_type, source_system, topic, correlation_path, status_path, statuses, description)
+VALUES
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.credit.reported', 'command_center', NULL, '$.onboarding_id', '$.status', ARRAY['green', 'failed', 'exception', 'restarted', 'declined', 'green_overridden']::text[],
+   'Credit reports its outcome (a person answers the Credit task): green, failed, exception, or restarted by the team lead.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.mdm.reported', 'command_center', NULL, '$.onboarding_id', '$.status', ARRAY['green', 'failed', 'exception', 'restarted']::text[],
+   'MDM reports its outcome (a person answers the MDM task): green, failed, exception, or restarted by the team lead.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.gpoe.reported', 'command_center', NULL, '$.onboarding_id', '$.status', ARRAY['green', 'failed', 'exception', 'restarted']::text[],
+   'GPO enrollment reports its outcome (a person answers the GPO enrollment task): green, failed, exception, or restarted by the team lead.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.gpom.reported', 'command_center', NULL, '$.onboarding_id', '$.status', ARRAY['green', 'failed', 'exception', 'restarted']::text[],
+   'Manufacturer Declaration reports its outcome (a person answers the Manufacturer Declaration task): green, failed, exception, or restarted by the team lead.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.tech.reported', 'command_center', NULL, '$.onboarding_id', '$.status', ARRAY['green', 'failed', 'exception', 'restarted']::text[],
+   'Technology reports its outcome (a person answers the Technology task): green, failed, exception, or restarted by the team lead.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.cs.reported', 'command_center', NULL, '$.onboarding_id', '$.status', ARRAY['green', 'failed', 'exception', 'restarted']::text[],
+   'Customer Success reports its outcome (a person answers the Customer Success task): green, failed, exception, or restarted by the team lead.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.customer_center.requested', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'The primary contact asked for Customer Center access: a ticket goes to the Customer Center team.')
+ON CONFLICT (event_type) DO NOTHING;
+
+INSERT INTO config.event_prerequisite_action
+  (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, x.position, x.action_type, x.params::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM (VALUES
+  ('command_center.credit.reported', 1, 'record_decision', '{"kind": "credit_function", "outcome_from": "status"}'),
+  ('command_center.mdm.reported', 1, 'record_decision', '{"kind": "mdm_function", "outcome_from": "status"}'),
+  ('command_center.gpoe.reported', 1, 'record_decision', '{"kind": "gpoe_function", "outcome_from": "status"}'),
+  ('command_center.gpom.reported', 1, 'record_decision', '{"kind": "gpom_function", "outcome_from": "status"}'),
+  ('command_center.tech.reported', 1, 'record_decision', '{"kind": "tech_function", "outcome_from": "status"}'),
+  ('command_center.cs.reported', 1, 'record_decision', '{"kind": "cs_function", "outcome_from": "status"}')
+) AS x(event_type, position, action_type, params)
+JOIN config.event_definition d ON d.event_type = x.event_type
+ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDED.action_type, params = EXCLUDED.params, updated_by = EXCLUDED.updated_by;
+
+WITH v AS (
+  SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
+)
+INSERT INTO config.fact_definition
+  (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, f.fact_key, f.label, 'onboarding', f.expression::jsonb, NULL, f.description
+FROM v
+CROSS JOIN (VALUES
+  ('pricing_loaded', '"Approved pricing is loaded"', '{"event_seen": "salesforce.pricing.approved"}', '"Salesforce E04: the approved pricing arrived."'),
+  ('customer_center_requested', '"Customer Center access was requested"', '{"event_seen": "command_center.customer_center.requested"}', '"The primary contact asked for access."'),
+  ('paperwork_signed', '"The paperwork is signed"', '{"document_signed": "credit_application"}', '"The credit application is signed (DocuSign E09). Customer Center access is held until then."'),
+  ('credit_decline_override_enabled', '"Credit decline can be overridden for this customer type"', '{"customer_type_in": ["__none__"]}', '"Per customer type, off for every type until Credit agrees: put the customer types that may override in this list."'),
+  ('credit_start', '"Credit can start"', '{"fact": "intake_classified"}', '"The V2.1 start condition of Credit. A placeholder until the per-customer conditions (open item Q3) replace it."'),
+  ('credit_green', '"Credit is green"', '{"decision_is": {"kind": "credit_function", "outcomes": ["green", "green_overridden"]}}', '"Credit passed."'),
+  ('credit_failed', '"Credit failed"', '{"decision_is": {"kind": "credit_function", "outcomes": ["failed"]}}', '"The Credit task failed: the team lead decides."'),
+  ('credit_exception', '"Credit needs attention"', '{"decision_is": {"kind": "credit_function", "outcomes": ["exception"]}}', '"Credit found a problem: the case owner handles it."'),
+  ('credit_open', '"Credit is being worked"', '{"all": [{"fact": "credit_start"}, {"not": {"decision_is": {"kind": "credit_function", "outcomes": ["green", "green_overridden", "failed", "exception", "declined"]}}}]}', '"Credit can start and has no outcome (or was restarted)."'),
+  ('mdm_start', '"MDM can start"', '{"all": [{"fact": "credit_green"}, {"fact": "pricing_loaded"}, {"fact": "intake_classified"}, {"fact": "gpoe_green"}]}', '"The V2.1 start condition of MDM. A placeholder until the per-customer conditions (open item Q3) replace it."'),
+  ('mdm_green', '"MDM is green"', '{"decision_is": {"kind": "mdm_function", "outcomes": ["green", "green_overridden"]}}', '"MDM passed."'),
+  ('mdm_failed', '"MDM failed"', '{"decision_is": {"kind": "mdm_function", "outcomes": ["failed"]}}', '"The MDM task failed: the team lead decides."'),
+  ('mdm_exception', '"MDM needs attention"', '{"decision_is": {"kind": "mdm_function", "outcomes": ["exception"]}}', '"MDM found a problem: the case owner handles it."'),
+  ('mdm_open', '"MDM is being worked"', '{"all": [{"fact": "mdm_start"}, {"not": {"decision_is": {"kind": "mdm_function", "outcomes": ["green", "green_overridden", "failed", "exception", "declined"]}}}]}', '"MDM can start and has no outcome (or was restarted)."'),
+  ('gpoe_start', '"GPO enrollment can start"', '{"all": [{"value_present": "sap_account_number"}, {"identifier_present": "hin"}, {"fact": "intake_classified"}]}', '"The V2.1 start condition of GPO enrollment. A placeholder until the per-customer conditions (open item Q3) replace it."'),
+  ('gpoe_green', '"GPO enrollment is green"', '{"decision_is": {"kind": "gpoe_function", "outcomes": ["green", "green_overridden"]}}', '"GPO enrollment passed."'),
+  ('gpoe_failed', '"GPO enrollment failed"', '{"decision_is": {"kind": "gpoe_function", "outcomes": ["failed"]}}', '"The GPO enrollment task failed: the team lead decides."'),
+  ('gpoe_exception', '"GPO enrollment needs attention"', '{"decision_is": {"kind": "gpoe_function", "outcomes": ["exception"]}}', '"GPO enrollment found a problem: the case owner handles it."'),
+  ('gpoe_open', '"GPO enrollment is being worked"', '{"all": [{"fact": "gpoe_start"}, {"not": {"decision_is": {"kind": "gpoe_function", "outcomes": ["green", "green_overridden", "failed", "exception", "declined"]}}}]}', '"GPO enrollment can start and has no outcome (or was restarted)."'),
+  ('gpom_start', '"Manufacturer Declaration can start"', '{"fact": "intake_classified"}', '"The V2.1 start condition of Manufacturer Declaration. A placeholder until the per-customer conditions (open item Q3) replace it."'),
+  ('gpom_green', '"Manufacturer Declaration is green"', '{"decision_is": {"kind": "gpom_function", "outcomes": ["green", "green_overridden"]}}', '"Manufacturer Declaration passed."'),
+  ('gpom_failed', '"Manufacturer Declaration failed"', '{"decision_is": {"kind": "gpom_function", "outcomes": ["failed"]}}', '"The Manufacturer Declaration task failed: the team lead decides."'),
+  ('gpom_exception', '"Manufacturer Declaration needs attention"', '{"decision_is": {"kind": "gpom_function", "outcomes": ["exception"]}}', '"Manufacturer Declaration found a problem: the case owner handles it."'),
+  ('gpom_open', '"Manufacturer Declaration is being worked"', '{"all": [{"fact": "gpom_start"}, {"not": {"decision_is": {"kind": "gpom_function", "outcomes": ["green", "green_overridden", "failed", "exception", "declined"]}}}]}', '"Manufacturer Declaration can start and has no outcome (or was restarted)."'),
+  ('tech_start', '"Technology can start"', '{"fact": "intake_classified"}', '"The V2.1 start condition of Technology. A placeholder until the per-customer conditions (open item Q3) replace it."'),
+  ('tech_green', '"Technology is green"', '{"decision_is": {"kind": "tech_function", "outcomes": ["green", "green_overridden"]}}', '"Technology passed."'),
+  ('tech_failed', '"Technology failed"', '{"decision_is": {"kind": "tech_function", "outcomes": ["failed"]}}', '"The Technology task failed: the team lead decides."'),
+  ('tech_exception', '"Technology needs attention"', '{"decision_is": {"kind": "tech_function", "outcomes": ["exception"]}}', '"Technology found a problem: the case owner handles it."'),
+  ('tech_open', '"Technology is being worked"', '{"all": [{"fact": "tech_start"}, {"not": {"decision_is": {"kind": "tech_function", "outcomes": ["green", "green_overridden", "failed", "exception", "declined"]}}}]}', '"Technology can start and has no outcome (or was restarted)."'),
+  ('cs_start', '"Customer Success can start"', '{"all": [{"fact": "intake_classified"}, {"fact": "paperwork_signed"}]}', '"The V2.1 start condition of Customer Success. A placeholder until the per-customer conditions (open item Q3) replace it."'),
+  ('cs_green', '"Customer Success is green"', '{"decision_is": {"kind": "cs_function", "outcomes": ["green", "green_overridden"]}}', '"Customer Success passed."'),
+  ('cs_failed', '"Customer Success failed"', '{"decision_is": {"kind": "cs_function", "outcomes": ["failed"]}}', '"The Customer Success task failed: the team lead decides."'),
+  ('cs_exception', '"Customer Success needs attention"', '{"decision_is": {"kind": "cs_function", "outcomes": ["exception"]}}', '"Customer Success found a problem: the case owner handles it."'),
+  ('cs_open', '"Customer Success is being worked"', '{"all": [{"fact": "cs_start"}, {"not": {"decision_is": {"kind": "cs_function", "outcomes": ["green", "green_overridden", "failed", "exception", "declined"]}}}]}', '"Customer Success can start and has no outcome (or was restarted)."'),
+  ('credit_declined', '"Credit declined"', '{"decision_is": {"kind": "credit_function", "outcomes": ["declined"]}}', '"Credit declined: Sales decides."'),
+  ('step5_gate', '"Gate to Step 6"', '{"all": [{"fact": "credit_green"}, {"fact": "mdm_green"}, {"fact": "pricing_loaded"}]}', '"Credit and MDM are green and pricing is loaded. Technology, GPO and Customer Success do not block."')
+) AS f(fact_key, label, expression, description)
+ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
+  label = EXCLUDED.label, scope = EXCLUDED.scope, expression = EXCLUDED.expression, rule_uid = EXCLUDED.rule_uid,
+  description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
+
+-- ---------------------------------------------------------------- the actions of S05
+INSERT INTO config.workflow_step_action
+  (created_by, updated_by, workflow_step_uid, position, fires_when, action_type, queue_uid, adapter_operation_uid, params)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, NULL, NULL, x.params::jsonb
+FROM config.workflow_step s
+JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
+JOIN config.workflow w ON w.uid = wv.workflow_uid
+JOIN (VALUES
+  (1, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Credit review", "role": "credit.specialist", "when": {"fact": "credit_open"}, "generation_of": "credit_function", "answers": [{"status": "approved", "label": "Approved", "event": "command_center.credit.reported", "event_status": "green"}, {"status": "declined", "label": "Declined", "event": "command_center.credit.reported", "event_status": "declined"}, {"status": "needs_info", "label": "Needs more information (exception)", "event": "command_center.credit.reported", "event_status": "exception"}, {"status": "fail", "label": "Fail", "event": "command_center.credit.reported", "event_status": "failed"}]}'),
+  (2, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Credit failed: the lead decides", "role": "onboarding.team_lead", "when": {"fact": "credit_failed"}, "generation_of": "credit_function", "answers": [{"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}, {"status": "restart", "label": "Restart the task, with a reason", "event": "command_center.credit.reported", "event_status": "restarted", "requires_note": true}, {"status": "return", "label": "Return to onboarding", "event": "command_center.credit.reported", "event_status": "exception"}]}'),
+  (3, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Credit found a problem: handle it", "role": "onboarding.specialist", "when": {"fact": "credit_exception"}, "generation_of": "credit_function", "answers": [{"status": "resolved", "label": "Resolved: send the work back to Credit", "event": "command_center.credit.reported", "event_status": "restarted"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}]}'),
+  (4, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Review and create the SAP account", "role": "mdm.specialist", "when": {"fact": "mdm_open"}, "generation_of": "mdm_function", "answers": [{"status": "pass", "label": "Pass", "event": "command_center.mdm.reported", "event_status": "green"}, {"status": "fail", "label": "Fail", "event": "command_center.mdm.reported", "event_status": "failed"}]}'),
+  (5, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "MDM failed: the lead decides", "role": "onboarding.team_lead", "when": {"fact": "mdm_failed"}, "generation_of": "mdm_function", "answers": [{"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}, {"status": "restart", "label": "Restart the task, with a reason", "event": "command_center.mdm.reported", "event_status": "restarted", "requires_note": true}, {"status": "return", "label": "Return to onboarding", "event": "command_center.mdm.reported", "event_status": "exception"}]}'),
+  (6, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "MDM found a problem: handle it", "role": "onboarding.specialist", "when": {"fact": "mdm_exception"}, "generation_of": "mdm_function", "answers": [{"status": "resolved", "label": "Resolved: send the work back to MDM", "event": "command_center.mdm.reported", "event_status": "restarted"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}]}'),
+  (7, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "GPO enrollment", "role": "gpo.specialist", "when": {"fact": "gpoe_open"}, "generation_of": "gpoe_function", "answers": [{"status": "pass", "label": "Pass", "event": "command_center.gpoe.reported", "event_status": "green"}, {"status": "fail", "label": "Fail", "event": "command_center.gpoe.reported", "event_status": "failed"}]}'),
+  (8, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "GPO enrollment failed: the lead decides", "role": "onboarding.team_lead", "when": {"fact": "gpoe_failed"}, "generation_of": "gpoe_function", "answers": [{"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}, {"status": "restart", "label": "Restart the task, with a reason", "event": "command_center.gpoe.reported", "event_status": "restarted", "requires_note": true}, {"status": "return", "label": "Return to onboarding", "event": "command_center.gpoe.reported", "event_status": "exception"}]}'),
+  (9, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "GPO enrollment found a problem: handle it", "role": "onboarding.specialist", "when": {"fact": "gpoe_exception"}, "generation_of": "gpoe_function", "answers": [{"status": "resolved", "label": "Resolved: send the work back to GPO enrollment", "event": "command_center.gpoe.reported", "event_status": "restarted"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}]}'),
+  (10, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Manufacturer Declaration (one row per manufacturer)", "role": "gpo.specialist", "when": {"fact": "gpom_open"}, "generation_of": "gpom_function", "answers": [{"status": "pass", "label": "Pass", "event": "command_center.gpom.reported", "event_status": "green"}, {"status": "fail", "label": "Fail", "event": "command_center.gpom.reported", "event_status": "failed"}]}'),
+  (11, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Manufacturer Declaration failed: the lead decides", "role": "onboarding.team_lead", "when": {"fact": "gpom_failed"}, "generation_of": "gpom_function", "answers": [{"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}, {"status": "restart", "label": "Restart the task, with a reason", "event": "command_center.gpom.reported", "event_status": "restarted", "requires_note": true}, {"status": "return", "label": "Return to onboarding", "event": "command_center.gpom.reported", "event_status": "exception"}]}'),
+  (12, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Manufacturer Declaration found a problem: handle it", "role": "onboarding.specialist", "when": {"fact": "gpom_exception"}, "generation_of": "gpom_function", "answers": [{"status": "resolved", "label": "Resolved: send the work back to Manufacturer Declaration", "event": "command_center.gpom.reported", "event_status": "restarted"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}]}'),
+  (13, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Technology setup for each service in scope (Lynx, RetinaOS, IKM). Does not block", "role": "technology.specialist", "when": {"fact": "tech_open"}, "generation_of": "tech_function", "answers": [{"status": "pass", "label": "Pass", "event": "command_center.tech.reported", "event_status": "green"}, {"status": "fail", "label": "Fail", "event": "command_center.tech.reported", "event_status": "failed"}]}'),
+  (14, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Technology failed: the lead decides", "role": "onboarding.team_lead", "when": {"fact": "tech_failed"}, "generation_of": "tech_function", "answers": [{"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}, {"status": "restart", "label": "Restart the task, with a reason", "event": "command_center.tech.reported", "event_status": "restarted", "requires_note": true}, {"status": "return", "label": "Return to onboarding", "event": "command_center.tech.reported", "event_status": "exception"}]}'),
+  (15, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Technology found a problem: handle it", "role": "onboarding.specialist", "when": {"fact": "tech_exception"}, "generation_of": "tech_function", "answers": [{"status": "resolved", "label": "Resolved: send the work back to Technology", "event": "command_center.tech.reported", "event_status": "restarted"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}]}'),
+  (16, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Activate Customer Center and run the training. Does not block", "role": "customer_success.specialist", "when": {"fact": "cs_open"}, "generation_of": "cs_function", "answers": [{"status": "pass", "label": "Pass", "event": "command_center.cs.reported", "event_status": "green"}, {"status": "fail", "label": "Fail", "event": "command_center.cs.reported", "event_status": "failed"}]}'),
+  (17, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Customer Success failed: the lead decides", "role": "onboarding.team_lead", "when": {"fact": "cs_failed"}, "generation_of": "cs_function", "answers": [{"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}, {"status": "restart", "label": "Restart the task, with a reason", "event": "command_center.cs.reported", "event_status": "restarted", "requires_note": true}, {"status": "return", "label": "Return to onboarding", "event": "command_center.cs.reported", "event_status": "exception"}]}'),
+  (18, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Customer Success found a problem: handle it", "role": "onboarding.specialist", "when": {"fact": "cs_exception"}, "generation_of": "cs_function", "answers": [{"status": "resolved", "label": "Resolved: send the work back to Customer Success", "event": "command_center.cs.reported", "event_status": "restarted"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}]}'),
+  (19, 'create_task', NULL, NULL,
+   '{"user_type": "external", "title": "Credit approved", "role": "primary", "when": {"fact": "credit_green"}, "answers": [{"status": "ack", "label": "Acknowledge"}]}'),
+  (20, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Credit declined: Sales is told and decides", "role": "bd.sales_ae", "when": {"all": [{"fact": "credit_declined"}, {"not": {"fact": "credit_decline_override_enabled"}}]}, "generation_of": "credit_function", "answers": [{"status": "terminate", "label": "Terminate the case (credit declined)", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}]}'),
+  (21, 'create_task', NULL, NULL,
+   '{"user_type": "internal", "title": "Credit declined: Sales is told and decides", "role": "bd.sales_ae", "when": {"all": [{"fact": "credit_declined"}, {"fact": "credit_decline_override_enabled"}]}, "generation_of": "credit_function", "answers": [{"status": "terminate", "label": "Terminate the case (credit declined)", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}, {"status": "continue", "label": "Continue: override the decline (a reason is required)", "event": "command_center.credit.reported", "event_status": "green_overridden", "requires_note": true}]}'),
+  (22, 'create_task', NULL, NULL,
+   '{"user_type": "external", "title": "Request Customer Center access (held until the paperwork is signed)", "role": "primary", "when": {"all": [{"fact": "intake_classified"}, {"fact": "paperwork_signed"}, {"not": {"fact": "customer_center_requested"}}]}, "answers": [{"status": "sent", "label": "Request sent", "event": "command_center.customer_center.requested"}]}')
+) AS x(position, action_type, template_key, audience_key, params) ON true
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S05';
+
+
+-- ---------------------------------------------------------------- Step 6: the order block, and Step 7: the first order (V2.1)
+-- Step 6 starts at the gate of Step 5. MDM confirms the lift: the server check (facts lift_ready, with what is missing named) refuses it
+-- with a new task for each refusal, or unlocks through Salesforce (salesforce.unlock_account, once even if confirmed twice; E17 records
+-- it). A test order follows; Master data may reject the account (E18), which blocks it again until MDM fixes it. Step 7 waits for the
+-- first order (E27), starts the 10 day support period and ends with the hand-over. 30 days with no first order only tells the lead.
+INSERT INTO config.event_definition
+  (created_by, updated_by, event_type, source_system, topic, correlation_path, status_path, statuses, description)
+VALUES
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.order_block.lift_requested', 'command_center', NULL, '$.onboarding_id', '$.status', ARRAY['requested', 'recheck_a', 'recheck_b', 'reset']::text[],
+   'MDM asked to lift the order block (Step 6). The status alternates when MDM asks again after a refusal, so each refusal is a new decision.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.master_data.rejected', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'E18 Master data rejects the account at the test order: the case stays blocked.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.master_data.fixed', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'MDM fixed what Master data rejected: the account is blocked again and the lift is asked again.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.handover.acknowledged', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Sales and Account Management took over after the support period (Step 7): the onboarding is complete.'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s07_late_order.due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Scheduled by Step 7: 30 days passed (optional).'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'workflow.timer.s07_support.due', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
+   'Scheduled by Step 7: the 10 day support period is over.')
+ON CONFLICT (event_type) DO NOTHING;
+
+INSERT INTO config.event_prerequisite_action
+  (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, x.position, x.action_type, x.params::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM (VALUES
+  ('command_center.order_block.lift_requested', 1, 'record_decision', '{"kind": "order_block_lift", "outcome_from": "status"}'),
+  ('command_center.master_data.rejected', 1, 'record_decision', '{"kind": "master_data_rejection", "outcome": "rejected"}'),
+  ('command_center.master_data.fixed', 1, 'record_decision', '{"kind": "master_data_rejection", "outcome": "fixed"}'),
+  ('command_center.master_data.fixed', 2, 'record_decision', '{"kind": "master_data_unblock", "outcome": "blocked"}'),
+  ('command_center.master_data.fixed', 3, 'record_decision', '{"kind": "order_block_lift", "outcome": "reset"}'),
+  ('customer.first_order_placed', 1, 'record_decision', '{"kind": "onboarding_outcome", "outcome": "success"}')
+) AS x(event_type, position, action_type, params)
+JOIN config.event_definition d ON d.event_type = x.event_type
+ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDED.action_type, params = EXCLUDED.params, updated_by = EXCLUDED.updated_by;
+
+WITH v AS (
+  SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
+)
+INSERT INTO config.fact_definition
+  (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, f.fact_key, f.label, 'onboarding', f.expression::jsonb, NULL, f.description
+FROM v
+CROSS JOIN (VALUES
+  ('lift_pending', '"A lift of the order block was asked"', '{"decision_is": {"kind": "order_block_lift", "outcomes": ["requested", "recheck_a", "recheck_b"]}}', '"MDM confirmed the lift and the server check has not unlocked yet."'),
+  ('lift_pending_a', '"The lift was asked (first variant)"', '{"decision_is": {"kind": "order_block_lift", "outcomes": ["requested", "recheck_b"]}}', '"Alternates with the second variant so that each refusal is a new decision."'),
+  ('lift_pending_b', '"The lift was asked (second variant)"', '{"decision_is": {"kind": "order_block_lift", "outcomes": ["recheck_a"]}}', '"Alternates with the first variant."'),
+  ('hin_present', '"The customer has a HIN"', '{"identifier_present": "hin"}', '"HIBCC issued or confirmed the HIN."'),
+  ('lift_ready', '"The account record is complete for the lift"', '{"all": [{"fact": "hin_present"}, {"fact": "pricing_loaded"}, {"fact": "credit_green"}]}', '"The server check of the lift: HIN, pricing and credit."'),
+  ('account_unlocked', '"The ordering block is lifted"', '{"decision_is": {"kind": "master_data_unblock", "outcomes": ["unblocked"]}}', '"Salesforce unlocked the account (E17)."'),
+  ('lift_open', '"MDM can lift the order block"', '{"all": [{"not": {"fact": "account_unlocked"}}, {"not": {"fact": "lift_pending"}}]}', '"Step 6 started, the block is on, and no lift is waiting for the check."'),
+  ('master_data_rejected', '"Master data rejected the account (E18)"', '{"decision_is": {"kind": "master_data_rejection", "outcomes": ["rejected"]}}', '"The test order was rejected: MDM fixes it."'),
+  ('test_order_done', '"The test order was placed"', '{"decision_is": {"kind": "test_order", "outcomes": ["done"]}}', '"The specialist placed and cancelled the $0.01 test order (E26)."'),
+  ('first_order_placed', '"The first order was placed"', '{"event_seen": "customer.first_order_placed"}', '"E27."'),
+  ('late_order_due', '"30 days passed"', '{"event_seen": "workflow.timer.s07_late_order.due"}', '"Scheduled by Step 7."'),
+  ('support_over', '"The support period is over"', '{"event_seen": "workflow.timer.s07_support.due"}', '"Scheduled by Step 7, 10 days after the first order."'),
+  ('handover_done', '"The hand-over was acknowledged"', '{"event_seen": "command_center.handover.acknowledged"}', '"Sales and Account Management took over."')
+) AS f(fact_key, label, expression, description)
+ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
+  label = EXCLUDED.label, scope = EXCLUDED.scope, expression = EXCLUDED.expression, rule_uid = EXCLUDED.rule_uid,
+  description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
+
+-- the actions of S06
+INSERT INTO config.workflow_step_action
+  (created_by, updated_by, workflow_step_uid, position, fires_when, action_type, queue_uid, adapter_operation_uid, params)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, NULL, o.uid, x.params::jsonb
+FROM config.workflow_step s
+JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
+JOIN config.workflow w ON w.uid = wv.workflow_uid
+JOIN (VALUES
+  (1, 'create_task', NULL, '{"user_type": "internal", "title": "Check the account record is complete and lift the order block", "role": "mdm.specialist", "when": {"fact": "lift_open"}, "generation_of": "order_block_lift", "answers": [{"status": "confirm", "label": "Confirm", "event": "command_center.order_block.lift_requested", "event_status": "requested"}]}'),
+  (2, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: the HIN is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_a"}, {"not": {"fact": "hin_present"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_a"}]}'),
+  (3, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: the HIN is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_b"}, {"not": {"fact": "hin_present"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_b"}]}'),
+  (4, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: approved pricing is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_a"}, {"not": {"fact": "pricing_loaded"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_a"}]}'),
+  (5, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: approved pricing is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_b"}, {"not": {"fact": "pricing_loaded"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_b"}]}'),
+  (6, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: credit is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_a"}, {"not": {"fact": "credit_green"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_a"}]}'),
+  (7, 'create_task', NULL, '{"user_type": "internal", "title": "Lift refused: credit is missing", "role": "mdm.specialist", "when": {"all": [{"fact": "lift_pending_b"}, {"not": {"fact": "credit_green"}}]}, "generation_of": "order_block_lift", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.order_block.lift_requested", "event_status": "recheck_b"}]}'),
+  (8, 'call_adapter', 'salesforce.unlock_account', '{"inputs": {}, "when": {"all": [{"fact": "lift_pending"}, {"fact": "lift_ready"}, {"not": {"fact": "account_unlocked"}}]}, "generation_of": "master_data_unblock"}'),
+  (9, 'create_task', NULL, '{"user_type": "internal", "title": "Place and cancel the $0.01 test order and set the go-live date", "role": "onboarding.specialist", "when": {"all": [{"fact": "account_unlocked"}, {"not": {"fact": "test_order_done"}}, {"not": {"fact": "master_data_rejected"}}]}, "generation_of": "master_data_unblock", "answers": [{"status": "done", "label": "Test order done", "event": "command_center.test_order.placed"}, {"status": "rejected", "label": "Master data rejects the account (E18)", "event": "command_center.master_data.rejected"}]}'),
+  (10, 'create_task', NULL, '{"user_type": "internal", "title": "Master data rejection: fix it (the case stays blocked)", "role": "mdm.specialist", "when": {"fact": "master_data_rejected"}, "generation_of": "master_data_rejection", "answers": [{"status": "fixed", "label": "Fixed: confirm again", "event": "command_center.master_data.fixed"}]}'),
+  (11, 'create_task', NULL, '{"user_type": "internal", "title": "CUSTOMER_READY: the account is ready to order (read-only notice)", "role": "bd.sales_ae", "when": {"fact": "test_order_done"}, "answers": [{"status": "ack", "label": "Acknowledge"}]}')
+) AS x(position, action_type, operation, params) ON true
+LEFT JOIN config.adapter_operation o ON o.uid = (
+  SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
+  WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S06';
+
+-- the actions of S07
+INSERT INTO config.workflow_step_action
+  (created_by, updated_by, workflow_step_uid, position, fires_when, action_type, queue_uid, adapter_operation_uid, params)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', s.uid, x.position, 'on_event', x.action_type, NULL, o.uid, x.params::jsonb
+FROM config.workflow_step s
+JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
+JOIN config.workflow w ON w.uid = wv.workflow_uid
+JOIN (VALUES
+  (1, 'schedule_event', NULL, '{"event": "workflow.timer.s07_late_order.due", "after": "30 days", "when": {"fact": "step6_done"}}'),
+  (2, 'schedule_event', NULL, '{"event": "workflow.timer.s07_support.due", "after": "10 days", "when": {"fact": "first_order_placed"}}'),
+  (3, 'create_task', NULL, '{"user_type": "internal", "title": "No first order yet (read-only, not a breach)", "role": "onboarding.team_lead", "when": {"all": [{"fact": "late_order_due"}, {"not": {"fact": "first_order_placed"}}]}, "answers": [{"status": "ack", "label": "Acknowledge"}]}'),
+  (4, 'create_task', NULL, '{"user_type": "internal", "title": "Hand-over to Sales and Account Management", "role": "bd.sales_ae", "when": {"fact": "support_over"}, "answers": [{"status": "ack", "label": "Acknowledge", "event": "command_center.handover.acknowledged"}]}')
+) AS x(position, action_type, operation, params) ON true
+LEFT JOIN config.adapter_operation o ON o.uid = (
+  SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
+  WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S07';
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type

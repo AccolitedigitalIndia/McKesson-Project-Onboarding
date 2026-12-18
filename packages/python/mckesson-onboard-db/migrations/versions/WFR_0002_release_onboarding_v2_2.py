@@ -1,7 +1,7 @@
 # ruff: noqa: E501
 """Database migration (Alembic), not a test: releases onboarding_v2 version 2.
 
-Step 2 timers: team lead tasks, no customer email
+Flow v2.1 Steps 4 to 7: documents per team, team review, order block, first order
 
 Loads the frozen scripts of ``migrations/releases/onboarding_v2_2/`` (reference data that is missing, never
 overwritten; the workflow) and publishes version 2, which becomes the
@@ -19,6 +19,7 @@ Statements that change rows that may already exist (each is limited as shown):
 * 100_workflow_v2.sql: DELETE FROM config.dependency_fact: only a draft workflow version (the database refuses changes to a published one)
 * 100_workflow_v2.sql: DELETE FROM config.dependency: only a draft workflow version (the database refuses changes to a published one)
 * 100_workflow_v2.sql: DELETE FROM config.workflow_step_action: only a draft workflow version (the database refuses changes to a published one)
+* 100_workflow_v2.sql: UPDATE config.workflow_step: only a draft workflow version (the database refuses changes to a published one)
 
 Applied only when ``APPLY_WORKFLOW_RELEASES`` is true (the migrate Job sets it); otherwise it logs
 ``workflow_release_skipped`` and records the revision without loading anything. To load it later:
@@ -29,7 +30,7 @@ and records itself, so create the first administrator and use the retry Job (``i
 to load it. The downgrade does nothing: a published version cannot be withdrawn.
 
 Revision ID: WFR_0002
-Revises: PWLOGIN_0003
+Revises: DOCT_0002
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "WFR_0002"
-down_revision = "PWLOGIN_0003"
+down_revision = "DOCT_0002"
 branch_labels = None
 depends_on = None
 
@@ -159,7 +160,7 @@ def upgrade() -> None:
         # it as a warning) and infra/devops/jobs/workflow-release-retry.yaml loads the release once an admin exists.
         log.error(
             "workflow_release_skipped release=%s reason=no_approver workflow=%s version=%s "
-            "retry_from=PWLOGIN_0003",
+            "retry_from=DOCT_0002",
             _RELEASE,
             _WORKFLOW_KEY,
             _VERSION_NO,

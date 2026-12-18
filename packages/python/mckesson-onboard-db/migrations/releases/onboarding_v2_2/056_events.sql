@@ -36,7 +36,7 @@ VALUES
    'E11 LexisNexis, HIBCC and NPI respond. The data enrichment sources answer the lookups the step asked for.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'hibcc.hin.issued', 'hibcc', NULL, '$.request_id', NULL, NULL::text[],
    'E12 HIBCC issues the HIN. HIBCC issues a HIN for a ship-to site. It takes two to three weeks, and HIBCC phones the physician.'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'document_ai.document.checked', 'document_ai', NULL, '$.document_id', '$.result', ARRAY['clean', 'infected', 'passed', 'failed', 'resolved', 'error']::text[],
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'document_ai.document.checked', 'document_ai', NULL, '$.document_id', '$.result', ARRAY['clean', 'infected', 'passed', 'failed', 'resolved', 'rejected', 'error']::text[],
    'E13 Document AI or the malware scan finishes. The scan and the AI check of an uploaded document are finished.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'manufacturer.declaration.responded', 'manufacturer', NULL, '$.declaration_id', '$.response', ARRAY['accepted', 'rejected']::text[],
    'E14 Manufacturer responds. A manufacturer answers a declaration.'),

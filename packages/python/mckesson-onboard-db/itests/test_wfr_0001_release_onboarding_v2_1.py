@@ -42,9 +42,8 @@ CURRENT = (
     "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid WHERE w.workflow_key = 'onboarding_v2'"
 )
 USERS = 'SELECT count(*) FROM onboard."user"'
-# These tests are about WFR_0001 itself: they upgrade to it, not to head, so a release after it
-# (WFR_0002 and later; see test_wfr_0002_release_onboarding_v2_2.py) does not change what they check.
-RELEASE = "WFR_0001"
+# these tests are about release 1 (WFR_0001): they upgrade to it, not to the head (WFR_0002 and WFR_0003 follow it)
+RELEASE_1 = "WFR_0001"
 
 
 def _head() -> str:
@@ -92,7 +91,7 @@ async def _release_v1(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> N
     await _make_admin(engine)
     alembic("downgrade", revision_before("WFR_0001"))
     monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-    alembic("upgrade", RELEASE)
+    alembic("upgrade", RELEASE_1)
 
 
 @pytest.mark.parametrize("flag", [None, "", "false", "0"])
@@ -106,7 +105,7 @@ async def test_it_does_nothing_unless_the_flag_is_true(
             monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         else:
             monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", flag)
-        alembic("upgrade", RELEASE)
+        alembic("upgrade", RELEASE_1)
         assert await _versions(engine) == []
         async with engine.connect() as c:
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
@@ -125,7 +124,7 @@ async def test_the_flag_loads_and_publishes_version_1_in_any_environment_without
             users_before = await scalar(c, USERS)
         alembic("downgrade", revision_before("WFR_0001"))
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", RELEASE)
+        alembic("upgrade", RELEASE_1)
         rows = await _versions(engine)
         assert len(rows) == 1
         version_no, status, sha, approved_by = rows[0]
@@ -155,14 +154,14 @@ async def test_without_an_admin_the_release_is_skipped_and_a_retry_loads_it(
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", RELEASE)  # no error
+        alembic("upgrade", RELEASE_1)  # no error
         assert await _versions(engine) == []
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == RELEASE
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == RELEASE_1
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
         await _make_admin(engine)
         alembic("downgrade", before)
-        alembic("upgrade", RELEASE)
+        alembic("upgrade", RELEASE_1)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(1, "published")]
     finally:
@@ -181,14 +180,14 @@ async def test_the_retry_job_path_stamps_back_and_upgrades_and_publishes_the_rel
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", RELEASE)  # no admin: skipped and recorded
+        alembic("upgrade", RELEASE_1)  # no admin: skipped and recorded
         assert await _versions(engine) == []
         await _make_admin(engine)
         alembic("stamp", before)  # moves the pointer only: no downgrade runs
-        alembic("upgrade", RELEASE)
+        alembic("upgrade", RELEASE_1)
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == RELEASE
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == RELEASE_1
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()
@@ -201,7 +200,7 @@ async def test_a_fresh_dev_database_creates_the_admin_and_publishes_the_release_
     try:
         await wipe_database()
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", RELEASE, environment="dev", seed=True)
+        alembic("upgrade", RELEASE_1, environment="dev", seed=True)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(1, "published")]
         async with engine.connect() as c:
@@ -232,7 +231,7 @@ async def test_a_database_that_lost_the_system_user_gets_it_back_and_the_release
             )
             await c.execute(text('DELETE FROM onboard."user" WHERE uid = :u'), {"u": system_user})
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", RELEASE, environment="dev", seed=True)
+        alembic("upgrade", RELEASE_1, environment="dev", seed=True)
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
             row = (
@@ -262,7 +261,7 @@ async def test_running_it_again_changes_nothing_and_a_downgrade_keeps_the_workfl
         first = await _versions(engine)
         alembic("downgrade", revision_before("WFR_0001"))  # does nothing to the data
         assert await _versions(engine) == first
-        alembic("upgrade", RELEASE)  # already published: skipped, no error
+        alembic("upgrade", RELEASE_1)  # already published: skipped, no error
         assert await _versions(engine) == first
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
@@ -284,7 +283,7 @@ async def test_a_release_never_overwrites_reference_data_that_already_exists(
                 {"s": wr.SYSTEM_USER},
             )
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", RELEASE)
+        alembic("upgrade", RELEASE_1)
         async with engine.connect() as c:
             assert (
                 await scalar(
@@ -304,7 +303,6 @@ def _local_scripts_for_version_2(tmp_path: Path) -> Path:
     shutil.copytree(wr.DEFAULT_SOURCE, source, ignore=shutil.ignore_patterns("__pycache__"))
     script = next((source / "v2").glob("100_*.sql"))
     sql = script.read_text(encoding="utf-8")
-    # whatever version the scripts build now (they move on with each release), as version 2
     sql = re.sub(r"version_no\s*=\s*\d+\b", "version_no = 2", sql)
     sql = re.sub(r"w\.uid, \d+, 'draft'", "w.uid, 2, 'draft'", sql)
     script.write_text(sql, encoding="utf-8", newline="\n")
@@ -323,6 +321,9 @@ def _run_revision(sync_conn: Connection, revision_file: Path) -> None:
 async def _release_v2(
     engine: AsyncEngine, tmp_path: Path, *, replaces: int | None
 ) -> list[tuple[object, ...]]:
+    alembic(
+        "upgrade", "DOCT_0002"
+    )  # the schema the local scripts need (the owner of a document type)
     migrations = tmp_path / "migrations"
     (migrations / "versions").mkdir(parents=True)
     _, revision_file = wr.generate(
@@ -369,52 +370,14 @@ async def test_a_fix_in_the_same_sprint_retires_the_old_snapshot_and_keeps_its_r
         await _rebuild()
 
 
-# ---------------------------------------------------------------- WFR_0002 (Step 2 timers)
-S02_ACTIONS = (
-    "SELECT a->>'action_type', a->'params'->>'title', a->'params'->>'role' "
+# ---------------------------------------------------------------- WFR_0004 (Step 2: round robin, the owner)
+S02_TASKS = (
+    "SELECT a->'params'->>'title', a->'params'->>'role', a->'params'->>'assign_round_robin', "
+    "a->'params'->>'auto_assign_owner', a->>'action_type' "
     "FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid, "
     "jsonb_array_elements(v.definition_snapshot->'steps') s, jsonb_array_elements(s->'actions') a "
     "WHERE w.workflow_key = 'onboarding_v2' AND s->>'code' = 'S02' AND v.version_no = {version} "
-    "ORDER BY (a->>'position')::int"
-)
-TEAM_LEAD_TASKS = (
-    "48 hours, no sign-in: reach out to the customer",
-    "The invitation bounced: correct the address in Salesforce, then send it again",
-    "72 hours: the invitation link is locked out. Resend it, or terminate the case",
-)
-
-
-async def test_wfr_0002_publishes_version_2_with_team_lead_tasks_and_no_customer_email(
-    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    try:
-        await _make_admin(engine)
-        alembic("downgrade", revision_before("WFR_0001"))
-        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "WFR_0002")  # its own revision: a later release does not change this
-        assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "retired"), (2, "published")]
-        async with engine.connect() as c:
-            assert await scalar(c, CURRENT) == 2
-            v2 = [tuple(r) for r in (await c.execute(text(S02_ACTIONS.format(version=2)))).all()]
-            v1 = [tuple(r) for r in (await c.execute(text(S02_ACTIONS.format(version=1)))).all()]
-        assert "send_notice" not in [kind for kind, _, _ in v2]  # no email to the customer
-        roles = {title: role for kind, title, role in v2 if kind == "create_task"}
-        for title in TEAM_LEAD_TASKS:
-            assert roles[title] == "onboarding.team_lead", title
-        # the retired version keeps what it was: the email and the specialist's task
-        assert "send_notice" in [kind for kind, _, _ in v1]
-    finally:
-        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
-        await _rebuild()
-
-
-# ---------------------------------------------------------------- WFR_0003 (round robin)
-ROUND_ROBIN = (
-    "SELECT a->'params'->>'title', a->'params'->>'role', a->'params'->>'assign_round_robin' "
-    "FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid, "
-    "jsonb_array_elements(v.definition_snapshot->'steps') s, jsonb_array_elements(s->'actions') a "
-    "WHERE w.workflow_key = 'onboarding_v2' AND s->>'code' = 'S02' AND v.version_no = {version} "
-    "AND a->>'action_type' = 'create_task'"
+    "AND a->>'action_type' IN ('create_task', 'send_notice')"
 )
 ROUND_ROBIN_TASKS = (
     "48 hours, no sign-in: reach out to the customer",
@@ -424,35 +387,23 @@ ROUND_ROBIN_TASKS = (
 )
 
 
-async def test_wfr_0003_gives_the_invitation_tasks_round_robin_and_keeps_version_2(
+async def test_wfr_0004_gives_step_2_round_robin_tasks_and_an_owner_picked_by_the_system(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Version 3 builds on version 2 (the one WFR_0002 released): the four invitation tasks go to the
+    Team Lead role and are given to an Onboarding Specialist round robin, the system picks the case
+    owner, and no email goes to the customer. Version 2 is as it was released."""
     try:
         await _make_admin(engine)
         alembic("downgrade", revision_before("WFR_0001"))
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "WFR_0003")
-        assert [(r[0], r[1]) for r in await _versions(engine)] == [
-            (1, "retired"),
-            (2, "retired"),
-            (3, "published"),
-        ]
+        alembic("upgrade", "WFR_0004")
+        found = {r[0]: r[1] for r in await _versions(engine)}
+        assert found[2] == "retired" and found[3] == "published", found
         async with engine.connect() as c:
             assert await scalar(c, CURRENT) == 3
-            v3 = {
-                t: (r, p)
-                for t, r, p in (await c.execute(text(ROUND_ROBIN.format(version=3)))).all()
-            }
-            v2 = {
-                t: (r, p)
-                for t, r, p in (await c.execute(text(ROUND_ROBIN.format(version=2)))).all()
-            }
-        for title in ROUND_ROBIN_TASKS:
-            # the Team Lead is who it goes to when nobody holds the Onboarding Specialist role
-            assert v3[title] == ("onboarding.team_lead", "onboarding.specialist"), title
-        assert all(pool is None for _, pool in v2.values()), "version 2 is as it was released"
-        # the column a task is given to a person in exists once the release has run
-        async with engine.connect() as c:
+            v3 = [tuple(r) for r in (await c.execute(text(S02_TASKS.format(version=3)))).all()]
+            v2 = [tuple(r) for r in (await c.execute(text(S02_TASKS.format(version=2)))).all()]
             assert (
                 await scalar(
                     c,
@@ -461,42 +412,18 @@ async def test_wfr_0003_gives_the_invitation_tasks_round_robin_and_keeps_version
                 )
                 == 1
             )
-    finally:
-        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
-        await _rebuild()
-
-
-# ---------------------------------------------------------------- WFR_0004 (the case owner)
-OWNER_PICK = (
-    "SELECT a->'params'->>'role', a->'params'->>'auto_assign_owner' "
-    "FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid, "
-    "jsonb_array_elements(v.definition_snapshot->'steps') s, jsonb_array_elements(s->'actions') a "
-    "WHERE w.workflow_key = 'onboarding_v2' AND s->>'code' = 'S02' AND v.version_no = {version} "
-    "AND a->>'action_type' = 'create_task' AND a->'params'->>'title' LIKE 'Assign the case%'"
-)
-
-
-async def test_wfr_0004_lets_the_system_pick_the_case_owner_and_keeps_version_3(
-    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    try:
-        await _make_admin(engine)
-        alembic("downgrade", revision_before("WFR_0001"))
-        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "WFR_0004")
-        assert [(r[0], r[1]) for r in await _versions(engine)] == [
-            (1, "retired"),
-            (2, "retired"),
-            (3, "retired"),
-            (4, "published"),
-        ]
-        async with engine.connect() as c:
-            assert await scalar(c, CURRENT) == 4
-            v4 = (await c.execute(text(OWNER_PICK.format(version=4)))).one()
-            v3 = (await c.execute(text(OWNER_PICK.format(version=3)))).one()
-        # the Team Lead is who picks when nobody holds the Onboarding Specialist role
-        assert tuple(v4) == ("onboarding.team_lead", "onboarding.specialist")
-        assert tuple(v3) == ("onboarding.team_lead", None), "version 3 is as it was released"
+        by_title = {
+            t: (role, pool, owner) for t, role, pool, owner, kind in v3 if kind == "create_task"
+        }
+        for title in ROUND_ROBIN_TASKS:
+            # the Team Lead is who it goes to when nobody holds the Onboarding Specialist role
+            assert by_title[title] == ("onboarding.team_lead", "onboarding.specialist", None), title
+        (assign,) = [v for t, v in by_title.items() if t.startswith("Assign the case")]
+        assert assign == ("onboarding.team_lead", None, "onboarding.specialist")
+        assert "send_notice" not in [kind for *_, kind in v3]  # no email to the customer
+        assert all(pool is None and owner is None for _, _, pool, owner, _ in v2), (
+            "version 2 is as released"
+        )
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()

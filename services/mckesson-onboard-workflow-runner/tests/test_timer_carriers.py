@@ -101,7 +101,6 @@ def _env(monkeypatch: pytest.MonkeyPatch, **extra: str) -> None:
         "WORKER_SERVICEBUS_NAMESPACE",
         "WORKER_SERVICEBUS_QUEUE",
         "WORKER_SERVICEBUS_CONNECTION_STRING",
-        "WORKER_SCHEDULER_ENABLED",
         "ENVIRONMENT",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -151,70 +150,6 @@ def test_a_connection_string_is_accepted_locally(monkeypatch: pytest.MonkeyPatch
         ENVIRONMENT="local",
     )
     assert get_settings().timer_carrier == "servicebus"
-
-
-def test_the_polling_scheduler_is_off_by_default_when_service_bus_carries_the_timers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _env(
-        monkeypatch,
-        WORKER_TIMER_CARRIER="servicebus",
-        WORKER_SERVICEBUS_QUEUE="timers",
-        WORKER_SERVICEBUS_NAMESPACE="x.servicebus.windows.net",
-        ENVIRONMENT="dev",
-    )
-    assert get_settings().scheduler_enabled is False
-    monkeypatch.setenv("WORKER_SCHEDULER_ENABLED", "true")
-    assert get_settings().scheduler_enabled is True
-
-
-async def test_the_alert_only_loop_checks_for_overdue_timers_until_it_is_stopped(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """With Service Bus the poller is off, but a timer that never arrived must still be seen."""
-    import asyncio
-
-    from app.runtime import scheduled
-
-    stop = asyncio.Event()
-    checks: list[float] = []
-
-    async def fake_alert(sessions: object, grace_seconds: float) -> tuple[int, int]:
-        checks.append(grace_seconds)
-        if len(checks) == 2:
-            stop.set()
-        return 0, 0
-
-    monkeypatch.setattr(scheduled, "alert_overdue", fake_alert)
-    await asyncio.wait_for(
-        scheduled.run_overdue_alerts(object(), grace_seconds=7.0, every_seconds=0.01, stop=stop), 2
-    )
-    assert checks == [7.0, 7.0]
-
-
-async def test_the_alert_only_loop_survives_a_failed_check(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import asyncio
-
-    from app.runtime import scheduled
-
-    stop = asyncio.Event()
-    calls = 0
-
-    async def flaky(sessions: object, grace_seconds: float) -> tuple[int, int]:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise RuntimeError("database unreachable")
-        stop.set()
-        return 0, 0
-
-    monkeypatch.setattr(scheduled, "alert_overdue", flaky)
-    await asyncio.wait_for(
-        scheduled.run_overdue_alerts(object(), grace_seconds=1.0, every_seconds=0.01, stop=stop), 2
-    )
-    assert calls == 2
 
 
 def test_republishing_on_start_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:

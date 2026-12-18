@@ -69,6 +69,8 @@ class CreateTaskPayload(BaseModel):
     assign_round_robin: str | None = None
     # a role key: the system picks the case owner from the people of that role (round robin)
     auto_assign_owner: str | None = None
+    # the task clock it runs (``app/task_clocks.py``): completing the task stops that clock
+    clock: str | None = None
 
 
 OWNER_ASSIGNED_EVENT = "command_center.case.assigned"
@@ -128,6 +130,7 @@ class CreateTaskSender(ActionSender):
                 },
                 step_instance_uid=ctx.item.workflow_step_instance_uid,
                 outbox_action_uid=ctx.item.uid,
+                clock_name=self.payload.clock,
                 completion_event_type=self.payload.on_complete.event
                 if self.payload.on_complete
                 else None,

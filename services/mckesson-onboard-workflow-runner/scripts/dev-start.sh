@@ -3,10 +3,11 @@
 # The same as dev-start.ps1. Always the same port, so dev-stop.sh can stop it every time.
 #
 #   export DATABASE_URL='postgresql://<user>:<password>@localhost:5432/<database>'   # never put it in a file
-#   ./scripts/dev-start.sh            # --no-consumer / --no-executor leave that part off
+#   ./scripts/dev-start.sh            # --no-temporal serves only the HTTP side (nothing is evaluated or sent)
+#   (needs a Temporal server at TEMPORAL_ADDRESS, localhost:7233: `temporal server start-dev`)
 #
 # Settings it applies, unless you set them first: WORKFLOW_RUNNER_TOKEN (a local dev token), WORKER_TEST_UI=true,
-# WORKER_CONSUMER_ENABLED=true, WORKER_EXECUTOR_ENABLED=true, WORKER_ADAPTERS=manual, WORKER_RULES=mock.
+# WORKER_ENGINE=temporal, WORKER_ADAPTERS=manual, WORKER_RULES=mock.
 # The output goes to logs/worker-dev.log in the repository (git-ignored; worker-dev-<port>.log on another port). It waits until /ready answers.
 set -euo pipefail
 
@@ -15,12 +16,10 @@ WAIT_SECONDS="${WAIT_SECONDS:-40}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # services/mckesson-onboard-workflow-runner
 REPO="$(cd "$ROOT/../.." && pwd)"
 
-CONSUMER=true
-EXECUTOR=true
+TEMPORAL=true
 for arg in "$@"; do
   case "$arg" in
-    --no-consumer) CONSUMER=false ;;
-    --no-executor) EXECUTOR=false ;;
+    --no-temporal) TEMPORAL=false ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -49,10 +48,7 @@ export WORKFLOW_RUNNER_TOKEN="${WORKFLOW_RUNNER_TOKEN:-dev-token-0123456789-abcd
 export WORKFLOW_RUNNER_TOKENS="${WORKFLOW_RUNNER_TOKENS:-{\"bff-internal\": \"$WORKFLOW_RUNNER_TOKEN\", \"event-source\": \"dev-event-source-0123456789-abcd\"}}"
 export WORKER_TEST_UI="${WORKER_TEST_UI:-true}"
 export ENVIRONMENT="${ENVIRONMENT:-local}"  # the Runner is refused anywhere else
-export WORKER_CONSUMER_ENABLED="${WORKER_CONSUMER_ENABLED:-$CONSUMER}"
-[ "$CONSUMER" = false ] && export WORKER_CONSUMER_ENABLED=false
-export WORKER_EXECUTOR_ENABLED="${WORKER_EXECUTOR_ENABLED:-$EXECUTOR}"
-[ "$EXECUTOR" = false ] && export WORKER_EXECUTOR_ENABLED=false
+if [ "$TEMPORAL" = false ]; then unset WORKER_ENGINE WORKER_TEMPORAL_ENABLED; else export WORKER_ENGINE="${WORKER_ENGINE:-temporal}"; fi
 export WORKER_ADAPTERS="${WORKER_ADAPTERS:-manual}"
 export WORKER_RULES="${WORKER_RULES:-mock}"
 
@@ -78,8 +74,7 @@ fi
 
 DB_NAME="${DATABASE_URL##*/}"; DB_NAME="${DB_NAME%%\?*}"
 echo "workflow-runner is running on port $PORT (database: $DB_NAME)"
-echo "  consumer : $WORKER_CONSUMER_ENABLED"
-echo "  executor : $WORKER_EXECUTOR_ENABLED (adapters: $WORKER_ADAPTERS, rules: $WORKER_RULES)"
+echo "  engine   : ${WORKER_ENGINE:-none (HTTP only)} (adapters: $WORKER_ADAPTERS, rules: $WORKER_RULES)"
 echo "  test page: http://localhost:$PORT/wf-runner#token=$WORKFLOW_RUNNER_TOKEN"
 echo "  log      : $OUT"
 echo "Stop it with scripts/dev-stop.sh"

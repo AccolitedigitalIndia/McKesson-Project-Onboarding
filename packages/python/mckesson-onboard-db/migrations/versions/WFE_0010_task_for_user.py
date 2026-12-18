@@ -17,13 +17,13 @@ partial index serves the "who was given a task least recently" lookup and a pers
 The downgrade drops the index and the column; who a task was given to is lost.
 
 Revision ID: WFE_0010
-Revises: WFR_0002
+Revises: WFR_0003
 """
 
 from alembic import op
 
 revision = "WFE_0010"
-down_revision = "WFR_0002"
+down_revision = "WFR_0003"
 branch_labels = None
 depends_on = None
 

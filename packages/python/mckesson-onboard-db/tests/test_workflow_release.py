@@ -11,7 +11,7 @@ from mckesson_db import workflow_release as wr
 
 SOURCE = wr.DEFAULT_SOURCE
 # The version the local draft scripts (services/.../itests/db/v2) build: the next release freezes it.
-DRAFT = 4
+DRAFT = 3
 
 
 def test_do_update_becomes_do_nothing_and_the_rest_is_kept() -> None:
@@ -74,7 +74,7 @@ def test_a_release_names_are_checked_and_an_existing_folder_is_never_overwritten
         migrations_dir=tmp_path,
         down_revision="RULE_0001",
     )
-    assert revision_file.name == "WFR_0001_release_onboarding_v2_1.py"
+    assert revision_file.name == "WFR_0001_release_onboarding_v2_2.py"
     assert (folder / "190_publish.sql").exists()
     assert not {p.name for p in folder.glob("*.sql")} & wr.SKIPPED_SCRIPTS
     for script in folder.glob("*.sql"):  # nothing names the dev approver or a test user

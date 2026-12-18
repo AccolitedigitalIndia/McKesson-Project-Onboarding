@@ -21,6 +21,7 @@ def settings(monkeypatch: pytest.MonkeyPatch, **env: str):  # type: ignore[no-un
         "INVITATION_SERVICE_URL",
         "INVITATION_SERVICE_API_KEY",
         "INVITATION_SERVICE_TIMEOUT_SECONDS",
+        "WORKER_ENGINE",
         "WORKER_EXECUTOR_ENABLED",
         "WORKER_ADAPTERS",
         "ENVIRONMENT",
@@ -72,11 +73,11 @@ def test_the_executor_without_adapters_or_the_service_is_refused_outside_local(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
     with pytest.raises(RuntimeError, match="INVITATION_SERVICE_URL is required"):
-        settings(monkeypatch, WORKER_EXECUTOR_ENABLED="true", ENVIRONMENT=environment)
+        settings(monkeypatch, WORKER_ENGINE="temporal", ENVIRONMENT=environment)
 
 
 def test_a_laptop_may_run_the_mock(monkeypatch: pytest.MonkeyPatch) -> None:
-    found = settings(monkeypatch, WORKER_EXECUTOR_ENABLED="true", ENVIRONMENT="local")
+    found = settings(monkeypatch, WORKER_ENGINE="temporal", ENVIRONMENT="local")
     assert found.invitation_service_url == ""
 
 
@@ -84,12 +85,10 @@ def test_a_laptop_may_run_the_mock(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_manual_and_simulated_adapters_say_they_are_not_real(
     monkeypatch: pytest.MonkeyPatch, adapters: str
 ) -> None:
-    settings(
-        monkeypatch, WORKER_EXECUTOR_ENABLED="true", WORKER_ADAPTERS=adapters, ENVIRONMENT="dev"
-    )
+    settings(monkeypatch, WORKER_ENGINE="temporal", WORKER_ADAPTERS=adapters, ENVIRONMENT="dev")
 
 
 def test_with_the_service_configured_the_executor_may_run_anywhere(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings(monkeypatch, WORKER_EXECUTOR_ENABLED="true", ENVIRONMENT="prod", **INVITE)
+    settings(monkeypatch, WORKER_ENGINE="temporal", ENVIRONMENT="prod", **INVITE)
