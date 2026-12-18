@@ -1,9 +1,9 @@
-"""One record per HTTP attempt, handed to a sink (ADR-0010 D8).
+"""One record per HTTP attempt, handed to a sink (ADR-0011 D8).
 
 The transport builds an ``ExchangeRecord`` for every attempt, retries included, and gives it to the
-sink it was constructed with. The archive is to be written to Azure Blob (ADR-0010 D8); no sink
-does that yet, so nothing is stored. What is kept, and for how long, is ``AuditConfig``
-(``config.py``).
+sink it was constructed with. The Blob sink (``integration_storage.BlobExchangeSink``) archives it
+to Azure Blob (ADR-0011 D8) when the audit is on and the adapter allows it. What is kept, and for
+how long, is ``AuditConfig`` (``config.py``).
 Secrets are removed here, before any sink sees the record: credential headers, secret-looking
 query parameters and secret-named fields of a JSON or form body. A body that is neither is not
 kept. Bodies are size-capped, or left out entirely when the audit says so.
@@ -54,12 +54,15 @@ def strip_secret_headers(headers: Mapping[str, str]) -> dict[str, str]:
 
 
 def strip_url_secrets(url: str) -> str:
-    """The URL with the value of every secret-looking query parameter replaced by ``***``."""
+    """The URL with the user-info (``user:password@``) and the value of every secret-looking query
+    parameter replaced by ``***``."""
     parts = urlsplit(url)
-    if not parts.query:
-        return url
-    pairs = [(k, MASK if is_secret_name(k) else v) for k, v in parse_qsl(parts.query, True)]
-    return urlunsplit(parts._replace(query=urlencode(pairs, safe="*")))
+    if "@" in parts.netloc:
+        parts = parts._replace(netloc=f"{MASK}@{parts.netloc.rpartition('@')[2]}")
+    if parts.query:
+        pairs = [(k, MASK if is_secret_name(k) else v) for k, v in parse_qsl(parts.query, True)]
+        parts = parts._replace(query=urlencode(pairs, safe="*"))
+    return urlunsplit(parts)
 
 
 _OMITTED = "[body omitted: not JSON or form data]"

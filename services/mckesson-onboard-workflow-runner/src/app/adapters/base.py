@@ -79,7 +79,7 @@ class AdapterContext:
     # timeout or a re-claim, is applied once. A simulation ignores it.
     idempotency_key: str | None = None
     # From ``config.adapter_operation.idempotent``: whether calling again does no harm. A real
-    # client passes it on, so a lost answer is repeated only when it is true (ADR-0010 D4).
+    # client passes it on, so a lost answer is repeated only when it is true (ADR-0011 D4).
     idempotent: bool = False
 
 

@@ -1,4 +1,4 @@
-"""A token bucket that keeps calls to one vendor under its rate limit (ADR-0010 D5).
+"""A token bucket that keeps calls to one vendor under its rate limit (ADR-0011 D5).
 
 ``rate`` tokens are added per second up to ``burst``; each request takes one and waits if none is
 left. Callers are served in the order they asked. The limit is per process: with several runner

@@ -42,29 +42,19 @@ def test_audit_reads_the_environment() -> None:
             "INTEGRATION_AUDIT_ENABLED": "true",
             "INTEGRATION_AUDIT_ACCOUNT_URL": "https://acct.blob.core.windows.net/",
             "INTEGRATION_AUDIT_STORE_BODIES": "false",
-            "INTEGRATION_AUDIT_HOT_DAYS": "14",
-            "INTEGRATION_AUDIT_COLD_TIER": "Archive",
-            "INTEGRATION_AUDIT_DELETE_AFTER_DAYS": "365",
             "INTEGRATION_AUDIT_PATH_PREFIX": "/audit/",
         }
     )
     assert cfg.enabled and not cfg.store_bodies
-    assert cfg.account_url == "https://acct.blob.core.windows.net" and cfg.blob_tier == "Archive"
-    assert (cfg.hot_days, cfg.cold_tier, cfg.delete_after_days, cfg.path_prefix) == (
-        14,
-        "archive",
-        365,
-        "audit",
-    )
+    assert cfg.account_url == "https://acct.blob.core.windows.net"
+    assert cfg.path_prefix == "audit"
 
 
 @pytest.mark.parametrize(
     "env",
     [
-        {"INTEGRATION_AUDIT_COLD_TIER": "freezer"},
         {"INTEGRATION_AUDIT_MAX_BODY_BYTES": "0"},
-        {"INTEGRATION_AUDIT_HOT_DAYS": "-1"},
-        {"INTEGRATION_AUDIT_HOT_DAYS": "90", "INTEGRATION_AUDIT_DELETE_AFTER_DAYS": "30"},
+        {"INTEGRATION_AUDIT_MAX_BODY_BYTES": "nan"},
         {"INTEGRATION_AUDIT_ENABLED": "maybe"},
         {"INTEGRATION_AUDIT_ENABLED": "true"},  # no account URL
         {
@@ -81,14 +71,6 @@ def test_audit_reads_the_environment() -> None:
 def test_a_bad_audit_setting_stops_the_start(env: dict[str, str]) -> None:
     with pytest.raises(ValueError):
         AuditConfig.from_env(env)
-
-
-def test_lifecycle_rule_moves_to_the_cold_tier_then_deletes() -> None:
-    rule = AuditConfig(hot_days=30, cold_tier="cold", delete_after_days=400).lifecycle_rule()
-    base = rule["definition"]["actions"]["baseBlob"]
-    assert base["tierToCold"] == {"daysAfterModificationGreaterThan": 30}
-    assert base["delete"] == {"daysAfterModificationGreaterThan": 400}
-    assert rule["definition"]["filters"]["prefixMatch"] == ["3-party-api-logs/exchanges/"]
 
 
 def test_blob_path_is_by_day_adapter_and_operation() -> None:
@@ -131,3 +113,11 @@ async def test_an_enabled_audit_archives_redacted_bodies_and_can_drop_them() -> 
     sink2 = _Sink()
     await _call(AuditConfig(enabled=True, account_url=URL, store_bodies=False), sink2)
     assert sink2.records[0].request_body is None and sink2.records[0].response_body is None
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_a_timeout_that_is_not_a_finite_number_stops_the_start(value: str) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        Timeouts.from_env("NPI", {"NPI_TIMEOUT_TOTAL_SECONDS": value})
+    with pytest.raises(ValueError, match="finite"):
+        Timeouts(total=float(value))

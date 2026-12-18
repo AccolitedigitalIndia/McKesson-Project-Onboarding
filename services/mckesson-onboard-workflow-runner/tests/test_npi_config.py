@@ -24,7 +24,10 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> None:
         "NPI_TIMEOUT_RESPONSE_SECONDS",
         "INTEGRATION_TIMEOUT_RESPONSE_SECONDS",
         "INTEGRATION_AUDIT_ENABLED",
-        "INTEGRATION_AUDIT_COLD_TIER",
+        "INTEGRATION_AUDIT_MAX_BODY_BYTES",
+        "NPI_ARCHIVE_BODIES",
+        "NPI_OAUTH_CLIENT_ID",
+        "NPI_OAUTH_CLIENT_SECRET",
         "INTEGRATION_AUDIT_ACCOUNT_URL",
         "NPI_TIMEOUT_TOTAL_SECONDS",
         "NPI_RATE_LIMIT_PER_SECOND",
@@ -73,7 +76,7 @@ def test_every_setting_can_be_changed(monkeypatch: pytest.MonkeyPatch) -> None:
         ("NPI_BASE_URL", "registry.example", "must be an https"),
         ("NPI_TIMEOUT_RESPONSE_SECONDS", "0", "timeouts must be positive"),
         ("NPI_TIMEOUT_READ_SECONDS", "0", "timeouts must be positive"),
-        ("INTEGRATION_AUDIT_COLD_TIER", "freezer", "COLD_TIER"),
+        ("INTEGRATION_AUDIT_MAX_BODY_BYTES", "nan", "MAX_BODY_BYTES"),
         ("NPI_RATE_LIMIT_PER_SECOND", "fast", "number of seconds"),
         ("NPI_RATE_LIMIT_BURST", "0", "at least 1"),
         ("NPI_MAX_RETRIES", "-1", "at least 0"),
@@ -145,6 +148,8 @@ def test_a_live_call_that_can_outlast_its_budget_stops_the_start(
 def test_an_oauth_token_request_counts_against_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NPI_MODE", "live")
     monkeypatch.setenv("NPI_OAUTH_TOKEN_URL", "https://login.example/token")
+    monkeypatch.setenv("NPI_OAUTH_CLIENT_ID", "cid")
+    monkeypatch.setenv("NPI_OAUTH_CLIENT_SECRET", "s3cret")
     with pytest.raises(RuntimeError, match="worst case"):  # 29 + 8 > 30
         get_settings()
 
@@ -154,3 +159,18 @@ def test_the_budget_is_not_checked_when_the_lookup_is_not_live(
 ) -> None:
     monkeypatch.setenv("NPI_TIMEOUT_TOTAL_SECONDS", "25")
     assert get_settings().npi.timeouts.total == 25.0
+
+
+def test_bodies_are_not_archived_unless_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert get_settings().npi.archive_bodies is False
+    monkeypatch.setenv("NPI_ARCHIVE_BODIES", "true")
+    assert get_settings().npi.archive_bodies is True
+
+
+def test_a_partial_oauth_setting_stops_the_start_without_the_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NPI_OAUTH_TOKEN_URL", "https://login.example/token")
+    monkeypatch.setenv("NPI_OAUTH_CLIENT_ID", "cid")
+    with pytest.raises(RuntimeError, match="NPI_OAUTH_CLIENT_SECRET"):
+        get_settings()

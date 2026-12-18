@@ -1,6 +1,6 @@
-# ADR-0010: A standard framework for third-party integrations in workflow steps
+# ADR-0011: A standard framework for third-party integrations in workflow steps
 
-- **Status:** Proposed.
+- **Status:** Proposed; partly built (section 4a says which decisions are built).
 - **Date:** 2026-12-14
 - **Scope:** how a workflow step calls a third-party API (LexisNexis, NPI registry, HIBCC, DocuSign,
   Salesforce and later ones), from the step declaration to the answer the next step reads.
@@ -115,7 +115,7 @@ once so that adding a vendor is a configuration row, one connector and tests.
      personal data (identity, DEA, licence) may set it only after a data-classification decision.
    - **It cannot fail a call.** The sink uses a bounded queue, drops and counts on overflow, never
      raises, and logs a failed write as `exchange_archive_failed` with the error class only. It is off
-     unless configured (`INTEGRATION_ARCHIVE_ENABLED`, storage account URL, container: proposed names),
+     unless configured (`INTEGRATION_AUDIT_ENABLED`, `INTEGRATION_AUDIT_ACCOUNT_URL`, `INTEGRATION_AUDIT_CONTAINER`),
      per environment, and bodies are size-capped.
 9. **D9: sync, poll and webhook answers.** The operation declares which one it is. *Sync*: the answer
    becomes the response event at once. *Poll*: the operation answers `Pending` and uses `schedule_event`
@@ -209,6 +209,27 @@ once so that adding a vendor is a configuration row, one connector and tests.
   PII in a widely readable log stream.
 - **Route through MuleSoft:** the architecture diagram shows it, but the decision is direct calls to
   each vendor. The framework would not change if this is reversed; only the connector base URL and auth.
+
+## 4a. Implementation status
+
+Built means in the code and tested; deferred means decided here but not written. This was written when the
+framework and the NPI registry lookup were added (MPL-1237) and is to be updated with each change.
+
+| Decision | State |
+| --- | --- |
+| D1 adapter model kept | Built. |
+| D2 shared package | Built: `integration-core`, and `integration-storage` for the Blob sink. |
+| D3 layers, D4 error taxonomy | Built (transport, errors, the executor's reading of them). |
+| D5 policies | Built: timeouts (connect, request, response, total), retry, `idempotent`, rate limit, start-up check that one call fits its time budget. **Deferred:** circuit breaker, response cache. |
+| D6 modes and start-up checks | Built: `NPI_MODE` per adapter. **Deferred:** the check that every `adapter_operation` row has a class, and the health call before going live. |
+| D7 credentials | Built: Key Vault through Helm `secrets`; OAuth 2.0 client credentials with a token cache and one refresh in flight (`auth.py`, `<VENDOR>_OAUTH_*`). No vendor uses it yet. |
+| D8 archive | Built: the Blob sink, header, query and body redaction, per-adapter body switch, retention by Terraform. **Deferred:** case and outbox ids in the blob name or metadata. The archive is best-effort. |
+| D9 sync, poll, webhook | Sync only. **Deferred:** poll and webhook patterns. |
+| D10 failure falls back to a task | Built (`vendor_failure` answer). |
+| D11 simulated by default | Built. |
+| D12 conformance suite and developer path | **Deferred:** the shared conformance suite and the `new-integration` skill. Connector tests with `httpx.MockTransport` are built. |
+| D13 logging | Partly built: `integration_*` events for the transport, the archive and OAuth. **Deferred:** `adapter_circuit_opened` and the rest of the D13 list that depends on the breaker. |
+| D14 URL and payload may change | Built for NPI: base URL and API version are settings, and the parser is chosen by version. |
 
 ## 5. Open items
 

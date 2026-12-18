@@ -1,4 +1,4 @@
-"""Reads the registry's answer into the shape the workflow's rules read (ADR-0010 D14).
+"""Reads the registry's answer into the shape the workflow's rules read (ADR-0011 D14).
 
 The registry's payload is its own business and can change. A parser per API version maps it to one
 stable, small answer (``npi_result``); steps and rules never see the registry's shape. A new version

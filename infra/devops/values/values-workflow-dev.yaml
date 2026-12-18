@@ -56,20 +56,18 @@ services:
       # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the
       # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
       WORKER_TEST_UI: "true"
-      # The NPI registry lookup is real: the runner calls npiregistry.cms.hhs.gov (public, no credentials; ADR-0010).
+      # The NPI registry lookup is real: the runner calls npiregistry.cms.hhs.gov (public, no credentials; ADR-0011).
       # The cluster's egress must allow it on port 443; check from the pod first.
       NPI_MODE: live
       # Archive of every third-party API call (request and response, secrets removed and bodies redacted) to Azure
-      # Blob storage (ADR-0010 D8; packages/python/blob-storage), container 3-party-api-logs. Records are written hot and
-      # the lifecycle rule in infra/terraform/envs/dev/data.tfvars moves them to cold after HOT_DAYS and deletes them. Needs the
+      # Blob storage (ADR-0011 D8; packages/python/blob-storage), container 3-party-api-logs. Records are written hot and
+      # the lifecycle rule in infra/terraform/envs/dev/data.tfvars moves them to cold and deletes them (the only place retention is set). Needs the
       # container and "Storage Blob Data Contributor" for id-workflow-runner-dev on it, both from Terraform
       # (infra/terraform/envs/dev): apply that first, or every upload fails (logged as integration_archive_write_failed;
       # the lookup itself is not affected).
       INTEGRATION_AUDIT_ENABLED: "true"
       INTEGRATION_AUDIT_ACCOUNT_URL: https://stmckessondev01.blob.core.windows.net
       INTEGRATION_AUDIT_CONTAINER: 3-party-api-logs
-      INTEGRATION_AUDIT_COLD_TIER: cold
-      INTEGRATION_AUDIT_HOT_DAYS: "30"
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL } # shared: same database
       # JSON {"bff-internal": "<key>"}: a key per calling service, each 24+ characters. The runner (formerly the

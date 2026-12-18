@@ -21,6 +21,7 @@ from integration_core import (
     RetryableError,
     RetryPolicy,
     Timeouts,
+    UnexpectedResponseError,
     check_status,
 )
 
@@ -275,3 +276,18 @@ def test_check_status() -> None:
 def test_timeouts_must_be_positive() -> None:
     with pytest.raises(ValueError):
         Timeouts(connect=0)
+
+
+async def test_an_answer_that_cannot_be_read_is_not_a_request_that_never_left() -> None:
+    fx = Fixture(sequence(httpx.DecodingError("bad gzip")))
+    with pytest.raises(UnexpectedResponseError) as caught:
+        await fx.get()
+    assert caught.value.code == "DecodingError"
+    assert len(fx.calls) == 1 and fx.sleeps == []  # not repeated
+
+
+async def test_an_unreadable_answer_to_a_write_is_an_unknown_outcome() -> None:
+    fx = Fixture(sequence(httpx.TooManyRedirects("loop")))
+    with pytest.raises(OutcomeUnknownError):
+        await fx.get(idempotent=False)
+    assert len(fx.calls) == 1

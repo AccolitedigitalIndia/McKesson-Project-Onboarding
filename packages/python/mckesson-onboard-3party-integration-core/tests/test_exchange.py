@@ -72,3 +72,9 @@ def test_bodies_can_be_left_out_and_capped_by_the_audit_settings() -> None:
     assert capture_body(b'{"a":1}', store=False) is None
     out = capture_body(b'{"a":"' + b"x" * 100 + b'"}', max_bytes=10) or ""
     assert out.endswith("...[truncated]") and len(out) < 40
+
+
+def test_the_user_info_of_a_url_is_masked() -> None:
+    url = strip_url_secrets("https://user:p4ss@v.example/api?number=1")
+    assert "p4ss" not in url and "user" not in url
+    assert url == "https://***@v.example/api?number=1"

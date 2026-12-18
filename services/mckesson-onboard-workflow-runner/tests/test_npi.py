@@ -339,3 +339,10 @@ def test_an_operation_whose_failure_the_workflow_does_not_model_has_no_failure_a
     assert factory.failure_answer("hibcc.request_hin") is None  # no answer event of its own
     assert factory.failure_answer("onboard.create_user") is None
     assert factory.failure_answer("no.such_operation") is None
+
+
+async def test_an_answer_for_another_number_is_never_recorded_as_this_ones() -> None:
+    other = "1000000004"
+    with pytest.raises(UnexpectedResponseError) as caught:
+        await connector_for(Registry(json_answer(PERSON))).find(other, CTX)
+    assert caught.value.code == "wrong_number"

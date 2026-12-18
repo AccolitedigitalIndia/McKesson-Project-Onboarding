@@ -1,4 +1,4 @@
-"""A real system that fails for good, through the executor (ADR-0010 D4, D10).
+"""A real system that fails for good, through the executor (ADR-0011 D4, D10).
 
 * an error that retrying cannot mend is dead at once, and the lookup answers ``error`` with its
   failure field set, so the workflow's rules can raise the task for the team lead;

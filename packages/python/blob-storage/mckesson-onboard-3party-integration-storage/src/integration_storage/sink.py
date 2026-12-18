@@ -8,9 +8,9 @@ it. If storage is slow or down the queue fills and further records are dropped
 (``integration_archive_write_failed``) and skipped. Every lost record is counted in ``dropped``
 and each warning carries ``dropped_total``, so the loss can be measured.
 
-What is stored, where and for how long is ``AuditConfig`` (``INTEGRATION_AUDIT_*``): the
-container, the path prefix, the access tier the blob is written in, and (set in Azure,
-``AuditConfig.lifecycle_rule``) when it moves to a colder tier and when it is deleted.
+What is stored and where is ``AuditConfig`` (``INTEGRATION_AUDIT_*``): the container and the
+path prefix. Blobs are written to the account's default (hot) tier; when they move to a colder
+tier and when they are deleted is the storage lifecycle rule in Terraform, not the app.
 
 Auth is ``DefaultAzureCredential`` (workload identity on AKS, ``az login`` locally); no keys or
 connection strings. The identity needs ``Storage Blob Data Contributor`` on the container.
@@ -115,7 +115,6 @@ class BlobExchangeSink:
         log.info(
             "integration_archive_started",
             container=self._config.container,
-            tier="account default (hot)",
         )
 
     async def record(self, record: ExchangeRecord) -> None:
@@ -131,13 +130,17 @@ class BlobExchangeSink:
             self._pending += 1
 
     async def _run(self) -> None:
-        from azure.storage.blob import ContentSettings
-
-        assert self._container is not None  # noqa: S101 - set by start()
+        container = self._container
+        if container is None:
+            raise RuntimeError("the archive sink was not started")
         while True:
             record, at = await self._queue.get()
             try:
-                await self._container.upload_blob(
+                # inside the try: a missing SDK loses this record and is logged, it does not end
+                # the uploader
+                from azure.storage.blob import ContentSettings
+
+                await container.upload_blob(
                     blob_name(self._config, record, at),
                     _document(record, at),
                     overwrite=False,

@@ -1,7 +1,7 @@
 """The HTTP side of the NPI registry: one GET, read through the parser of the configured version.
 
 The base URL and the API version are configuration (``NPI_BASE_URL``, ``NPI_API_VERSION``), so a
-change of address or version is not a code change (ADR-0010 D14). Retry, timeouts, the rate limit
+change of address or version is not a code change (ADR-0011 D14). Retry, timeouts, the rate limit
 and the correlation id come from the shared transport.
 
 No credentials: the registry is public. Nothing here logs the NPI or the answer.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 from integration_core import (
     AuditConfig,
     ExchangeSink,
@@ -55,12 +56,21 @@ class NpiConnector:
             raise UnexpectedResponseError(
                 "the answer is not JSON", adapter=ADAPTER, operation=OPERATION, code="not_json"
             ) from None
-        return self._parser(body)
+        result = self._parser(body)
+        if result is not None and result.get("npi") != npi:
+            # the registry answered for another number: never record that as this one's answer
+            raise UnexpectedResponseError(
+                "the answer is for a different number",
+                adapter=ADAPTER,
+                operation=OPERATION,
+                code="wrong_number",
+            )
+        return result
 
 
 def build_npi_connector(
     settings: NpiSettings,
-    http: Any,
+    http: httpx.AsyncClient,
     *,
     audit: AuditConfig | None = None,
     sink: ExchangeSink | None = None,
@@ -79,8 +89,8 @@ def build_npi_connector(
         retry=RetryPolicy(max_retries=settings.max_retries),
         timeouts=settings.timeouts,
         audit=audit,
-        # the registry is public data, so its bodies may be archived (no personal data)
-        store_bodies=True,
+        # off unless NPI_ARCHIVE_BODIES: the answers hold provider names, addresses and numbers
+        store_bodies=settings.archive_bodies,
         sink=sink,
         limiter=RateLimiter(settings.rate_per_second, settings.rate_burst),
         # None unless NPI_OAUTH_TOKEN_URL is set: the public registry needs no token

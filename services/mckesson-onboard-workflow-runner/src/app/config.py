@@ -11,7 +11,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from integration_core import AuditConfig, RetryPolicy, Timeouts, worst_case_seconds
+from integration_core import AuditConfig, OAuthConfig, RetryPolicy, Timeouts, worst_case_seconds
 
 from app.callers import KNOWN_CALLERS
 from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
@@ -34,7 +34,7 @@ class NpiSettings:
     """The NPI registry (NPPES): a public API, so no credentials. Mode ``live`` calls it for real,
     whatever ``WORKER_ADAPTERS`` says; empty follows ``WORKER_ADAPTERS`` (the simulated lookup).
     The URL and the API version are configuration because the registry can change either
-    (ADR-0010).
+    (ADR-0011).
     """
 
     mode: str = ""
@@ -48,6 +48,11 @@ class NpiSettings:
     rate_per_second: float = 5.0
     rate_burst: int = 10
     max_retries: int = 2
+    # Whether the archive keeps request and response bodies of this lookup. Off: the registry's
+    # answers hold names, addresses, phone numbers and licence numbers of providers (public data,
+    # not PHI), and the archive keeps them for years. Turn on only after the classification and
+    # retention decision is recorded.
+    archive_bodies: bool = False
 
     @property
     def live(self) -> bool:
@@ -192,6 +197,10 @@ def _npi_settings() -> NpiSettings:
     local = os.environ.get("ENVIRONMENT", "").strip().lower() == "local"
     if not (url.startswith("https://") or (local and url.startswith("http://"))):
         raise RuntimeError("NPI_BASE_URL must be an https:// URL")
+    try:  # a partial or insecure NPI_OAUTH_* stops the start here, not on the first call
+        OAuthConfig.from_env("NPI")
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
     return NpiSettings(
         mode=_choice("NPI_MODE", "", ("", "live")),
         base_url=url,
@@ -200,6 +209,7 @@ def _npi_settings() -> NpiSettings:
         rate_per_second=_seconds("NPI_RATE_LIMIT_PER_SECOND", 5.0),
         rate_burst=_whole_number("NPI_RATE_LIMIT_BURST", "10"),
         max_retries=_whole_number("NPI_MAX_RETRIES", "2", minimum=0),
+        archive_bodies=_flag("NPI_ARCHIVE_BODIES", "false"),
     )
 
 

@@ -1,4 +1,4 @@
-"""What the executor does with an error from a real system (ADR-0010 D4).
+"""What the executor does with an error from a real system (ADR-0011 D4).
 
 A connector raises the shared ``IntegrationError`` classes. The executor knows two kinds of
 failure: one it tries again (any exception; a ``PermanentFailure`` excepted) and one it gives up on

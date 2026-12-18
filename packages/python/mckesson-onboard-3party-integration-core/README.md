@@ -1,7 +1,7 @@
 # mckesson-onboard-3party-integration-core
 
 The shared layer for calling **third-party systems** (NPI registry, LexisNexis, HIBCC, DocuSign, ...) from
-workflow steps. Decision record: `knowledge/architecture-decisions/0010-third-party-integration-framework.md`.
+workflow steps. Decision record: `knowledge/architecture-decisions/0011-third-party-integration-framework.md`.
 
 Every new lookup or outside call follows this guide, so that adding a vendor means adding **configuration, one
 connector and its tests**, and changes nothing in the workflow engine, the executor or the outbox.
@@ -123,11 +123,11 @@ Say the vendor is `acme` and the operation is `acme.lookup`, answering into `acm
 | Mode (live or follow `WORKER_ADAPTERS`) | `<VENDOR>_MODE` | `NPI_MODE=live` |
 | Address and API version | `<VENDOR>_BASE_URL`, `<VENDOR>_API_VERSION` | `https://npiregistry.cms.hhs.gov/api/`, `2.1` |
 | Timeouts: connect, request (sending), response (waiting for the answer), whole attempt | `<VENDOR>_TIMEOUT_CONNECT_SECONDS`, `_REQUEST_`, `_RESPONSE_`, `_TOTAL_`, falling back to the framework-wide `INTEGRATION_TIMEOUT_<PART>_SECONDS`, then to 3, 10, 10, 30 (`Timeouts.from_env("<VENDOR>")`; the runner reads them for NPI, and `NPI_TIMEOUT_READ_SECONDS` still works as the response timeout) | 3, 10, 10, 30 |
-| Audit of every request and response (off by default) | `INTEGRATION_AUDIT_ENABLED`, `_ACCOUNT_URL` (https, required when enabled), `_STORE_BODIES`, `_MAX_BODY_BYTES`, `_CONTAINER`, `_PATH_PREFIX`, `_HOT_DAYS`, `_COLD_TIER` (`cool`/`cold`/`archive`), `_DELETE_AFTER_DAYS` (`AuditConfig.from_env()`); `AuditConfig.lifecycle_rule()` describes the policy; Terraform `lifecycle_rules` applies it (written hot, then cold, then deleted). Bodies are kept only for an adapter that passes `HttpTransport(store_bodies=True)` (NPI does: public data); the default is off | false, true, 65536, `3-party-api-logs`, `exchanges`, 30, `cold`, 2555 |
+| Audit of every request and response (off by default) | `INTEGRATION_AUDIT_ENABLED`, `_ACCOUNT_URL` (https, required when enabled), `_STORE_BODIES`, `_MAX_BODY_BYTES`, `_CONTAINER`, `_PATH_PREFIX` (`AuditConfig.from_env()`). Retention is not an app setting: records are written hot and the Terraform storage `lifecycle_rules` (`infra/terraform/envs/*/data.tfvars`) move them to cold and delete them. Bodies are kept only for an adapter that passes `HttpTransport(store_bodies=True)` (NPI does only with `NPI_ARCHIVE_BODIES=true`); the default is off | false, true, 65536, `3-party-api-logs`, `exchanges` |
 | Rate limit (per runner process) | `<VENDOR>_RATE_LIMIT_PER_SECOND`, `<VENDOR>_RATE_LIMIT_BURST` | 5, 10 |
 | Short in-call retries | `<VENDOR>_MAX_RETRIES` | 2 |
 | Retries over minutes (the outbox) | `config.config_parameter`: `outbox_max_attempts`, `outbox_retry_base_seconds` | 5, 30 |
-| Request and response archive (ADR-0010 D8) | `INTEGRATION_AUDIT_*` above; best-effort (a full queue, a failed upload or a restart loses records: alert on `integration_archive_dropped` and `integration_archive_write_failed`); read access in Azure RBAC | off until configured |
+| Request and response archive (ADR-0011 D8) | `INTEGRATION_AUDIT_*` above; best-effort (a full queue, a failed upload or a restart loses records: alert on `integration_archive_dropped` and `integration_archive_write_failed`); read access in Azure RBAC | off until configured |
 | Credentials | Azure Key Vault, mapped in Helm `secrets: [{objectName, envName}]`, e.g. `ACME_CLIENT_ID`, `ACME_CLIENT_SECRET` | none for NPI |
 | Non-secret deployment values | `infra/devops/values/values-workflow-<env>.yaml`, `services.workflow-runner.config` | `NPI_MODE: "live"` |
 
@@ -209,13 +209,20 @@ shows "... lookup answered: found / not found" and the fields it recorded. `1467
 not found, `abc` is answered without a call. To force a failure, set `NPI_BASE_URL` to a path that answers
 something other than the registry's JSON.
 
+## What the archive redacts, and what it does not
+
+Redaction goes by **name**, not by meaning. Removed from every record: credential headers (`Authorization`, `Cookie`,
+anything whose name contains `key`, `token`, `secret`, `password`), secret-named URL query values, user-info in a URL
+(`https://user:pass@host`), and secret-named fields of a JSON or form body. **Not removed:** a name, a phone or fax
+number, an e-mail address (the registry's `endpoint`), a street address or a licence number in a body. So a body
+is archived only for an adapter that sets `store_bodies=True`, and only after someone has decided that its data may
+be kept for the retention period. NPI keeps it off unless `NPI_ARCHIVE_BODIES=true`.
+
 ## Not built yet
 
-- The sink that stores the audit. The settings (`AuditConfig`) and the storage policy exist, and with a sink and
-  `INTEGRATION_AUDIT_ENABLED=true` the transport hands it redacted records (secret-named fields of JSON and form
-  bodies masked; any other body is not kept), but no Blob sink is written yet, so nothing is stored. Once built, it is written once by the
-  transport for every vendor (a connector does nothing for it); who can read it and how it is encrypted are set in
-  Azure (RBAC), and how long it is kept is `AuditConfig` and its lifecycle rule.
-- A circuit breaker and a start-up health call.
+- Case and outbox ids in the blob name or metadata of an archived exchange (ADR-0011 D8). A record is found by its
+  request id.
+- A circuit breaker, a response cache and a start-up health call.
+- The shared conformance suite and the `new-integration` skill (ADR-0011 D12).
 - Real connectors for LexisNexis and HIBCC; they are still simulated.
-- Answers that arrive later, by webhook or by polling (ADR-0010 D9).
+- Answers that arrive later, by webhook or by polling (ADR-0011 D9).

@@ -17,7 +17,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import httpx
@@ -64,6 +64,9 @@ from app.temporal.runner_activities import Activities
 from app.temporal.service import run_temporal
 from app.testui import routes as testui_routes
 
+if TYPE_CHECKING:
+    from integration_storage import BlobExchangeSink
+
 configure_logging()
 log = get_logger(__name__)
 
@@ -97,7 +100,7 @@ def create_app(
         senders = sender_factory or default_senders()
         # the systems called for real: one HTTP client, owned here and closed at shutdown
         live_http: httpx.AsyncClient | None = None
-        archive: Any = None  # the Blob sink of the exchange archive (ADR-0010 D8), when on
+        archive: BlobExchangeSink | None = None  # the exchange archive (ADR-0011 D8), when on
         live = LiveAdapters()
         if resolved.npi.live and adapter_factory is None:
             live_http = httpx.AsyncClient(follow_redirects=False)
@@ -107,9 +110,18 @@ def create_app(
 
                 archive = BlobExchangeSink(resolved.audit)
                 archive.start()
-            live = LiveAdapters(
-                npi=build_npi_connector(resolved.npi, live_http, audit=resolved.audit, sink=archive)
-            )
+            try:
+                live = LiveAdapters(
+                    npi=build_npi_connector(
+                        resolved.npi, live_http, audit=resolved.audit, sink=archive
+                    )
+                )
+            except BaseException:
+                # a start that fails must not leave the client or the uploader running
+                await live_http.aclose()
+                if archive is not None:
+                    await archive.aclose()
+                raise
             log.info(
                 "live_adapter_enabled",
                 adapter="npi",

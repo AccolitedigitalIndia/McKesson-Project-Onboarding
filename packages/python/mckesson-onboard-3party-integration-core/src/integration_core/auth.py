@@ -1,4 +1,4 @@
-"""OAuth 2.0 client credentials for vendor calls (ADR-0010).
+"""OAuth 2.0 client credentials for vendor calls (ADR-0011).
 
 ``OAuthClientCredentials`` gets an access token from the vendor's token endpoint with the
 ``client_credentials`` grant, keeps it until shortly before it expires, and hands the transport an
@@ -143,8 +143,10 @@ class OAuthClientCredentials:
         async with self._lock:
             if self._header is None or self._clock() >= self._expires_at:
                 await self._fetch()
-            assert self._header is not None
-            return {"Authorization": self._header}
+            header = self._header
+            if header is None:  # _fetch sets it or raises
+                raise RuntimeError("no token after a fetch")
+            return {"Authorization": header}
 
     async def invalidate(self) -> None:
         async with self._lock:

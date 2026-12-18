@@ -1,4 +1,4 @@
-"""How an error from a real system becomes what the executor acts on (ADR-0010 D4)."""
+"""How an error from a real system becomes what the executor acts on (ADR-0011 D4)."""
 
 from __future__ import annotations
 

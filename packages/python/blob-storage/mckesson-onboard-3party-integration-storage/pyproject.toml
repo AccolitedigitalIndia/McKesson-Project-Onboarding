@@ -1,7 +1,7 @@
 [project]
 name = "mckesson-onboard-3party-integration-storage"
 version = "0.1.0"
-description = "Writes the request and response of every third-party API call to Azure Blob cold storage (ADR-0010 D8): the sink for integration-core's exchange records"
+description = "Writes the request and response of every third-party API call to Azure Blob cold storage (ADR-0011 D8): the sink for integration-core's exchange records"
 requires-python = ">=3.11,<4.0"
 dependencies = [
   "azure-storage-blob>=12.24",

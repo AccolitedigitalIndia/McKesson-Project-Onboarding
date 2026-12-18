@@ -1,4 +1,4 @@
-"""The one set of errors every third-party integration raises (ADR-0010 D4).
+"""The one set of errors every third-party integration raises (ADR-0011 D4).
 
 A connector turns whatever a vendor says into one of these, so the runner decides what to do from
 the class alone, never from a vendor's status code or message:
@@ -72,7 +72,7 @@ class AuthError(PermanentError):
 class UnexpectedResponseError(PermanentError):
     """The vendor answered, but not in a shape the connector can read (a changed contract).
 
-    Carry field *names* only in the message, never values (ADR-0010 D14).
+    Carry field *names* only in the message, never values (ADR-0011 D14).
     """
 
 

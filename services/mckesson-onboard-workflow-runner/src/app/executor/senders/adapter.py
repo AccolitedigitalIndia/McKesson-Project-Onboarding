@@ -68,7 +68,7 @@ _OUTCOMES = {
 }
 
 
-def _answer_text(operation_key: str, outcome: str, note: str = "") -> str:
+def answer_text(operation_key: str, outcome: str, note: str = "") -> str:
     """What the inbox says about an answer: which system, which call, and what it said
     (``HIBCC lookup answered: not found``), and what it was about if the operation says
     (``Onboarding record start values answered: done (values: address, legal_name)``). The event
@@ -146,6 +146,8 @@ class CallAdapterSender(ActionSender):
                 return
         began = time.monotonic()
         try:
+            # None (no catalog timeout): the caller's send timeout still ends the call, because
+            # outbox.send_one wraps every send in asyncio.timeout(send_timeout_seconds)
             async with asyncio.timeout(policy.timeout_seconds):
                 result = await operation.call(adapter_ctx)
         except IntegrationError as exc:
@@ -193,7 +195,7 @@ class CallAdapterSender(ActionSender):
                 ),
                 ctx.services.event_actions,
                 commit=False,
-                description=_answer_text(operation.key, result.outcome, result.note),
+                description=answer_text(operation.key, result.outcome, result.note),
             )
         except ApiError as exc:
             # the answer is refused (a status the event does not take, a field it may not write):

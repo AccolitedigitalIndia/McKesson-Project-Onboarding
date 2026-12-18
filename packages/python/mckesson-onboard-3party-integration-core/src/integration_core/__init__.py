@@ -1,4 +1,4 @@
-"""The shared layer for calling third-party APIs from workflow steps (ADR-0010)."""
+"""The shared layer for calling third-party APIs from workflow steps (ADR-0011)."""
 
 from integration_core.auth import OAuthClientCredentials, OAuthConfig, RequestAuth
 from integration_core.config import AuditConfig, Timeouts

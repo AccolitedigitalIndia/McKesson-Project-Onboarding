@@ -1,4 +1,4 @@
-"""The HTTP layer every connector calls through (ADR-0010 D3, D4, D5).
+"""The HTTP layer every connector calls through (ADR-0011 D3, D4, D5).
 
 ``HttpTransport.request`` sends one request and handles what is the same for every vendor:
 
@@ -39,6 +39,7 @@ from integration_core.errors import (
     OutcomeUnknownError,
     PermanentError,
     RetryableError,
+    UnexpectedResponseError,
 )
 from integration_core.exchange import (
     ExchangeRecord,
@@ -61,6 +62,8 @@ log = get_logger(__name__)
 _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout)
 # A timeout, a dropped connection, a half answer: the vendor may have acted on the request.
 _MAYBE_SENT = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, TimeoutError)
+# The vendor answered, and we could not use the answer: what it was asked to do has happened.
+_ANSWERED_UNREADABLE = (httpx.DecodingError, httpx.TooManyRedirects)
 
 
 class HttpTransport:
@@ -156,8 +159,27 @@ class HttpTransport:
                 failure = exc
             except _MAYBE_SENT as exc:
                 failure = exc
+            except _ANSWERED_UNREADABLE as exc:
+                await self._record(
+                    operation, request, None, exc, attempt, began, request_id, idempotency_key
+                )
+                code = type(exc).__name__
+                if idempotent:
+                    raise UnexpectedResponseError(
+                        "the vendor's answer could not be read",
+                        adapter=self._adapter,
+                        operation=operation,
+                        code=code,
+                    ) from None
+                # not a read: the vendor may have done what it was asked, so do not repeat it
+                raise OutcomeUnknownError(
+                    "the vendor answered, but the answer could not be read",
+                    adapter=self._adapter,
+                    operation=operation,
+                    code=code,
+                ) from None
             except httpx.HTTPError as exc:
-                # a bad URL or a decoding problem is a bug: repeating it would not help
+                # a bad URL or an unsupported scheme is a bug: repeating it would not help
                 await self._record(
                     operation, request, None, exc, attempt, began, request_id, idempotency_key
                 )

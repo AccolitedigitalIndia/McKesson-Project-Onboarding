@@ -54,7 +54,7 @@ from app.channels import INBOX_CHANNEL, OUTBOX_CHANNEL
 from app.errors import ApiError
 from app.executor.base import OutboxItem, PermanentFailure, SendContext, VendorFailure
 from app.executor.factory import SenderFactory
-from app.executor.senders.adapter import _answer_text
+from app.executor.senders.adapter import answer_text
 from app.executor.services import ExecutorServices
 from app.repository.intake import SYSTEM, IntakeRepository
 from app.repository.parameters import whole_number
@@ -264,7 +264,7 @@ async def _raise_failure_answer(
                 ),
                 services.event_actions,
                 commit=False,
-                description=_answer_text(operation, "error"),
+                description=answer_text(operation, "error"),
             )
     except Exception as exc:  # the savepoint isolates it; the failure must still be recorded
         log.warning(
