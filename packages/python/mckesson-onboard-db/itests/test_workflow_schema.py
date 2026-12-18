@@ -93,7 +93,8 @@ async def test_both_schemas_have_the_designed_tables(engine: AsyncEngine) -> Non
             )
             for schema in ("config", "runtime")
         }
-        assert counts == {"config": 38, "runtime": 18}
+        # config: 38 from the workflow engine + intake_settings and document_upload_settings (MK203_0001)
+        assert counts == {"config": 40, "runtime": 18}
         # every table carries created_by and updated_by as NOT NULL uuid, except the append-only ones, which have no updated_by
         rows = await c.exec_driver_sql(
             "SELECT table_schema || '.' || table_name FROM information_schema.tables t WHERE table_schema IN ('config', 'runtime') AND table_type = 'BASE TABLE' "

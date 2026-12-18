@@ -30,6 +30,10 @@ STAFF_ROUTES = [
     ("POST", "/documents/upload"),
     ("GET", "/configurator/workflows"),
     ("POST", f"/configurator/versions/{uuid.uuid4()}/publish"),
+    ("GET", "/configurator/settings/intake/independent_pharmacy"),
+    ("PUT", "/configurator/settings/intake/independent_pharmacy"),
+    ("GET", "/configurator/settings/document-upload"),
+    ("PUT", "/configurator/settings/document-upload"),
 ]
 
 

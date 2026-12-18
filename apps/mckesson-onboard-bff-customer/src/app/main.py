@@ -27,6 +27,7 @@ from app.routes.legal import router as legal_router
 from app.routes.okta_events import router as okta_events_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
+from app.routes.settings import router as settings_router
 from app.routes.validation import router as validation_router
 from app.signin import install_signin
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
@@ -168,6 +169,7 @@ def create_app() -> FastAPI:
     app.include_router(okta_events_router)
     app.include_router(validation_router)
     app.include_router(requirements_router)
+    app.include_router(settings_router)
     app.include_router(insights_router)
     app.include_router(intake_router)
     app.include_router(documents_router)

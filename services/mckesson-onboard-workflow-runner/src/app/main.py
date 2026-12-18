@@ -41,6 +41,7 @@ from app.executor.services import ExecutorServices
 from app.guard import build_interceptor
 from app.routes import (
     configurator,
+    configurator_settings,
     documents,
     events,
     health,
@@ -216,6 +217,7 @@ def create_app(
     app.include_router(milestones.router)
     app.include_router(documents.router)
     app.include_router(configurator.router)
+    app.include_router(configurator_settings.router)
     app.include_router(health.router)
     if resolved.test_ui_enabled:
         app.include_router(testui_routes.page)

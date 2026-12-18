@@ -548,6 +548,62 @@ class DocumentUploadResponse(BaseModel):
     updated_at: str
 
 
+class IntakeQuestionOut(BaseModel):
+    """One question of an intake step: ``field_key`` names a data field (``config.data_field``)."""
+
+    model_config = _CAMEL
+
+    field_key: str
+    label: str
+    required: bool = False
+    help_text: str | None = None
+
+
+class IntakeDocumentOut(BaseModel):
+    """One document an intake step asks for: ``document_type`` names a ``config.document_type``."""
+
+    model_config = _CAMEL
+
+    document_type: str
+    required: bool = True
+    # shown instead of the document type's own name, when set
+    label: str | None = None
+
+
+class IntakeStepOut(BaseModel):
+    """One step of the intake wizard: questions or documents, as ``kind`` says (MK2-03-02)."""
+
+    model_config = _CAMEL
+
+    key: str
+    title: str
+    description: str | None = None
+    kind: Literal["questions", "documents"]
+    questions: list[IntakeQuestionOut] = Field(default_factory=list)
+    documents: list[IntakeDocumentOut] = Field(default_factory=list)
+
+
+class IntakeSettingsResponse(BaseModel):
+    """The saved intake settings of a customer type: what the intake wizard shows (MK2-03-02)."""
+
+    model_config = _CAMEL
+
+    customer_type: ArchetypeEnum
+    version_no: int
+    steps: list[IntakeStepOut]
+
+
+class DocumentUploadSettingsResponse(BaseModel):
+    """What an upload is checked against: the browser checks first, the server again (MK2-03-02)."""
+
+    model_config = _CAMEL
+
+    version_no: int
+    max_file_bytes: int
+    allowed_content_types: list[str]
+    allowed_extensions: list[str]
+
+
 class DeaLookupResponse(BaseModel):
     model_config = _CAMEL
 

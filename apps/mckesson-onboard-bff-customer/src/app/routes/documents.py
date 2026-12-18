@@ -8,6 +8,12 @@ PoC behavior summary — the canonical reference is each operation's
     `issues_detected` terminal state for demo purposes.
 
 In-memory store; uploads vanish on restart. H1: DocuSign + Azure Blob.
+
+What an upload is checked against (the largest file, the allowed content types) is a setting an
+administrator saves (MK2-03-02, ``app.settings_store``). The browser checks the same rules first,
+from ``GET /settings/document-upload``; the server checks them again here, because a browser check
+can be bypassed. With no saved settings the built-in values apply (10 MB; PDF, DOC, DOCX, PNG,
+JPEG), which are the values that used to be written in this file.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ from app.auth import CurrentUser
 from app.data.fixtures import load_customers
 from app.limiter import limiter
 from app.logging import get_logger
+from app.settings_store import current_upload_settings
 from authz_core import requires
 from fastapi import APIRouter, File, Form, HTTPException, Path, Request, Response, UploadFile
 from shared_api.schemas import DocumentUploadResponse, DocumentUploadStatusEnum
@@ -31,16 +38,6 @@ log = get_logger(__name__)
 router = APIRouter()
 
 _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-
-_ACCEPTED_MIME_TYPES = frozenset(
-    {
-        "application/pdf",
-        "application/msword",
-        _DOCX_MIME,
-        "image/png",
-        "image/jpeg",
-    }
-)
 
 # Magic-byte signatures for the accepted MIME types. The sniff happens on
 # the first ~64 bytes of the upload; if the detected MIME doesn't match the
@@ -62,7 +59,6 @@ _MIME_SIGNATURES: tuple[tuple[bytes, str], ...] = (
 )
 _SNIFF_BYTES = 64
 
-_MAX_BYTES = 10_000_000  # 10 MB
 _READ_CHUNK = 64_000
 _MAX_FILENAME_LEN = 255  # POSIX limit; caps log/echo bloat from crafted filenames.
 _MAX_CUSTOMER_ID_LEN = 64
@@ -116,6 +112,15 @@ def _evict_expired(now: datetime) -> None:
         del _UPLOAD_STORE[k]
 
 
+def _size_label(size_bytes: int) -> str:
+    """The limit as a person reads it: "10 MB", "500 KB" or, if it is neither, bytes."""
+    if size_bytes % 1_000_000 == 0:
+        return f"{size_bytes // 1_000_000} MB"
+    if size_bytes % 1_000 == 0:
+        return f"{size_bytes // 1_000} KB"
+    return f"{size_bytes} bytes"
+
+
 def _sniff_mime(head: bytes) -> str | None:
     for signature, mime in _MIME_SIGNATURES:
         if head.startswith(signature):
@@ -166,8 +171,9 @@ _UPLOAD_DEMO_DESCRIPTION = """
 Accepts a multipart upload and returns a stub processing record. State
 advances on subsequent `GET /documents/{upload_id}` calls.
 
-Limits: 10 MB; PDF / DOC / DOCX / PNG / JPEG. 415 on unsupported MIME
-types, 413 on size overflow.
+Limits: the saved document upload settings (built-in default: 10 MB;
+PDF / DOC / DOCX / PNG / JPEG). 415 on unsupported MIME types, 413 on
+size overflow.
 
 > **PoC demo paths**
 >
@@ -251,11 +257,15 @@ async def upload_document(
     file: UploadFile = File(...),
     customer_id: str | None = Form(default=None, max_length=_MAX_CUSTOMER_ID_LEN),
 ) -> DocumentUploadResponse:
+    # The rules an administrator saved (or the built-in ones). 503 if they cannot be read: an
+    # upload is never checked against rules nobody chose.
+    rules = await current_upload_settings()
+    max_bytes = rules.max_file_bytes
     content_type = file.content_type or "application/octet-stream"
-    if content_type not in _ACCEPTED_MIME_TYPES:
+    if content_type not in rules.allowed_content_types:
         raise HTTPException(
             status_code=415,
-            detail="Unsupported media type. Allowed: PDF, DOC, DOCX, PNG, JPEG.",
+            detail=f"Unsupported media type. Allowed: {', '.join(rules.type_labels)}.",
         )
 
     # H1: this check fires before the file stream, so a garbage id gets a
@@ -287,10 +297,10 @@ async def upload_document(
         if len(sniff_buffer) < _SNIFF_BYTES:
             sniff_buffer += chunk[: _SNIFF_BYTES - len(sniff_buffer)]
         total += len(chunk)
-        if total > _MAX_BYTES:
+        if total > max_bytes:
             raise HTTPException(
                 status_code=413,
-                detail=f"File exceeds {_MAX_BYTES // 1_000_000} MB limit",
+                detail=f"File exceeds {_size_label(max_bytes)} limit",
             )
 
     detected_mime = _sniff_mime(sniff_buffer)
@@ -333,6 +343,7 @@ async def upload_document(
         content_type=record.content_type,
         client_content_type=content_type,
         size_bytes=total,
+        settings_version=rules.version_no,
         forced_outcome=record.forced_outcome,
         user_id=user.user_id,
     )

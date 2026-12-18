@@ -256,3 +256,94 @@ def test_get_evicts_then_returns_404_for_expired_record(
         r = client.get(f"/documents/{upload_id}", headers=mock_jwt_headers)
     assert r.status_code == 404
     assert upload_id not in documents_module._UPLOAD_STORE
+
+
+# ---------------------------------------------------------------------------
+# MK2-03-02: the limits are saved settings, not constants. The server checks the same rules the
+# browser was given (GET /settings/document-upload), because a browser check can be bypassed.
+# ---------------------------------------------------------------------------
+
+
+def _saved_rules(
+    monkeypatch: pytest.MonkeyPatch, *, max_file_bytes: int, content_types: tuple[str, ...]
+) -> None:
+    from mckesson_db.portal_settings import UploadSettings
+
+    rules = UploadSettings(
+        version_no=4, max_file_bytes=max_file_bytes, allowed_content_types=content_types
+    )
+
+    async def fake() -> UploadSettings:
+        return rules
+
+    monkeypatch.setattr(documents_module, "current_upload_settings", fake)
+
+
+def test_upload_follows_the_saved_largest_file(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    _saved_rules(monkeypatch, max_file_bytes=100, content_types=("application/pdf",))
+    with TestClient(app) as client:
+        ok = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("a.pdf", b"%PDF-" + b"0" * 95, "application/pdf")},
+        )
+        too_big = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("b.pdf", b"%PDF-" + b"0" * 96, "application/pdf")},
+        )
+    assert ok.status_code == 200, ok.text  # exactly the limit is allowed
+    assert too_big.status_code == 413
+    assert too_big.json()["detail"] == "File exceeds 100 bytes limit"
+
+
+def test_upload_follows_the_saved_allowed_types(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    # PDF is no longer allowed: a real PDF is refused, and the message names what is allowed.
+    _saved_rules(monkeypatch, max_file_bytes=1_000_000, content_types=("image/png",))
+    with TestClient(app) as client:
+        refused = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+        )
+        png = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("a.png", b"\x89PNG\r\n\x1a\n0000", "image/png")},
+        )
+    assert refused.status_code == 415
+    assert refused.json()["detail"] == "Unsupported media type. Allowed: PNG."
+    assert png.status_code == 200, png.text
+
+
+def test_the_server_still_checks_the_contents_against_the_saved_type(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    # An allowed type is not enough: a file that only claims to be a PNG is still refused.
+    _saved_rules(monkeypatch, max_file_bytes=1_000_000, content_types=("image/png",))
+    with TestClient(app) as client:
+        r = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("evil.png", b"MZ\x90\x00 not a png", "image/png")},
+        )
+    assert r.status_code == 415
+    assert "do not match" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("size", "label"),
+    [
+        (10_000_000, "10 MB"),
+        (2_000_000, "2 MB"),
+        (500_000, "500 KB"),
+        (1_500, "1500 bytes"),
+        (100, "100 bytes"),
+    ],
+)
+def test_the_limit_is_worded_the_way_a_person_reads_it(size: int, label: str) -> None:
+    assert documents_module._size_label(size) == label
