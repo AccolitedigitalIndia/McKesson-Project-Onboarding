@@ -19,6 +19,13 @@ TEAM_LEADS = (
     "technology.team_lead",
     "customer_success.team_lead",
 )  # TASK_0001 maps four permissions to each
+DEPARTMENT_SPECIALISTS = (
+    "credit.specialist",
+    "mdm.specialist",
+    "gpo.specialist",
+    "technology.specialist",
+    "customer_success.specialist",
+)  # TASK_0001 maps queue.view_own and signoff.business_unit to each
 AT_HEAD = {"bd.sales_ae": ["case.release"]}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
@@ -52,7 +59,7 @@ async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
         "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:skip)",
-        skip=[*CUSTOMER, *AT_HEAD, *TEAM_LEADS],
+        skip=[*CUSTOMER, *AT_HEAD, *TEAM_LEADS, *DEPARTMENT_SPECIALISTS],
     )
     assert others == 0
     for role, codes in AT_HEAD.items():
@@ -83,7 +90,11 @@ async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_ta
             assert set(await column(c, _CODES_OF_ROLE, g=role)) == ROLES[role]
         for role in STAFF:
             now = RENAMED.get(role, role)
-            assert await column(c, _CODES_OF_ROLE, g=now) == AT_HEAD.get(now, []), now
+            codes = await column(c, _CODES_OF_ROLE, g=now)
+            if now in DEPARTMENT_SPECIALISTS:  # TASK_0001
+                assert set(codes) == {"queue.view_own", "signoff.business_unit"}, now
+            else:
+                assert codes == AT_HEAD.get(now, []), now
 
 
 async def test_a_mapping_added_since_is_not_touched(engine: AsyncEngine) -> None:

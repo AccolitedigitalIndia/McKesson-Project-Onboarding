@@ -107,7 +107,11 @@ def _applies() -> bool:
 
 def upgrade() -> None:
     if not _applies():
-        log.warning("case_views_seed_skipped reason=APPLY_WORKFLOW_RELEASES_is_not_true")
+        log.warning(
+            "case_views_seed_skipped reason=APPLY_WORKFLOW_RELEASES_is_not_true "
+            "seed_later=stamp_TASK_0003_and_upgrade_with_the_flag (until then every department "
+            "user gets 404 no_case_view)"
+        )
         return
     bind = op.get_bind()
     for code, name, department, pattern, minutes in _TYPES:
@@ -157,7 +161,7 @@ def upgrade() -> None:
                 {"s": _SYS, "r": role, "c": code},
             )
         for position, key in enumerate(_FIELDS.get(code, []), start=1):
-            bind.execute(
+            inserted = bind.execute(
                 sa.text(
                     "INSERT INTO config.case_view_field (created_by, updated_by, template_uid, data_field_uid, position) "
                     "SELECT :s, :s, t.uid, f.uid, :p FROM config.case_view_template t, config.data_field f "
@@ -167,6 +171,9 @@ def upgrade() -> None:
                 ),
                 {"s": _SYS, "c": code, "k": key, "p": position},
             )
+            if inserted.rowcount == 0:
+                # missing (the release that creates it has not run), personal, or too sensitive
+                log.warning("case_view_field_skipped department=%s field_key=%s", code, key)
 
 
 def downgrade() -> None:

@@ -17,9 +17,11 @@ it, the caller's roles decide:
   owner and the full-view roles.
 
 A caller with no roles, no tenants or no owned case sees nothing. The local Runner has no sign-in
-(``Actor.dev``) and sees everything its tenant scope allows. The rules live here only: every route
-that returns or changes a case or a task asks this module (a case or task the caller may not see
-is a 404, the same as one that does not exist).
+(``Actor.dev``) and sees everything its tenant scope allows. The rules live here only. The task
+routes (list, read, approve, assign), ``GET /cases/{id}/view`` and the handoff-readiness
+route ask this module (a case or task the caller may not see is a 404, the same as one that does
+not exist). The outbox retry, the events routes and the document upload still check only the
+tenant scope and the permission of the route: a role-level rule on them is not built yet.
 """
 
 from __future__ import annotations

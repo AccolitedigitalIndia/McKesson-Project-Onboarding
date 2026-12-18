@@ -1,6 +1,6 @@
 import type { CaseViewDetail, CaseViewField } from "@mckesson/api-types";
 import { Alert, Button, TextField, TextButton } from "@mckesson/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CASE_VIEWS } from "../../content/caseViewCopy";
 import {
   CaseViewError,
@@ -34,13 +34,19 @@ function Editor({ detail }: { detail: CaseViewDetail }) {
   const [keys, setKeys] = useState<string[]>(source?.fields.map((f) => f.key) ?? []);
   const [pick, setPick] = useState("");
   const [dirty, setDirty] = useState(false);
+  // Edits made so far, and whether there are unsaved ones: the effect below must not replace them.
+  const edits = useRef(0);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
   const [notice, setNotice] = useState<Notice | null>(null);
   const save = useSaveDraft(detail.code);
   const publish = usePublish(detail.code);
 
-  // The template changed on the server (a save, a publish): start again from it.
+  // The template changed on the server (a save, a publish): start again from it, unless the admin
+  // has edited since they clicked Save (that work is not lost).
   const serverVersion = `${detail.draft?.version_no ?? 0}/${detail.published?.version_no ?? 0}`;
   useEffect(() => {
+    if (dirtyRef.current) return;
     const next = detail.draft ?? detail.published;
     setName(next?.name ?? "");
     setHeader(next?.header_fields ?? []);
@@ -52,6 +58,7 @@ function Editor({ detail }: { detail: CaseViewDetail }) {
   for (const f of [...detail.addable_fields, ...(source?.fields ?? [])]) known.set(f.key, f);
   const offered = detail.addable_fields.filter((f) => !keys.includes(f.key));
   const touch = () => {
+    edits.current += 1;
     setDirty(true);
     setNotice(null);
   };
@@ -66,9 +73,10 @@ function Editor({ detail }: { detail: CaseViewDetail }) {
   const busy = save.isPending || publish.isPending;
 
   async function onSave() {
+    const saved = edits.current;
     try {
       await save.mutateAsync({ name: name.trim(), header_fields: header, fields: keys });
-      setDirty(false);
+      if (edits.current === saved) setDirty(false); // edited while saving: still unsaved
       setNotice({ type: "success", text: CASE_VIEWS.saved });
     } catch (error) {
       setNotice({ type: "error", text: messageFor(error) });

@@ -7,7 +7,6 @@ import uuid
 from datetime import UTC, datetime
 
 import httpx
-from mckesson_db.case_view_defaults import task_type_sql
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.repository.tasks import TaskRepository
@@ -28,12 +27,12 @@ from itests.test_task_visibility import (
     PORTAL_ADMIN,
     owning_tenant,
 )
+from testing.seed_defaults import seed_defaults
 
 
 async def seeded(db: AsyncConnection) -> None:  # noqa: F811
     """The default task types, as TASK_0004 seeds them where the workflow releases are applied."""
-    for statement in task_type_sql():
-        await db.exec_driver_sql(statement)
+    await seed_defaults(db)
 
 
 async def credit_task(db: AsyncConnection, case: str, title: str = "Credit review") -> str:  # noqa: F811
@@ -152,7 +151,8 @@ async def test_a_task_goes_back_to_the_lead_when_its_assignee_is_disabled(
     await seeded(db)
     task = await credit_task(db, case)
     await db.exec_driver_sql(
-        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_SPECIALIST}' WHERE uid = '{task}'"
+        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_SPECIALIST}', lead_assigned = true "
+        f"WHERE uid = '{task}'"
     )
     assert await sweep(db) == (0, 0), "an active specialist keeps the task"
     await db.exec_driver_sql(
@@ -172,7 +172,8 @@ async def test_a_task_goes_back_to_the_lead_when_the_assignee_loses_the_role(
     await seeded(db)
     task = await credit_task(db, case)
     await db.exec_driver_sql(
-        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_SPECIALIST}' WHERE uid = '{task}'"
+        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_SPECIALIST}', lead_assigned = true "
+        f"WHERE uid = '{task}'"
     )
     await db.exec_driver_sql(
         f"DELETE FROM onboard.user_group WHERE user_uid = '{CREDIT_SPECIALIST}'"
@@ -210,3 +211,40 @@ async def test_the_configurator_lists_and_changes_task_types(
     assert await rows(
         db, "SELECT action FROM config.config_change_log WHERE table_name = 'task_type'"
     ) == [("update",)]
+
+
+async def test_a_task_given_by_round_robin_is_not_taken_back_by_the_sweep(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "008-type-6")
+    await seeded(db)
+    task = await credit_task(db, case)
+    # given to a person who does not hold the specialist role, but not by a lead
+    await db.exec_driver_sql(
+        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_LEAD}' WHERE uid = '{task}'"
+    )
+    assert await sweep(db) == (0, 0)
+    assert await rows(db, f"SELECT for_user_uid::text FROM runtime.task WHERE uid = '{task}'") == [
+        (CREDIT_LEAD,)
+    ]
+
+
+async def test_a_task_put_back_in_the_lead_queue_gets_a_new_sla_clock(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "008-type-7")
+    await seeded(db)
+    await db.exec_driver_sql("UPDATE config.task_type SET business_hours_only = false")
+    task = await credit_task(db, case)
+    await age(db, task, 30)  # created long ago: it would be late at once
+    await db.exec_driver_sql(
+        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_SPECIALIST}', lead_assigned = true "
+        f"WHERE uid = '{task}'"
+    )
+    await db.exec_driver_sql(
+        f"DELETE FROM onboard.user_group WHERE user_uid = '{CREDIT_SPECIALIST}'"
+    )
+    assert (await sweep(db))[1] == 1
+    assert (await sweep(db))[0] == 0, "the wait starts again when the task is put back"

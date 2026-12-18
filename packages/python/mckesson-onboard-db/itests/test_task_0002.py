@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from mckesson_db.case_view_defaults import seed_sql
+import os
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testing.helpers import alembic, revision_before, scalar
@@ -34,15 +35,20 @@ async def test_the_default_views_seed_once_and_show_only_allowed_fields(
     engine: AsyncEngine,
 ) -> None:
     await _reset("dev")
+    os.environ["APPLY_WORKFLOW_RELEASES"] = "true"
+    try:
+        for _ in range(2):  # TASK_0004 again (idempotent)
+            alembic("downgrade", "TASK_0003", environment="dev")
+            alembic("upgrade", "head", environment="dev")
+    finally:
+        os.environ.pop("APPLY_WORKFLOW_RELEASES", None)
     async with engine.begin() as c:
-        for _ in range(2):  # idempotent
-            for statement in seed_sql():
-                await c.execute(text(statement))
         assert await scalar(c, _PUBLISHED) == 6
         assert await scalar(c, _ROLES) == 12
         assert await scalar(c, _SHOWN) == 0
         await c.execute(text("DELETE FROM config.case_view_role"))
         await c.execute(text("DELETE FROM config.case_view_template"))
+        await c.execute(text("DELETE FROM config.task_type"))
 
 
 async def test_the_downgrade_drops_the_tables(engine: AsyncEngine) -> None:

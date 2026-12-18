@@ -95,6 +95,10 @@ class DraftIn(BaseModel):
     fields: list[str]
 
 
+# what a role with no template of its own sees of a case (no progress, no data fields)
+BASIC_HEADER = ("customer_name", "case_id", "status")
+
+
 def _out(t: TemplateRow | None) -> TemplateOut | None:
     if t is None:
         return None
@@ -141,10 +145,20 @@ async def case_view(
     code = await repo.code_for_roles(sorted(viewer.roles))
     template = await repo.get(code, "published") if code else None
     if template is None:
-        log.warning("case_view_missing", case_id=str(case_id))
-        raise ApiError(404, "no_case_view", "No case view is set up for your role")
-    department = next(iter(viewer.departments), None)
-    header = await repo.header(case_id, department)
+        if viewer.departments:
+            log.warning("case_view_missing", case_id=str(case_id))
+            raise ApiError(404, "no_case_view", "No case view is set up for your role")
+        # a role that addresses tasks by role alone (not a department): it may open the case it has
+        # a task on (``case_condition``) and sees the plain header, no data fields
+        header = await repo.header(case_id, None)
+        log.info("case_view_read", case_id=str(case_id), mode="header_only")
+        return CaseViewOut(
+            mode="department",
+            case_id=case_id,
+            header={k: header[k] for k in BASIC_HEADER},
+            fields=[],
+        )
+    header = await repo.header(case_id, template.department)
     values = await repo.values(case_id, [f.key for f in template.fields])
     log.info(
         "case_view_read",

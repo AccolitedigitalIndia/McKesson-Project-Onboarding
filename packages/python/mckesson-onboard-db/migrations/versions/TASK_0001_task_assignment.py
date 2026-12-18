@@ -4,16 +4,19 @@
 Staff task assignment, phase 1: a task can be assigned to one person, and every department has a
 team lead role.
 
-* ``runtime.task`` already has ``assigned_to`` and ``assigned_at`` (WFE_0001): the person the
-  department's team lead assigned the task to (null = not assigned, it stays in the lead's queue).
-  This migration adds ``task_type`` (text, set by ``create_task`` in a later release; the SLA is set
-  per type) and an index for the open tasks of a role.
+* The person a task is given to is ``runtime.task.for_user_uid`` (WFE_0010); null means the task
+  stays in the lead's queue. This migration adds ``task_type`` (text, set when the task is made; the
+  SLA is set per type) and an index for the open tasks of a role.
 * New internal roles ``credit.team_lead``, ``mdm.team_lead``, ``gpo.team_lead``,
   ``technology.team_lead`` and ``customer_success.team_lead``. (The specialist roles exist already:
   ROLE_0001 added ``customer_success.specialist`` and ``technology.specialist``.)
 * The new roles are given four permissions in **every environment** (``queue.view_own``,
   ``queue.view_team``, ``task.reassign``, ``signoff.business_unit``): the first release goes out without
   a separate approval of the mapping (decided for this release).
+* The five department specialist roles are given the two permissions a specialist needs to work
+  the tasks assigned to them: ``queue.view_own`` and ``signoff.business_unit`` (to approve). Without
+  them a role holds nothing and gets no session, so a lead could assign a task to a person who
+  cannot sign in.
 
 The downgrade drops ``task_type`` and the index, removes the mapping, and removes the roles only if
 nobody holds them.
@@ -41,6 +44,11 @@ _DESCRIPTIONS = {
 }
 _ROLES = [f"{d}.team_lead" for d in _DEPARTMENTS]
 _CODES = ["queue.view_own", "queue.view_team", "task.reassign", "signoff.business_unit"]
+_SPECIALISTS = [f"{d}.specialist" for d in _DEPARTMENTS]
+_SPECIALIST_CODES = ["queue.view_own", "signoff.business_unit"]
+_MAPPING = [(r, c) for r in _ROLES for c in _CODES] + [
+    (r, c) for r in _SPECIALISTS for c in _SPECIALIST_CODES
+]
 
 _UPGRADE_SCHEMA = [
     "ALTER TABLE runtime.task ADD COLUMN IF NOT EXISTS task_type text",
@@ -66,17 +74,16 @@ def upgrade() -> None:
             ),
             {"n": f"{department}.team_lead", "d": _DESCRIPTIONS[department]},
         )
-    for role in _ROLES:
-        for code in _CODES:
-            bind.execute(
-                sa.text(
-                    "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
-                    "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
-                    "WHERE g.group_name = :n AND p.code = :c "
-                    "ON CONFLICT (group_uid, permission_uid) DO NOTHING"
-                ),
-                {"n": role, "c": code},
-            )
+    for role, code in _MAPPING:
+        bind.execute(
+            sa.text(
+                "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+                "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+                "WHERE g.group_name = :n AND p.code = :c "
+                "ON CONFLICT (group_uid, permission_uid) DO NOTHING"
+            ),
+            {"n": role, "c": code},
+        )
 
 
 def downgrade() -> None:
@@ -87,6 +94,14 @@ def downgrade() -> None:
             "(SELECT uid FROM onboard.auth_group WHERE group_name = ANY(:roles))"
         ),
         {"roles": _ROLES},
+    )
+    bind.execute(
+        sa.text(
+            "DELETE FROM onboard.auth_group_permission WHERE group_uid IN "
+            "(SELECT uid FROM onboard.auth_group WHERE group_name = ANY(:roles)) "
+            "AND permission_uid IN (SELECT uid FROM onboard.auth_permission WHERE code = ANY(:codes))"
+        ),
+        {"roles": _SPECIALISTS, "codes": _SPECIALIST_CODES},
     )
     # a role someone holds is left in place: removing it would drop their access without a word
     bind.execute(

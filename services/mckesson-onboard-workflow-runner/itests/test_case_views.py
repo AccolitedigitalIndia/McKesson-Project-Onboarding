@@ -7,7 +7,6 @@ the test users of ``itests/db/006_staff_users.sql``; each test runs in a rolled-
 from __future__ import annotations
 
 import httpx
-from mckesson_db.case_view_defaults import seed_sql
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from itests.helpers import (  # noqa: F401  (fixtures)
@@ -28,14 +27,14 @@ from itests.test_task_visibility import (
     owning_tenant,
 )
 from itests.test_tasks import make_task
+from testing.seed_defaults import seed_defaults
 
 MANAGE = "roles.manage"
 
 
 async def seeded(db: AsyncConnection) -> None:  # noqa: F811
-    """The default views, as the workflow release seeds them (the data fields exist by now)."""
-    for statement in seed_sql():
-        await db.exec_driver_sql(statement)
+    """The default views, as TASK_0004 seeds them (the data fields exist by now)."""
+    await seed_defaults(db)
 
 
 def person(db: AsyncConnection, who: str, scope: str, manage: bool = False) -> httpx.AsyncClient:  # noqa: F811

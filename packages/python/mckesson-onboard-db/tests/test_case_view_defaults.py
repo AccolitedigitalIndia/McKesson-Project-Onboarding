@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
 
 from mckesson_db import case_view_defaults as defaults
 
@@ -15,7 +16,7 @@ _PATH = (
 )
 
 
-def _migration():
+def _migration() -> ModuleType:
     spec = importlib.util.spec_from_file_location("task_0004", _PATH)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

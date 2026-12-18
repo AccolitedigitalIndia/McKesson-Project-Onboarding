@@ -335,6 +335,8 @@ class TaskRepository:
             text(
                 "UPDATE runtime.task SET for_user_uid = :a, "
                 "unassigned_alert_at = NULL, unassigned_alert_count = 0, "
+                "lead_assigned = (CAST(:a AS uuid) IS NOT NULL), "
+                "unassigned_since = CASE WHEN CAST(:a AS uuid) IS NULL THEN now() END, "
                 "updated_by = :by WHERE uid = :u"
             ),
             {"a": assignee, "by": actor, "u": task_uid},

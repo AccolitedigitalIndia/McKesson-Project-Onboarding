@@ -13,6 +13,10 @@ the lead assigns it. How long it may wait is set per **task type**:
   tasks created from then on and by the alerts of open tasks.
 * ``runtime.task.unassigned_alert_at`` / ``unassigned_alert_count``: when the lead was last alerted
   and how many times (the staff screens show it; a new assignment resets both).
+* ``runtime.task.unassigned_since``: when the task was last put back in the lead's queue (NULL: it
+  never was, the SLA counts from ``created_at``), so a re-queued task gets a fresh SLA clock.
+* ``runtime.task.lead_assigned``: true when a team lead gave the task to a person by hand. Only those
+  tasks go back to the lead's queue when the person leaves (round-robin tasks are not touched).
 
 No type is seeded here: TASK_0004 seeds the defaults (from the 7 steps of workflow v2.1, with the SLAs
 agreed on 2026-12-18) where the workflow releases are applied, and gives the open tasks their type.
@@ -62,9 +66,15 @@ def upgrade() -> None:
     op.execute(
         "ALTER TABLE runtime.task ADD COLUMN IF NOT EXISTS unassigned_alert_count integer NOT NULL DEFAULT 0"
     )
+    op.execute("ALTER TABLE runtime.task ADD COLUMN IF NOT EXISTS unassigned_since timestamptz")
+    op.execute(
+        "ALTER TABLE runtime.task ADD COLUMN IF NOT EXISTS lead_assigned boolean NOT NULL DEFAULT false"
+    )
 
 
 def downgrade() -> None:
+    op.execute("ALTER TABLE runtime.task DROP COLUMN IF EXISTS lead_assigned")
+    op.execute("ALTER TABLE runtime.task DROP COLUMN IF EXISTS unassigned_since")
     op.execute("ALTER TABLE runtime.task DROP COLUMN IF EXISTS unassigned_alert_count")
     op.execute("ALTER TABLE runtime.task DROP COLUMN IF EXISTS unassigned_alert_at")
     op.execute("DROP TABLE IF EXISTS config.task_type")

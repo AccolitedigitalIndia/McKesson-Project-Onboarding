@@ -141,16 +141,16 @@ class TaskTypeRepository:
 
 
 def next_alert_at(
-    created_at: datetime,
+    waiting_since: datetime,
     last_alert_at: datetime | None,
     kind: TaskType,
     calendar: Calendar | None,
 ) -> datetime:
-    """When the lead is next alerted about a task: ``assign_within`` after it was created, then
-    ``repeat_every`` after each alert. In working time when the type asks for it (and a calendar
-    exists), else in wall time."""
+    """When the lead is next alerted about a task: ``assign_within`` after it began waiting for an
+    assignee (created, or last put back in the lead's queue), then ``repeat_every`` after each
+    alert. In working time when the type asks for it (and a calendar exists), else in wall time."""
     start, minutes = (
-        (created_at, kind.assign_within_minutes)
+        (waiting_since, kind.assign_within_minutes)
         if last_alert_at is None
         else (last_alert_at, kind.repeat_every_minutes)
     )
@@ -192,12 +192,16 @@ class AssignmentAlerts:
         rows = (
             await self.session.execute(
                 text(
-                    "SELECT t.uid, t.created_at, t.unassigned_alert_at, t.unassigned_alert_count, "
+                    "SELECT t.uid, coalesce(t.unassigned_since, t.created_at), "
+                    "t.unassigned_alert_at, "
+                    "t.unassigned_alert_count, "
                     "k.code, k.name, k.department, k.match_title, k.assign_within_minutes, "
                     "k.repeat_every_minutes, k.business_hours_only, k.enabled "
                     "FROM runtime.task t JOIN config.task_type k ON k.code = t.task_type "
                     "WHERE k.enabled AND t.for_user_uid IS NULL AND t.for_user_type = 'internal' "
-                    "AND t.status IN ('open', 'in_progress')"
+                    "AND t.status IN ('open', 'in_progress') "
+                    # rows another replica is sweeping are skipped, so a task is alerted once
+                    "FOR UPDATE OF t SKIP LOCKED"
                 )
             )
         ).all()
@@ -228,19 +232,26 @@ class AssignmentAlerts:
         return raised
 
     async def release_orphans(self) -> int:
-        """Put back in the lead's queue each open task whose assignee is disabled or no longer holds
-        the department's specialist role. Returns how many."""
+        """Put back in the lead's queue each open task a lead gave to a person who is disabled, or
+        who no longer holds the department's specialist role in the case's tenant (the check
+        ``POST /tasks/{id}/assign`` makes). Round-robin tasks are left alone. Returns how many."""
         rows = (
             await self.session.execute(
                 text(
-                    "UPDATE runtime.task t SET for_user_uid = NULL, "
+                    "UPDATE runtime.task t SET for_user_uid = NULL, lead_assigned = false, "
+                    "unassigned_since = now(), "
                     "unassigned_alert_at = NULL, unassigned_alert_count = 0, updated_by = :sys "
-                    "WHERE t.for_user_uid IS NOT NULL AND t.status IN ('open', 'in_progress') "
+                    "WHERE t.for_user_uid IS NOT NULL AND t.lead_assigned "
+                    "AND t.status IN ('open', 'in_progress') "
                     "AND t.for_user_type = 'internal' AND NOT EXISTS ("
                     'SELECT 1 FROM onboard."user" u '
                     "JOIN onboard.user_group ug ON ug.user_uid = u.uid "
                     "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
-                    "WHERE u.uid = t.for_user_uid AND u.status = 'active' AND g.is_active "
+                    "JOIN onboard.user_tenant ut ON ut.user_uid = u.uid "
+                    "AND ut.tenant_uid = (SELECT c.owning_tenant_uid "
+                    "FROM runtime.onboarding_case c WHERE c.uid = t.onboarding_case_uid) "
+                    "WHERE u.uid = t.for_user_uid AND u.status = 'active' "
+                    "AND u.user_type = 'internal' AND g.is_active "
                     "AND g.group_name = split_part(t.for_role, '.', 1) || '.specialist') "
                     "AND split_part(t.for_role, '.', 1) = ANY(CAST(:depts AS text[])) "
                     "RETURNING t.uid, split_part(t.for_role, '.', 1)"

@@ -137,11 +137,19 @@ class CaseViewRepository:
         ).scalars()
         return sorted(set(keys) - set(ok))
 
+    async def _lock(self, code: str) -> None:
+        """Serialize the writers of one template until the transaction ends, so two first saves do
+        not both insert the draft (one-draft index) or take the same version number."""
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"case_view:{code}"}
+        )
+
     async def save_draft(
         self, code: str, name: str, header: list[str], keys: list[str]
     ) -> TemplateRow:
         """Create the draft (a copy of the published version) if there is none, then replace its
         name, header and fields."""
+        await self._lock(code)
         draft = await self.get(code, "draft")
         if draft is None:
             base = await self.get(code, "published")
@@ -199,6 +207,7 @@ class CaseViewRepository:
 
     async def publish(self, code: str) -> TemplateRow | None:
         """Make the draft the published version (the old one becomes ``superseded``)."""
+        await self._lock(code)
         draft = await self.get(code, "draft")
         if draft is None:
             return None

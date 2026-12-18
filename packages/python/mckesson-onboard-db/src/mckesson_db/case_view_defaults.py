@@ -1,8 +1,8 @@
 # ruff: noqa: E501
-"""The default department case views, as data (the workflow release seeds them).
+"""The default department case views and task types, as data (TASK_0004 seeds them).
 
 One template per department. A template shows the header fields every viewer gets and a few data
-fields; only fields that are public/internal and not personal data are listed (the seed function
+fields; only fields that are public/internal and not personal data are listed (the migration
 skips any other). The roles of a department (team lead and specialist) share its template.
 """
 
@@ -32,36 +32,6 @@ FIELDS = {
     "technology": ["services", "site_count"],
     "customer_success": ["services", "location_count"],
 }
-
-
-def seed_sql() -> list[str]:
-    """Idempotent SQL: the default templates, their fields and role mappings."""
-    out: list[str] = []
-    for code, name in DEPARTMENT_NAMES.items():
-        header = "[" + ", ".join(f'"{h}"' for h in HEADER_FIELDS) + "]"
-        out.append(
-            "INSERT INTO config.case_view_template (created_by, updated_by, code, version_no, "
-            "status, name, department, header_fields, published_at, published_by) "
-            f"SELECT '{SYSTEM_UID}', '{SYSTEM_UID}', '{code}', 1, 'published', "
-            f"'{name} case view', '{code}', '{header}'::jsonb, now(), '{SYSTEM_UID}' "
-            f"WHERE NOT EXISTS (SELECT 1 FROM config.case_view_template WHERE code = '{code}')"
-        )
-        for role in (f"{code}.team_lead", f"{code}.specialist"):
-            out.append(
-                "INSERT INTO config.case_view_role (created_by, updated_by, role, template_code) "
-                f"VALUES ('{SYSTEM_UID}', '{SYSTEM_UID}', '{role}', '{code}') "
-                "ON CONFLICT (role) DO NOTHING"
-            )
-        for position, key in enumerate(FIELDS.get(code, []), start=1):
-            out.append(
-                "INSERT INTO config.case_view_field (created_by, updated_by, template_uid, "
-                f"data_field_uid, position) SELECT '{SYSTEM_UID}', '{SYSTEM_UID}', t.uid, f.uid, "
-                f"{position} FROM config.case_view_template t, config.data_field f "
-                f"WHERE t.code = '{code}' AND t.version_no = 1 AND f.field_key = '{key}' "
-                "AND f.sensitivity IN ('public', 'internal') AND NOT f.is_pii "
-                "ON CONFLICT (template_uid, data_field_uid) DO NOTHING"
-            )
-    return out
 
 
 # The default task types (``config.task_type``), from the 7 steps of workflow v2.1; the SLAs were
@@ -113,23 +83,3 @@ TASK_TYPES = [
     ("technology_document_review", "Technology document review", "technology", "Review%", 480),
 ]
 REPEAT_MINUTES = 480  # the alert repeats every business day
-
-
-def task_type_sql() -> list[str]:
-    """Idempotent SQL: the default task types, then the type of every open department task."""
-    out = [
-        "INSERT INTO config.task_type (created_by, updated_by, code, name, department, match_title, "
-        "assign_within_minutes, repeat_every_minutes) "
-        f"VALUES ('{SYSTEM_UID}', '{SYSTEM_UID}', '{code}', '{name}', '{department}', '{pattern}', "
-        f"{minutes}, {REPEAT_MINUTES}) ON CONFLICT (code) DO NOTHING"
-        for code, name, department, pattern, minutes in TASK_TYPES
-    ]
-    out.append(
-        "UPDATE runtime.task t SET task_type = (SELECT k.code FROM config.task_type k "
-        "WHERE k.enabled AND k.department = split_part(t.for_role, '.', 1) "
-        "AND t.title LIKE k.match_title ORDER BY length(k.match_title) DESC, k.code LIMIT 1) "
-        "WHERE t.task_type IS NULL AND t.for_user_type = 'internal' "
-        "AND t.status IN ('open', 'in_progress') "
-        "AND split_part(t.for_role, '.', 1) IN ('credit', 'mdm', 'gpo', 'technology', 'customer_success')"
-    )
-    return out
