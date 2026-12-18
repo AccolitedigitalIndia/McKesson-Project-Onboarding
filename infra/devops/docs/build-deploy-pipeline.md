@@ -69,9 +69,11 @@ ones in `EXTRA_RELEASES` (`<release>=<values file>[,<values file>...]`, files in
 order like `helm -f a -f b`). Dev has three: `onboarding-staff` (bff-internal and web-internal: the customer values,
 the staff overlay, then `values-customer-parts-off.yaml`, so the two releases never own the same object),
 `onboarding-workflow` (the worker: `values-workflow-dev.yaml`, then its Temporal overlay) and `onboarding-rules`
-(onboard-rules and onboard-mcp, `values-rules-dev.yaml` on its own). QA has one, `onboarding-rules`
-(`values-rules-qa.yaml`); its staff app is in the main release (`values-customer-okta-qa.yaml`). The Temporal server is a release of
-its own too (`temporal`, from the upstream chart), but it is not in `EXTRA_RELEASES`: see the Temporal note above.
+(onboard-rules and onboard-mcp, `values-rules-dev.yaml` on its own). QA has the same minus the worker:
+`onboarding-staff` (`values-staff-qa.yaml`, layered the same way) and `onboarding-rules` (`values-rules-qa.yaml`).
+QA's staff app was first deployed by hand inside `onboarding`; the first pipeline run with `onboarding-staff` removes
+it from `onboarding` and creates it again in its own release (the staff app is down while its new pods start). The
+Temporal server is a release of its own too (`temporal`, from the upstream chart), but it is not in `EXTRA_RELEASES`: see the Temporal note above.
 
 [`scripts/releases.sh`](../scripts/releases.sh) does the work for both workflows: `render` (every release, no
 cluster), `services` (which services any release enables, so which images the environment runs) and `deploy-extra`.

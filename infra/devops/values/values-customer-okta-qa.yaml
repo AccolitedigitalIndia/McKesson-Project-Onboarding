@@ -1,5 +1,6 @@
-# QA (non-secret): the customer app and the staff app, with real Okta sign-in, on aks-mckesson-onboarding-qa
-# (South India), namespace bounteous-mack-onboard-qa. Built by infra/terraform (envs/qa); values below are its outputs.
+# QA (non-secret): the customer app with real Okta sign-in on aks-mckesson-onboarding-qa (South India), namespace
+# bounteous-mack-onboard-qa. Built by infra/terraform (envs/qa); values below are its outputs. The staff app is an
+# overlay on this file, values-staff-qa.yaml, deployed as its own release (onboarding-staff), as in dev.
 # Sessions in the database (SESSION_BACKEND unset = db), Azure PostgreSQL.
 #
 # Hosts, as in dev: two hostnames on QA's ingress IP (20.219.108.195), the ingress picks the app by hostname.
@@ -16,10 +17,7 @@
 #      Passkeys: the FIDO2 authenticator's RP ID must be staging-bounteous.com to cover both hosts.
 #
 # Differences from dev: secrets come from Key Vault (workload identity), the ingress uses QA's static IP through its
-# own controller (infra/devops/cluster/qa-ingress-static-ip.yaml), and the staff app is in this release (`onboarding`),
-# not a release of its own: it was first deployed by hand that way (2026-12-18, revision 20, with the customer app
-# parked off its host), and keeping one release means Helm takes over no live objects. QA has no workflow runner,
-# Temporal or rule services yet.
+# own controller (infra/devops/cluster/qa-ingress-static-ip.yaml). QA has no workflow runner or Temporal yet.
 #
 # Registry and image tag come from --set (tag = short commit SHA), never from here:
 #   helm upgrade --install onboarding infra/devops/charts/onboarding -n bounteous-mack-onboard-qa \
@@ -29,8 +27,9 @@
 # Each hostname appears in several places and they must all match:
 #   - customer: ingress.singleHost, its TLS certificate, CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI,
 #     webInternal.customerAppUrl, bff-internal's LOGIN_FAILURE_URL, and Okta
-#   - staff: internalIngress.host, its TLS certificate, STAFF_APP_URL / STAFF_SIGNIN_URL, webCustomer.staffAppUrl,
-#     bff-internal's WEB_ORIGIN / OKTA_REDIRECT_URI / STAFF_PENDING_URL, ingress.invitationService.host, and Okta
+#   - staff: STAFF_APP_URL / STAFF_SIGNIN_URL, webCustomer.staffAppUrl, ingress.invitationService.host, and in
+#     values-staff-qa.yaml internalIngress.host, its TLS certificate, bff-internal's WEB_ORIGIN / OKTA_REDIRECT_URI /
+#     STAFF_PENDING_URL; and Okta
 # Okta: QA's own customer app (integrator-9693938). The web images are built with the same issuer and client ID
 # (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID).
 global:
@@ -112,15 +111,6 @@ ingress:
     host: mck.staging-bounteous.com
     tlsSecretName: onboarding-tls
 
-# The staff app's host: web-internal on /, bff-internal on /api and /auth. Same controller as the customer host.
-internalIngress:
-  enabled: true
-  className: onboarding-static
-  host: mck.staging-bounteous.com
-  tls:
-    enabled: true
-    secretName: onboarding-tls # self-signed for now; browsers show a warning
-
 # Secrets from kv-mckesson-onboard-qa, read by bff-customer's workload identity (id-bff-customer-qa) and
 # synced into the Kubernetes Secret bff-customer-env. Names only here; the values are put in the vault by hand.
 keyVault:
@@ -188,42 +178,7 @@ services:
       - { objectName: qa-invitation-api-key, envName: INTERNAL_API_KEY }
       # Its own key at user-service, not bff-customer's.
       - { objectName: qa-invitation-user-service-token, envName: USER_SERVICE_TOKEN }
-  # The staff BFF. Identity id-bff-internal-qa (federated to ServiceAccount bff-internal in this namespace) with
-  # "Key Vault Secrets User" on kv-mckesson-onboard-qa.
-  bff-internal:
-    enabled: true
-    workloadIdentityClientId: 55583e84-3e78-47bd-a354-3cd3fe28efa8 # id-bff-internal-qa
-    config:
-      LOG_FORMAT: json
-      SERVICE_NAME: bff-internal
-      TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
-      COOKIE_SECURE: "true"
-      WEB_ORIGIN: https://mck.staging-bounteous.com
-      # As in dev, the staff BFF signs in through the CUSTOMER Okta app (one app for now): its redirect URI below
-      # must stay on that app, and qa-staff-okta-client-secret is a copy of qa-okta-client-secret (rotate both).
-      OKTA_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-      OKTA_CLIENT_ID: 0oa1ai26kun3lS96Q698
-      OKTA_REDIRECT_URI: https://mck.staging-bounteous.com/auth/callback
-      OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-      OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
-      OIDC_AUDIENCE: api://default
-      # A failed sign-in lands on the failure screen in the CUSTOMER app; a staff member with no role yet lands on
-      # web-internal's "role being set up" page.
-      LOGIN_FAILURE_URL: https://mck-customer.staging-bounteous.com/login/error?who=staff
-      STAFF_PENDING_URL: https://mck.staging-bounteous.com/role-pending
-      # Dev/QA-only email + password sign-in at /login/ba (ADR-0009).
-      PASSWORD_LOGIN: "true"
-      USER_SERVICE_URL: http://user-service:8003
-      # No WF_RUNNER_UI / TEMPORAL_UI_PROXY / WORKFLOW_RUNNER_URL: QA has no worker or Temporal yet.
-    # Its own session and service-token secrets (not bff-customer's).
-    secrets:
-      - { objectName: qa-database-url, envName: DATABASE_URL } # shared: same database
-      - { objectName: qa-staff-okta-client-secret, envName: OKTA_CLIENT_SECRET }
-      - { objectName: qa-staff-session-refresh-token-keys, envName: SESSION_REFRESH_TOKEN_KEYS }
-      - { objectName: qa-staff-service-token-private-key-pem, envName: SERVICE_TOKEN_PRIVATE_KEY_PEM }
-      - { objectName: qa-staff-service-token-kid, envName: SERVICE_TOKEN_KID }
-      # Its own caller key at user-service: qa-user-service-tokens (JSON) must hold a "bff-internal" entry.
-      - { objectName: qa-staff-user-service-token, envName: USER_SERVICE_TOKEN }
+  # bff-internal (the staff BFF) is in values-staff-qa.yaml, release onboarding-staff.
 
 # OFF, as in dev: migrations run as a one-off Job from the db-migrate image (infra/devops/jobs/db-migrate.yaml),
 # once the API pod is up (its Key Vault mount creates bff-customer-env, which the Job reads).
@@ -231,12 +186,13 @@ migration:
   enabled: false
 
 # The staff app's URL, baked into the web-customer image (deploy.yml, VITE_STAFF_APP_URL): the only origin the
-# customer sign-in hands staff over to. Must equal STAFF_APP_URL and internalIngress.host above.
+# customer sign-in hands staff over to. Must equal STAFF_APP_URL above and internalIngress.host in values-staff-qa.yaml.
 webCustomer:
   staffAppUrl: https://mck.staging-bounteous.com
 
+# web-internal's build settings, read by deploy.yml from this file (as in dev). It is switched on, and deployed, by
+# values-staff-qa.yaml (release onboarding-staff).
 webInternal:
-  enabled: true
   # UNUSED while customerRoutes is true: the web-internal build then takes the customer URL from https://<singleHost>.
   # Kept equal to it, so parking the customer app again (customerRoutes: false) needs no extra edit.
   customerAppUrl: https://mck-customer.staging-bounteous.com
