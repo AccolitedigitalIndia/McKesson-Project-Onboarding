@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import CheckConstraint, DateTime, Integer, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from mckesson_db.base import RuntimeBase, StandardColumns, retention_days_check
+from mckesson_db.base import RuntimeBase, RuntimeStandardColumns, retention_days_check
 
 # runtime.task.status values (CHECK ``task_status_ck``). A task is open while it is ``open`` or
 # ``in_progress``; ``done`` and ``cancelled`` are closed.
@@ -26,7 +27,7 @@ TASK_STATUSES = (*TASK_OPEN_STATUSES, "done", "cancelled")
 CASE_STATUSES = ("active", "on_hold", "postponed", "cancelled", "complete")
 
 
-class OnboardingCase(StandardColumns, RuntimeBase):
+class OnboardingCase(RuntimeStandardColumns, RuntimeBase):
     """One case. ``owner_user_uid`` is the internal user who works the case (NULL: unassigned).
 
     ``owning_tenant_uid`` is the internal tenant that works it (for example Provider Solutions);
@@ -61,7 +62,7 @@ class OnboardingCase(StandardColumns, RuntimeBase):
     )
 
 
-class Task(StandardColumns, RuntimeBase):
+class Task(RuntimeStandardColumns, RuntimeBase):
     """One piece of work the workflow asks a person (or a simulated system) to do on a case.
 
     ``for_role`` / ``for_user_type`` say who may take it; ``assigned_to`` is the person who has it
@@ -76,10 +77,12 @@ class Task(StandardColumns, RuntimeBase):
     outbox_action_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     queue_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     title: Mapped[str] = mapped_column(Text)
-    context: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    context: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     completion_event_type: Mapped[str | None] = mapped_column(Text)
     completion_event_status: Mapped[str | None] = mapped_column(Text)
-    completion_event_data: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    completion_event_data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb")
+    )
     status: Mapped[str] = mapped_column(Text, server_default=text("'open'"))
     priority: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     assigned_to: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
@@ -94,7 +97,7 @@ class Task(StandardColumns, RuntimeBase):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     for_role: Mapped[str | None] = mapped_column(Text)
     for_user_type: Mapped[str | None] = mapped_column(Text)
-    answers: Mapped[dict | None] = mapped_column(JSONB)
+    answers: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     __table_args__ = (
         CheckConstraint(

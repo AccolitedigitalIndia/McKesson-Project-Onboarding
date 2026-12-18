@@ -114,6 +114,25 @@ def _audit_column(cls: object, column: str) -> Mapped[uuid.UUID | None]:
     )
 
 
+class RuntimeStandardColumns(StandardColumns):
+    """The six standard columns for a ``runtime`` table (``RuntimeBase``).
+
+    ``created_by`` / ``updated_by`` are plain uuid columns here, with no ``ForeignKey``: the
+    ``onboard.user`` table they refer to is in ``Base.metadata``, not ``RuntimeBase.metadata``, so a
+    foreign key would make ``create_all``, flush ordering and model checks raise
+    ``NoReferencedTableError``. The database still enforces it (the foreign keys are in the
+    migrations, as the other runtime foreign keys are).
+    """
+
+    @declared_attr
+    def created_by(cls) -> Mapped[uuid.UUID | None]:
+        return mapped_column(UUID(as_uuid=True))
+
+    @declared_attr
+    def updated_by(cls) -> Mapped[uuid.UUID | None]:
+        return mapped_column(UUID(as_uuid=True))
+
+
 def retention_days_check() -> CheckConstraint:
     """``<table>_retention_days_ck``: a retention period, when set, is positive."""
     return CheckConstraint("retention_days IS NULL OR retention_days > 0", name="retention_days")
@@ -124,4 +143,12 @@ def one_of(column: str, values: type[StrEnum]) -> str:
     return f"{column} IN ({', '.join(repr(v.value) for v in values)})"
 
 
-__all__ = ["Base", "NAMING_CONVENTION", "StandardColumns", "one_of", "retention_days_check"]
+__all__ = [
+    "Base",
+    "NAMING_CONVENTION",
+    "RuntimeBase",
+    "RuntimeStandardColumns",
+    "StandardColumns",
+    "one_of",
+    "retention_days_check",
+]

@@ -4,15 +4,21 @@ Selected with `CASE_SOURCE=db`. Reads cases from `runtime.onboarding_case` and s
 `onboard.user` / `user_group` / `auth_group`. Assign writes `owner_user_uid` with one conditional
 UPDATE. Release is still refused (`not_supported`) until the workflow owns it. Fields the database
 does not hold yet take neutral values (no made-up estimates): priority `standard`, estimated value
-0, no blocker, no issues, no team progress.
+0, no go-live date, no blocker, no issues, no team progress, no last sync.
+
+The sales rep: the database has no opportunity owner yet. Until it does, a case's rep is the user
+who created it only when that user is an active Sales AE (`bd.sales_ae`) in the tenant that owns
+the case; otherwise the rep is unknown (None), never a system or service user's id.
 """
 
 from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from typing import Any
 
 from app.cases.records import CaseRecord, IncomingRecord, StaffRecord
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
@@ -35,7 +41,32 @@ log = get_logger(__name__)
 
 # A case is live while it is in onboarding. Maps to in_progress in the queue.
 LIVE_STATUSES = ("active", "on_hold", "postponed")
-ASSIGNABLE_GROUP = "onboarding.specialist"
+ASSIGNABLE_GROUP = StaffRole.onboarding_specialist.value
+SALES_REP_GROUP = StaffRole.bd_sales_ae.value
+
+
+def _ms(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 2)
+
+
+def _holds_group_in_owning_tenant(user_uid: Any, group_name: str) -> Any:
+    """EXISTS: `user_uid` is an active internal user holding `group_name` in the tenant that owns
+    the case (correlated to `OnboardingCase`)."""
+    return (
+        select(UserGroup.uid)
+        .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
+        .join(User, User.uid == UserGroup.user_uid)
+        .where(
+            UserGroup.user_uid == user_uid,
+            UserGroup.tenant_uid == OnboardingCase.owning_tenant_uid,
+            User.user_type == "internal",
+            User.status == "active",
+            AuthGroup.group_name == group_name,
+        )
+        .correlate(OnboardingCase)
+        .exists()
+    )
+
 
 _CASE_COLUMNS = (
     OnboardingCase.uid,
@@ -46,10 +77,13 @@ _CASE_COLUMNS = (
     OnboardingCase.created_by,
     OnboardingCase.owning_tenant_uid,
     Tenant.name.label("practice"),
+    _holds_group_in_owning_tenant(OnboardingCase.created_by, SALES_REP_GROUP).label(
+        "created_by_is_rep"
+    ),
 )
 
 
-def _case_query() -> Select:
+def _case_query() -> Select[Any]:
     """Every case that is not in the trash, with the customer practice's name."""
     return (
         select(*_CASE_COLUMNS)
@@ -81,23 +115,78 @@ def _status(raw: str) -> CaseStatus:
     return CaseStatus.in_progress
 
 
-def _staff_roles(names: Sequence[str]) -> tuple[StaffRole, ...]:
+def _staff_roles(names: Iterable[str]) -> tuple[StaffRole, ...]:
     valid = {r.value for r in StaffRole}
     return tuple(StaffRole(n) for n in dict.fromkeys(names) if n in valid)
 
 
-def _uuid_or_not_found(raw: str) -> uuid.UUID:
-    try:
-        return uuid.UUID(raw)
-    except (ValueError, TypeError):
-        raise CaseNotFoundError(raw) from None
+@dataclass
+class _Person:
+    name: str
+    email: str
+    groups: list[str] = field(default_factory=list)
+    tenants: set[uuid.UUID] = field(default_factory=set)
+    specialist_tenants: set[uuid.UUID] = field(default_factory=set)
 
 
-def _uuid_or_refused(raw: str, reason: str) -> uuid.UUID:
+def aggregate_staff(rows: Iterable[Mapping[str, Any]]) -> list[StaffRecord]:
+    """One `StaffRecord` per person from their (user, group, tenant) rows, whatever the order.
+
+    `assignable_tenant_uids` is every tenant where the person holds `onboarding.specialist`, so a
+    person in several internal tenants is offered for the cases of each one the database guard of
+    `assign_owner` accepts. `tenant_uid` is chosen deterministically: the first specialist tenant,
+    else the first tenant, by uuid.
+    """
+    people: dict[uuid.UUID, _Person] = {}
+    for r in rows:
+        person = people.setdefault(r["uid"], _Person(name=r["display_name"], email=r["email"]))
+        person.groups.append(r["group_name"])
+        person.tenants.add(r["tenant_uid"])
+        if r["group_name"] == ASSIGNABLE_GROUP:
+            person.specialist_tenants.add(r["tenant_uid"])
+    return [
+        StaffRecord(
+            id=str(uid),
+            name=str(p.name),
+            email=str(p.email),
+            roles=_staff_roles(sorted(p.groups)),
+            tenant_uid=min(p.specialist_tenants or p.tenants),
+            assignable_tenant_uids=frozenset(p.specialist_tenants),
+        )
+        for uid, p in sorted(people.items(), key=lambda item: (item[1].email.lower(), item[0]))
+    ]
+
+
+def to_case_record(r: Mapping[str, Any], today: date, open_tasks: int = 0) -> CaseRecord:
+    """A `runtime.onboarding_case` row (from `_case_query`) as the BFF's `CaseRecord`."""
+    started_on = r["started_at"].astimezone(UTC).date()
+    return CaseRecord(
+        id=str(r["uid"]),
+        number=r["opportunity_id"],
+        practice=r["practice"],
+        specialty="",
+        priority=CasePriority.standard,
+        estimated_value=0.0,
+        owner_id=str(r["owner_user_uid"]) if r["owner_user_uid"] else None,
+        # See the module docstring: the creator only when they are a Sales AE of the case's
+        # tenant, otherwise unknown.
+        sales_rep_id=str(r["created_by"]) if r["created_by_is_rep"] else None,
+        status=_status(r["status"]),
+        health=CaseHealth.on_track,
+        go_live=None,
+        days_in_queue=max((today - started_on).days, 0),
+        stages={fn: 0 for fn in WorkFunction},
+        waiting_party=WaitingOnParty.nobody,
+        tenant_uid=r["owning_tenant_uid"],
+        open_tasks=open_tasks,
+    )
+
+
+def _parse_uuid(raw: str) -> uuid.UUID | None:
     try:
         return uuid.UUID(raw)
-    except (ValueError, TypeError):
-        raise CaseActionRefusedError(reason) from None
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 async def _refusal_reason(db: AsyncSession, case_uid: uuid.UUID) -> str:
@@ -110,7 +199,7 @@ async def _refusal_reason(db: AsyncSession, case_uid: uuid.UUID) -> str:
         )
     ).first()
     if row is None or row.trashed_at is not None:
-        raise CaseNotFoundError(str(case_uid))
+        return "not_found"
     if row.status not in LIVE_STATUSES:
         return "not_live"
     return "unknown_assignee"
@@ -136,39 +225,15 @@ class DbCaseSource:
                         .join(User, User.uid == UserGroup.user_uid)
                         .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
                         .where(User.user_type == "internal", User.status == "active")
-                        .order_by(User.email)
+                        .order_by(User.email, User.uid, UserGroup.tenant_uid, AuthGroup.group_name)
                     )
                 )
                 .mappings()
                 .all()
             )
-        people: dict[uuid.UUID, dict[str, object]] = {}
-        for r in rows:
-            person = people.setdefault(
-                r["uid"],
-                {
-                    "name": r["display_name"],
-                    "email": r["email"],
-                    "groups": [],
-                    "tenant": r["tenant_uid"],
-                },
-            )
-            person["groups"].append(r["group_name"])  # type: ignore[attr-defined]
-        log.info(
-            "case_staff_read",
-            staff_count=len(people),
-            duration_ms=round((time.perf_counter() - started) * 1000, 2),
-        )
-        return [
-            StaffRecord(
-                id=str(uid),
-                name=str(p["name"]),
-                email=str(p["email"]),
-                roles=_staff_roles(p["groups"]),  # type: ignore[arg-type]
-                tenant_uid=p["tenant"],  # type: ignore[arg-type]
-            )
-            for uid, p in people.items()
-        ]
+        staff = aggregate_staff(rows)
+        log.info("case_staff_read", staff_count=len(staff), duration_ms=_ms(started))
+        return staff
 
     async def staff(self) -> Sequence[StaffRecord]:
         return await self._staff_rows()
@@ -183,42 +248,16 @@ class DbCaseSource:
             )
             open_tasks = await _open_task_counts(db)
         today = datetime.now(UTC).date()
-        cases = [self._case(r, today, open_tasks.get(r["uid"], 0)) for r in rows]
-        log.info(
-            "case_list_read",
-            case_count=len(cases),
-            duration_ms=round((time.perf_counter() - started) * 1000, 2),
-        )
+        cases = [to_case_record(r, today, open_tasks.get(r["uid"], 0)) for r in rows]
+        log.info("case_list_read", case_count=len(cases), duration_ms=_ms(started))
         return cases
-
-    @staticmethod
-    def _case(r: object, today: date, open_tasks: int = 0) -> CaseRecord:
-        started_on = r["started_at"].astimezone(UTC).date()  # type: ignore[index]
-        return CaseRecord(
-            id=str(r["uid"]),  # type: ignore[index]
-            number=r["opportunity_id"],  # type: ignore[index]
-            practice=r["practice"],  # type: ignore[index]
-            specialty="",
-            priority=CasePriority.standard,
-            estimated_value=0.0,
-            owner_id=str(r["owner_user_uid"]) if r["owner_user_uid"] else None,  # type: ignore[index]
-            sales_rep_id=str(r["created_by"]),  # type: ignore[index]
-            status=_status(r["status"]),  # type: ignore[index]
-            health=CaseHealth.on_track,
-            go_live=started_on,
-            days_in_queue=max((today - started_on).days, 0),
-            stages={fn: 0 for fn in WorkFunction},
-            waiting_party=WaitingOnParty.nobody,
-            tenant_uid=r["owning_tenant_uid"],  # type: ignore[index]
-            open_tasks=open_tasks,
-        )
 
     async def incoming(self) -> Sequence[IncomingRecord]:
         return []
 
     async def last_synced_at(self) -> datetime | None:
-        # No external sync yet: the read is live, so "now" is the honest answer.
-        return datetime.now(UTC)
+        # Nothing is synced from an outside system: the read is live, so there is no sync time.
+        return None
 
     async def identify(self, *, role: StaffRole, email: str) -> StaffRecord:
         wanted = email.strip().lower()
@@ -229,32 +268,40 @@ class DbCaseSource:
 
     async def assign_owner(self, case_id: str, owner_id: str, *, actor_id: str) -> CaseRecord:
         started = time.perf_counter()
-        case_uid = _uuid_or_not_found(case_id)
-        owner_uid = _uuid_or_refused(owner_id, "unknown_assignee")
-        actor_uid = _uuid_or_refused(actor_id, "refused")
+
+        def refused(reason: str, **extra: float) -> None:
+            log.warning(
+                "case_assign_refused",
+                case_id=case_id,
+                owner_id=owner_id,
+                actor_id=actor_id,
+                reason=reason,
+                duration_ms=_ms(started),
+                **extra,
+            )
+
+        case_uid = _parse_uuid(case_id)
+        if case_uid is None:
+            refused("invalid_id")
+            raise CaseNotFoundError(case_id)
+        owner_uid = _parse_uuid(owner_id)
+        if owner_uid is None:
+            refused("unknown_assignee")
+            raise CaseActionRefusedError("unknown_assignee")
+        actor_uid = _parse_uuid(actor_id)
+        if actor_uid is None:
+            refused("refused")
+            raise CaseActionRefusedError("refused")
+
         # The owner must be an active internal user with the onboarding.specialist group in the
         # tenant that owns the case. Checked inside the same UPDATE as the write.
-        owner_is_specialist = (
-            select(UserGroup.uid)
-            .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
-            .join(User, User.uid == UserGroup.user_uid)
-            .where(
-                UserGroup.user_uid == owner_uid,
-                UserGroup.tenant_uid == OnboardingCase.owning_tenant_uid,
-                User.user_type == "internal",
-                User.status == "active",
-                AuthGroup.group_name == ASSIGNABLE_GROUP,
-            )
-            .correlate(OnboardingCase)
-            .exists()
-        )
         assign = (
             update(OnboardingCase)
             .where(
                 OnboardingCase.uid == case_uid,
                 OnboardingCase.trashed_at.is_(None),
                 OnboardingCase.status.in_(LIVE_STATUSES),
-                owner_is_specialist,
+                _holds_group_in_owning_tenant(owner_uid, ASSIGNABLE_GROUP),
             )
             .values(owner_user_uid=owner_uid, updated_by=actor_uid)
             .execution_options(synchronize_session=False)
@@ -274,20 +321,17 @@ class DbCaseSource:
                     case_id=case_id,
                     owner_id=owner_id,
                     actor_id=actor_id,
-                    duration_ms=round((time.perf_counter() - started) * 1000, 2),
+                    duration_ms=_ms(started),
                 )
-                return self._case(row, datetime.now(UTC).date(), open_tasks)
+                return to_case_record(row, datetime.now(UTC).date(), open_tasks)
             await db.rollback()
             # Nothing changed: find out which precondition failed, for the caller.
+            lookup_started = time.perf_counter()
             reason = await _refusal_reason(db, case_uid)
-        log.warning(
-            "case_assign_refused",
-            case_id=case_id,
-            owner_id=owner_id,
-            actor_id=actor_id,
-            reason=reason,
-            duration_ms=round((time.perf_counter() - started) * 1000, 2),
-        )
+            lookup_ms = _ms(lookup_started)
+        refused(reason, lookup_ms=lookup_ms)
+        if reason == "not_found":
+            raise CaseNotFoundError(case_id)
         raise CaseActionRefusedError(reason)
 
     async def release(self, case_id: str, *, actor_id: str) -> CaseRecord:

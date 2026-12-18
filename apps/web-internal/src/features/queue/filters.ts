@@ -133,6 +133,11 @@ const HEALTH_RANK = { overdue: 0, at_risk: 1, on_track: 2 } as const;
 
 const packetsPending = (c: QueueCase) => c.packets.filter((p) => p.status !== "completed").length;
 
+/** The go-live date as a sort key: a case with no date yet sorts after every dated one. */
+function goLiveKey(c: QueueCase): string {
+  return c.goLiveDate ?? "￿";
+}
+
 /** Sort keys per column. Priority sorts by value, largest first. */
 export const SORT_VALUE: Record<string, (c: QueueCase) => string | number> = {
   practice: (c) => c.practice.toLowerCase(),
@@ -141,7 +146,7 @@ export const SORT_VALUE: Record<string, (c: QueueCase) => string | number> = {
   sla: (c) => HEALTH_RANK[c.health],
   age: (c) => -c.daysInQueue,
   blocker: (c) => blockerText(c) ?? "￿",
-  goLive: (c) => c.goLiveDate,
+  goLive: goLiveKey,
   next: (c) => c.nextAction.label,
   owner: (c) => ownerName(c),
   outcome: (c) => (c.outcome ? CASE_OUTCOME_LABELS[c.outcome] : ""),
@@ -166,7 +171,7 @@ export function sortCases(
     const x = value(a);
     const y = value(b);
     const order = x > y ? 1 : x < y ? -1 : 0;
-    return order * sign || a.goLiveDate.localeCompare(b.goLiveDate);
+    return order * sign || goLiveKey(a).localeCompare(goLiveKey(b));
   });
 }
 
