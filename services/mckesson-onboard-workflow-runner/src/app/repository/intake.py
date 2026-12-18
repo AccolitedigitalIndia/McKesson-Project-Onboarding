@@ -350,8 +350,9 @@ class IntakeRepository:
         # The reminders and expiries the earlier run scheduled must not arrive during the new run.
         await self.session.execute(
             text(
-                "UPDATE runtime.scheduled_event SET status = 'cancelled', updated_by = :sys "
-                "WHERE workflow_step_instance_uid = :i AND status = 'scheduled'"
+                "UPDATE runtime.scheduled_event SET status = 'cancelled', "
+                "paused_remaining_seconds = NULL, updated_by = :sys "
+                "WHERE workflow_step_instance_uid = :i AND status IN ('scheduled', 'paused')"
             ),
             {"sys": SYSTEM, "i": instance[0]},
         )

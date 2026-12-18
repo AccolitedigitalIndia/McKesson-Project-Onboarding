@@ -248,10 +248,10 @@ async def test_the_workflow_is_initialised_and_started_by_their_own_operations()
 
 
 def test_the_inbox_says_in_words_what_an_onboarding_operation_did() -> None:
-    from app.executor.senders.adapter import _answer_text
+    from app.executor.senders.adapter import answer_text
 
-    assert _answer_text("onboard.create_user", "created") == "Onboarding create user answered: done"
-    assert _answer_text("onboard.init_wf", "created") == "Onboarding init wf answered: done"
+    assert answer_text("onboard.create_user", "created") == "Onboarding create user answered: done"
+    assert answer_text("onboard.init_wf", "created") == "Onboarding init wf answered: done"
 
 
 async def test_valid_records_pass_and_raise_the_validated_event() -> None:
@@ -379,10 +379,10 @@ async def test_each_entity_answer_says_which_keys_it_recorded_and_never_a_value(
 
 
 def test_the_inbox_line_carries_the_note() -> None:
-    from app.executor.senders.adapter import _answer_text
+    from app.executor.senders.adapter import answer_text
 
     assert (
-        _answer_text("onboard.record_start_values", "created", "values: address, legal_name")
+        answer_text("onboard.record_start_values", "created", "values: address, legal_name")
         == "Onboarding record start values answered: done (values: address, legal_name)"
     )
-    assert _answer_text("hibcc.lookup", "found") == "HIBCC lookup answered: found"
+    assert answer_text("hibcc.lookup", "found") == "HIBCC lookup answered: found"

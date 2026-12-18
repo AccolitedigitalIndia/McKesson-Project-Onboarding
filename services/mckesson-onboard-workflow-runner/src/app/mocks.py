@@ -50,6 +50,9 @@ STAND_IN_TASKS = {
 }
 
 _registry: AdapterFactory | None = None
+# The operations the running app calls for real (``NPI_MODE=live``): never a mock, whatever the
+# simulated registry above says about their class.
+_live: frozenset[str] = frozenset()
 
 
 def _adapters() -> AdapterFactory:
@@ -57,6 +60,12 @@ def _adapters() -> AdapterFactory:
     if _registry is None:
         _registry = default_adapters("simulated", ServiceClients.unconnected())
     return _registry
+
+
+def set_live(operations: frozenset[str]) -> None:
+    """Tell the page which operations run against the real system. Called once at start-up."""
+    global _live
+    _live = operations
 
 
 def mock_reason(action_type: str, what: str | None) -> str | None:
@@ -67,6 +76,8 @@ def mock_reason(action_type: str, what: str | None) -> str | None:
     """
     if action_type == "call_adapter":
         key = what or ""
+        if key in _live:
+            return None
         is_mock = _adapters().is_mock(key)
         if is_mock is False:
             return None

@@ -152,7 +152,7 @@ The chart now creates `bff-customer-env` from Key Vault. Remove the hand-made Se
 ```powershell
 kubectl -n $ns delete secret bff-customer-env
 helm upgrade --install onboarding infra/devops/charts/onboarding -n $ns `
-  -f infra/devops/values/values-customer-okta-dev.yaml --set global.registry=$acr --set global.imageTag=$tag `
+  -f infra/devops/values/values-customer-okta-dev.yaml --set global.registry=$acr --set-string global.imageTag=$tag `
   --dry-run=server --hide-secret
 ```
 

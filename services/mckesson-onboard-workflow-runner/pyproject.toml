@@ -24,6 +24,11 @@ mckesson-onboard-workflow-engine = {path = "../../packages/python/mckesson-onboa
 mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
 # Kafka for the ingest process (app/ingest): connection settings, the consuming source, dead letters, replay.
 mckesson-onboard-kafka = {path = "../../packages/python/mckesson-onboard-kafka", develop = true}
+# Calls to third-party systems: transport, errors, retry, rate limit, exchange records (ADR-0011).
+mckesson-onboard-3party-integration-core = {path = "../../packages/python/mckesson-onboard-3party-integration-core", develop = true}
+# The Blob sink for the exchange archive (ADR-0011 D8); used only when INTEGRATION_AUDIT_ENABLED is true.
+mckesson-onboard-3party-integration-storage = {path = "../../packages/python/blob-storage/mckesson-onboard-3party-integration-storage", develop = true}
+temporalio = ">=1.9"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

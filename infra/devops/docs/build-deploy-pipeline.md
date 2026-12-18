@@ -36,7 +36,7 @@ of `dev`, or with `image_tag` set to redeploy a tag that is already in QA's regi
    environment's values file, so the browser and the API cannot disagree. The images are built per environment, not
    promoted: the web image has the environment's Okta app baked in.
 3. **deploy**: check every image exists for the tag, run the `db-migrate` Job, `helm upgrade --install onboarding ...
-   --set global.registry=... --set global.imageTag=<tag> --wait`, optionally seed, then `GET /api/health` and `/`
+   --set global.registry=... --set-string global.imageTag=<tag> --wait`, optionally seed, then `GET /api/health` and `/`
    through the public ingress. With Key Vault the Secret `bff-customer-env` is created by the API pod, so on a first
    install the migration runs after the release instead. That works because no readiness probe needs the schema
    (bff-customer's `/health` does not touch the database, user-service's `/ready` is `SELECT 1`, invitation-service

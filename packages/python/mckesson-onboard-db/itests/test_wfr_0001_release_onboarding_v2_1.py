@@ -42,6 +42,8 @@ CURRENT = (
     "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid WHERE w.workflow_key = 'onboarding_v2'"
 )
 USERS = 'SELECT count(*) FROM onboard."user"'
+# these tests are about release 1 (WFR_0001): they upgrade to it, not to the head (WFR_0002 and WFR_0003 follow it)
+RELEASE_1 = "WFR_0001"
 
 
 def _head() -> str:
@@ -89,7 +91,7 @@ async def _release_v1(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> N
     await _make_admin(engine)
     alembic("downgrade", revision_before("WFR_0001"))
     monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-    alembic("upgrade", "head")
+    alembic("upgrade", RELEASE_1)
 
 
 @pytest.mark.parametrize("flag", [None, "", "false", "0"])
@@ -103,7 +105,7 @@ async def test_it_does_nothing_unless_the_flag_is_true(
             monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         else:
             monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", flag)
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1)
         assert await _versions(engine) == []
         async with engine.connect() as c:
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
@@ -122,7 +124,7 @@ async def test_the_flag_loads_and_publishes_version_1_in_any_environment_without
             users_before = await scalar(c, USERS)
         alembic("downgrade", revision_before("WFR_0001"))
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1)
         rows = await _versions(engine)
         assert len(rows) == 1
         version_no, status, sha, approved_by = rows[0]
@@ -152,14 +154,14 @@ async def test_without_an_admin_the_release_is_skipped_and_a_retry_loads_it(
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")  # no error
+        alembic("upgrade", RELEASE_1)  # no error
         assert await _versions(engine) == []
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == _head()
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == RELEASE_1
             assert await scalar(c, "SELECT count(*) FROM config.customer_type") == 0
         await _make_admin(engine)
         alembic("downgrade", before)
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(1, "published")]
     finally:
@@ -178,14 +180,14 @@ async def test_the_retry_job_path_stamps_back_and_upgrades_and_publishes_the_rel
         before = revision_before("WFR_0001")
         alembic("downgrade", before)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")  # no admin: skipped and recorded
+        alembic("upgrade", RELEASE_1)  # no admin: skipped and recorded
         assert await _versions(engine) == []
         await _make_admin(engine)
         alembic("stamp", before)  # moves the pointer only: no downgrade runs
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1)
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == _head()
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == RELEASE_1
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()
@@ -198,7 +200,7 @@ async def test_a_fresh_dev_database_creates_the_admin_and_publishes_the_release_
     try:
         await wipe_database()
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head", environment="dev", seed=True)
+        alembic("upgrade", RELEASE_1, environment="dev", seed=True)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(1, "published")]
         async with engine.connect() as c:
@@ -229,7 +231,7 @@ async def test_a_database_that_lost_the_system_user_gets_it_back_and_the_release
             )
             await c.execute(text('DELETE FROM onboard."user" WHERE uid = :u'), {"u": system_user})
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head", environment="dev", seed=True)
+        alembic("upgrade", RELEASE_1, environment="dev", seed=True)
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "published")]
         async with engine.connect() as c:
             row = (
@@ -295,7 +297,7 @@ async def test_running_it_again_changes_nothing_and_a_downgrade_keeps_the_workfl
         first = await _versions(engine)
         alembic("downgrade", revision_before("WFR_0001"))  # does nothing to the data
         assert await _versions(engine) == first
-        alembic("upgrade", "head")  # already published: skipped, no error
+        alembic("upgrade", RELEASE_1)  # already published: skipped, no error
         assert await _versions(engine) == first
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
@@ -317,7 +319,7 @@ async def test_a_release_never_overwrites_reference_data_that_already_exists(
                 {"s": wr.SYSTEM_USER},
             )
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")
+        alembic("upgrade", RELEASE_1)
         async with engine.connect() as c:
             assert (
                 await scalar(
@@ -337,8 +339,8 @@ def _local_scripts_for_version_2(tmp_path: Path) -> Path:
     shutil.copytree(wr.DEFAULT_SOURCE, source, ignore=shutil.ignore_patterns("__pycache__"))
     script = next((source / "v2").glob("100_*.sql"))
     sql = script.read_text(encoding="utf-8")
-    sql = re.sub(r"version_no\s*=\s*1\b", "version_no = 2", sql)
-    sql = sql.replace("w.uid, 1, 'draft'", "w.uid, 2, 'draft'")
+    sql = re.sub(r"version_no\s*=\s*\d+\b", "version_no = 2", sql)
+    sql = re.sub(r"w\.uid, \d+, 'draft'", "w.uid, 2, 'draft'", sql)
     script.write_text(sql, encoding="utf-8", newline="\n")
     return source
 
@@ -355,6 +357,9 @@ def _run_revision(sync_conn: Connection, revision_file: Path) -> None:
 async def _release_v2(
     engine: AsyncEngine, tmp_path: Path, *, replaces: int | None
 ) -> list[tuple[object, ...]]:
+    alembic(
+        "upgrade", "DOCT_0002"
+    )  # the schema the local scripts need (the owner of a document type)
     migrations = tmp_path / "migrations"
     (migrations / "versions").mkdir(parents=True)
     _, revision_file = wr.generate(
