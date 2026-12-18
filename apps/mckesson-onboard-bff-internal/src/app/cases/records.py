@@ -168,6 +168,7 @@ class CaseRecord:
     gpo: GpoInfo = field(default_factory=GpoInfo)
     mdm: MdmInfo = field(default_factory=MdmInfo)
     release_issues: int = 0  # Sales: enrichment differences to review (highlighted, not blocking)
+    open_tasks: int = 0  # the case's open workflow tasks (runtime.task: open or in progress)
     archived: CaseOutcome | None = None
     # When the next action on the case is due (the source says; None when nothing is dated).
     next_action_due: date | None = None
