@@ -2,7 +2,8 @@
 
 ``POST /outbox/{uid}/retry`` puts the action back in the queue with a clean attempt count. The
 executor sends it again (the row keeps its idempotency key, so the work is done once). 404: no
-such action. 409: it is not dead-lettered (only a dead letter is retried).
+such action, or one on a case the caller may not see (``app.visibility``). 409: it is not
+dead-lettered (only a dead letter is retried).
 """
 
 from __future__ import annotations
@@ -19,11 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.callers import BFF_INTERNAL
 from app.db import get_session
-from app.deps import needs_any, required_scope
+from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
 from app.permissions import RETRY
 from app.repository.intake import IntakeRepository
 from app.repository.outbox import OutboxRepository
+from app.visibility import build_viewer, case_visible
 
 log = get_logger(__name__)
 router = APIRouter(tags=["outbox"])
@@ -37,13 +39,14 @@ class Retried(BaseModel):
     status: str
 
 
-@router.post(
-    "/outbox/{action_id}/retry",
-    response_model=Retried,
-    dependencies=[Depends(needs_any(*RETRY))],
-)
+@router.post("/outbox/{action_id}/retry", response_model=Retried)
 @trusted_service_for(BFF_INTERNAL)
-async def retry_action(action_id: uuid.UUID, session: Session, scope: Scope) -> Retried:
+async def retry_action(
+    action_id: uuid.UUID,
+    session: Session,
+    scope: Scope,
+    person: Annotated[Actor | None, Depends(needs_any(*RETRY))],
+) -> Retried:
     repo = OutboxRepository(session)
     action = await repo.get(action_id)
     owner = (
@@ -55,6 +58,12 @@ async def retry_action(action_id: uuid.UUID, session: Session, scope: Scope) -> 
         # the same answer for an action that is not there and one the caller's tenants may not see
         if action is not None:
             log.warning("access_denied", reason="action_out_of_scope", outbox_uid=str(action_id))
+        raise ApiError(404, "action_not_found", "No such action")
+    # a department team lead holds task.reassign: they may retry only the actions of a case they
+    # may see (a case with, or once with, a task of their department), not any case of the tenant
+    viewer = await build_viewer(session, person, scope)
+    if not await case_visible(session, action.onboarding_case_uid, viewer):
+        log.warning("access_denied", reason="case_not_visible", outbox_uid=str(action_id))
         raise ApiError(404, "action_not_found", "No such action")
     if action.status != "dead_letter":
         raise ApiError(409, "action_not_dead_letter", f"The action is {action.status}")

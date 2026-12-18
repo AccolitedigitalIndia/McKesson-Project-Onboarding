@@ -123,3 +123,16 @@ class StaffRepository:
         if user_uid is None:
             return False
         return any(s.user_uid == user_uid for s in await self.with_role(role, scope))
+
+    async def roles_of(self, user_uid: uuid.UUID) -> frozenset[str]:
+        """The active roles the user holds in any tenant (a staff member's roles add together over
+        every internal tenant they belong to). Inactive roles count for nothing."""
+        rows = await self.session.execute(
+            text(
+                "SELECT DISTINCT g.group_name FROM onboard.user_group ug "
+                "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
+                "WHERE ug.user_uid = :u AND g.is_active"
+            ),
+            {"u": user_uid},
+        )
+        return frozenset(str(r[0]) for r in rows)

@@ -320,7 +320,7 @@ def _run_revision(sync_conn: Connection, revision_file: Path) -> None:
 
 
 async def _release_v2(
-    engine: AsyncEngine, tmp_path: Path, *, replaces: int | None
+    engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, replaces: int | None
 ) -> list[tuple[object, ...]]:
     # The schema the local scripts need (the owner of a document type, the start event gate). The
     # releases on the way (WFR_0002 publishes version 2, WFR_0003 deletes version 1) are not what
@@ -352,7 +352,7 @@ async def test_a_release_in_a_new_sprint_keeps_the_old_snapshot_published(
 ) -> None:
     try:
         await _release_v1(engine, monkeypatch)
-        rows = await _release_v2(engine, tmp_path, replaces=None)
+        rows = await _release_v2(engine, tmp_path, monkeypatch, replaces=None)
         assert [(r[0], r[1]) for r in rows] == [(1, "published"), (2, "published")]
         async with engine.connect() as c:
             assert await scalar(c, CURRENT) == 2
@@ -367,7 +367,7 @@ async def test_a_fix_in_the_same_sprint_retires_the_old_snapshot_and_keeps_its_r
     try:
         await _release_v1(engine, monkeypatch)
         before = (await _versions(engine))[0]
-        rows = await _release_v2(engine, tmp_path, replaces=1)
+        rows = await _release_v2(engine, tmp_path, monkeypatch, replaces=1)
         assert [(r[0], r[1]) for r in rows] == [(1, "retired"), (2, "published")]
         assert rows[0][2:] == before[2:]  # the old snapshot is untouched: same hash, same approver
         async with engine.connect() as c:

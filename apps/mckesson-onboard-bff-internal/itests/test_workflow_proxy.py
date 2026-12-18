@@ -227,6 +227,34 @@ async def test_the_outbox_retry_needs_its_permission(
     assert worker[0].url.path == f"/outbox/{TASK}/retry"
 
 
+async def test_assign_and_the_case_view_routes_need_their_permissions(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "queue.view_own")  # may read, may not assign or edit views
+    sign_in()
+    assert (await client.get(f"/workflow/cases/{TASK}/view")).status_code == 200
+    assert worker[-1].url.path == f"/cases/{TASK}/view"
+    body = {"assigned_user_uid": TASK}
+    assign = f"/workflow/tasks/{TASK}/assign"
+    assert (await client.post(assign, json=body, headers=ORIGIN)).status_code == 403
+    assert (await client.get("/workflow/case-views")).status_code == 403
+    await _grant(engine, EMAIL, "task.reassign", "roles.manage")
+    assert (await client.post(assign, json=body, headers=ORIGIN)).status_code == 200
+    assert worker[-1].url.path == f"/tasks/{TASK}/assign"
+    assert json.loads(worker[-1].content) == body
+    assert (await client.get("/workflow/case-views/credit")).status_code == 200
+    draft = "/workflow/case-views/credit/draft"
+    put = await client.put(draft, json={"name": "x"}, headers=ORIGIN)
+    assert put.status_code == 200 and worker[-1].url.path == "/case-views/credit/draft"
+    publish = await client.post("/workflow/case-views/credit/publish", headers=ORIGIN)
+    assert publish.status_code == 200
+    assert (await client.get("/workflow/case-views/a.b")).status_code == 404
+
+
 async def test_the_configurator_needs_its_permission_and_stays_on_its_own_routes(
     client: AsyncClient,
     engine: AsyncEngine,
