@@ -32,6 +32,11 @@ WORKDIR /srv/packages/python/mckesson-onboard-authz-core
 COPY packages/python/mckesson-onboard-authz-core/pyproject.toml packages/python/mckesson-onboard-authz-core/README.md ./
 COPY packages/python/mckesson-onboard-authz-core/src ./src
 
+# The scheduled jobs (MPL-1172): the runner's job activity calls onboard_jobs.runner.run_job.
+WORKDIR /srv/packages/python/mckesson-onboard-jobs
+COPY packages/python/mckesson-onboard-jobs/pyproject.toml packages/python/mckesson-onboard-jobs/README.md ./
+COPY packages/python/mckesson-onboard-jobs/src ./src
+
 WORKDIR /srv/services/mckesson-onboard-workflow-runner
 COPY services/mckesson-onboard-workflow-runner/pyproject.toml services/mckesson-onboard-workflow-runner/poetry.lock ./
 RUN poetry install --only main --no-root --no-ansi
@@ -39,7 +44,7 @@ RUN poetry install --only main --no-root --no-ansi
 # check below can import it the same way the runtime does.
 COPY packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 # Fail the build, not the container start, if an editable install of a shared package drifts.
-RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, mckesson_logging"
+RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, onboard_jobs.registry, mckesson_logging"
 
 
 FROM python:3.11-slim AS runtime
@@ -55,7 +60,8 @@ RUN groupadd --system --gid 1001 onboard \
 
 WORKDIR /srv/services/mckesson-onboard-workflow-runner
 COPY --from=builder --chown=onboard:onboard /srv/services/mckesson-onboard-workflow-runner/.venv ./.venv
-# The editable installs of mckesson_db, workflow_engine and authz_core point here.
+# The editable installs of mckesson_db, workflow_engine, authz_core and onboard_jobs point here.
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-jobs/src /srv/packages/python/mckesson-onboard-jobs/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-db/src /srv/packages/python/mckesson-onboard-db/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-workflow-engine/src /srv/packages/python/mckesson-onboard-workflow-engine/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-authz-core/src /srv/packages/python/mckesson-onboard-authz-core/src

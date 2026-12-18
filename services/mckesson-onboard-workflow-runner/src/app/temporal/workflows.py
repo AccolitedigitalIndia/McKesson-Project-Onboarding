@@ -23,6 +23,7 @@ with workflow.unsafe.imports_passed_through():
         EVALUATE_ACTIVITY,
         EXECUTE_ACTIVITY,
         EXECUTE_TIMEOUT_SECONDS,
+        RUN_JOB_ACTIVITY,
         WAKE_SIGNAL,
         EvaluationResult,
         TimerSpec,
@@ -66,6 +67,33 @@ class HelloWorkflow:
         return await workflow.execute_activity(
             say_hello, name, start_to_close_timeout=timedelta(seconds=10)
         )
+
+
+# A scheduled job (packages/python/mckesson-onboard-jobs): one try per tick. A job that fails is
+# recorded in onboard.job_run by the job runner and the next tick runs it again; retrying inside a
+# tick would only start a second run row for the same failure.
+JOB_TIMEOUT = timedelta(minutes=15)
+JOB_RETRY = RetryPolicy(maximum_attempts=1)
+
+
+@workflow.defn
+class ScheduledJobWorkflow:
+    """One run of one scheduled job, started by its Temporal Schedule
+    (``app.temporal.scheduled_jobs``).
+
+    The input is the job's name and nothing else: what it reads and writes is in PostgreSQL, and
+    its settings are the worker's environment. The workflow fails when the job fails, so a failed
+    tick shows in the Temporal UI as well as in ``onboard.job_run``."""
+
+    @workflow.run
+    async def run(self, job: str) -> dict[str, int]:
+        counts: dict[str, int] = await workflow.execute_activity(
+            RUN_JOB_ACTIVITY,
+            job,
+            start_to_close_timeout=JOB_TIMEOUT,
+            retry_policy=JOB_RETRY,
+        )
+        return counts
 
 
 @workflow.defn

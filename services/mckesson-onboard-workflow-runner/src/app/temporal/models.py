@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 EVALUATE_ACTIVITY = "evaluate_and_apply"
 EXECUTE_ACTIVITY = "execute_action"
 DELIVER_ACTIVITY = "deliver_scheduled_event"
+RUN_JOB_ACTIVITY = "run_scheduled_job"
 WAKE_SIGNAL = "wake"
 
 # How long the workflow gives one send (the activity's start-to-close timeout). A row's claim lasts

@@ -17,7 +17,7 @@ from temporalio.worker import Worker
 from app.config import Settings, get_settings
 from app.temporal.activities import say_hello
 from app.temporal.client import connect
-from app.temporal.workflows import HelloWorkflow, OnboardingWorkflow
+from app.temporal.workflows import HelloWorkflow, OnboardingWorkflow, ScheduledJobWorkflow
 
 log = get_logger(__name__)
 
@@ -32,7 +32,7 @@ def build_worker(
     return Worker(
         client,
         task_queue=settings.temporal_task_queue,
-        workflows=[HelloWorkflow, OnboardingWorkflow],
+        workflows=[HelloWorkflow, OnboardingWorkflow, ScheduledJobWorkflow],
         activities=list(activities) if activities is not None else [say_hello],
     )
 

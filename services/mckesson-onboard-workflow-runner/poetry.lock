@@ -1589,6 +1589,30 @@ type = "directory"
 url = "../../packages/python/mckesson-onboard-db"
 
 [[package]]
+name = "mckesson-onboard-jobs"
+version = "0.1.0"
+description = "Scheduled jobs for the McKesson backends: a runner that records every run, and the jobs"
+optional = false
+python-versions = "^3.11"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+asyncpg = ">=0.30"
+fastapi = ">=0.115"
+mckesson-onboard-db = {path = "../mckesson-onboard-db", develop = true}
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+starlette = ">=0.40"
+structlog = ">=24.0"
+
+[package.source]
+type = "directory"
+url = "../../packages/python/mckesson-onboard-jobs"
+
+[[package]]
 name = "mckesson-onboard-workflow-engine"
 version = "0.1.0"
 description = "The workflow controller as a pure library: a function from a published snapshot and the state of one onboarding to a decision"
@@ -3441,4 +3465,4 @@ dev = ["pytest", "setuptools"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "5d56b48b59cae075e00cfe92ff7dea5e08f229e2e0c3a32fc4048bc89bddab59"
+content-hash = "ff0f8a2e171886367d1851b272a33a76870ba2db18239330905c101c373aa26b"

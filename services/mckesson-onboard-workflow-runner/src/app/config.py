@@ -71,6 +71,12 @@ class Settings:
     temporal_tls_cert_file: str = ""
     temporal_tls_key_file: str = ""
     temporal_api_key: str = field(default="", repr=False)
+    # Scheduled jobs (MPL-1172, packages/python/mckesson-onboard-jobs): a Temporal Schedule for each
+    # job, created when the worker starts. Off by default: a job writes to the database on a clock,
+    # so an environment opts in. The cron is in UTC; ``INACTIVE_USER_DAYS`` (the job's limit) is
+    # read from the environment by the job, not here.
+    scheduled_jobs_enabled: bool = False
+    inactive_users_cron: str = "0 2 * * *"
 
     @property
     def listen_dsn(self) -> str:
@@ -216,4 +222,6 @@ def get_settings() -> Settings:
         temporal_tls_cert_file=os.environ.get("TEMPORAL_TLS_CERT_FILE", "").strip(),
         temporal_tls_key_file=os.environ.get("TEMPORAL_TLS_KEY_FILE", "").strip(),
         temporal_api_key=os.environ.get("TEMPORAL_API_KEY", "").strip(),
+        scheduled_jobs_enabled=_flag("SCHEDULED_JOBS_ENABLED"),
+        inactive_users_cron=_text("INACTIVE_USERS_CRON", "0 2 * * *"),
     )
