@@ -207,11 +207,20 @@ class AssignmentAlerts:
         ).all()
         if not rows:
             return 0
-        calendar = await self._calendar()
+        try:
+            calendar = await self._calendar()
+        except Exception:
+            # a bad calendar or holiday row must not stop every alert: count in wall time
+            log.exception("assignment_calendar_unreadable", calendar=CALENDAR)
+            calendar = None
         raised = 0
         for r in rows:
             kind = TaskType(*r[4:])
-            if next_alert_at(r[1], r[2], kind, calendar) > now:
+            try:
+                if next_alert_at(r[1], r[2], kind, calendar) > now:
+                    continue
+            except Exception:
+                log.exception("task_alert_time_failed", task_id=str(r[0]), task_type=kind.code)
                 continue
             await self.session.execute(
                 text(
@@ -270,6 +279,7 @@ async def sweep(sessions: async_sessionmaker[AsyncSession]) -> tuple[int, int]:
     async with sessions() as session:
         alerts = AssignmentAlerts(session)
         released = await alerts.release_orphans()
+        await session.commit()  # the release stands even if the alerts below fail
         raised = await alerts.raise_due(datetime.now(UTC))
         await session.commit()
     if raised or released:

@@ -277,7 +277,7 @@ export function CaseViewAdminPage() {
           <TextButton onClick={() => void detail.refetch()}>{CASE_VIEWS.retry}</TextButton>
         </div>
       ) : (
-        <Editor detail={detail.data} />
+        <Editor key={detail.data.code} detail={detail.data} />
       )}
     </div>
   );

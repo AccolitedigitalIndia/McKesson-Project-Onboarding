@@ -10,6 +10,7 @@ and the event are saved together or not at all.
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import datetime
 from typing import Annotated, Any
@@ -436,6 +437,7 @@ async def assign_task(
     not another department's lead. 404: no such task, or one the caller may not see. 409: the task
     is not open. 422: not a department task, or the person is not an active internal user who holds
     the department's specialist role in the case's tenant. Nothing in the answer names a person."""
+    started = time.perf_counter()
     if person is None or person.uid is None:
         raise ApiError(400, "actor_required", "A signed-in person is required")
     repo = TaskRepository(session)
@@ -486,6 +488,7 @@ async def assign_task(
         assigned_by=str(person.uid),
         assignee_id=str(target) if target is not None else None,
         previous_assignee_id=str(previous) if previous is not None else None,
+        duration_ms=round((time.perf_counter() - started) * 1000),
     )
     updated = await repo.get(task_id)
     assert updated is not None

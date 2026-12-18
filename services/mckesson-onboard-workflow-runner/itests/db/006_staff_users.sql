@@ -46,3 +46,6 @@ FROM (VALUES
 ) AS x(user_uid, group_name)
 JOIN onboard.auth_group g ON g.group_name = x.group_name
 ON CONFLICT (user_uid, group_uid, tenant_uid) DO NOTHING;
+
+-- A test database is migrated down and up again, and ROLE_0001 deactivates a role someone holds on the way: the department team lead roles are active again for these users.
+UPDATE onboard.auth_group SET is_active = true WHERE group_name IN ('credit.team_lead', 'mdm.team_lead', 'gpo.team_lead', 'technology.team_lead', 'customer_success.team_lead');

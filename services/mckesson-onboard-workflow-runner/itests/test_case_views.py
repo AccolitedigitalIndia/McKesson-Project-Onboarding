@@ -165,3 +165,31 @@ async def test_sensitive_fields_unknown_headers_and_missing_permission_are_refus
     async with person(db, CREDIT_LEAD, scope) as lead:  # not an administrator
         assert (await lead.put("/case-views/credit/draft", json=ok)).status_code == 403
         assert (await lead.get("/case-views")).status_code == 403
+
+
+async def test_a_person_in_two_departments_sees_the_fields_of_both_templates(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "007-view-5")
+    await seeded(db)
+    scope = await owning_tenant(db, case)
+    await db.exec_driver_sql(
+        "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+        "SELECT ug.user_uid, m.uid, ug.tenant_uid FROM onboard.user_group ug "
+        "JOIN onboard.auth_group c ON c.uid = ug.group_uid AND c.group_name = 'credit.specialist' "
+        f"JOIN onboard.auth_group m ON m.group_name = 'mdm.specialist' "
+        f"WHERE ug.user_uid = '{CREDIT_SPECIALIST}' ON CONFLICT DO NOTHING"
+    )
+    task = await make_task(db, case, event_type=None, role="mdm.specialist")
+    await db.exec_driver_sql(
+        f"UPDATE runtime.task SET for_user_uid = '{CREDIT_SPECIALIST}' WHERE uid = '{task}'"
+    )
+    async with person(db, CREDIT_SPECIALIST, scope) as c:
+        response = await c.get(f"/cases/{case}/view")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    keys = {f["key"] for f in body["fields"]}
+    assert {"location_count", "services"} <= keys  # credit
+    assert "sap_account_number" in keys or "ship_to_confirmed" in keys  # mdm
+    assert body["header"]["own_progress"]["total"] == 1

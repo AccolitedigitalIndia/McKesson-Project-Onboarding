@@ -29,6 +29,8 @@ depends_on = None
 log = logging.getLogger("alembic.runtime.migration")
 
 _SYS = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+_MCKESSON_TENANT = "00000000-0000-0000-0000-000000010000"
+_PS_TENANT = "00000000-0000-0000-0000-000000020000"
 _NAMES = {
     "onboarding": "Onboarding",
     "credit": "Credit",
@@ -105,6 +107,30 @@ def _applies() -> bool:
     return (os.environ.get("APPLY_WORKFLOW_RELEASES") or "").strip().lower() == "true"
 
 
+def _restore_system_user(bind: sa.engine.Connection) -> None:
+    """The rows below name the system user ("Workflow engine") as their author, and the audit
+    foreign keys need it. A database that lost it (dev did) would fail on the first insert, and
+    WFR_0004 restores it only when it releases, so it is put back here exactly as WFR_0004 does."""
+    if bind.execute(sa.text('SELECT 1 FROM onboard."user" WHERE uid = :u'), {"u": _SYS}).first():
+        return
+    bind.execute(
+        sa.text(
+            'INSERT INTO onboard."user" (uid, user_type, email, display_name, status) '
+            "VALUES (:u, 'internal', 'workflow-engine@system.invalid', 'Workflow engine', 'disabled') "
+            "ON CONFLICT (uid) DO NOTHING"
+        ),
+        {"u": _SYS},
+    )
+    bind.execute(
+        sa.text(
+            "INSERT INTO onboard.user_tenant (user_uid, tenant_uid) SELECT :u, t.uid FROM onboard.tenant t "
+            "WHERE t.uid IN (:mck, :ps) ON CONFLICT (user_uid, tenant_uid) DO NOTHING"
+        ),
+        {"u": _SYS, "mck": _MCKESSON_TENANT, "ps": _PS_TENANT},
+    )
+    log.warning("system_user_restored migration=TASK_0004 user=%s", _SYS)
+
+
 def upgrade() -> None:
     if not _applies():
         log.warning(
@@ -114,6 +140,7 @@ def upgrade() -> None:
         )
         return
     bind = op.get_bind()
+    _restore_system_user(bind)
     for code, name, department, pattern, minutes in _TYPES:
         bind.execute(
             sa.text(

@@ -18,8 +18,12 @@ team lead role.
   them a role holds nothing and gets no session, so a lead could assign a task to a person who
   cannot sign in.
 
-The downgrade drops ``task_type`` and the index, removes the mapping, and removes the roles only if
-nobody holds them.
+The upgrade only adds: a team lead role an administrator deactivated stays deactivated, and a
+mapping already there is left as it is. The downgrade drops ``task_type`` and the index, removes the
+team leads' mapping and the specialists' two mappings, and removes the team lead roles only if
+nobody holds them. ``auth_group_permission`` has no author or date column, so the downgrade cannot
+tell a mapping this migration made from one an administrator made before it: it removes both, which
+puts the database back as ROLE_0003 left it (the next migration down expects that).
 
 Revision ID: TASK_0001
 Revises: WFR_0004
@@ -70,7 +74,7 @@ def upgrade() -> None:
         bind.execute(
             sa.text(
                 "INSERT INTO onboard.auth_group (group_name, description, role_type) "
-                "VALUES (:n, :d, 'internal') ON CONFLICT (group_name) DO UPDATE SET is_active = true"
+                "VALUES (:n, :d, 'internal') ON CONFLICT (group_name) DO NOTHING"
             ),
             {"n": f"{department}.team_lead", "d": _DESCRIPTIONS[department]},
         )

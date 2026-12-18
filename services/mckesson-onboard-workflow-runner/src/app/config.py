@@ -114,9 +114,6 @@ class Settings:
     audit: AuditConfig = field(default_factory=AuditConfig)
     # Temporal (ADR-0010, spike): the worker that runs the workflows and activities, in this
     # process. Off by default: nothing runs on Temporal yet, and a worker needs a server.
-    # How often the worker looks for department tasks that wait too long for an assignee, and for
-    # assignees who left (seconds; 0: never). See ``app/task_types.py``.
-    assignment_alert_seconds: float = 0.0
     temporal_enabled: bool = False
     temporal_address: str = "localhost:7233"
     temporal_namespace: str = "default"
@@ -136,6 +133,10 @@ class Settings:
     temporal_tls_cert_file: str = ""
     temporal_tls_key_file: str = ""
     temporal_api_key: str = field(default="", repr=False)
+    # How often the worker looks for department tasks that wait too long for an assignee, and for
+    # assignees who left (seconds, more than 0; 0 here means off, which ``ASSIGNMENT_ALERTS=false``
+    # sets). See ``app/task_types.py``.
+    assignment_alert_seconds: float = 0.0
 
     @property
     def listen_dsn(self) -> str:

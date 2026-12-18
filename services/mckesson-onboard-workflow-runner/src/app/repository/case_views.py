@@ -47,18 +47,16 @@ class CaseViewRepository:
         self.session = session
         self.actor = str(actor)
 
-    async def code_for_roles(self, roles: list[str]) -> str | None:
-        """The template of the first of ``roles`` (alphabetical) that has one."""
-        row = (
-            await self.session.execute(
-                text(
-                    "SELECT template_code FROM config.case_view_role "
-                    "WHERE role = ANY(CAST(:r AS text[])) ORDER BY role LIMIT 1"
-                ),
-                {"r": sorted(roles)},
-            )
-        ).first()
-        return None if row is None else str(row[0])
+    async def codes_for_roles(self, roles: list[str]) -> list[str]:
+        """The templates of all of ``roles`` that have one, each once (by role, alphabetical)."""
+        rows = await self.session.execute(
+            text(
+                "SELECT template_code FROM config.case_view_role "
+                "WHERE role = ANY(CAST(:r AS text[])) ORDER BY role"
+            ),
+            {"r": sorted(roles)},
+        )
+        return list(dict.fromkeys(str(r[0]) for r in rows))
 
     async def _fields(self, template_uid: uuid.UUID) -> list[FieldRow]:
         rows = await self.session.execute(
@@ -238,8 +236,9 @@ class CaseViewRepository:
             {"a": self.actor, "r": row_uid, "x": action, "n": json.dumps(new)},
         )
 
-    async def header(self, case_uid: uuid.UUID, department: str | None) -> dict[str, Any]:
-        """The values of every header field for a case (the template picks which to send)."""
+    async def header(self, case_uid: uuid.UUID, departments: list[str] | None) -> dict[str, Any]:
+        """The values of every header field for a case (the template picks which to send). With
+        ``departments``, ``own_progress`` counts the tasks of all of them."""
         row = (
             await self.session.execute(
                 text(
@@ -251,15 +250,16 @@ class CaseViewRepository:
             )
         ).one()
         progress: dict[str, int] | None = None
-        if department is not None:
+        if departments:
             done, total = (
                 await self.session.execute(
                     text(
                         "SELECT count(*) FILTER (WHERE status = 'done'), count(*) "
                         "FROM runtime.task WHERE onboarding_case_uid = :c "
-                        "AND split_part(for_role, '.', 1) = :d AND status <> 'cancelled'"
+                        "AND split_part(for_role, '.', 1) = ANY(CAST(:d AS text[])) "
+                        "AND status <> 'cancelled'"
                     ),
-                    {"c": case_uid, "d": department},
+                    {"c": case_uid, "d": departments},
                 )
             ).one()
             progress = {"done": int(done), "total": int(total)}

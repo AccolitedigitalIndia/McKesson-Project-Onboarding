@@ -140,42 +140,60 @@ async def case_view(
     if viewer.full or (viewer.uid is not None and owner == viewer.uid):
         header = await repo.header(case_id, None)
         shown = {k: v for k, v in header.items() if k != "own_progress"}
-        log.info("case_view_read", case_id=str(case_id), mode="full")
+        log.info(
+            "case_view_read",
+            case_id=str(case_id),
+            mode="full",
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
         return CaseViewOut(mode="full", case_id=case_id, header=shown)
-    code = await repo.code_for_roles(sorted(viewer.roles))
-    template = await repo.get(code, "published") if code else None
-    if template is None:
+    templates = [
+        t
+        for code in await repo.codes_for_roles(sorted(viewer.roles))
+        if (t := await repo.get(code, "published")) is not None
+    ]
+    if not templates:
         if viewer.departments:
             log.warning("case_view_missing", case_id=str(case_id))
             raise ApiError(404, "no_case_view", "No case view is set up for your role")
         # a role that addresses tasks by role alone (not a department): it may open the case it has
         # a task on (``case_condition``) and sees the plain header, no data fields
         header = await repo.header(case_id, None)
-        log.info("case_view_read", case_id=str(case_id), mode="header_only")
+        log.info(
+            "case_view_read",
+            case_id=str(case_id),
+            mode="header_only",
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
         return CaseViewOut(
             mode="department",
             case_id=case_id,
             header={k: header[k] for k in BASIC_HEADER},
             fields=[],
         )
-    header = await repo.header(case_id, template.department)
-    values = await repo.values(case_id, [f.key for f in template.fields])
+    # a person with roles in several departments sees the fields of all their templates
+    header_keys = list(dict.fromkeys(k for t in templates for k in t.header_fields))
+    fields = list({f.key: f for t in templates for f in t.fields}.values())
+    departments = sorted({t.department for t in templates if t.department})
+    template_code = ",".join(t.code for t in templates)
+    header = await repo.header(case_id, departments)
+    values = await repo.values(case_id, [f.key for f in fields])
     log.info(
         "case_view_read",
         case_id=str(case_id),
         mode="department",
-        template_code=template.code,
-        version_no=template.version_no,
+        template_code=template_code,
+        version_nos=[t.version_no for t in templates],
         duration_ms=round((time.perf_counter() - started) * 1000),
     )
     return CaseViewOut(
         mode="department",
         case_id=case_id,
-        template_code=template.code,
-        header={k: header[k] for k in template.header_fields if k in header},
+        template_code=template_code,
+        header={k: header[k] for k in header_keys if k in header},
         fields=[
             {"key": f.key, "label": f.label, "data_type": f.data_type, "value": values.get(f.key)}
-            for f in template.fields
+            for f in fields
         ],
     )
 
@@ -226,13 +244,20 @@ async def _check(repo: CaseViewRepository, header: list[str], keys: list[str]) -
 @router.put("/case-views/{code}/draft", response_model=TemplateOut)
 @trusted_service_for(BFF_INTERNAL)
 async def save_draft(code: str, body: DraftIn, session: Session, person: Manager) -> TemplateOut:
+    started = time.perf_counter()
     repo = _repo(session, person)
     if await repo.get(code, "published") is None and await repo.get(code, "draft") is None:
         raise ApiError(404, "case_view_not_found", "No such case view")
     await _check(repo, body.header_fields, body.fields)
     draft = await repo.save_draft(code, body.name, body.header_fields, body.fields)
     await session.commit()
-    log.info("case_view_draft_saved", code=code, version_no=draft.version_no, fields=body.fields)
+    log.info(
+        "case_view_draft_saved",
+        code=code,
+        version_no=draft.version_no,
+        fields=body.fields,
+        duration_ms=round((time.perf_counter() - started) * 1000),
+    )
     out = _out(draft)
     assert out is not None
     return out
@@ -241,6 +266,7 @@ async def save_draft(code: str, body: DraftIn, session: Session, person: Manager
 @router.post("/case-views/{code}/publish", response_model=TemplateOut)
 @trusted_service_for(BFF_INTERNAL)
 async def publish(code: str, session: Session, person: Manager) -> TemplateOut:
+    started = time.perf_counter()
     repo = _repo(session, person)
     draft = await repo.get(code, "draft")
     if draft is None:
@@ -250,7 +276,12 @@ async def publish(code: str, session: Session, person: Manager) -> TemplateOut:
     published = await repo.publish(code)
     await session.commit()
     assert published is not None
-    log.info("case_view_published", code=code, version_no=published.version_no)
+    log.info(
+        "case_view_published",
+        code=code,
+        version_no=published.version_no,
+        duration_ms=round((time.perf_counter() - started) * 1000),
+    )
     out = _out(published)
     assert out is not None
     return out
