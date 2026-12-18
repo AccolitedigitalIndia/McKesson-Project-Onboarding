@@ -29,6 +29,21 @@ INVITATION_STEP_CODE = "S02"
 # from a rule (the customer type, a queue) once another internal group takes cases (ADR-0008).
 OWNING_TENANT = str(PROVIDER_SOLUTIONS_TENANT_UID)
 
+# A case that is not closed: the ones whose owner matters (cancelled and complete are history).
+_OPEN_CASE = "status IN ('active', 'on_hold', 'postponed')"
+# Who may own a case: an active internal user who holds an active role in the tenant that works the
+# case. Revoking the role, removing the tenant membership (it deletes the role rows), disabling the
+# user and deactivating the role all end it. ``assign_owner`` and ``release_unqualified_owners``
+# both use it, so a case is never given to someone it would at once be taken from. ``{owner}`` and
+# ``{tenant}`` are SQL expressions for the user uid and the case's ``owning_tenant_uid``.
+_OWNER_QUALIFIES = (
+    'EXISTS (SELECT 1 FROM onboard."user" u WHERE u.uid = {owner} '
+    "AND u.user_type = 'internal' AND u.status = 'active' "
+    "AND EXISTS (SELECT 1 FROM onboard.user_group ug "
+    "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
+    "WHERE ug.user_uid = u.uid AND ug.tenant_uid = {tenant} AND g.is_active))"
+)
+
 
 @dataclass(frozen=True)
 class Definition:
@@ -57,6 +72,15 @@ class CaseRef:
 
     uid: uuid.UUID
     tenant_uid: uuid.UUID
+
+
+@dataclass(frozen=True)
+class ReleasedCase:
+    """An open case whose owner lost access: it has no owner now, so it is the Team Lead's."""
+
+    case_uid: uuid.UUID
+    former_owner_uid: uuid.UUID
+    tenant_uid: uuid.UUID  # the internal tenant that works the case (``owning_tenant_uid``)
 
 
 @dataclass(frozen=True)
@@ -525,20 +549,18 @@ class IntakeRepository:
     async def assign_owner(self, case: CaseRef, user_uid: uuid.UUID) -> uuid.UUID | None:
         """Make this internal user the owner of the case. Returns the earlier owner, if any.
 
-        Only an active internal user who holds a role and belongs to the case's own internal tenant
-        (``owning_tenant_uid``) can own it (422 ``owner_not_allowed`` otherwise). Being in the
-        super tenant is visibility, not membership of the tenant that works the case.
+        Only an active internal user who holds an active role in the case's own internal tenant
+        (``owning_tenant_uid``) can own it (422 ``owner_not_allowed`` otherwise): the rule
+        ``release_unqualified_owners`` keeps. Being in the super tenant is visibility, not
+        membership of the tenant that works the case.
         """
+        qualifies = _OWNER_QUALIFIES.format(
+            owner=":u",
+            tenant="(SELECT owning_tenant_uid FROM runtime.onboarding_case WHERE uid = :c)",
+        )
         ok = (
             await self.session.execute(
-                text(
-                    'SELECT 1 FROM onboard."user" u '
-                    "WHERE u.uid = :u AND u.user_type = 'internal' AND u.status = 'active' "
-                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug WHERE ug.user_uid = u.uid) "
-                    "AND EXISTS (SELECT 1 FROM onboard.user_tenant ut WHERE ut.user_uid = u.uid "
-                    "AND ut.tenant_uid = (SELECT owning_tenant_uid FROM runtime.onboarding_case "
-                    "WHERE uid = :c))"
-                ),
+                text(f"SELECT 1 WHERE {qualifies}"),
                 {"u": user_uid, "c": case.uid},
             )
         ).first()
@@ -562,6 +584,27 @@ class IntakeRepository:
             {"u": user_uid, "sys": SYSTEM, "c": case.uid},
         )
         return previous
+
+    async def release_unqualified_owners(self) -> list[ReleasedCase]:
+        """Take every open case from an owner who no longer may own it (AC8): their access was
+        removed, so the case has no owner and is the Team Lead's. One statement, so a case is never
+        half released. Returns what was released, by case; nothing is returned for a case that
+        still has a valid owner, so a second call releases nothing. Does not commit."""
+        qualifies = _OWNER_QUALIFIES.format(owner="owner_user_uid", tenant="owning_tenant_uid")
+        released = await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case c SET owner_user_uid = NULL, "
+                "updated_by = :sys, updated_at = now() "
+                "FROM (SELECT uid, owner_user_uid, owning_tenant_uid "
+                "FROM runtime.onboarding_case "
+                f"WHERE owner_user_uid IS NOT NULL AND owning_tenant_uid IS NOT NULL "
+                f"AND {_OPEN_CASE} AND NOT {qualifies} FOR UPDATE) old "
+                "WHERE c.uid = old.uid "
+                "RETURNING c.uid, old.owner_user_uid, old.owning_tenant_uid"
+            ),
+            {"sys": SYSTEM},
+        )
+        return sorted((ReleasedCase(r[0], r[1], r[2]) for r in released), key=lambda c: c.case_uid)
 
     async def add_external_ref(
         self,
