@@ -260,6 +260,8 @@ async def test_the_release_then_wfe_0011_give_the_start_event_its_final_rows(
     gate and shifts the first two rows."""
     try:
         await _release_v1(engine, monkeypatch)
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)  # the later releases are not under test
+        alembic("upgrade", "WFE_0011")
         async with engine.connect() as c:
             got = [
                 tuple(r)
@@ -355,11 +357,13 @@ def _run_revision(sync_conn: Connection, revision_file: Path) -> None:
 
 
 async def _release_v2(
-    engine: AsyncEngine, tmp_path: Path, *, replaces: int | None
+    engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, replaces: int | None
 ) -> list[tuple[object, ...]]:
-    alembic(
-        "upgrade", "DOCT_0002"
-    )  # the schema the local scripts need (the owner of a document type)
+    # The schema the local scripts need: the owner of a document type (DOCT_0002) and the start event's
+    # gate row, whose action type WFE_0011 allows. The flag is off: the later releases are not under test.
+    monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+    alembic("upgrade", "WFE_0011")
+    monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")  # the generated release itself runs with it
     migrations = tmp_path / "migrations"
     (migrations / "versions").mkdir(parents=True)
     _, revision_file = wr.generate(
@@ -381,7 +385,7 @@ async def test_a_release_in_a_new_sprint_keeps_the_old_snapshot_published(
 ) -> None:
     try:
         await _release_v1(engine, monkeypatch)
-        rows = await _release_v2(engine, tmp_path, replaces=None)
+        rows = await _release_v2(engine, tmp_path, monkeypatch, replaces=None)
         assert [(r[0], r[1]) for r in rows] == [(1, "published"), (2, "published")]
         async with engine.connect() as c:
             assert await scalar(c, CURRENT) == 2
@@ -396,7 +400,7 @@ async def test_a_fix_in_the_same_sprint_retires_the_old_snapshot_and_keeps_its_r
     try:
         await _release_v1(engine, monkeypatch)
         before = (await _versions(engine))[0]
-        rows = await _release_v2(engine, tmp_path, replaces=1)
+        rows = await _release_v2(engine, tmp_path, monkeypatch, replaces=1)
         assert [(r[0], r[1]) for r in rows] == [(1, "retired"), (2, "published")]
         assert rows[0][2:] == before[2:]  # the old snapshot is untouched: same hash, same approver
         async with engine.connect() as c:
