@@ -9,22 +9,16 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
-import httpx
 import pytest
-import pytest_asyncio
 from mckesson_db.workflow_constants import ActionType
 
-from app.channels import OUTBOX_CHANNEL
-from app.config import Settings
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.executor.factory import SenderFactory, default_factory
-from app.executor.outbox import notify_outbox, run_executor, scan_outbox
+from app.executor.outbox import scan_outbox
 from app.executor.senders.task import CreateTaskPayload, CreateTaskSender
-from app.main import create_app
-from app.runtime.inbox_signal import InboxSignal
 from itests.conftest import SYSTEM, World
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -396,67 +390,6 @@ async def test_two_executors_never_send_the_same_row(world: World) -> None:
 
 
 # ------------------------------------------------------------------------------ the signal
-@pytest_asyncio.fixture
-async def running(world: World, database_url: str) -> AsyncIterator[asyncio.Event]:
-    stop = asyncio.Event()
-    signal = InboxSignal(database_url, channel=OUTBOX_CHANNEL)
-    await signal.start()
-    task = asyncio.create_task(
-        run_executor(signal, world.sessions, default_factory(), fallback_seconds=60, stop=stop)
-    )
-    await asyncio.sleep(0.3)  # the first scan is done
-    yield stop
-    stop.set()
-    signal.wake()
-    await asyncio.wait_for(task, 5)
-    await signal.close()
-
-
-async def test_a_signal_wakes_the_executor_long_before_its_timer(
-    world: World, running: asyncio.Event
-) -> None:
-    """The fallback is 60 seconds, so only the signal can explain a send within a few."""
-    case = await world.case()
-    uid = await queue_row(world, case)
-    assert (await row(world, uid))["status"] == "pending", "nothing sends it by itself"
-    async with world.sessions() as session:
-        await notify_outbox(session)
-        await session.commit()
-
-    async def done() -> bool:
-        return bool((await row(world, uid))["status"] == "done")
-
-    assert await until(done), "the signal was not enough to send it"
-
-
-async def test_the_app_runs_the_executor_when_it_is_switched_on(
-    world: World, database_url: str
-) -> None:
-    case = await world.case()
-    settings = Settings(
-        database_url=database_url,
-        executor_enabled=True,
-        executor_fallback_scan_seconds=60,
-    )
-    app = create_app(settings)
-    async with app.router.lifespan_context(app):
-        uid = await queue_row(world, case)
-        async with world.sessions() as session:
-            await notify_outbox(session)
-            await session.commit()
-
-        async def done() -> bool:
-            return bool((await row(world, uid))["status"] == "done")
-
-        assert await until(done)
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            assert (await client.get("/ready")).status_code == 200
-
-
-def test_the_executor_is_off_by_default() -> None:
-    assert Settings(database_url="postgresql://x@localhost/db").executor_enabled is False
 
 
 async def test_a_send_that_runs_past_the_timeout_is_a_failed_attempt(world: World) -> None:

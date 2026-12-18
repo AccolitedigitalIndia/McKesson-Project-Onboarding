@@ -1155,11 +1155,13 @@ class QueueCase(BaseModel):
     owner: QueueStaffMember | None = None
     owner_is_me: bool = False
     reassigned: bool = False
-    sales_rep: str
+    # The sales rep's name; null when the case system does not know the rep.
+    sales_rep: str | None = None
     status: CaseStatus
     health: CaseHealth
     sla_paused: bool = False
-    go_live_date: date
+    # Null until the case has a go-live date.
+    go_live_date: date | None = None
     # When the case's next action is due; null when nothing on the case is dated.
     next_action_date: date | None = None
     days_in_queue: int

@@ -12,21 +12,16 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.callers import EVENT_SOURCE
-from app.config import Settings
-from app.main import create_app
 from app.repository.parameters import whole_number
 from app.runtime.claim import PendingEvent, claim
-from app.runtime.inbox import HandlerLeftWork, run_consumer, scan_inbox
+from app.runtime.inbox import HandlerLeftWork, scan_inbox
 from app.runtime.inbox_signal import InboxSignal
 from itests.conftest import SYSTEM, World
-from itests.helpers import TEST_TOKEN
 from testing.sql_files import SCRIPTS_DIR, statements
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -294,128 +289,12 @@ async def test_an_event_that_arrives_during_an_evaluation_sends_the_signal_again
 
 
 # ---------------------------------------------------------------- the consumer loop
-async def start_consumer(
-    world: World, database_url: str, handler: Recorder, fallback: float
-) -> tuple[InboxSignal, asyncio.Event, asyncio.Task[None]]:
-    signal = InboxSignal(database_url)
-    await signal.start()
-    stop = asyncio.Event()
-    task = asyncio.create_task(
-        run_consumer(
-            signal,
-            world.sessions,
-            handler,
-            fallback_seconds=fallback,
-            stop=stop,
-        )
-    )
-    return signal, stop, task
-
-
-async def stop_consumer(signal: InboxSignal, stop: asyncio.Event, task: asyncio.Task[None]) -> None:
-    stop.set()
-    signal.wake()
-    await asyncio.wait_for(task, 5)
-    await signal.close()
-
-
-async def test_the_consumer_scans_when_it_is_signalled_and_not_before(
-    world: World, database_url: str
-) -> None:
-    recorder = Recorder()
-    signal, stop, task = await start_consumer(world, database_url, recorder, fallback=60)
-    try:
-        await asyncio.sleep(0.3)  # the first scan found nothing, and nothing is on a timer
-        case = await world.case()
-        event = await world.event(case)  # stored, no signal: the consumer does not know
-        await asyncio.sleep(0.5)
-        assert recorder.calls == []
-        async with world.engine.begin() as conn:
-            await conn.exec_driver_sql(f"SELECT pg_notify('workflow_inbox', '{event}')")
-        assert await until(lambda: len(recorder.calls) == 1), "the signal made it scan the table"
-        assert recorder.calls[0][0] == case
-    finally:
-        await stop_consumer(signal, stop, task)
-
-
-async def test_the_consumer_finds_what_was_stored_while_it_was_not_running(
-    world: World, database_url: str
-) -> None:
-    case = await world.case()
-    await world.event(case)  # before the consumer exists: its signal went nowhere
-    recorder = Recorder()
-    signal, stop, task = await start_consumer(world, database_url, recorder, fallback=60)
-    try:
-        assert await until(lambda: len(recorder.calls) == 1)
-    finally:
-        await stop_consumer(signal, stop, task)
-
-
-async def test_the_fallback_timer_finds_an_event_whose_signal_was_lost(
-    world: World, database_url: str
-) -> None:
-    recorder = Recorder()
-    signal, stop, task = await start_consumer(world, database_url, recorder, fallback=0.3)
-    try:
-        await asyncio.sleep(0.2)
-        case = await world.case()
-        await world.event(case)  # no signal at all
-        assert await until(lambda: len(recorder.calls) == 1), "the timer scan found it"
-    finally:
-        await stop_consumer(signal, stop, task)
-
-
-async def test_the_consumer_stops_when_asked(world: World, database_url: str) -> None:
-    recorder = Recorder()
-    signal, stop, task = await start_consumer(world, database_url, recorder, fallback=60)
-    await asyncio.sleep(0.2)
-    await stop_consumer(signal, stop, task)
-    assert task.done() and task.exception() is None
 
 
 # ---------------------------------------------------------------- the whole way: API to controller
-async def test_an_event_posted_to_the_api_makes_the_controller_scan(
-    world: World, database_url: str
-) -> None:
-    """POST /events stores the event and signals. The fallback is 60 s, so only the signal can
-    explain the handler being called within a few seconds."""
-    case = await world.case()
-    recorder = Recorder()
-    settings = Settings(
-        database_url=database_url,
-        service_tokens={EVENT_SOURCE: TEST_TOKEN},
-        consumer_enabled=True,
-        fallback_scan_seconds=60,
-    )
-    app = create_app(settings, handler=recorder)
-    transport = httpx.ASGITransport(app=app)
-    async with app.router.lifespan_context(app):
-        assert await until(lambda: app.state.session_factory is not None)
-        await asyncio.sleep(0.3)  # the consumer's first scan is done
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://test", headers={"X-Service-Token": TEST_TOKEN}
-        ) as client:
-            response = await client.post(
-                "/events",
-                json={
-                    "event_type": "portal.customer.signed_in",
-                    "dedupe_key": f"e2e:{uuid.uuid4()}",
-                    "subject": {"onboarding_id": str(case)},
-                },
-            )
-        assert response.status_code == 202
-        assert response.json()["onboarding_case_uid"] == str(case)
-        assert await until(lambda: len(recorder.calls) == 1)
-    called_case, events = recorder.calls[0]
-    assert called_case == case
-    assert [e.inbox_uid for e in events] == [uuid.UUID(response.json()["inbox_uid"])]
-    assert events[0].event_type == "portal.customer.signed_in"
-    assert events[0].envelope["subject"] == {"onboarding_id": str(case)}
 
 
 # ---------------------------------------------------------------- switching it on
-def test_the_consumer_is_off_by_default() -> None:
-    assert Settings(database_url="postgresql://x@localhost/db").consumer_enabled is False
 
 
 # ------------------------------------------------------ the attempt limit is a config parameter

@@ -1,0 +1,45 @@
+# The workflow runner driven by Temporal (ADR-0010) on the dev cluster. UNTESTED in a cluster: it was written
+# against the local Temporal dev server only (see docs/temporal-operations.md for what is and is not verified).
+#
+# REQUIRED for a runner that does anything: the inbox consumer, the executor and the scheduler were removed, so
+# without this overlay the worker only serves HTTP. An overlay on values-workflow-dev.yaml, same release:
+#
+#   helm upgrade --install onboarding-workflow infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
+#     -f infra/devops/values/values-workflow-dev.yaml \
+#     -f infra/devops/values/values-workflow-temporal-dev.yaml \
+#     --set global.registry=... --set global.imageTag=<short SHA> --rollback-on-failure --timeout 10m
+#
+# Temporal replaced the inbox consumer, the action executor and the scheduler (removed in phase 10).
+# The worker still takes events through the event door (POST /events) and still runs the runner page.
+
+# Only the runner (the gRPC port) and bff-internal (the web UI) may reach the Temporal pods; see templates/network-policies.yaml.
+networkPolicies:
+  temporal:
+    enabled: true
+    release: temporal
+
+services:
+  workflow-runner:
+    config:
+      # `temporal` starts the workflows and, at start, wakes every open case so each gets its workflow
+      # (the cases' state is in PostgreSQL, so adopting one is only starting its workflow).
+      WORKER_ENGINE: temporal
+      # One namespace per environment (the namespace is the isolation boundary: histories, quotas, access).
+      TEMPORAL_NAMESPACE: onboard-dev
+      TEMPORAL_TASK_QUEUE: onboarding
+      # Self-hosted, in the same namespace as the runner (values-temporal-server-dev.yaml). TLS is OFF for the first
+      # dev test (decided 2026-12-17): the server is reachable only inside the cluster. For Temporal Cloud use
+      # <namespace>.<account>.tmprl.cloud:7233 and TEMPORAL_API_KEY instead.
+      TEMPORAL_ADDRESS: temporal-frontend.bounteous-mack-onboard-dev.svc.cluster.local:7233
+      TEMPORAL_TLS: "false"
+      # To turn mutual TLS on later: enable server.tls in values-temporal-server-dev.yaml, put the three
+      # certificates in the vault, add them to `secrets` here (a list in Helm values is replaced, not merged, so
+      # repeat the base file's two) and set:
+      #   TEMPORAL_TLS: "true"
+      #   TEMPORAL_TLS_CA_FILE: /mnt/secrets-store/dev-temporal-ca
+      #   TEMPORAL_TLS_CERT_FILE: /mnt/secrets-store/dev-temporal-client-cert
+      #   TEMPORAL_TLS_KEY_FILE: /mnt/secrets-store/dev-temporal-client-key
+      #   secrets: + { objectName: dev-temporal-ca, envName: TEMPORAL_CA_PEM } (and -client-cert, -client-key)
+      # The link on the runner page to a case's workflow in the Temporal web UI: the UI is served through the staff
+      # app at /temporal (bff-internal TEMPORAL_UI_PROXY, values-staff-dev.yaml).
+      TEMPORAL_UI_URL: https://mck.dev-bounteous.com/temporal

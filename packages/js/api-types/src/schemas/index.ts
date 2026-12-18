@@ -1,4 +1,20 @@
 export {
+  CaseViewDetailSchema,
+  CaseViewDraftInputSchema,
+  CaseViewErrorSchema,
+  CaseViewFieldSchema,
+  CaseViewSchema,
+  CaseViewSummarySchema,
+  CaseViewTemplateSchema,
+  type CaseView,
+  type CaseViewDetail,
+  type CaseViewDraftInput,
+  type CaseViewField,
+  type CaseViewSummary,
+  type CaseViewTemplate,
+} from "./caseView.js";
+
+export {
   AddressSchema,
   BusinessInfoSchema,
   ContactRoleEnum,

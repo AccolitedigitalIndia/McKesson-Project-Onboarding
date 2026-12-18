@@ -163,6 +163,9 @@ class InboxRow:
     onboarding_case_uid: uuid.UUID | None
     opportunity_id: str | None
     description: str | None
+    # the names (never the values) of the data fields and identifier types the event carried
+    values_sent: list[str]
+    identifiers_sent: list[str]
 
 
 @dataclass(frozen=True)
@@ -410,6 +413,7 @@ class ViewRepository:
             documents=documents,
             value_statuses={v.field_key: v.validation_status for v in values},
             decisions={d.kind: d.outcome for d in decisions},
+            decision_versions={d.kind: d.version_no for d in decisions},
             events_seen=frozenset(events),
             clocks=clocks,
             case_status=case.status if case else "active",
@@ -516,7 +520,13 @@ class ViewRepository:
         rows = await self.session.execute(
             text(
                 "SELECT i.uid, i.event_type, i.status, i.attempts, i.last_error, i.received_at, "
-                "i.onboarding_case_uid, c.opportunity_id, COALESCE(i.description, d.description) "
+                "i.onboarding_case_uid, c.opportunity_id, COALESCE(i.description, d.description), "
+                "CASE WHEN jsonb_typeof(i.payload->'values') = 'object' "
+                "THEN ARRAY(SELECT jsonb_object_keys(i.payload->'values')) "
+                "ELSE ARRAY[]::text[] END, "
+                "CASE WHEN jsonb_typeof(i.payload->'identifiers') = 'object' "
+                "THEN ARRAY(SELECT jsonb_object_keys(i.payload->'identifiers')) "
+                "ELSE ARRAY[]::text[] END "
                 "FROM runtime.event_inbox i "
                 "LEFT JOIN runtime.onboarding_case c ON c.uid = i.onboarding_case_uid "
                 "LEFT JOIN config.event_definition d ON d.uid = i.event_definition_uid "

@@ -43,6 +43,7 @@ from okta_client.archive_setup import ExchangeArchiveHandle, archive_hosts, star
 from app import __version__, demo_print
 from app.authz import build_interceptor
 from app.config import Settings, get_settings
+from app.idempotency import SentInvitations
 from app.routes.health import router as health_router
 from app.routes.invitations import router as invitations_router
 from app.user_service import UserServiceClient
@@ -83,6 +84,7 @@ def create_app(
             ),
         )
         app.state.user_service = user_service
+        app.state.sent_invitations = SentInvitations()
         archive: ExchangeArchiveHandle | None = None
         sink = exchange_sink
         if sink is None and resolved.okta_archive_enabled:

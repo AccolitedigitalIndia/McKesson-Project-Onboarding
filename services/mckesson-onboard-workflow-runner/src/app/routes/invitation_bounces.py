@@ -27,13 +27,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.callers import BFF_CUSTOMER
 from app.db import get_session
 from app.repository.intake import IntakeRepository
-from app.runtime.intake import accept_event
-from app.schemas import EventIn, InvitationBounceIn, InvitationBounceOut, Subject
+from app.runtime.bounces import INVITATION_BOUNCED_EVENT, raise_bounce
+from app.schemas import InvitationBounceIn, InvitationBounceOut
 
 log = get_logger(__name__)
 router = APIRouter(tags=["events"])
 
-INVITATION_BOUNCED_EVENT = "okta.invitation.bounced"
+# kept here for the routes and tests that import it; the event is raised in ``runtime/bounces.py``
+__all__ = ["INVITATION_BOUNCED_EVENT", "router"]
 
 
 @router.post("/invitation-bounces", response_model=InvitationBounceOut)
@@ -48,22 +49,13 @@ async def post_invitation_bounce(
     stored). Repeating a bounce is safe: each case's key is the same, so it is counted once."""
     began = time.monotonic()
     repo = IntakeRepository(session)
-    cases = await repo.cases_awaiting_invitation(body.user_uid, body.occurred_at)
-    new = 0
-    for case_uid in cases:
-        accepted = await accept_event(
-            repo,
-            EventIn(
-                event_type=INVITATION_BOUNCED_EVENT,
-                dedupe_key=f"{body.okta_event_id}:{case_uid}",
-                occurred_at=body.occurred_at,
-                subject=Subject(onboarding_id=case_uid),
-            ),
-            request.app.state.action_factory,
-            commit=False,
-            description="Invitation email bounced",
-        )
-        new += 0 if accepted.duplicate else 1
+    cases, new = await raise_bounce(
+        repo,
+        request.app.state.action_factory,
+        user_uid=body.user_uid,
+        okta_event_id=body.okta_event_id,
+        occurred_at=body.occurred_at,
+    )
     await session.commit()
     log.info(
         "invitation_bounce_routed",

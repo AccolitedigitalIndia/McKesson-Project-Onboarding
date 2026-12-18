@@ -69,6 +69,7 @@ variable "postgresql" {
     administrator_password_version = optional(number)
     password_auth_enabled          = optional(bool, true)
     active_directory_auth_enabled  = optional(bool, false)
+    allowed_extensions             = optional(list(string))
     databases = optional(map(object({
       charset   = optional(string, "UTF8")
       collation = optional(string, "en_US.utf8")
@@ -93,6 +94,13 @@ variable "storage_archive" {
     allowed_ip_ranges         = optional(list(string), [])
     allowed_subnets           = optional(list(string), [])
     containers                = optional(list(string), [])
+    lifecycle_rules = optional(list(object({
+      name              = string
+      prefix            = string
+      cold_after_days   = number
+      cold_tier         = optional(string, "cold")
+      delete_after_days = optional(number, 0)
+    })), [])
   })
 }
 

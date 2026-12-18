@@ -56,4 +56,8 @@ github_deploy = {
   repository = "AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083"
   refs       = ["refs/heads/dev"]
   namespace  = "bounteous-mack-onboard-dev"
+
+  # So the pipeline can create Temporal's role and databases (infra/devops/scripts/temporal-db.sh). After the apply,
+  # set TEMPORAL_DB_ADMIN in infra/devops/environments/dev.conf to this identity's name.
+  postgresql_admin = true
 }
