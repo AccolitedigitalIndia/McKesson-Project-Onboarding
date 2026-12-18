@@ -44,9 +44,9 @@ An Okta failure answers a status and a `detail` of `{code, message, retryable, r
 (retryable), 502 `okta_unavailable` (retryable), 502 `okta_misconfigured` (this service's
 credentials or scopes), 503 `okta_user_limit_reached` (the org's licensed active users) or 502
 `okta_request_failed` (anything else). The user stays `invited`; when `retryable`, sending the
-same request again resumes: it finds the `invited` user and the Okta user the
-failed attempt created (STAGED: activate it; PROVISIONED: re-send the email). An address that
-already has an account is given the tenant (see above) or answers 409.
+same request again resumes: it finds the `invited` user that has no Okta status yet, or the
+Okta user the failed attempt created (STAGED: activate it; PROVISIONED: re-send the email). An
+address that already has an account is given the tenant (see above) or answers 409.
 
 Repeats: both calls take an optional `Idempotency-Key` header (the workflow runner sends its outbox
 row's key). Once a key has sent the email, the same key for the same address sends nothing more and
@@ -377,6 +377,38 @@ async def _invite_pending(
     return invited, "invited"
 
 
+def _never_reached_okta(existing: UserRecord) -> bool:
+    """An `invited` person whose invitation never got to Okta (no Okta status is recorded).
+
+    The record is made `invited` before Okta is called, so a failed first send leaves exactly
+    this: nobody has been emailed, and a repeat of the request must deliver, not answer 409.
+    """
+    return (
+        existing.status == INVITED
+        and existing.addon_info is not None
+        and existing.addon_info.okta_status is None
+    )
+
+
+async def _resume_undelivered(
+    users: UserServiceClient, existing: UserRecord, body: InvitationCreate
+) -> tuple[UserRecord, Action]:
+    """Finish an invitation an Okta failure left undelivered: the tenant, then the email."""
+    try:
+        await users.add_tenant(
+            existing.uid, tenant_uid=body.tenant_uid, tenant_code=body.tenant_code
+        )
+    except AlreadyMemberError:
+        pass  # the failed attempt already linked them
+    except InvalidTenantError:
+        log.warning("invitation_rejected", reason="invalid_tenant", **_tenant_log_fields(body))
+        raise HTTPException(422, "tenant is not an active customer tenant") from None
+    except UserServiceError as exc:
+        raise _user_service_failed("tenant_link_failed", exc) from exc
+    log.info("invitation_resumed", user_uid=str(existing.uid))
+    return existing, "invited"
+
+
 async def _handle_existing(
     users: UserServiceClient, existing: UserRecord, body: InvitationCreate
 ) -> tuple[UserRecord, Action]:
@@ -390,6 +422,8 @@ async def _handle_existing(
     if existing.status not in (INVITED, ACTIVE):
         log.info("invitation_ignored", reason="account_disabled", user_uid=str(existing.uid))
         return existing, "ignored"
+    if _never_reached_okta(existing):
+        return await _resume_undelivered(users, existing, body)
     try:
         linked = await users.add_tenant(
             existing.uid, tenant_uid=body.tenant_uid, tenant_code=body.tenant_code

@@ -380,6 +380,32 @@ def test_an_okta_failure_for_a_pending_contact_leaves_them_invited_for_a_resend(
     assert len(env.users.invites()) == 1, "recorded first, as for a new address"
 
 
+def test_a_repeated_invitation_after_a_failed_okta_send_delivers_instead_of_409(env: Env) -> None:
+    """The failed first send left them `invited` with no Okta status: nobody was emailed."""
+    env.users.existing = {
+        **user_json(status="invited", tenant=TENANT),
+        "addon_info": {"is_primary": False, "okta_status": None},
+    }
+
+    response = env.invite(tenant_uid=TENANT)
+
+    assert response.status_code == 202
+    assert any(path.endswith("/lifecycle/activate") for _, path in okta_paths(env))
+
+
+def test_an_invited_user_with_an_okta_status_asked_for_the_same_tenant_is_still_a_409(
+    env: Env,
+) -> None:
+    env.users.existing = {
+        **user_json(status="invited", tenant=TENANT),
+        "addon_info": {"is_primary": False, "okta_status": "PROVISIONED"},
+    }
+
+    assert_already_member(env.invite(tenant_uid=TENANT))
+
+    assert env.okta_calls == []
+
+
 def test_a_pending_contact_response_says_nothing_about_the_person(env: Env) -> None:
     env.users.existing = user_json(email="secret@example.com", status="pending_approval")
 
