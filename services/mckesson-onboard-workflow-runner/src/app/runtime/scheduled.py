@@ -178,17 +178,24 @@ async def run_scheduler(
     last_alert: float | None = None
     while not stop.is_set():
         began = time.monotonic()
+        delivered, released = 0, 0
         try:
             delivered = await deliver_due(sessions, factory)
             # nothing retries or clears a ``failed`` row, so the alert repeats on its own clock
             if last_alert is None or began - last_alert >= alert_every_seconds:
                 await alert_overdue(sessions, overdue_grace_seconds)
                 last_alert = began
-            # a case whose owner lost access goes back to the Team Lead (AC8)
+            passed = True
+        except Exception:
+            passed = False
+            log.exception("scheduler_pass_failed")  # the database is unreachable, most likely
+        # A case whose owner lost access goes back to the Team Lead (AC8). Its own step: a fault in
+        # delivering or alerting must not keep it from running, nor it from reporting them.
+        try:
             released = await release_cases_of_lost_owners(sessions)
         except Exception:
-            log.exception("scheduler_pass_failed")  # the database is unreachable, most likely
-        else:
+            log.exception("owner_release_failed")
+        if passed:
             (log.info if delivered or released else log.debug)(
                 "scheduler_passed",
                 delivered=delivered,

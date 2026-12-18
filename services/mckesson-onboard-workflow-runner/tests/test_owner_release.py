@@ -85,3 +85,60 @@ async def test_nothing_released_commits_nothing_and_logs_no_info_event(
     assert released == 0
     assert session.commits == 0
     assert [e for e in logs if e["log_level"] == "info"] == []
+
+
+# ------------------------------------------------ the scheduler runs the release on its own
+async def _one_pass(monkeypatch: pytest.MonkeyPatch, *, deliver: Any, release: Any) -> list[str]:
+    """Run ``run_scheduler`` for exactly one pass; return the events it logged."""
+    import asyncio
+
+    from app.runtime import scheduled
+
+    stop = asyncio.Event()
+
+    async def _release(sessions: Any) -> int:
+        stop.set()  # the release is the last step of a pass: one pass is enough
+        return await release(sessions)
+
+    monkeypatch.setattr(scheduled, "deliver_due", deliver)
+    monkeypatch.setattr(scheduled, "release_cases_of_lost_owners", _release)
+
+    async def _alert(sessions: Any, grace: float) -> tuple[int, int]:
+        return 0, 0
+
+    monkeypatch.setattr(scheduled, "alert_overdue", _alert)
+    with structlog.testing.capture_logs() as logs:
+        await asyncio.wait_for(
+            scheduled.run_scheduler(None, None, interval_seconds=0.01, stop=stop),  # type: ignore[arg-type]
+            timeout=5,
+        )
+    return [e["event"] for e in logs]
+
+
+async def test_a_failing_delivery_does_not_stop_the_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def broken_deliver(*args: Any, **kwargs: Any) -> int:
+        raise RuntimeError("the due-events query failed")
+
+    async def release(sessions: Any) -> int:
+        return 1
+
+    events = await _one_pass(monkeypatch, deliver=broken_deliver, release=release)
+    assert "scheduler_pass_failed" in events  # the delivery failure is still reported
+    # the release ran (it is what stopped the loop) and the pass did not end before it
+
+
+async def test_a_failing_release_is_logged_by_name_and_keeps_the_delivered_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def deliver(*args: Any, **kwargs: Any) -> int:
+        return 3
+
+    async def broken_release(sessions: Any) -> int:
+        raise RuntimeError("the release failed")
+
+    events = await _one_pass(monkeypatch, deliver=deliver, release=broken_release)
+    assert "owner_release_failed" in events
+    assert "scheduler_passed" in events  # what was delivered is still reported
+    assert "scheduler_pass_failed" not in events
