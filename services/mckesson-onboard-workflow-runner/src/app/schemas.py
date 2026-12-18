@@ -223,11 +223,23 @@ class InvitationBounceOut(BaseModel):
 
 
 class EventAccepted(BaseModel):
-    inbox_uid: uuid.UUID
-    status: Literal["accepted", "duplicate"]
+    # None for an "ignored" event: a cancelled timer is not stored.
+    inbox_uid: uuid.UUID | None
+    status: Literal["accepted", "duplicate", "ignored"]
     # None until the event can be tied to an onboarding (it may arrive before its start event).
     onboarding_case_uid: uuid.UUID | None
     # True when this event created the onboarding.
     started: bool
     # The tenant of the onboarding (None while the event is not tied to one).
     tenant_uid: uuid.UUID | None = None
+
+
+class TimerEventIn(BaseModel):
+    """What the timer-listener sends for one due Service Bus message: the three ids the runner put
+    in it. The runner delivers it only if it recorded that timer (``POST /timer-events``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: str = Field(min_length=1, max_length=200)
+    onboarding_id: uuid.UUID
+    dedupe_key: str = Field(min_length=1, max_length=200)

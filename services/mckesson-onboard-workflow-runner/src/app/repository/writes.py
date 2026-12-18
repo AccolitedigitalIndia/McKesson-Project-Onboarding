@@ -370,8 +370,9 @@ class DecisionWriter:
         self, case_uid: uuid.UUID, step_uid: uuid.UUID, run_no: int
     ) -> None:
         """The step is done: the reminders and expiries it scheduled (Step 2's 48 hour reminder
-        and 72 hour lock-out, once the customer signed in) are cancelled. They no longer arrive, so
-        there is no event to ignore and nothing left to show as scheduled. Only what the step's own
+        and 72 hour lock-out, once the customer signed in) are cancelled. The Service Bus message
+        is not taken back (its sequence number is not kept), so the event still arrives; the door
+        answers it and stores nothing (``is_cancelled_timer``). Only what the step's own
         actions scheduled: an SLA clock has its own stop, and an event already delivered stays
         delivered."""
         cancelled = await self.session.execute(

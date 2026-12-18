@@ -41,7 +41,7 @@ async def test_the_head_publishes_version_2_and_deletes_version_1(
     try:
         await _rebuild()
         await _upgrade_with_release_1(engine, monkeypatch)
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0003")  # their own revision: a later release does not change this
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(2, "published")]
         async with engine.connect() as c:
             assert await scalar(c, CURRENT) == 2
@@ -78,7 +78,7 @@ async def test_a_version_that_an_onboarding_runs_is_kept_retired(
                 )
             )
             await c.execute(text("SET session_replication_role = origin"))
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0003")  # their own revision: a later release does not change this
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(1, "retired"), (2, "published")]
         async with engine.begin() as c:
             await c.execute(text("DELETE FROM runtime.onboarding_case"))

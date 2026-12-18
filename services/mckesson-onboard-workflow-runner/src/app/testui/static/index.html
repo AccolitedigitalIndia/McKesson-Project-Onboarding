@@ -629,7 +629,7 @@ function taskRow(d, k) {
     } } }, "Approve");
     return el("div", { class: "fire" },
       k.open_question ? el("div", { class: "alert-open" }, el("b", {}, "NOT DECIDED YET: "), k.open_question) : "",
-      el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag" }, "outside system (simulated)") : "", el("span", { class: "tag", style: "font-weight:600" }, "Role code: " + (k.role || "none") + (k.user_type ? " (" + k.user_type + ")" : "")), k.step ? el("span", { class: "tag" }, k.step) : "",
+      el("div", {}, el("b", {}, k.title), isSimTask(k) ? el("span", { class: "tag" }, "outside system (simulated)") : "", el("span", { class: "tag", style: "font-weight:600" }, "Role code: " + (k.role || "none") + (k.user_type ? " (" + k.user_type + ")" : "")), k.assigned_to_name ? el("span", { class: "tag", style: "font-weight:600" }, "Given to: " + k.assigned_to_name + " (round robin)") : "", k.step ? el("span", { class: "tag" }, k.step) : "",
         el("div", { class: "mute" }, Object.entries(k.context).map(([a, b]) => a + ": " + (typeof b === "object" ? JSON.stringify(b) : b)).join(" | ")),
         el("div", { class: "mute" }, ...(isUpload ? ["Uploading completes this task"] : options.length
           ? (isSimTask(k) ? ["Stands in for an outside system (set WORKER_ADAPTERS=simulated for it to answer itself). Your answer raises ", evt(k.completion_event_type)] : ["Choose what to do: the choice decides what happens next."])
@@ -941,11 +941,55 @@ function cfgButtons() {
 function cfgRender() {
   const v = cfg.version; cfgButtons();
   const tabs = el("div", { class: "row", style: "margin:8px 0" },
-    ...["steps", "facts", "milestones"].map((n) => el("button", { class: cfg.view === n ? "go" : "plain", on: { click: () => { cfg.view = n; cfgRender(); } } },
-      n === "steps" ? "Steps (" + v.steps.length + ")" : n === "facts" ? "Facts (" + v.facts.length + ")" : "Handoff milestones (" + (v.milestones || []).length + ")")));
+    ...["steps", "facts", "milestones", "step2"].map((n) => el("button", { class: cfg.view === n ? "go" : "plain", on: { click: () => { cfg.view = n; cfgRender(); } } },
+      n === "steps" ? "Steps (" + v.steps.length + ")" : n === "facts" ? "Facts (" + v.facts.length + ")" : n === "step2" ? "Step 2 settings" : "Handoff milestones (" + (v.milestones || []).length + ")")));
   const head = el("div", { class: "card" }, el("b", {}, v.workflow_key + " version " + v.version_no), " is ", el("b", {}, v.status),
     v.editable ? " - you can edit it." : el("span", { class: "mute" }, " - read only. Use \"Create / open draft\" to change the workflow."));
-  $("cfgBody").replaceChildren(head, tabs, cfg.view === "steps" ? cfgSteps() : cfg.view === "facts" ? cfgFacts() : cfgMilestones());
+  $("cfgBody").replaceChildren(head, tabs, cfg.view === "steps" ? cfgSteps() : cfg.view === "facts" ? cfgFacts() : cfg.view === "step2" ? cfgStep2() : cfgMilestones());
+}
+// Step 2 (invitation) settings: the two timers go into the open draft (approve and publish make them
+// live); the link lifetime and the sender are saved at once and every change keeps the old value.
+function cfgStep2() {
+  const box = el("div", {});
+  const out = el("div", { class: "mute", style: "margin:6px 0" });
+  const say = (text, bad) => { out.textContent = text; out.className = bad ? "bad" : "mute"; };
+  const send = async (path, body) => {
+    try { await call("/configurator/step2-settings/" + path, { method: "PUT", body: JSON.stringify(body) }); say("Saved."); await draw(); }
+    catch (e) { say(e.message, true); }
+  };
+  async function draw() {
+    let s, h;
+    try { s = (await call("/configurator/step2-settings")).body; h = (await call("/configurator/step2-settings/history")).body; }
+    catch (e) { box.replaceChildren(el("div", { class: "bad" }, e.message)); return; }
+    const shown = s.draft || s.current || {};
+    const reach = el("input", { value: shown.reach_out_after || "", style: "width:140px" });
+    const lock = el("input", { value: shown.lock_out_after || "", style: "width:140px" });
+    const life = el("input", { type: "number", min: 1, value: s.link_lifetime_hours, style: "width:110px" });
+    const sender = el("input", { value: s.sender, style: "width:100%" });
+    const why = el("input", { placeholder: "reason (optional)", style: "width:260px" });
+    box.replaceChildren(
+      el("div", { class: "card" }, el("h2", {}, "Timers (from the moment the invitation is sent)"),
+        el("div", { class: "mute" }, "Live now: version " + (s.current ? s.current.version_no + " - reach out after " + s.current.reach_out_after + ", lock out after " + s.current.lock_out_after : "none") +
+          (s.draft ? ". Open draft: version " + s.draft.version_no + " (" + s.draft.status + ")." : ". No draft is open.")),
+        field("Reach out after (for example 48 hours)", reach), field("Lock out after (for example 72 hours)", lock),
+        el("button", { class: "go", on: { click: () => send("timers", { reach_out_after: reach.value.trim(), lock_out_after: lock.value.trim() }) } }, "Save into the draft"),
+        el("div", { class: "mute" }, "A new onboarding uses the new times once the draft is approved and published. Running onboardings keep theirs.")),
+      el("div", { class: "card" }, el("h2", {}, "Activation link lifetime (hours)"),
+        el("div", { class: "mute" }, s.link_lifetime_is_default ? "Not saved yet: the default applies." : "Saved."),
+        field("Hours the link stays valid", life), field("Why", why),
+        el("button", { class: "go", on: { click: () => send("link-lifetime", { value: String(life.value), reason: why.value.trim() || null }) } }, "Save"),
+        el("div", { class: "mute" }, "Okta owns the link: set the same value in the Okta organisation's activation email. The reach-out time must be shorter than this.")),
+      el("div", { class: "card" }, el("h2", {}, "Invitation sender"),
+        el("div", { class: "mute" }, s.sender_is_default ? "Not saved yet: the default is shown." : "Saved."),
+        field("Sender shown on the invitation email", sender),
+        el("button", { class: "go", on: { click: () => send("sender", { value: sender.value, reason: why.value.trim() || null }) } }, "Save"),
+        el("div", { class: "mute" }, "Okta sends the email; this is the sender it should show.")),
+      out,
+      el("div", { class: "card" }, el("h2", {}, "Changes"),
+        table(["When", "Setting", "Old", "New", "Why"], h.map((x) => [new Date(x.at).toLocaleString(), x.setting, x.old == null ? "" : x.old, x.new == null ? "" : x.new, x.reason || ""]))));
+  }
+  draw();
+  return box;
 }
 async function cfgSave(path, body, out) {
   try { await call(path, { method: "PATCH", body: JSON.stringify(body) }); out.textContent = "Saved."; out.className = "mute"; await cfgLoadVersion(cfg.version.version_id); }
