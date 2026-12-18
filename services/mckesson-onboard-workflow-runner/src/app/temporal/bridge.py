@@ -1,4 +1,6 @@
 """From the inbox to the workflows: wake the workflow of every case that has a new event.
+(Each pass also gives the cases of a staff member who lost access back to the Team Lead:
+``runtime/owner_release.py``.)
 
 The event door stores an event and sends a signal (``pg_notify``, ``channels.py``). In Temporal
 mode this bridge listens for that signal (``InboxSignal``) and calls ``wake_case`` for each case
@@ -23,6 +25,7 @@ from temporalio.client import Client
 
 from app.config import Settings
 from app.runtime.inbox_signal import InboxSignal
+from app.runtime.owner_release import release_cases_of_lost_owners
 from app.runtime.scheduled import (
     DEFAULT_ALERT_EVERY_SECONDS,
     DEFAULT_OVERDUE_GRACE_SECONDS,
@@ -127,6 +130,12 @@ async def run_bridge(
                 last_alert = began
         except Exception:
             log.exception("inbox_bridge_failed")  # the database is away: the next pass retries
+        # A case whose owner lost access goes back to the Team Lead (AC8). Its own step, so a fault
+        # in waking the cases or in the alert does not keep it from running, nor it from them.
+        try:
+            await release_cases_of_lost_owners(sessions)
+        except Exception:
+            log.exception("owner_release_failed")  # the next pass retries
         first = False
         await signal.wait(fallback_seconds)
     log.info("inbox_bridge_stopped")

@@ -4,7 +4,8 @@ An open case whose owner is disabled, or no longer holds an active role in the c
 loses its owner. A case with no owner is the Onboarding Team Lead's, who names a new one (the
 assign task). The rule for who may own a case is the repository's
 (``IntakeRepository.release_unqualified_owners``), the one ``assign_owner`` enforces.
-``run_scheduler`` calls this on each pass, so every way access can be removed (user-service, Okta,
+The inbox bridge (``temporal/bridge.py``) calls this on each pass: when an event arrives
+and every ``SCAN_FALLBACK_SECONDS``, so every way access can be removed (user-service, Okta,
 the role and tenant admin) is covered without any service calling this one, and a pass with
 nothing to do changes nothing. Ids and counts only are logged (ADR-0005).
 """

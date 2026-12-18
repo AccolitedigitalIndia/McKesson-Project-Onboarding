@@ -114,7 +114,7 @@ The engine: `cd packages/python/mckesson-onboard-workflow-engine; poetry run pyt
 
 ## Where things are
 
-- AC8: an owner who loses access (disabled, or no active role in the case's tenant) loses their open cases each scheduler pass: `runtime/owner_release.py`, `IntakeRepository.release_unqualified_owners`, tests `itests/test_owner_release.py`, `tests/test_owner_release.py`.
+- AC8: an owner who loses access (disabled, or no active role in the case's tenant) loses their open cases on each inbox-bridge pass (`temporal/bridge.py`): `runtime/owner_release.py`, `IntakeRepository.release_unqualified_owners`, tests `itests/test_owner_release.py`, `tests/test_owner_release.py`.
 - Engine `packages/python/mckesson-onboard-workflow-engine`; schema `packages/python/mckesson-onboard-db` (migrations `WFE_0001`, the workflow schema, and `WFE_0002`, the case's owning tenant; the `WFE_` prefix keeps them from colliding with other branches, as `MTIS_` does; they follow `MTIS_0001`); worker `services/mckesson-onboard-workflow-runner`.
 - New this stretch: `adapters/onboarding.py`, `mocks.py`, `runtime/actions/restart.py`, seeds `071_onboarding_entities.sql`,
   `071_s21_contact_invitation.sql`, `071_step_descriptions.sql`, tests `test_s01_chain.py`, (removed V1 child-workflow tests), `test_step_descriptions.py`,
