@@ -35,13 +35,13 @@ The ``CCD_`` prefix (Command Center Dashboard) keeps the revision id from clashi
 team's migration, like CCD_0002.
 
 Revision ID: CCD_0003
-Revises: PWLOGIN_0003
+Revises: WFR_0003
 """
 
 from alembic import op
 
 revision = "CCD_0003"
-down_revision = "PWLOGIN_0003"
+down_revision = "WFR_0003"
 branch_labels = None
 depends_on = None
 
