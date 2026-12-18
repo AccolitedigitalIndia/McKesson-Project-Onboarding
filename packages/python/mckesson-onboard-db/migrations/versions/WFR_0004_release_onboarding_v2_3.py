@@ -143,7 +143,7 @@ def upgrade() -> None:
         return
 
     # An existing admin (role portal.admin) approves the version: no user is created. The earliest active
-    # one, so the same person is chosen on every run. None -> the migration fails and nothing is recorded.
+    # one, so the same person is chosen on every run. None -> the release is skipped: the error below is logged, nothing is loaded, and the revision still records itself (run-job.sh warns; the retry Job loads it).
     approver = bind.execute(
         sa.text(
             "SELECT u.uid FROM onboard.\"user\" u JOIN onboard.user_group ug ON ug.user_uid = u.uid "

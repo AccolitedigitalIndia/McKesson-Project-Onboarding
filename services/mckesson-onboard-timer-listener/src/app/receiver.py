@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -32,12 +33,16 @@ _RETRY_CAP_SECONDS = 900
 Reschedule = Callable[[Any, bytes, int], Awaitable[None]]
 
 
+# only a trailing ":retry<digits>" is ours: a dedupe key may contain ":retry" itself
+_RETRY_SUFFIX = re.compile(r":retry\d+$")
+
+
 def retry_message_id(original_id: object, attempt: int) -> str:
     """The id of the copy for attempt ``attempt``: the original's id (without an earlier
     ``:retryN``) and the attempt. Service Bus caps an id at 128 characters, so a long one is
     hashed (the same original always gives the same copy id, as duplicate detection needs). The
     runner already shortens the ids it publishes (``app/carriers/servicebus.py``)."""
-    base = str(original_id).split(":retry")[0]
+    base = _RETRY_SUFFIX.sub("", str(original_id))
     candidate = f"{base}:retry{attempt}"
     if len(candidate) <= MAX_MESSAGE_ID:
         return candidate

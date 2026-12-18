@@ -24,6 +24,7 @@ still publish. Publishing is repeatable because the key is the message id. With 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -59,6 +60,13 @@ class ScheduleEventPayload(BaseModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("due_at must carry a timezone")
         return value
+
+
+# The publish runs while the executor's transaction is open (an uncommitted insert and a pooled
+# connection are held), so it gets a short time of its own, well under the executor's send timeout:
+# a Service Bus that is slow or down must not pin the pool. A timeout is a failed attempt; the
+# retry repeats the publish with the same key.
+PUBLISH_TIMEOUT_SECONDS = 10.0
 
 
 class ScheduleEventSender(ActionSender):
@@ -114,14 +122,26 @@ class ScheduleEventSender(ActionSender):
             new=result.first() is not None,
         )
         started = time.perf_counter()
-        await ctx.services.timers.schedule(
-            ScheduledTimer(
-                event_type=self.payload.event_type,
-                onboarding_case_uid=ctx.item.onboarding_case_uid,
-                dedupe_key=ctx.item.idempotency_key,
-                due_at=self.payload.due_at,
+        try:
+            await asyncio.wait_for(
+                ctx.services.timers.schedule(
+                    ScheduledTimer(
+                        event_type=self.payload.event_type,
+                        onboarding_case_uid=ctx.item.onboarding_case_uid,
+                        dedupe_key=ctx.item.idempotency_key,
+                        due_at=self.payload.due_at,
+                    )
+                ),
+                PUBLISH_TIMEOUT_SECONDS,
             )
-        )
+        except TimeoutError:
+            log.warning(
+                "event_publish_timed_out",
+                event_type=self.payload.event_type,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                timeout_seconds=PUBLISH_TIMEOUT_SECONDS,
+            )
+            raise
         log.info(
             "event_published",
             event_type=self.payload.event_type,

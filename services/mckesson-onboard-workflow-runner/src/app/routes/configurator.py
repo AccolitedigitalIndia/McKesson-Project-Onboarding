@@ -260,12 +260,14 @@ async def _check_timer_edit(
     """A timer must be a length of time above zero, and a Step 2 timer must fit the other Step 2
     values (the reach-out time earlier than the lock-out time and the link lifetime). The generic
     editor gets the same answer as the Step 2 settings."""
+    event = params.get("event")
+    if event is None:
+        return  # not a schedule_event param set (it names the event it schedules): not a timer
     try:
         step2.check_one_timer(params)
     except step2.TimerProblem as exc:
         log.warning("step2_setting_refused", setting="timer", action_uid=str(action_id))
         raise ApiError(422, "step2_setting_not_valid", str(exc)) from None
-    event = params.get("event")
     if event not in step2.TIMER_EVENTS.values():
         return
     version = await repo.action_version(action_id)

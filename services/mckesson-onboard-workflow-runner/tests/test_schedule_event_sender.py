@@ -89,6 +89,24 @@ async def test_a_retry_after_a_failed_publish_publishes_again_though_the_row_exi
     assert len(carrier.scheduled) == 1  # and now one timer
 
 
+async def test_a_publish_that_hangs_is_cut_short_and_left_to_the_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The publish runs inside the executor's transaction: a slow Service Bus must not hold the
+    connection for the whole send timeout."""
+    import asyncio
+
+    from app.executor.senders import schedule_event
+
+    class HangingCarrier(RecordingCarrier):
+        async def schedule(self, timer: Any) -> None:
+            await asyncio.sleep(30)
+
+    monkeypatch.setattr(schedule_event, "PUBLISH_TIMEOUT_SECONDS", 0.05)
+    with pytest.raises(TimeoutError):
+        await _sender().send(_context(_FakeSession(), HangingCarrier()))
+
+
 def test_a_due_time_without_a_timezone_is_refused() -> None:
     """Service Bus would read a naive time in some zone of its own: refuse it before sending."""
     with pytest.raises(ValueError, match="timezone"):

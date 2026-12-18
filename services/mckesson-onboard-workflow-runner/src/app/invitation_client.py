@@ -22,9 +22,13 @@ This client turns the answer into an ``InviteResult`` or an ``InvitationServiceE
 whether trying again can help (``retryable``). It never logs or raises the email, the request or the
 response body: only ids, the status, the error code and the duration (ADR-0005).
 
-The service takes no idempotency key of its own: it resumes by email (a second request for the same
-pending person re-sends). The row's key is still sent as ``Idempotency-Key``, so the two sides can
-be matched in the logs, and so the service can honour it later.
+The row's key is sent as ``Idempotency-Key`` on both calls. The invitation service remembers a key
+once its email has gone out and answers a repeat of it without emailing again (24 hours, bound to
+the address; ``app/idempotency.py`` there). That memory is **in the service's process**: a restart
+or another replica forgets it. So the runner does not depend on it for a retry of the first
+invitation (``executor/senders/invite.py`` repeats the first call, which the service answers from
+the contact's stored state), but a repeated resend is protected only by it until it moves to a
+store the replicas share.
 """
 
 from __future__ import annotations

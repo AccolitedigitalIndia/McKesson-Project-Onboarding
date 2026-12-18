@@ -185,6 +185,17 @@ def test_a_retry_copy_gets_the_next_attempt_in_its_id() -> None:
     assert retry_message_id("key-1:retry3", 4) == "key-1:retry4"  # the old attempt is replaced
 
 
+def test_only_a_trailing_retry_suffix_is_stripped() -> None:
+    """A dedupe key may contain ``:retry`` itself: two timers must not end up with one copy id."""
+    from app.receiver import retry_message_id
+
+    assert retry_message_id("case:retry-reminder:1", 2) == "case:retry-reminder:1:retry2"
+    assert retry_message_id("case:retry-reminder:2", 2) != retry_message_id(
+        "case:retry-reminder:1", 2
+    )
+    assert retry_message_id("case:retry-reminder:1:retry2", 3) == "case:retry-reminder:1:retry3"
+
+
 def test_a_retry_id_never_passes_the_service_bus_limit() -> None:
     """The copy's id is the original's plus ``:retryNN``: a long original is hashed, the same
     original always gives the same copy id, and it stays short however many times it is retried."""

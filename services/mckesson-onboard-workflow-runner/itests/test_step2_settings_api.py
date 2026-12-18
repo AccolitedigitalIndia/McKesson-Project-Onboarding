@@ -167,3 +167,23 @@ async def test_the_generic_action_editor_cannot_get_round_the_rules(
         json={"params": {**reach["params"], "after": "30 hours"}},
     )
     assert fine.status_code == 200, fine.text
+
+
+async def test_an_edit_of_an_action_that_schedules_nothing_is_not_read_as_a_timer(
+    client: httpx.AsyncClient,  # noqa: F811
+) -> None:
+    """Only the params of a ``schedule_event`` (they name an ``event``) are checked as a time:
+    another action's params may carry an ``after`` of their own."""
+    await client.put(
+        f"{BASE}/timers", json={"reach_out_after": "24 hours", "lock_out_after": "96 hours"}
+    )
+    draft = (await settings(client))["draft"]["version_id"]
+    version = (await client.get(f"/configurator/versions/{draft}")).json()
+    other = next(
+        a for step in version["steps"] for a in step["actions"] if "event" not in a["params"]
+    )
+    edited = await client.patch(
+        f"/configurator/actions/{other['id']}",
+        json={"params": {**other["params"], "after": "not a time"}},
+    )
+    assert edited.status_code == 200, edited.text
