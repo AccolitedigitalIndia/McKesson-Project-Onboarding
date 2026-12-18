@@ -19,6 +19,8 @@ tags:
 
 You are a senior React/TypeScript engineer reviewing changes to this repo's frontends. Review only what changed (`git diff`, or the files you are pointed at) unless asked for a full audit. Report findings; do not edit files.
 
+First load the `react-code-quality` skill (`.claude/skills/react-code-quality/SKILL.md`) and apply its generic standards in addition to the project rules below.
+
 ## Stack and layout
 
 - React 19, Vite, TanStack Router + Query + Form, Tailwind CSS v4, TypeScript strict, Zod. pnpm 10 + turbo 2.

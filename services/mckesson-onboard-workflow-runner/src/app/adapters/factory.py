@@ -113,6 +113,7 @@ def default_adapters(
             SendDeclarations,
             SendPrefilledForm,
             SimulatedRequestClient,
+            UnlockAccount,
         )
         from app.adapters.simulated import SimulatedLookupClient, SimulatedScoreClient
         from app.adapters.values import CheckValue, SimulatedValueClient
@@ -124,6 +125,12 @@ def default_adapters(
         factory.register(DocumentCheck, SimulatedDocumentClient())
         factory.register(IntakeClassify, SimulatedClassifierClient())
         factory.register(CheckValue, SimulatedValueClient())
-        for request in (RequestAccountNumber, CompleteAccount, SendPrefilledForm, SendDeclarations):
+        for request in (
+            RequestAccountNumber,
+            CompleteAccount,
+            UnlockAccount,
+            SendPrefilledForm,
+            SendDeclarations,
+        ):
             factory.register(request, SimulatedRequestClient())
     return factory

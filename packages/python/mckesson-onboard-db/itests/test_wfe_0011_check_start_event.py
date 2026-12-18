@@ -28,6 +28,16 @@ BEFORE = [
     (16, "record_identifier", False),
     (17, "create_account", False),
 ]
+# What a database that ran WFR_0001 holds: the creation rows at 3 to 7, enabled
+RELEASED = [
+    (1, "create_tenant", True),
+    (2, "create_onboarding", True),
+    (3, "record_values", True),
+    (4, "add_external_ref", True),
+    (5, "create_user", True),
+    (6, "record_identifier", True),
+    (7, "create_account", True),
+]
 AFTER = [
     (1, "check_start_event", True),
     (2, "create_tenant", True),
@@ -46,7 +56,7 @@ async def rows(engine: AsyncEngine) -> list[tuple[Any, ...]]:
         return [tuple(r) for r in (await c.execute(text(ROWS), {"e": EVENT})).all()]
 
 
-async def seed_before(engine: AsyncEngine) -> None:
+async def seed_before(engine: AsyncEngine, layout: list[tuple[int, str, bool]] = BEFORE) -> None:
     async with engine.begin() as c:
         await c.execute(
             text(
@@ -62,7 +72,7 @@ async def seed_before(engine: AsyncEngine) -> None:
             ),
             {"s": SYSTEM_USER, "e": EVENT},
         )
-        for position, kind, enabled in BEFORE:
+        for position, kind, enabled in layout:
             await c.execute(
                 text(
                     "INSERT INTO config.event_prerequisite_action (created_by, updated_by, "
@@ -123,6 +133,21 @@ async def test_upgrade_adds_the_check_row_and_the_column_and_downgrade_restores_
         alembic("downgrade", revision_before("WFE_0011"))
         assert await rows(engine) == BEFORE
         assert not await column_exists(engine)
+    finally:
+        await wipe(engine)
+        alembic("upgrade", "head")
+
+
+async def test_a_released_database_gets_the_gate_and_its_old_creation_rows_are_parked_disabled(
+    engine: AsyncEngine,
+) -> None:
+    """Dev and QA ran WFR_0001: E01 holds create_tenant 1, create_onboarding 2 and the creation rows
+    3 to 7, enabled. They must not run beside S01's service calls."""
+    alembic("downgrade", revision_before("WFE_0011"))
+    await seed_before(engine, RELEASED)
+    try:
+        alembic("upgrade", "WFE_0011")
+        assert await rows(engine) == AFTER
     finally:
         await wipe(engine)
         alembic("upgrade", "head")
@@ -222,7 +247,7 @@ async def test_an_edited_row_in_the_way_stops_the_upgrade_instead_of_leaving_e01
             text(
                 "INSERT INTO config.event_prerequisite_action (created_by, updated_by, "
                 "event_definition_uid, position, action_type, enabled, status, approved_by, approved_at) "
-                "SELECT :s, :s, uid, 3, 'record_values', true, 'approved', :a, now() "
+                "SELECT :s, :s, uid, 3, 'record_decision', true, 'approved', :a, now() "
                 "FROM config.event_definition WHERE event_type = :e"
             ),
             {"s": SYSTEM_USER, "e": EVENT, "a": APPROVER},

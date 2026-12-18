@@ -29,6 +29,7 @@
 internalIngress:
   enabled: true
   wfRunner: true # /wf-runner goes to bff-internal, not to the web app
+  temporalUi: true # /temporal (the Temporal web UI, read only) goes to bff-internal too
   host: mck.dev-bounteous.com # the staff host; the customer app is on mck-customer.dev-bounteous.com (values-customer-okta-dev.yaml)
   tls:
     enabled: true
@@ -77,6 +78,10 @@ services:
       # The workflow runner (/wf-runner), for staff who hold roles.manage (the Admin). Needs the worker's WORKER_TEST_UI
       # (values-workflow-dev.yaml) and internalIngress.wfRunner below. The worker is its own release in this namespace.
       WF_RUNNER_UI: "true"
+      # The Temporal web UI (read only) at /temporal, for the same staff as the runner. The UI is the Temporal chart's
+      # web service (values-temporal-server-dev.yaml sets its public path to /temporal); needs internalIngress.temporalUi.
+      TEMPORAL_UI_PROXY: "true"
+      TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
       WORKFLOW_RUNNER_URL: http://workflow-runner:8004
     # SESSION_BACKEND unset = db. Secret names follow dev-<purpose>; the values are put in kv-mckesson-dev01 by
     # hand. The session and service-token secrets are bff-internal's OWN (not bff-customer's).

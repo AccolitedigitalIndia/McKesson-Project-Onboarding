@@ -15,10 +15,26 @@ postgresql = {
   # Not set on purpose: no high availability, the system-managed maintenance window, and the existing admin
   # login and password (Terraform never touches them on this server).
 
+  # Entra sign-in, next to the admin password (which stays on). Needed so the deploy identity can be the server's
+  # Entra administrator (30-cluster, github_deploy.postgresql_admin) and create Temporal's role and databases from the
+  # pipeline. Apply 20-data before 30-cluster. If it was switched on by hand, this keeps it on.
+  active_directory_auth_enabled = true
+
+  # azure.extensions on the server. BTREE_GIST was already set; BTREE_GIN is for Temporal's visibility schema
+  # (set by hand on 2026-12-17, so the first plan after this change imports the parameter, or shows no change).
+  allowed_extensions = ["BTREE_GIST", "BTREE_GIN"]
+
   # Charset and collation are fixed at creation. These are Azure's defaults; if the plan says the database
   # must be replaced, set them to the database's real values.
   databases = {
     onboard = {}
+
+    # Temporal (self-hosted, ADR-0010): its own databases, never the onboarding one. The role `temporal`, its
+    # password and the grants are made from inside the cluster (infra/devops/jobs/temporal-db-setup.yaml): the
+    # server is private, so Terraform cannot reach it. Created by hand on 2026-12-17; the first plan after this
+    # change needs `import_existing` (or an import block) for these two, like the onboard database.
+    temporal            = {}
+    temporal_visibility = {}
   }
 }
 

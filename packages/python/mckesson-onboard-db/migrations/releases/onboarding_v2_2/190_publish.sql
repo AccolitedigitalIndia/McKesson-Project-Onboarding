@@ -1,4 +1,4 @@
--- Approve and publish version 2 of the onboarding workflow (onboarding_v2), and make it current. NOT part of the normal run.
+-- Approve and publish version 1 of the onboarding workflow (onboarding_v2), and make it current. NOT part of the normal run.
 --
 -- This lives in its own folder because a published version cannot change: once it runs, a re-run of the scripts in the folder
 -- above (which update the draft) is refused by the database. Run it last, only when you need a published version.
@@ -103,6 +103,9 @@ snap AS (
       SELECT coalesce(jsonb_agg(dt.type_key ORDER BY dt.type_key), '[]'::jsonb) FROM config.document_type dt),
     'document_names', (
       SELECT coalesce(jsonb_object_agg(dt.type_key, dt.name), '{}'::jsonb) FROM config.document_type dt),
+    'document_owners', (
+      SELECT coalesce(jsonb_object_agg(dt.type_key, dt.owner_role), '{}'::jsonb)
+      FROM config.document_type dt WHERE dt.owner_role IS NOT NULL),
     'calendars', (
       SELECT coalesce(jsonb_agg(jsonb_build_object(
         'calendar', cal.calendar_key, 'time_zone', cal.time_zone,

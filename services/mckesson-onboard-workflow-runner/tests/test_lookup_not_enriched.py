@@ -91,7 +91,6 @@ def test_a_lookup_has_60_seconds_and_the_send_timeout_leaves_room_for_two_tries(
     settings = get_settings()
     assert settings.lookup_timeout_seconds == 60
     assert settings.executor_send_timeout_seconds > 2 * settings.lookup_timeout_seconds
-    assert settings.executor_claim_timeout_seconds >= 2 * settings.executor_send_timeout_seconds
 
 
 def test_the_lookup_timeout_can_be_changed(env: pytest.MonkeyPatch) -> None:

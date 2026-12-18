@@ -24,6 +24,7 @@ mckesson-onboard-workflow-engine = {path = "../../packages/python/mckesson-onboa
 mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
 # Kafka for the ingest process (app/ingest): connection settings, the consuming source, dead letters, replay.
 mckesson-onboard-kafka = {path = "../../packages/python/mckesson-onboard-kafka", develop = true}
+temporalio = ">=1.9"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

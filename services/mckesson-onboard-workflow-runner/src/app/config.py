@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from app.callers import KNOWN_CALLERS
+from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
 
 MIN_TOKEN_LENGTH = 24
 # Where the Workflow Runner (the test page) may be switched on: where no real customer is.
@@ -35,11 +36,9 @@ class Settings:
     # hand) every call to a non-public route is refused: never an allow.
     service_tokens: Mapping[str, str] = field(default_factory=dict)
     max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES
-    # The controller side. Off by default: the evaluation it would run is not written yet, and a
-    # consumer without it would count every event as a failure.
-    consumer_enabled: bool = False
-    # How often the inbox is scanned when no signal comes. The signal is only a hint and can be
-    # lost (a restart, a dropped connection), so this is what guarantees an event is found.
+    # How often the bridge looks for cases with a new event when no signal comes. The signal is only
+    # a hint and can be lost (a restart, a dropped connection), so this is what guarantees an event
+    # is found.
     fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
     # The Workflow Runner (/wf-runner) and its read APIs. For local development and testing only: it
     # shows onboardings and lets a person fire events. Off by default; never switch it on where real
@@ -47,27 +46,15 @@ class Settings:
     test_ui_enabled: bool = False
     # FastAPI's own /docs, /redoc and /openapi.json are open to anyone: off unless asked for.
     enable_docs: bool = False
-    # The action executor: sends the outbox rows the controller queued. Off by default, like the
-    # consumer. Its timer finds failed rows whose backoff has passed, so it is shorter than a day.
-    executor_enabled: bool = False
-    executor_fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
-    # A row an executor claimed and never finished (it died) is claimed again after this long.
-    executor_claim_timeout_seconds: int = 300
-    # A send that runs longer is a failed attempt. The claim must be at least twice this, or a slow
-    # send is claimed again while it still runs and goes out twice. A lookup is tried twice inside
-    # one send, so this is more than twice ``lookup_timeout_seconds``.
+    # A send that runs longer is a failed attempt. The row's claim lasts twice this, or a slow send
+    # is claimed again while it still runs and goes out twice. A lookup is tried twice inside one
+    # send, so this is more than twice ``lookup_timeout_seconds``.
     executor_send_timeout_seconds: int = 150
     # How long one try of a lookup (LexisNexis, HIBCC, NPI) may take. It is tried a second time.
     lookup_timeout_seconds: float = DEFAULT_LOOKUP_TIMEOUT_SECONDS
-    # The scheduled-event carrier: delivers the reminders and expiries that come due, and warns of
-    # those that are overdue or failed. Off by default; on in every deployed environment.
-    scheduler_enabled: bool = False
-    scheduler_interval_seconds: float = 30.0
-    scheduler_overdue_grace_seconds: float = 300.0
     # A case with no start event in the inbox after this long is reported (PR 89 review, item 5):
     # its intake failed after case-service committed it, and no re-send may be coming.
     orphan_case_age_seconds: float = DEFAULT_ORPHAN_CASE_AGE_SECONDS
-    scheduler_alert_seconds: float = 900.0
     # Which adapters the executor can call. ``off``: none, so every call_adapter row waits.
     # ``simulated``: the lookups, answered by a simulation (development only: no real system is
     # called). Real adapters are new modes, as they are written.
@@ -75,6 +62,27 @@ class Settings:
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
     rules_mode: str = "off"
+    # Temporal (ADR-0010, spike): the worker that runs the workflows and activities, in this
+    # process. Off by default: nothing runs on Temporal yet, and a worker needs a server.
+    temporal_enabled: bool = False
+    temporal_address: str = "localhost:7233"
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "onboarding"
+    # The web UI of the Temporal server, for the link on the runner page (empty: no link).
+    temporal_ui_url: str = ""
+    # On start, wake every open case so each has a workflow (cut-over: state is in PostgreSQL, so
+    # adopting a case is starting its workflow). Harmless to leave on: a workflow that is running
+    # just gets a wake-up.
+    temporal_adopt_on_start: bool = True
+    # How to reach a server that is not the local dev one (phase 8). ``temporal_tls``: connect over
+    # TLS; with a client certificate and key it is mutual TLS (a self-hosted server), with
+    # ``temporal_api_key`` it is Temporal Cloud. The key is a secret: it comes from the environment
+    # (a Key Vault secret in the cluster) and is never logged.
+    temporal_tls: bool = False
+    temporal_tls_ca_file: str = ""
+    temporal_tls_cert_file: str = ""
+    temporal_tls_key_file: str = ""
+    temporal_api_key: str = field(default="", repr=False)
 
     # The services the runner asks to make the tenant, the case and the records of an onboarding.
     # Empty in a Settings built by hand (tests inject their own clients); get_settings() requires
@@ -119,6 +127,13 @@ def _choice(name: str, default: str, allowed: tuple[str, ...]) -> str:
     value = os.environ.get(name, default).strip().lower()
     if value not in allowed:
         raise RuntimeError(f"{name} must be one of: {', '.join(allowed)}")
+    return value
+
+
+def _text(name: str, default: str) -> str:
+    value = os.environ.get(name, default).strip()
+    if not value:
+        raise RuntimeError(f"{name} must not be empty")
     return value
 
 
@@ -177,6 +192,10 @@ def _required(name: str) -> str:
     return value
 
 
+def _flag(name: str, default: str = "false") -> bool:
+    return os.environ.get(name, default).strip().lower() == "true"
+
+
 def get_settings() -> Settings:
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url:
@@ -189,9 +208,11 @@ def get_settings() -> Settings:
             "EXECUTOR_SEND_TIMEOUT_SECONDS must be more than twice LOOKUP_TIMEOUT_SECONDS: "
             "a lookup is tried twice inside one send"
         )
-    if _whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300") < 2 * send_timeout:
+    if send_timeout > MAX_SEND_TIMEOUT_SECONDS:
+        # a claim lasts twice the send timeout, the workflow gives a send EXECUTE_TIMEOUT_SECONDS:
+        # a longer claim lets a retry start while the first send may still run
         raise RuntimeError(
-            "EXECUTOR_CLAIM_TIMEOUT_SECONDS must be at least twice EXECUTOR_SEND_TIMEOUT_SECONDS"
+            f"EXECUTOR_SEND_TIMEOUT_SECONDS must be at most {MAX_SEND_TIMEOUT_SECONDS}"
         )
     test_ui = os.environ.get("WORKER_TEST_UI", "false").strip().lower() == "true"
     # The Runner lets a person fire events and answer tasks: only where no real customer is. An
@@ -203,6 +224,26 @@ def get_settings() -> Settings:
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Runner must never run where real customers are"
         )
+    # Temporal drives the cases (ADR-0010); the inbox consumer, the action executor and the
+    # scheduler were removed in phase 10. WORKER_ENGINE=temporal (or the older
+    # WORKER_TEMPORAL_ENABLED=true) starts the workflows; unset, the process only serves HTTP
+    # (the event door, the runner page).
+    # A leftover setting for a removed loop is an error, not a silent no-op: nothing would send.
+    engine = os.environ.get("WORKER_ENGINE", "").strip().lower()
+    if engine not in ("", "temporal"):
+        raise RuntimeError(
+            "WORKER_ENGINE must be temporal (or unset): the legacy engine was removed"
+        )
+    for removed in (
+        "WORKER_CONSUMER_ENABLED",
+        "WORKER_EXECUTOR_ENABLED",
+        "WORKER_SCHEDULER_ENABLED",
+    ):
+        if _flag(removed):
+            raise RuntimeError(
+                f"{removed}=true: the loop was removed; set WORKER_ENGINE=temporal instead"
+            )
+    on_temporal = engine == "temporal" or _flag("WORKER_TEMPORAL_ENABLED")
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
@@ -219,33 +260,25 @@ def get_settings() -> Settings:
         ),
         intake_wait_seconds=_seconds("INTAKE_WAIT_SECONDS", DEFAULT_INTAKE_WAIT_SECONDS),
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
-        consumer_enabled=os.environ.get("WORKER_CONSUMER_ENABLED", "false").strip().lower()
-        == "true",
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",
         test_ui_enabled=test_ui,
-        executor_enabled=os.environ.get("WORKER_EXECUTOR_ENABLED", "false").strip().lower()
-        == "true",
-        executor_fallback_scan_seconds=_seconds(
-            "EXECUTOR_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS
-        ),
-        executor_claim_timeout_seconds=_whole_number("EXECUTOR_CLAIM_TIMEOUT_SECONDS", "300"),
         executor_send_timeout_seconds=send_timeout,
         lookup_timeout_seconds=lookup_timeout,
-        # On unless local: a deployed worker that forgot it would never fire a reminder or expiry
-        scheduler_enabled=os.environ.get(
-            "WORKER_SCHEDULER_ENABLED",
-            "false" if os.environ.get("ENVIRONMENT", "").strip().lower() == "local" else "true",
-        )
-        .strip()
-        .lower()
-        == "true",
-        scheduler_interval_seconds=_seconds("SCHEDULER_INTERVAL_SECONDS", 30.0),
-        scheduler_overdue_grace_seconds=_seconds("SCHEDULER_OVERDUE_GRACE_SECONDS", 300.0),
-        scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
         orphan_case_age_seconds=_seconds(
             "ORPHAN_CASE_AGE_SECONDS", DEFAULT_ORPHAN_CASE_AGE_SECONDS
         ),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        temporal_enabled=on_temporal,
+        temporal_address=_text("TEMPORAL_ADDRESS", "localhost:7233"),
+        temporal_namespace=_text("TEMPORAL_NAMESPACE", "default"),
+        temporal_task_queue=_text("TEMPORAL_TASK_QUEUE", "onboarding"),
+        temporal_ui_url=os.environ.get("TEMPORAL_UI_URL", "").strip().rstrip("/"),
+        temporal_adopt_on_start=_flag("TEMPORAL_ADOPT_ON_START", "true"),
+        temporal_tls=os.environ.get("TEMPORAL_TLS", "false").strip().lower() == "true",
+        temporal_tls_ca_file=os.environ.get("TEMPORAL_TLS_CA_FILE", "").strip(),
+        temporal_tls_cert_file=os.environ.get("TEMPORAL_TLS_CERT_FILE", "").strip(),
+        temporal_tls_key_file=os.environ.get("TEMPORAL_TLS_KEY_FILE", "").strip(),
+        temporal_api_key=os.environ.get("TEMPORAL_API_KEY", "").strip(),
     )

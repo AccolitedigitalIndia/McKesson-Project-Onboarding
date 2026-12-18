@@ -95,7 +95,7 @@ These were PoC non-goals; now that this is production, treat them as open backlo
 
 - Direct Okta JWKS verification — currently bridged via Supabase (see ADR-0004, planned for H1)
 - Supabase Postgres / RLS / Edge Functions — only Supabase Auth is used today
-- Custom workflow engine (not Temporal) — started in `apps/mckesson-onboard-bff-customer/src/app/workflow/` (state machine) and `apps/mckesson-onboard-bff-customer/src/app/workflows/` (Markdown-defined workflows); Okta events and email bounces are still handled in the BFF
+- Workflow orchestration is Temporal (ADR-0010, `services/mckesson-onboard-workflow-runner/src/app/temporal/`, `WORKER_ENGINE=temporal`): one workflow per case; the inbox consumer, action executor and scheduler were removed. The older custom engine in `apps/mckesson-onboard-bff-customer/src/app/workflow/` and `workflows/` is separate and unchanged; Okta events and email bounces are still handled in the BFF
 - DocuSign integration
 - BPMN / Camunda
 
@@ -113,7 +113,7 @@ services/
   example-service/ -- Blueprint for internal-only services behind a BFF: FastAPI + Postgres + Alembic, CI-tested, not deployed (copy it; see services/example-service/README.md)
   mckesson-onboard-user-service/ -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
   mckesson-onboard-invitation-service/ -- Internal service: invites a user via user-service and Okta (no database of its own)
-  mckesson-onboard-workflow-runner/ -- Internal service: runs the workflow controller for each onboarding and sends the actions it decides on (structure only so far)
+  mckesson-onboard-workflow-runner/ -- Internal service: runs the workflow controller for each onboarding on Temporal (one workflow per case) and sends the actions it decides on
   mckesson-onboard-case-service/ -- Internal service: the case and its records (accounts, start values, identifiers, external refs), REST, port 8006; the runner is its only caller. Tenants and the primary contact are made by user-service (`POST /tenant`, `PUT /tenants/{uid}/primary-contact`), not by the runner
   mckesson-onboard-rules/ -- Internal service: the rule definitions (config.* tables) behind the rule editor
   mckesson-onboard-mcp/ -- MCP server that gives Claude the rule and engine tools; holds no rules or business logic (port 8005)

@@ -53,7 +53,7 @@ def test_a_release_for_a_version_the_script_does_not_build_is_refused(tmp_path: 
     with pytest.raises(ValueError, match="builds version"):
         wr.generate(
             workflow_key="onboarding_v2",
-            version=3,  # the scripts build version 2
+            version=2,
             name="onboarding_v2_3",
             migrations_dir=tmp_path,
             down_revision="RULE_0001",
@@ -67,7 +67,7 @@ def test_a_release_names_are_checked_and_an_existing_folder_is_never_overwritten
     (tmp_path / "versions").mkdir()
     folder, revision_file = wr.generate(
         workflow_key="onboarding_v2",
-        version=2,
+        version=3,
         name="onboarding_v2_2",
         migrations_dir=tmp_path,
         down_revision="RULE_0001",
@@ -84,7 +84,7 @@ def test_a_release_names_are_checked_and_an_existing_folder_is_never_overwritten
     with pytest.raises(FileExistsError):
         wr.generate(
             workflow_key="onboarding_v2",
-            version=2,
+            version=3,
             name="onboarding_v2_2",
             migrations_dir=tmp_path,
             down_revision="RULE_0001",
@@ -115,7 +115,7 @@ def test_a_statement_not_limited_to_what_the_release_owns_is_refused_unless_allo
     with pytest.raises(ValueError, match="allow-updates"):
         wr.generate(
             workflow_key="onboarding_v2",
-            version=2,
+            version=3,
             name="onboarding_v2_2",
             source=source,
             migrations_dir=tmp_path,
@@ -124,7 +124,7 @@ def test_a_statement_not_limited_to_what_the_release_owns_is_refused_unless_allo
     assert not (tmp_path / "releases").exists()  # nothing is written when a script is refused
     _, revision_file = wr.generate(
         workflow_key="onboarding_v2",
-        version=2,
+        version=3,
         name="onboarding_v2_2",
         source=source,
         migrations_dir=tmp_path,
@@ -138,7 +138,7 @@ def test_the_real_scripts_only_rewrite_rows_the_release_owns(tmp_path: Path) -> 
     (tmp_path / "versions").mkdir()
     _, revision_file = wr.generate(
         workflow_key="onboarding_v2",
-        version=2,
+        version=3,
         name="onboarding_v2_2",
         migrations_dir=tmp_path,
         down_revision="RULE_0001",
