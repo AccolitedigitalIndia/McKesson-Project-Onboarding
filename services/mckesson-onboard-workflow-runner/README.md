@@ -231,7 +231,9 @@ purpose (order, no loss), and it is why `ingest_message_stuck` is an ERROR.
 
 | Variable | |
 |---|---|
-| `RUNNER_URL`, `INGEST_RUNNER_TOKEN` | required: the runner and the `event-source` key from its `WORKFLOW_RUNNER_TOKENS` (24+ characters, the same value). Plain `http` only for loopback or an in-cluster service name; anything else must be `https` |
+| `RUNNER_URL` | required: the runner. Plain `http` only for loopback or an in-cluster service name; anything else must be `https` |
+| `INGEST_RUNNER_OAUTH_TOKEN_URL`, `INGEST_RUNNER_OAUTH_CLIENT_ID`, `INGEST_RUNNER_OAUTH_CLIENT_SECRET` | required (the token URL must be `https`): the OAuth 2.0 client-credentials client the ingest uses to call the runner. `INGEST_RUNNER_OAUTH_SCOPE`, `_AUDIENCE`, `_CLIENT_AUTH` (`basic` or `body`) and `_REFRESH_MARGIN_SECONDS` (60) are optional. The token is cached until shortly before it expires, sent as `Authorization: Bearer`, and on a 401 renewed once and the call repeated (`integration_core.OAuthClientCredentials`) |
+| `EVENT_SOURCE_OIDC_JWKS_URL`, `_ISSUER`, `_AUDIENCE`, `_CLIENT_ID` | on the **runner**, all four or none: it then accepts that access token as the `event-source` caller (signature, issuer, audience, expiry, and the token's `cid`/`azp` is the client). The other callers keep their `X-Service-Token` |
 | `INGEST_TOPIC` | required. `INGEST_DEAD_LETTER_TOPIC` defaults to `<topic>.dead-letter`, `INGEST_GROUP_ID` to `workflow-runner-ingest` |
 | `KAFKA_*` | the connection, from `mckesson_kafka`: `KAFKA_BOOTSTRAP_SERVERS` (required), `KAFKA_SECURITY_PROTOCOL` (`SSL`, `SASL_SSL`; `PLAINTEXT` and `SASL_PLAINTEXT` only with `ENVIRONMENT=local`), `KAFKA_SASL_MECHANISM` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`), `KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`, `KAFKA_SSL_CAFILE`, `KAFKA_SSL_CERTFILE` + `KAFKA_SSL_KEYFILE` |
 | `INGEST_REQUEST_TIMEOUT_SECONDS`, `INGEST_RETRY_BASE_SECONDS`, `INGEST_RETRY_CAP_SECONDS`, `INGEST_MAX_CONFLICT_ATTEMPTS`, `INGEST_ESCALATE_EVERY` | 10, 1, 60, 5, 10 |
@@ -239,7 +241,8 @@ purpose (order, no loss), and it is why `ingest_message_stuck` is an ERROR.
 
 ```bash
 # from this folder (the image sets PYTHONPATH itself)
-PYTHONPATH=src ENVIRONMENT=local RUNNER_URL=http://localhost:8004 INGEST_RUNNER_TOKEN=... \
+PYTHONPATH=src ENVIRONMENT=local RUNNER_URL=http://localhost:8004 INGEST_RUNNER_OAUTH_TOKEN_URL=https://... \
+  INGEST_RUNNER_OAUTH_CLIENT_ID=... INGEST_RUNNER_OAUTH_CLIENT_SECRET=... \
   KAFKA_BOOTSTRAP_SERVERS=localhost:9092 INGEST_TOPIC=salesforce.opportunity poetry run python -m app.ingest
 ```
 

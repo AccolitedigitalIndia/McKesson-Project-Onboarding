@@ -14,7 +14,10 @@ from app.ingest.settings import get_settings, get_topics, runner_url
 GOOD = {
     "ENVIRONMENT": "local",
     "RUNNER_URL": "http://localhost:8004/",
-    "INGEST_RUNNER_TOKEN": "t" * 24,
+    "INGEST_RUNNER_OAUTH_TOKEN_URL": "https://idp.example/oauth2/token",
+    "INGEST_RUNNER_OAUTH_CLIENT_ID": "ingest",
+    "INGEST_RUNNER_OAUTH_CLIENT_SECRET": "s" * 24,
+    "INGEST_RUNNER_OAUTH_SCOPE": "runner.events",
     "KAFKA_BOOTSTRAP_SERVERS": "broker:9092",
     "INGEST_TOPIC": "salesforce.opportunity",
 }
@@ -43,7 +46,8 @@ def test_the_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    "missing", ["RUNNER_URL", "INGEST_RUNNER_TOKEN", "KAFKA_BOOTSTRAP_SERVERS", "INGEST_TOPIC"]
+    "missing",
+    ["RUNNER_URL", "INGEST_RUNNER_OAUTH_TOKEN_URL", "KAFKA_BOOTSTRAP_SERVERS", "INGEST_TOPIC"],
 )
 def test_it_refuses_to_start_without_what_it_needs(
     monkeypatch: pytest.MonkeyPatch, missing: str
@@ -54,10 +58,23 @@ def test_it_refuses_to_start_without_what_it_needs(
         get_settings()
 
 
-def test_a_short_key_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    env(monkeypatch, INGEST_RUNNER_TOKEN="short")
-    with pytest.raises(RuntimeError, match="at least 24"):
+def test_a_client_id_without_a_secret_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    env(monkeypatch)
+    monkeypatch.delenv("INGEST_RUNNER_OAUTH_CLIENT_SECRET")
+    with pytest.raises(RuntimeError, match="INGEST_RUNNER_OAUTH_CLIENT_SECRET"):
         get_settings()
+
+
+def test_the_token_url_must_be_https_and_the_secret_is_not_in_the_repr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env(monkeypatch, INGEST_RUNNER_OAUTH_TOKEN_URL="http://idp.example/token")
+    with pytest.raises(RuntimeError, match="https"):
+        get_settings()
+    env(monkeypatch)
+    settings = get_settings()
+    assert settings.oauth.scope == "runner.events"
+    assert "s" * 24 not in repr(settings)
 
 
 def test_clear_text_kafka_is_refused_outside_local(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -116,7 +133,9 @@ def test_the_process_says_what_is_wrong_and_exits_2_without_starting() -> None:
         "KAFKA_BOOTSTRAP_SERVERS": "broker:9092",
         "INGEST_TOPIC": "t",
         "RUNNER_URL": "http://workflow-runner:8004",
-        "INGEST_RUNNER_TOKEN": "x" * 24,
+        "INGEST_RUNNER_OAUTH_TOKEN_URL": "https://idp.example/oauth2/token",
+        "INGEST_RUNNER_OAUTH_CLIENT_ID": "ingest",
+        "INGEST_RUNNER_OAUTH_CLIENT_SECRET": "x" * 24,
     }
     done = subprocess.run(
         [sys.executable, "-m", "app.ingest"], env=env, capture_output=True, text=True, timeout=60

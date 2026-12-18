@@ -246,6 +246,7 @@ def create_app(
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.service_tokens = dict(resolved.service_tokens)
+    app.state.event_source_oidc = resolved.event_source_oidc
     app.state.test_ui_enabled = resolved.test_ui_enabled
     app.state.permission_loader = staff_permissions  # tests replace it
     app.state.max_payload_bytes = resolved.max_payload_bytes
