@@ -49,6 +49,14 @@ export const API_PATHS = {
   staffNotificationsRead: "/api/notifications/read",
   // Handoff readiness of an onboarding (the milestones each function needs).
   staffHandoffReadiness: "/workflow/onboardings/:id/milestones",
+  // Task assignment (a department team lead gives a task to a specialist), the case as the
+  // caller's role sees it, and the case view templates an administrator edits.
+  staffTaskAssign: "/workflow/tasks/:id/assign",
+  staffCaseView: "/workflow/cases/:id/view",
+  staffCaseViews: "/workflow/case-views",
+  staffCaseViewTemplate: "/workflow/case-views/:code",
+  staffCaseViewDraft: "/workflow/case-views/:code/draft",
+  staffCaseViewPublish: "/workflow/case-views/:code/publish",
   // Customer sign-in screens (email -> password or passkey -> emailed code). The BFF
   // drives the identity provider and enforces the order.
   signinState: "/auth/signin/state",

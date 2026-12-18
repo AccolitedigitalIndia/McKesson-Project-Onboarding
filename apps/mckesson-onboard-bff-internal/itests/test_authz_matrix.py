@@ -109,6 +109,13 @@ def test_every_staff_route_is_declared() -> None:
     expected[("/workflow/onboardings/{onboarding_id}/milestones", "GET")] = view
     expected[("/workflow/tasks/{task_id}/approve", "POST")] = act
     expected[("/workflow/outbox/{action_id}/retry", "POST")] = retry
+    expected[("/workflow/tasks/{task_id}/assign", "POST")] = ("all", ("task.reassign",))
+    expected[("/workflow/cases/{case_id}/view", "GET")] = view
+    manage = admin
+    expected[("/workflow/case-views", "GET")] = manage
+    expected[("/workflow/case-views/{code}", "GET")] = manage
+    expected[("/workflow/case-views/{code}/draft", "PUT")] = manage
+    expected[("/workflow/case-views/{code}/publish", "POST")] = manage
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
         expected[("/workflow/configurator/{path:path}", method)] = ("all", ("configurator.access",))
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):

@@ -143,6 +143,10 @@ class Settings:
     temporal_tls_cert_file: str = ""
     temporal_tls_key_file: str = ""
     temporal_api_key: str = field(default="", repr=False)
+    # How often the worker looks for department tasks that wait too long for an assignee, and for
+    # assignees who left (seconds, more than 0; 0 here means off, which ``ASSIGNMENT_ALERTS=false``
+    # sets). See ``app/task_types.py``.
+    assignment_alert_seconds: float = 0.0
 
     # The services the runner asks to make the tenant, the case and the records of an onboarding.
     # Empty in a Settings built by hand (tests inject their own clients); get_settings() requires
@@ -477,6 +481,11 @@ def get_settings() -> Settings:
         bounce_reconcile_seconds=_seconds_or_off("BOUNCE_RECONCILE_SECONDS", 300.0),
         npi=npi,
         audit=_audit_config(),
+        assignment_alert_seconds=(
+            _seconds("ASSIGNMENT_ALERT_SECONDS", 300.0)
+            if _flag("ASSIGNMENT_ALERTS", "true")
+            else 0.0
+        ),
         temporal_enabled=on_temporal,
         temporal_address=_text("TEMPORAL_ADDRESS", "localhost:7233"),
         temporal_namespace=_text("TEMPORAL_NAMESPACE", "default"),

@@ -23,6 +23,8 @@ draft can be edited; the database refuses anything else and this API says so (40
 ``GET    /configurator/steps/{id}/task-clocks``       the task clocks of a step
 ``PUT    /configurator/steps/{id}/task-clocks/{name}``  make or replace a clock on one task
 ``DELETE /configurator/steps/{id}/task-clocks/{name}``  remove a clock
+``GET    /configurator/task-types``                   the task types and their assignment SLAs
+``PUT    /configurator/task-types/{code}``            make or replace a task type (live at once)
 ``POST   /configurator/versions/{id}/validate``       the draft as the controller will read it
 ``POST   /configurator/versions/{id}/approve``        draft -> approved (a second person)
 ``POST   /configurator/versions/{id}/publish``        approved -> published, current
@@ -54,6 +56,7 @@ from app.deps import Actor, needs_any
 from app.errors import ApiError
 from app.permissions import CONFIGURATOR
 from app.repository.configurator import EDITABLE, ConfiguratorRepository
+from app.task_types import SLA_DEPARTMENTS, TaskType, TaskTypeRepository
 
 log = get_logger(__name__)
 # The definition is shared by every tenant, so the permission is the gate for every route here, and
@@ -705,3 +708,57 @@ async def publish(version_id: uuid.UUID, session: Session, actor: Who) -> Moved:
     await session.commit()
     log.info("configurator_published", version_uid=str(version_id))
     return Moved(version_id=version_id, status="published")
+
+
+# ---------------------------------------------------------------------------------- task types
+class TaskTypeIn(BaseModel):
+    """A task type: found by the department and title of a new task. ``assign_within_minutes``
+    is how long it may wait for an assignee before the team lead is alerted, then every
+    ``repeat_every_minutes``. Working time when ``business_hours_only``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    department: str
+    match_title: str | None = Field(default=None, max_length=200)
+    assign_within_minutes: int = Field(gt=0, le=60 * 24 * 30)
+    repeat_every_minutes: int = Field(gt=0, le=60 * 24 * 30)
+    business_hours_only: bool = True
+    enabled: bool = True
+
+
+class TaskTypeOut(TaskTypeIn):
+    code: str
+
+
+@router.get("/task-types", response_model=list[TaskTypeOut])
+@trusted_service_for(BFF_INTERNAL)
+async def list_task_types(session: Session, actor: Who) -> list[TaskTypeOut]:
+    return [TaskTypeOut(**t.as_dict()) for t in await TaskTypeRepository(session).all()]
+
+
+@router.put("/task-types/{code}", response_model=TaskTypeOut)
+@trusted_service_for(BFF_INTERNAL)
+async def put_task_type(
+    code: Annotated[str, Path(pattern=r"^[a-z0-9_]+$", max_length=60)],
+    body: TaskTypeIn,
+    session: Session,
+    actor: Who,
+) -> TaskTypeOut:
+    """Make or replace a task type. Not versioned: tasks created from now on, and the alerts of
+    open tasks, use it at once."""
+    if body.department not in SLA_DEPARTMENTS:
+        raise ApiError(422, "department_invalid", "Not a department that assigns tasks")
+    author = actor.uid if actor is not None and actor.uid is not None else None
+    repo = TaskTypeRepository(session, author) if author else TaskTypeRepository(session)
+    created = await repo.put(TaskType(code=code, **body.model_dump()))
+    await session.commit()
+    log.info(
+        "task_type_saved",
+        code=code,
+        department=body.department,
+        created=created,
+        assign_within_minutes=body.assign_within_minutes,
+        enabled=body.enabled,
+    )
+    return TaskTypeOut(code=code, **body.model_dump())

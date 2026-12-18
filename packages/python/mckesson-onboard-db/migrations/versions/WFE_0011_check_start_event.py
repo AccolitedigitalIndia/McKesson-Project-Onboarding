@@ -31,7 +31,7 @@ Revises: WFR_0004
 from alembic import op
 
 revision = "WFE_0011"
-down_revision = "WFR_0004"
+down_revision = "TASK_0004"
 branch_labels = None
 depends_on = None
 
