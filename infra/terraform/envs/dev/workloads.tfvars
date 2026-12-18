@@ -26,6 +26,12 @@ workloads = {
     namespace       = "bounteous-mack-onboard-dev"
     service_account = "workflow-runner"
     key_vault       = "secrets_user"
+
+    # Writes the archive of third-party API calls (INTEGRATION_AUDIT_*, ADR-0011 D8). The container is created
+    # in data.tfvars (storage_archive.containers).
+    storage_containers = {
+      "3-party-api-logs" = "blob_contributor"
+    }
   }
 
   # The rule service and the MCP server: one Helm release (onboarding-rules), a service account each.
