@@ -267,8 +267,8 @@ key) so the runner's `event_accepted` line can be matched to the message.
 **Local development and tests.** `docker compose -f infra/docker/docker-compose.kafka.yml up -d` starts one Kafka with
 the topics (the dead-letter topic with 7-day retention). `scripts/dev_mulesoft.py` is a stand-in for MuleSoft (it
 refuses to run outside `ENVIRONMENT=local`): `POST http://127.0.0.1:8081/api/salesforce/opportunities/secure-voc`
-with the contract's `data` as the body. Tests: `tests/test_ingest_*.py` use a scripted source (`tests/ingest_fakes.py`)
-because a broker cannot be made to fail a commit on demand; `tests/test_ingest_kafka.py` runs the real source and loop
+with the contract's `data` as the body. Tests: `tests/test_ingest_*.py` use a scripted source (`testing/ingest_fakes.py`)
+because a broker cannot be made to fail a commit on demand; `itests/test_ingest_kafka.py` runs the real source and loop
 against a real broker (`KAFKA_TEST_BOOTSTRAP=localhost:9092`, skipped without it); what Kafka itself does is tested in
 `packages/python/mckesson-onboard-kafka/itests`. Deployment (disabled until a cluster exists):
 `infra/devops/docs/workflow-ingest-dev.md`.

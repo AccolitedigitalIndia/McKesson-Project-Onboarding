@@ -16,9 +16,11 @@ import asyncio
 import sys
 
 from mckesson_kafka import KafkaSettings, SourceError, replay
-from mckesson_logging import configure_logging
+from mckesson_logging import configure_logging, get_logger
 
 from app.ingest.settings import get_topics
+
+log = get_logger(__name__)
 
 
 async def main(argv: list[str]) -> int:
@@ -27,10 +29,16 @@ async def main(argv: list[str]) -> int:
     parser.add_argument("--limit", type=int, help="replay at most this many")
     parser.add_argument("--yes", action="store_true", help="publish them (without it: count only)")
     args = parser.parse_args(argv)
-    topics = get_topics()
+    try:
+        topics = get_topics()
+        kafka = KafkaSettings.from_env()
+    except RuntimeError as exc:
+        # no exception info: the text names variables, and a traceback adds nothing
+        log.error("replay_configuration_invalid", problem=str(exc))
+        return 2
     try:
         result = await replay(
-            KafkaSettings.from_env(),
+            kafka,
             dead_letter_topic=topics.dead_letter_topic,
             target_topic=topics.topic,
             reason=args.reason,
@@ -38,10 +46,17 @@ async def main(argv: list[str]) -> int:
             dry_run=not args.yes,
         )
     except SourceError as exc:
-        print(f"replay failed: {exc}", file=sys.stderr)
+        log.error("replay_failed", error_type=type(exc).__name__)
         return 1
     verb = "replayed" if args.yes else "would replay"
-    print(f"read {result.read}, {verb} {result.replayed}, skipped {result.skipped}")
+    log.info(
+        "replay_finished",
+        read=result.read,
+        replayed=result.replayed,
+        skipped=result.skipped,
+        dry_run=not args.yes,
+    )
+    sys.stdout.write(f"read {result.read}, {verb} {result.replayed}, skipped {result.skipped}\n")
     return 0
 
 

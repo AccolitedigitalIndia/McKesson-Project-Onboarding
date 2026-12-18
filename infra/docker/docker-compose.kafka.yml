@@ -7,7 +7,7 @@
 # Brokers are reachable from the host at localhost:9092. Use them with ENVIRONMENT=local (the shared
 # Kafka package refuses clear text anywhere else):
 #   KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-#   KAFKA_TEST_BOOTSTRAP=localhost:9092      # packages/python/mckesson-onboard-kafka/itests, tests/test_ingest_kafka.py
+#   KAFKA_TEST_BOOTSTRAP=localhost:9092      # packages/python/mckesson-onboard-kafka/itests, itests/test_ingest_kafka.py
 #
 # The init service creates the ingest topics the way a real cluster should have them: the dead-letter topic
 # keeps its messages for 7 days, not for ever. It holds the same data as the source topic.

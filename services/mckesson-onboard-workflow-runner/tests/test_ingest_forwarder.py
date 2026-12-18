@@ -57,3 +57,23 @@ def test_only_a_short_token_is_taken_as_the_runners_error_code(
     from app.ingest.forwarder import _error_code
 
     assert _error_code(httpx.Response(422, json=body)) == expected
+
+
+async def test_a_200_duplicate_is_delivered_and_marked_so_it_can_be_logged() -> None:
+    import httpx
+
+    from app.ingest.contract import SourceMessage
+    from app.ingest.forwarder import Forwarder
+    from app.ingest.mapper import map_message
+    from testing.ingest_helpers import start_message
+
+    event = map_message(SourceMessage.model_validate(start_message()))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": "duplicate"})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://runner"
+    ) as client:
+        outcome = await Forwarder(client, "k" * 40).forward(event)
+    assert outcome.verdict is Verdict.DELIVERED and outcome.duplicate

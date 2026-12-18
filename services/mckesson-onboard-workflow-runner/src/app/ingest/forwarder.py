@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any
 
@@ -49,6 +49,7 @@ class Outcome:
     verdict: Verdict
     status: int | None = None
     code: str | None = None  # the runner's error code, never its message
+    duplicate: bool = False  # the runner answered 200 "duplicate": it already had this event
 
 
 def request_id(event: EventIn) -> str:
@@ -84,6 +85,16 @@ class Forwarder:
             return Outcome(Verdict.RETRY_UNAVAILABLE)
         code = _error_code(response)
         outcome = _read(response.status_code, code)
+        if outcome.verdict is Verdict.DELIVERED and _is_duplicate(response):
+            outcome = replace(outcome, duplicate=True)
+            # a corrected update for an opportunity that was already taken in lands here and is
+            # not applied (the dedupe key is the opportunity): make it visible
+            log.warning(
+                "ingest_event_duplicate",
+                event_type=event.event_type,
+                request_id=rid,
+                **context,
+            )
         log.info(
             "ingest_event_forwarded",
             event_type=event.event_type,
@@ -105,6 +116,13 @@ def _read(status: int, code: str | None) -> Outcome:
     if status in PERMANENT_STATUSES:
         return Outcome(Verdict.PERMANENT, status, code)
     return Outcome(Verdict.RETRY_UNAVAILABLE, status, code)
+
+
+def _is_duplicate(response: httpx.Response) -> bool:
+    try:
+        return bool(response.json().get("status") == "duplicate")
+    except (ValueError, AttributeError):
+        return False
 
 
 def _error_code(response: httpx.Response) -> str | None:
