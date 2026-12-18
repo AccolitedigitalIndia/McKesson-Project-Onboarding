@@ -132,8 +132,7 @@ def create_app(
                 api_version=resolved.npi.api_version,
             )
         services = ExecutorServices(
-            adapters=adapter_factory
-            or default_adapters(resolved.adapters_mode, clients, live),
+            adapters=adapter_factory or default_adapters(resolved.adapters_mode, clients, live),
             event_actions=app.state.action_factory,
         )
         set_live(services.adapters.live_operations)  # the page must not call these mocks

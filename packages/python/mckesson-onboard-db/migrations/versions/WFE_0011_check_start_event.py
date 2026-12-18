@@ -31,7 +31,7 @@ Revises: PWLOGIN_0003
 from alembic import op
 
 revision = "WFE_0011"
-down_revision = "PWLOGIN_0003"
+down_revision = "WFR_0003"
 branch_labels = None
 depends_on = None
 
