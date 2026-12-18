@@ -47,7 +47,7 @@ services:
       # Temporal Schedule "job-inactive-users" when it starts (and updates it if the cron changes; a Schedule paused in
       # the Temporal UI stays paused). The job lists the users with no sign-in for INACTIVE_USER_DAYS days into
       # onboard.inactive_user_report_item and records each run in onboard.job_run; it deactivates nobody. The cron is
-      # UTC; "0 2 * * *" is a placeholder (the story leaves the schedule open). Needs the JOBS_0001 migration.
+      # UTC; "0 2 * * *" runs it once a day at 02:00 UTC. Needs the JOBS_0001 migration.
       SCHEDULED_JOBS_ENABLED: "true"
       INACTIVE_USERS_CRON: "0 2 * * *"
       INACTIVE_USER_DAYS: "90"

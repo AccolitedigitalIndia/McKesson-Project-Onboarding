@@ -79,7 +79,7 @@ The jobs run in the workflow runner's worker (ADR-0010, `infra/devops/docs/tempo
 | `job_activities.py` `run_scheduled_job`          | calls `onboard_jobs.runner.run_job`: the run is recorded in `onboard.job_run` exactly as by hand   |
 
 - **Off unless switched on**: `SCHEDULED_JOBS_ENABLED=true` on the runner (set in `values-workflow-temporal-dev.yaml`),
-  with `INACTIVE_USERS_CRON` (UTC, default `0 2 * * *`, **a placeholder: the story leaves the schedule open**) and
+  with `INACTIVE_USERS_CRON` (UTC, default `0 2 * * *`: **once a day at 02:00 UTC**, decided with the team) and
   `INACTIVE_USER_DAYS`. Needs the `JOBS_0001` migration.
 - **Overlap policy `SKIP`**: a tick that finds the job still running is dropped.
 - **One try per tick**: Temporal does not retry a failed job inside a tick. The failure is in `job_run` and in the
@@ -100,7 +100,7 @@ worker; the job code does not change.
   `inactive_user_report_item` for the latest successful `job_run`, and the page in `web-internal`. Until then the
   report is read from the table.
 - Deactivating from the report (AC5) is user-service `DELETE /users/{uid}` and exists; the screen's button does not.
-- The real schedule (the cron is a placeholder), and switching jobs on in QA and production.
+- Switching the job on in QA and production (it is on in dev only).
 - Retention of old `job_run` / report rows (`retention_days` is on both tables, unset).
 
 ## Tests
