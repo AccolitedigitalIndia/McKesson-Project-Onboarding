@@ -143,8 +143,12 @@ class CallAdapterSender(ActionSender):
         result = await operation.call(adapter_ctx)
         log.info(
             "adapter_called",
+            category="integration",
+            outcome="success",  # the call got an answer; what the system said is ``answer``
+            target_system=operation.key.split(".")[0],
+            retry_count=ctx.item.retry_count,
             operation=operation.key,
-            outcome=result.outcome,
+            answer=result.outcome,
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
             duration_ms=round((time.monotonic() - began) * 1000, 2),
         )

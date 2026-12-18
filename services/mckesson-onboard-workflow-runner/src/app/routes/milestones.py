@@ -84,8 +84,12 @@ async def handoff_readiness(
     owner = await IntakeRepository(session).case_owner(onboarding_id)
     if owner is None or not scope.allows(owner):
         if owner is not None:
-            log.warning(
-                "access_denied", reason="case_out_of_scope", onboarding_id=str(onboarding_id)
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="case_out_of_scope",
+                onboarding_id=str(onboarding_id),
             )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     view = ViewRepository(session)

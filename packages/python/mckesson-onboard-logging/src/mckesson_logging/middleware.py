@@ -25,6 +25,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mckesson_logging.config import bind_request_context, clear_request_context, get_logger
+from mckesson_logging.contract import Category, Outcome
 from mckesson_logging.errors import error_envelope
 from mckesson_logging.masking import mask_path
 
@@ -35,6 +36,14 @@ TRACE_RESPONSE_HEADER = "traceresponse"
 _REQUEST_ID_RE = re.compile(r"^[a-zA-Z0-9\-_]{1,64}$")
 # W3C traceparent: version-traceid-parentid-flags. All-zero trace/parent IDs are invalid.
 _TRACEPARENT_RE = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
+
+
+def _request_outcome(status_code: int) -> Outcome:
+    if status_code >= 500:
+        return Outcome.FAILURE
+    if status_code in (401, 403):
+        return Outcome.DENIED
+    return Outcome.REJECTED if status_code >= 400 else Outcome.SUCCESS
 
 
 def correlation_headers() -> dict[str, str]:
@@ -72,7 +81,7 @@ LOG_CONTEXT_KEY = "log_context"
 
 
 def bind_user_context(scope: Scope, **fields: object) -> None:
-    """Attach per-request fields (`idp_user_id`, `customer_id`) to every log line of this request.
+    """Attach per-request fields (`idp_user_id`, `tenant_id`) to the log lines of this request.
 
     Call from an auth dependency. Fields are stored in the ASGI scope as well as the contextvar:
     inner middleware such as SlowAPI's `BaseHTTPMiddleware` runs the route in a child task, so a
@@ -135,7 +144,9 @@ class CorrelationMiddleware:
         try:
             await self.app(scope, receive, send_with_id)
         except Exception:
-            self._logger.bind(**user_context).exception("unhandled_exception")
+            self._logger.bind(**user_context).exception(
+                "unhandled_exception", category=Category.ERROR, outcome=Outcome.FAILURE
+            )
             if started:
                 raise  # response already partially sent; nothing safe to send
             status_code = 500
@@ -147,6 +158,8 @@ class CorrelationMiddleware:
             log = bound.debug if quiet else bound.info
             log(
                 "request_completed",
+                category=Category.REQUEST,
+                outcome=_request_outcome(status_code),
                 status_code=status_code,
                 duration_ms=round((time.monotonic() - start) * 1000, 2),
             )

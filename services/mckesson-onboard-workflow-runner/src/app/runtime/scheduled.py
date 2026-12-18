@@ -22,9 +22,10 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from contextlib import ExitStack
 from datetime import datetime
 
-from mckesson_logging import get_logger
+from mckesson_logging import get_logger, log_context
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,13 +61,14 @@ async def deliver_due(
     delivered = 0
     skip: list[uuid.UUID] = []  # failed in this call: not picked again, whatever marking them did
     while True:
-        async with sessions() as session:
+        async with sessions() as session, ExitStack() as scope:
             row = (
                 await session.execute(text(_DUE), {"now": now, "case": case_uid, "skip": skip})
             ).first()
             if row is None:
                 return delivered
             uid, case, event_type, dedupe_key = row
+            scope.enter_context(log_context(onboarding_id=str(case)))
             try:
                 await _raise(session, factory, case, event_type, dedupe_key)
                 await session.execute(
@@ -84,6 +86,8 @@ async def deliver_due(
                 skip.append(uid)
                 log.error(
                     "scheduled_event_failed",
+                    category="job",
+                    outcome="failure",
                     scheduled_event_uid=str(uid),
                     event_type=event_type,
                     onboarding_case_uid=str(case),
@@ -93,7 +97,13 @@ async def deliver_due(
                 await _set_aside(sessions, uid, type(exc).__name__)
                 continue
         delivered += 1
-        log.info("scheduled_event_delivered", event_type=event_type, onboarding_case_uid=str(case))
+        log.info(
+            "scheduled_event_delivered",
+            category="domain_event",
+            outcome="success",
+            event_type=event_type,
+            onboarding_case_uid=str(case),
+        )
 
 
 async def _set_aside(sessions: Sessions, uid: uuid.UUID, error_type: str) -> None:

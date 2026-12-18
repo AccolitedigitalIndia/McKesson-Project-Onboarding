@@ -212,8 +212,10 @@ class ServiceTokenResolver:
             raise _unauthorized()
 
         if view.user_type != UserType.INTERNAL and not tenants:
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason="no_tenant",
                 user_id=str(view.user_uid),
                 session_id=str(view.uid),
@@ -257,8 +259,10 @@ class ServiceTokenResolver:
         except Exception as exc:  # a refusal (HTTPException) or a crash: neither is an allow
             # The one line of this refusal: a check's exception may carry its own ``reason``.
             reason = getattr(exc, "reason", None)
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason=reason if isinstance(reason, str) and reason else "trusted_check_failed",
                 error=type(exc).__name__,
                 route=path,

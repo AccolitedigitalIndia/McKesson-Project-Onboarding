@@ -30,9 +30,10 @@ import asyncio
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 
-from mckesson_logging import get_logger
+from mckesson_logging import get_logger, log_context
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -119,11 +120,12 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
     tried: list[uuid.UUID] = []
     while limit is None or len(tried) < limit:
         began = time.monotonic()
-        async with sessions() as session:
+        async with sessions() as session, ExitStack() as scope:
             case_uid = await claim_next(session, exclude=tried)
             if case_uid is None:
                 return result
             tried.append(case_uid)
+            scope.enter_context(log_context(onboarding_id=str(case_uid)))
             events = await pending_events(session, case_uid)
             event_uids = [e.inbox_uid for e in events]
             try:
@@ -138,6 +140,8 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
                 result.failed.append(case_uid)
                 log.error(
                     "onboarding_evaluation_failed",
+                    category="job",
+                    outcome="failure",
                     onboarding_case_uid=str(case_uid),
                     events=len(events),
                     error_type=type(exc).__name__,
@@ -149,6 +153,8 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
         result.events += len(events)
         log.info(
             "onboarding_evaluated",
+            category="job",
+            outcome="success",
             onboarding_case_uid=str(case_uid),
             events=len(events),
             duration_ms=round((time.monotonic() - began) * 1000, 2),

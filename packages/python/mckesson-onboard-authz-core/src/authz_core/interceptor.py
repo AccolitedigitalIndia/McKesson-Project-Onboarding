@@ -151,8 +151,10 @@ class Interceptor:
             )
             raise _forbidden()
         if not allowed:
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason="missing_permission",
                 needs=declaration.kind,
                 required=sorted(needed),
@@ -166,8 +168,10 @@ class Interceptor:
 
     @staticmethod
     def _deny(reason: str, caller: Caller, path: str, method: str) -> NoReturn:
-        log.warning(
+        log.info(
             "access_denied",
+            category="security",
+            outcome="denied",
             reason=reason,
             user_id=_user_id(caller),
             idp_user_id=caller.idp_user_id,

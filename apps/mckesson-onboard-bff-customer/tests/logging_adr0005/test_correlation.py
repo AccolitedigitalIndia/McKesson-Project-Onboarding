@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from mckesson_logging import CorrelationMiddleware, bind_user_context
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from .conftest import json_lines
+from .conftest import field, json_lines
 
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 TRACEPARENT = f"00-{TRACE_ID}-00f067aa0ba902b7-01"
@@ -83,7 +83,7 @@ def test_successful_health_probe_is_not_logged_at_info(
     log_output: io.StringIO, client: TestClient
 ) -> None:
     client.get("/health")
-    assert not [e for e in json_lines(log_output) if e.get("path") == "/health"]
+    assert not [e for e in json_lines(log_output) if field(e, "path") == "/health"]
 
 
 def test_failing_health_probe_is_still_logged(log_output: io.StringIO, make_app) -> None:  # type: ignore[no-untyped-def]
@@ -94,7 +94,7 @@ def test_failing_health_probe_is_still_logged(log_output: io.StringIO, make_app)
         raise RuntimeError("down")
 
     TestClient(app, raise_server_exceptions=False).get("/health")
-    events = {e["event"] for e in json_lines(log_output) if e.get("path") == "/health"}
+    events = {e["event"] for e in json_lines(log_output) if field(e, "path") == "/health"}
     assert {"unhandled_exception", "request_completed"} <= events
 
 
@@ -137,7 +137,7 @@ def test_user_context_reaches_middleware_log_lines_across_child_tasks(
     events = {e["event"]: e for e in json_lines(log_output)}
     for name in ("unhandled_exception", "request_completed"):
         assert events[name]["idp_user_id"] == "00u-abc"
-        assert events[name]["customer_id"] == "cust-9"
+        assert events[name]["tenant_id"] == "cust-9"
 
 
 def test_empty_user_context_values_are_not_bound(log_output: io.StringIO, make_app) -> None:  # type: ignore[no-untyped-def]
@@ -150,4 +150,4 @@ def test_empty_user_context_values_are_not_bound(log_output: io.StringIO, make_a
 
     TestClient(app).get("/x")
     done = next(e for e in json_lines(log_output) if e.get("event") == "request_completed")
-    assert done["idp_user_id"] == "00u-1" and "customer_id" not in done
+    assert done["idp_user_id"] == "00u-1" and "tenant_id" not in done

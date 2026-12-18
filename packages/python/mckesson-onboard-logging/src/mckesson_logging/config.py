@@ -17,6 +17,7 @@ from opentelemetry import trace
 from structlog.processors import CallsiteParameter, CallsiteParameterAdder
 from structlog.stdlib import ProcessorFormatter
 
+from mckesson_logging.contract import shape_contract
 from mckesson_logging.masking import redact_sensitive
 
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
@@ -132,6 +133,7 @@ def configure_logging(level: str | None = None) -> None:
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
+        shape_contract,  # the log contract; before masking, so attributes are masked too
         redact_sensitive,
     ]
 

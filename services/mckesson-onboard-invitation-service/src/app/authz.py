@@ -68,7 +68,14 @@ class ApiKeyResolver:
     @staticmethod
     def _refuse(reason: str, route: str, method: str) -> NoReturn:
         # The reason, route and method only: never the key that was sent or the one configured.
-        log.warning("access_denied", reason=reason, route=route, method=method)
+        log.info(
+            "access_denied",
+            category="security",
+            outcome="denied",
+            reason=reason,
+            route=route,
+            method=method,
+        )
         raise HTTPException(status_code=401, detail=_DETAIL)
 
 

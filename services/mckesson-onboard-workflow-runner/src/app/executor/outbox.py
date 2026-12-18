@@ -45,7 +45,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from mckesson_logging import get_logger
+from mckesson_logging import get_logger, log_context
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -341,6 +341,17 @@ async def _raise_event(
             {"t": event_type},
         )
     ).first()
+    if definition is None:
+        # not on the event list (config.event_definition): it is refused here as at the door
+        log.error(
+            "event_rejected",
+            category="domain_event",
+            outcome="rejected",
+            reason="unknown_event_type",
+            event_type=event_type,
+            outbox_action_uid=str(item.uid),
+        )
+        return
     envelope = {
         "subject": {"onboarding_id": str(item.onboarding_case_uid)},
         "data": {"outbox_action_uid": str(item.uid), "action_type": item.action_type, **data},
@@ -358,8 +369,8 @@ async def _raise_event(
             "t": item.tenant_uid,
             "dk": dedupe_key,
             "et": event_type,
-            "def": definition[0] if definition else None,
-            "src": definition[1] if definition else "executor",
+            "def": definition[0],
+            "src": definition[1],
             "xi": str(item.onboarding_case_uid),
             "c": item.onboarding_case_uid,
             "p": json.dumps(envelope),
@@ -402,19 +413,29 @@ async def execute_one(
             # and shown with them; any other by the type of the exception
             error_type = getattr(exc, "label", None) or type(exc).__name__
             outcome = await _record_failure(sessions, item, error_type, permanent)
-            (log.error if outcome == "dead_letter" else log.warning)(
+            # failed: it will be tried again (WARNING, processing carries on). dead_letter: no more
+            # tries, it cannot go further (ERROR).
+            dead = outcome == "dead_letter"
+            (log.error if dead else log.warning)(
                 "action_send_failed",
+                category="job",
+                outcome="failure" if dead else "retry",
+                retry_count=item.retry_count,
                 outbox_action_uid=str(item.uid),
                 onboarding_case_uid=str(item.onboarding_case_uid),
                 action_type=item.action_type,
                 error_type=error_type,
                 attempts=item.retry_count + 1,
-                outcome=outcome,
+                row_status=outcome,
+                duration_ms=round((time.monotonic() - began) * 1000, 2),
                 exc_info=not permanent,
             )
             return outcome
     log.info(
         "action_sent",
+        category="job",
+        outcome="success",
+        retry_count=item.retry_count,
         outbox_action_uid=str(item.uid),
         onboarding_case_uid=str(item.onboarding_case_uid),
         action_type=item.action_type,
@@ -450,7 +471,10 @@ async def scan_outbox(
         if item is None:
             return result
         tried.append(item.uid)
-        outcome = await execute_one(sessions, item, factory, services, send_timeout_seconds)
+        with log_context(
+            onboarding_id=str(item.onboarding_case_uid), tenant_id=str(item.tenant_uid)
+        ):
+            outcome = await execute_one(sessions, item, factory, services, send_timeout_seconds)
         result.uids.append(item.uid)
         if outcome == "done":
             result.sent += 1

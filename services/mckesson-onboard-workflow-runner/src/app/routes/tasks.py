@@ -245,7 +245,13 @@ async def approve_task(
     task = await repo.get(task_id, lock=True)
     if task is None or task.owning_tenant_uid is None or not scope.allows(task.owning_tenant_uid):
         if task is not None:
-            log.warning("access_denied", reason="task_out_of_scope", task_id=str(task_id))
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="task_out_of_scope",
+                task_id=str(task_id),
+            )
         raise ApiError(404, "task_not_found", "No such task")
     if task.status not in OPEN_STATUSES:
         raise ApiError(409, "task_not_open", f"The task is already {task.status}")

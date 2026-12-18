@@ -1,7 +1,7 @@
 # ADR-0005: Application Logging and Telemetry
 
 - **Status:** Accepted for application-level implementation (v2). Infrastructure parts (AC4) and AC3 (MPL-438) deferred.
-- **Jira:** MPL-342 (PLT-03); sub-tasks MPL-436, 437, 438, 439, 440, 844
+- **Jira:** MPL-342 (PLT-03); sub-tasks MPL-436, 437, 438, 439, 440, 844; MPL-1183 (log contract, event list)
 - **Date:** 2026-11-19 (v2; supersedes the 2026-11-18 draft)
 - **Deciders:** Solution Architect, Platform/DevX lane (P0)
 - **Scope:** Application logging for all deployables: the BFFs (`bff-customer`, `bff-internal`), the frontends
@@ -31,7 +31,7 @@ The solution should use it if available, without coupling application code to it
 
 | Area            | State                                                                                                                                                                                                                                                                                          |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backend logging | `structlog` on stdlib `logging`, JSON to stdout. `apps/mckesson-onboard-bff-customer/src/app/logging.py`, configured in `main.py`, used in ~19 modules.                                                                                                                                                         |
+| Backend logging | `structlog` on stdlib `logging`, JSON to stdout. `apps/mckesson-onboard-bff-customer/src/app/logging.py`, configured in `main.py`, used in ~19 modules.                                                                                                                                        |
 | Request context | `StructlogContextMiddleware` binds `request_id`, `method`, `path`; honours validated `X-Request-ID`; logs `request_completed` with duration. `/health` and `/healthz` are skipped.                                                                                                             |
 | Redaction       | Key-name based only (`_REDACT_KEYS`). Known gap, documented in `logging.py`: tracebacks may contain secret values.                                                                                                                                                                             |
 | Tracing         | **None.** OpenTelemetry is not a project dependency (appears only transitively via Pulumi and as an optional FastAPI extra).                                                                                                                                                                   |
@@ -39,7 +39,7 @@ The solution should use it if available, without coupling application code to it
 | `services/`     | `example-service` (the only service tracked on `main`) has no logging config and no `structlog` dependency; it is the template new services copy. Other services (fact-catalog, onboard-decision, onboard-rules) exist only on feature branches and must be reviewed for logging before merge. |
 | Frontend        | No logging layer. A few `console.*` calls (`App.tsx`, step-1 sections). `fetch` in `onboardingApi.ts` sends no correlation header. No error boundary or global error capture.                                                                                                                  |
 | Export / sink   | None. stdout only.                                                                                                                                                                                                                                                                             |
-| Deployment      | `apps/mckesson-onboard-bff-customer/Dockerfile` indicates **Azure Container Apps** (CLAUDE.md says Vercel serverless; to be reconciled).                                                                                                                                                                        |
+| Deployment      | `apps/mckesson-onboard-bff-customer/Dockerfile` indicates **Azure Container Apps** (CLAUDE.md says Vercel serverless; to be reconciled).                                                                                                                                                       |
 
 ### Problems to solve
 
@@ -90,6 +90,44 @@ Use **open standards in application code** and **export to the customer's platfo
 `trace_id`, `span_id`, `request_id`, `idp_user_id` (the immutable IdP user id: Okta `uid`, else `sub`; the value `iam.user.idp_user_id` stores), `user_id` (internal `iam.user.user_id` uuid, only once the user is resolved from the database; not yet bound), `customer_id` (where relevant; planned: `tenant_id` and `tenant_code` for external users once the customer-to-tenant mapping exists),
 `duration_ms` (where relevant), plus caller-supplied fields.
 
+### Log contract (MPL-1183)
+
+Code: `packages/python/mckesson-onboard-logging/src/mckesson_logging/contract.py`. Every line is a flat JSON
+object with a **fixed envelope** and at most one open object, `attributes`. A service never changes the
+package to log a new field: any field that is not in the envelope is written under `attributes`, so the
+top level stays the same for the SIEM and the dashboards.
+
+| Group           | Envelope fields                                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------------------------------- |
+| Identity        | `timestamp`, `level`, `service`, `env`, `version`, `logger`                                                     |
+| What happened   | `event`, `category`, `outcome`                                                                                  |
+| Correlation     | `trace_id`, `span_id`, `request_id`, `onboarding_id` (the case reference), `tenant_id` (a customer is a tenant) |
+| Actor           | `idp_user_id`, `user_id`, `actor_type` (`user`, `service`, `system`)                                            |
+| Call and result | `duration_ms`, `retry_count`, `target_system`, `error_code`, `error_type`, `exception`, `stack`                 |
+| Contract        | `log_schema_version` (now `1`), `attributes`                                                                    |
+
+- **`category`** (closed list): `request`, `security`, `business`, `domain_event`, `integration`, `data`, `job`,
+  `system`, `error` (unhandled exceptions only; a failed call is its own category at level `error`).
+- **`outcome`** (closed list): `success`, `failure` (cannot go further, level `error`), `denied` (an access
+  decision), `rejected` (input not valid or not on a list), `retry` (will be tried again, level `warning`), `skipped`.
+  A value outside a closed list is not indexed: it is kept as `attributes.<field>_invalid`, so a typo is visible.
+- **`attributes`**: a JSON object, nested values allowed, masked like every field, capped (depth 4, 8 KB; over the
+  cap only the key names are kept). Keep the type of a key stable, namespace domain data (`workflow.step`), never put
+  bodies, tokens or personal data in it. `method`, `path` and `status_code` go under `attributes.http`. A key used by
+  several services or needed for an alert is promoted into the envelope and `log_schema_version` goes up.
+- **Aliases:** `onboarding_case_uid` is written as `onboarding_id`, and `tenant_uid` and `customer_id` as `tenant_id`
+  (a customer is a tenant, ADR-0008), so one thing has one name in every service.
+- **Helpers:** `log_context(onboarding_id=..., tenant_id=...)` binds the case to every line of a unit of work that
+  is not an HTTP request (the runner's outbox, inbox and scheduler use it); `timed_call(log, event,
+target_system=..., retry_count=..., will_retry=...)` writes one outbound-call line with outcome, `duration_ms` and
+  `retry_count` at the right level and re-raises (AC3).
+- **Not in this contract:** the audit trail (a separate task), the AI-call record (a separate ADR), and the SIEM
+  feed (AC6 of MPL-1183: deferred until the log format is agreed).
+- **Known follow-up:** about 35 older call sites (the BFF sign-in and Okta calls, the Key Vault reads, the user
+  service) log their own `outcome=` words (`ok`, `not_found`, `sent`, ...) and `signin/audit.py` logs
+  `category="auth"`. Those values are kept as `attributes.outcome_invalid` / `category_invalid` until each site is
+  moved to the vocabulary above (put the old word in a field such as `result`).
+
 ### Correlation (AC1)
 
 - The correlation ID is the OpenTelemetry `trace_id`. `request_id` carries the same value when the request has a
@@ -118,8 +156,13 @@ Use **open standards in application code** and **export to the customer's platfo
 
 ### Event standard and catalog (AC3, MPL-438) — placeholder
 
-Deferred: the requirement needs more clarity before design. Not part of the current implementation scope.
-Questions to resolve first:
+**MPL-1183 settles the list of known events:** it is `config.event_definition` (seeded by the release SQL
+under `packages/python/mckesson-onboard-db/migrations/releases/`, 70 definitions today), not a second
+catalog of log event names. An event the system receives or sends must be on it: the runner's door
+(`POST /events`, `accept_event`) refuses an unlisted type with a 422 and logs `event_rejected`, so does
+the executor for the events it raises itself, and `services/mckesson-onboard-workflow-runner/tests/test_event_list.py`
+fails when the code names an event type that has no definition. The rest of the placeholder (KPI events,
+a catalog of log event names, CI enforcement of it) is still deferred. Questions to resolve first:
 
 - What counts as an "event": log events only, or also business/KPI events (MPL-372 clocks, MPL-377 success measures)?
 - Who defines the final KPI set and clock definitions (ticket open item), and who owns the catalog?
@@ -152,10 +195,20 @@ Deferred; infrastructure level and out of scope for the current application-leve
 
 ### Levels
 
+The test between `WARNING` and `ERROR` is one question: **can processing carry on?** If yes it is a
+`WARNING`; if not it is an `ERROR`.
+
 - `DEBUG`: disabled in deployed environments.
-- `INFO`: lifecycle and business events (`request_completed`, state transitions).
-- `WARNING`: recoverable or degraded behaviour.
-- `ERROR`: failure requiring attention; always with exception info.
+- `INFO`: normal operation: lifecycle and business events, state transitions, completed calls, and
+  refused requests (`access_denied`: the system working as designed).
+- `WARNING`: something failed or is degraded, but processing continues: a call failed and will be
+  retried, a fallback was used, an input was rejected.
+- `ERROR`: an operation failed and cannot go further; needs attention; always with exception info or an
+  `error_code`. Never a condition you expect daily and handle.
+
+One failing call can write both: `WARNING` with `outcome=retry` while it is retried, then one `ERROR`
+with `outcome=failure` when the retries run out (the outbox does this: `failed`, then `dead_letter`).
+`CRITICAL` is not used.
 
 ### Naming
 
@@ -253,25 +306,28 @@ implementation. Adopting it in `services/example-service` (the template new serv
 
 ## 9. Implementation status
 
-| Item                                                                                                                                                                                                                                                                                                                | Status                                                                                                                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Phase 0: shared module `packages/python/mckesson-onboard-logging` (`mckesson_logging`) used by bff-customer and bff-internal                                                                                                                                                                                                          | Done                                                                                                                                                                                            |
-| idp_user_id / customer_id on error and completion log lines (scope state plus contextvar, bound in the auth dependency)                                                                                                                                                                                             | Done                                                                                                                                                                                            |
+| Item                                                                                                                                                                                                                                                                                                                | Status                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Phase 0: shared module `packages/python/mckesson-onboard-logging` (`mckesson_logging`) used by bff-customer and bff-internal                                                                                                                                                                                        | Done                                                                                                                                                                                 |
+| idp_user_id / customer_id on error and completion log lines (scope state plus contextvar, bound in the auth dependency)                                                                                                                                                                                             | Done                                                                                                                                                                                 |
 | Field names follow the new `iam` model (E5 user auth schema): `display_name` and `okta_login` are redacted keys; internal `user_id`, `user_type` and tenant fields are not bound yet                                                                                                                                | Partly done: they need code that resolves the user against `iam.user`. The repo `db` models still use `onboard`/`uid`/`tenant_uid` and must be moved to the new names by their owner |
-| AC1: correlation ID on every log line and every response (incl. 500 and `/health`), `X-Request-ID` exposed via CORS, `traceparent` honoured                                                                                                                                                                         | Done (bff-customer, bff-internal)                                                                                                                                                               |
-| AC2 backend: unhandled error logged as `unhandled_exception`; standard error envelope with `reference`; `ErrorEnvelope` in mckesson-onboard-shared-api and `@mckesson/api-types`                                                                                                                                               | Done                                                                                                                                                                                            |
-| AC5 backend: key (exact, suffix, substring) and value-pattern masking: email, phone, SSN, DEA, DSN credentials, Bearer/JWT/`sk-` tokens, `password=` pairs; non-scalar objects (exceptions) are stringified and masked; strings over 64 KB truncated before scanning; applied to tracebacks and foreign stdlib logs | Done. Known gaps: bare 9/10-digit numbers, names and free-form PII in exception text. PHI question (open question 4) still gates sign-off                                                       |
-| uvicorn startup/error/access lines routed through the JSON + masking pipeline; `--no-access-log` respected and set on the bff-customer and bff-internal images                                                                                                                                                      | Done                                                                                                                                                                                            |
-| Backend file log: `logs/onboard_logs.txt` at the repo root, JSON lines, masked, shared by bff-customer and bff-internal (tell them apart by `service`); on by default in a repo checkout, off in images and tests; `LOG_DIR` / `LOG_TO_FILE=false` override; no rotation (plain append, Windows-safe)               | Done                                                                                                                                                                                            |
-| UI log file (`logs/onboard_ui_logs.txt`)                                                                                                                                                                                                                                                                            | Deferred with the rest of UI logging (a browser cannot write files; it would need a dev-server plugin or a backend endpoint)                                                                    |
-| Claude guidance: CLAUDE.md Logging section, `add-logging` skill, python-reviewer checks                                                                                                                                                                                                                             | Done                                                                                                                                                                                            |
-| OpenTelemetry: W3C Trace Context, `trace_id`/`span_id` on every log line, `traceresponse` header, FastAPI + httpx + SQLAlchemy instrumentation, OTLP/HTTP export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, span masking (URL query strings dropped, PII masked), `/health` not traced                         | Done (bff-customer and bff-internal). Not yet verified against a real Dynatrace/OTLP backend; OTel logs bridge not used (logs go via stdout)                                                    |
-| Phase 2 frontend (logger, error boundary, `traceparent` on API calls, error reference shown to users, `no-console` lint)                                                                                                                                                                                            | Deferred: built and then removed from this change; UI logging is out of scope for now. The error envelope (`ErrorEnvelope` in `@mckesson/api-types`) stays, as the backend contract             |
-| Browser agent (Dynatrace RUM or OTel Web SDK)                                                                                                                                                                                                                                                                       | Deferred with Phase 2; also needs the licensing and third-party-telemetry decisions (open questions 2 and 6)                                                                                    |
-| Container build for bff-internal includes the shared package (repo-root context, `Dockerfile.dockerignore`); built and `/health` verified locally                                                                                                                                                                   | Done. Not wired into CI (the pipeline only builds bff-customer)                                                                                                                                 |
-| `services/example-service` adopting the shared logging module and Dockerfile changes                                                                                                                                                                                                                                | Deferred (service not in use; left unchanged)                                                                                                                                                   |
-| AC3 event standard and catalog (MPL-438)                                                                                                                                                                                                                                                                            | Deferred                                                                                                                                                                                        |
-| AC4 health monitoring and on-call alerting                                                                                                                                                                                                                                                                          | Deferred (infra)                                                                                                                                                                                |
+| AC1: correlation ID on every log line and every response (incl. 500 and `/health`), `X-Request-ID` exposed via CORS, `traceparent` honoured                                                                                                                                                                         | Done (bff-customer, bff-internal)                                                                                                                                                    |
+| AC2 backend: unhandled error logged as `unhandled_exception`; standard error envelope with `reference`; `ErrorEnvelope` in mckesson-onboard-shared-api and `@mckesson/api-types`                                                                                                                                    | Done                                                                                                                                                                                 |
+| AC5 backend: key (exact, suffix, substring) and value-pattern masking: email, phone, SSN, DEA, DSN credentials, Bearer/JWT/`sk-` tokens, `password=` pairs; non-scalar objects (exceptions) are stringified and masked; strings over 64 KB truncated before scanning; applied to tracebacks and foreign stdlib logs | Done. Known gaps: bare 9/10-digit numbers, names and free-form PII in exception text. PHI question (open question 4) still gates sign-off                                            |
+| uvicorn startup/error/access lines routed through the JSON + masking pipeline; `--no-access-log` respected and set on the bff-customer and bff-internal images                                                                                                                                                      | Done                                                                                                                                                                                 |
+| Backend file log: `logs/onboard_logs.txt` at the repo root, JSON lines, masked, shared by bff-customer and bff-internal (tell them apart by `service`); on by default in a repo checkout, off in images and tests; `LOG_DIR` / `LOG_TO_FILE=false` override; no rotation (plain append, Windows-safe)               | Done                                                                                                                                                                                 |
+| UI log file (`logs/onboard_ui_logs.txt`)                                                                                                                                                                                                                                                                            | Deferred with the rest of UI logging (a browser cannot write files; it would need a dev-server plugin or a backend endpoint)                                                         |
+| Claude guidance: CLAUDE.md Logging section, `add-logging` skill, python-reviewer checks                                                                                                                                                                                                                             | Done                                                                                                                                                                                 |
+| OpenTelemetry: W3C Trace Context, `trace_id`/`span_id` on every log line, `traceresponse` header, FastAPI + httpx + SQLAlchemy instrumentation, OTLP/HTTP export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, span masking (URL query strings dropped, PII masked), `/health` not traced                         | Done (bff-customer and bff-internal). Not yet verified against a real Dynatrace/OTLP backend; OTel logs bridge not used (logs go via stdout)                                         |
+| Phase 2 frontend (logger, error boundary, `traceparent` on API calls, error reference shown to users, `no-console` lint)                                                                                                                                                                                            | Deferred: built and then removed from this change; UI logging is out of scope for now. The error envelope (`ErrorEnvelope` in `@mckesson/api-types`) stays, as the backend contract  |
+| Browser agent (Dynatrace RUM or OTel Web SDK)                                                                                                                                                                                                                                                                       | Deferred with Phase 2; also needs the licensing and third-party-telemetry decisions (open questions 2 and 6)                                                                         |
+| Container build for bff-internal includes the shared package (repo-root context, `Dockerfile.dockerignore`); built and `/health` verified locally                                                                                                                                                                   | Done. Not wired into CI (the pipeline only builds bff-customer)                                                                                                                      |
+| `services/example-service` adopting the shared logging module and Dockerfile changes                                                                                                                                                                                                                                | Deferred (service not in use; left unchanged)                                                                                                                                        |
+| MPL-1183 log contract: envelope + `attributes`, closed `category` / `outcome` lists, level rule (warning: can carry on, error: cannot), `onboarding_id` and `tenant_id`, `log_context`, `timed_call`; `access_denied` is `info`; runner outbox, adapter call, intake, inbox and scheduler lines follow it           | Done (shared package, runner, and every `access_denied` site). Not done: the older `outcome=` / `category="auth"` call sites (see Log contract)                                      |
+| MPL-1183 event list = `config.event_definition`: unlisted events refused at the door and for executor events; test that every event type the runner names is defined                                                                                                                                                | Done. One known gap: `onboard.augmentation.scored` has no definition (no current workflow uses it; needs an Alembic revision)                                                        |
+| MPL-1183 AC4 (Salesforce events through Kafka or IBM MQ) and AC6 (SIEM)                                                                                                                                                                                                                                             | AC4: runner README and design docs say Kafka; no consumer exists (the listener is the only intake). AC6: deferred until the log format is agreed                                     |
+| AC3 event standard and catalog (MPL-438)                                                                                                                                                                                                                                                                            | Deferred                                                                                                                                                                             |
+| AC4 health monitoring and on-call alerting                                                                                                                                                                                                                                                                          | Deferred (infra)                                                                                                                                                                     |
 
 ## 10. Review and approval
 

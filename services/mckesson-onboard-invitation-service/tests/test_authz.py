@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import logging
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -17,7 +16,7 @@ from authz_core.audit import _entries
 from fastapi.testclient import TestClient
 from mckesson_logging import clear_request_context
 from pydantic import ValidationError
-from testing.helpers import SettingsFactory
+from testing.helpers import SettingsFactory, parse_log_lines
 
 from tests.test_invitations import FakeUserService, okta_ok
 
@@ -62,7 +61,7 @@ def _logged(send: Callable[[], httpx.Response]) -> Logged:
         response = send()
     finally:
         root.removeHandler(handler)
-    lines = [json.loads(x) for x in buffer.getvalue().splitlines() if x.startswith("{")]
+    lines = parse_log_lines(buffer)
     return response, lines, buffer.getvalue()
 
 

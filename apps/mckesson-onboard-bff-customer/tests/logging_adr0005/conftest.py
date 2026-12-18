@@ -51,6 +51,20 @@ def json_lines(buffer: io.StringIO) -> list[dict[str, object]]:
     return [json.loads(x) for x in buffer.getvalue().splitlines() if x.startswith("{")]
 
 
+def field(entry: dict[str, object], name: str) -> object:
+    """A field of a log line under the log contract: the envelope, else ``attributes``, else
+    ``attributes.http`` (where ``method``, ``path`` and ``status_code`` are written)."""
+    if name in entry:
+        return entry[name]
+    attributes = entry.get("attributes")
+    if not isinstance(attributes, dict):
+        return None
+    if name in attributes:
+        return attributes[name]
+    http = attributes.get("http")
+    return http.get(name) if isinstance(http, dict) else None
+
+
 @pytest.fixture
 def make_app(log_output: io.StringIO):  # type: ignore[no-untyped-def]
     """Factory for a bare FastAPI app wrapped in CorrelationMiddleware."""
