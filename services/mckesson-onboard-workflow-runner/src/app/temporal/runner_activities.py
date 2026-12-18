@@ -107,6 +107,7 @@ class Activities:
             actions=[str(a) for a in actions],
             closed=status in CLOSED_STATUSES,
             timers=timers,
+            status=str(status or ""),
             max_attempts=max_attempts,
             retry_base_seconds=base,
         )
