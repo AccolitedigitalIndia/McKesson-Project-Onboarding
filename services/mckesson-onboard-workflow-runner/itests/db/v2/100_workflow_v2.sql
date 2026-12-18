@@ -36,7 +36,7 @@ VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-fffffff
 ON CONFLICT (workflow_key) DO NOTHING;
 
 INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no, status)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 1, 'draft'
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 2, 'draft'
 FROM config.workflow w WHERE w.workflow_key = 'onboarding_v2'
 ON CONFLICT (workflow_uid, version_no) DO NOTHING;
 
@@ -89,7 +89,7 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'milestone.ordering_block_removed.reached', 'workflow', NULL, '$.onboarding_id', NULL, NULL::text[],
    'Handoff readiness: the milestone "Ordering block removed" was reached. Raised by the step that finishes it (a placeholder until that step is defined; the Runner can send it).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.intake.submitted', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
-   'The primary user submitted the intake form. The answers decide which documents are required (data.intake_document_set: full or small).'),
+   'The primary user submitted the intake form. The answers (license state, number of owners, existing customer) are what the rules read to decide the required documents.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'portal.secondary_users.invited', 'portal', NULL, '$.onboarding_id', NULL, NULL::text[],
    'The primary user added secondary users (contacts) of the customer.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'command_center.secondary_users.approved', 'command_center', NULL, '$.onboarding_id', NULL, NULL::text[],
@@ -133,7 +133,7 @@ FROM (VALUES
   ('command_center.customer_data.corrected', 2, 'restart_step', '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result"]}'),
   ('adapters.intake.classified', 1, 'record_values', '{"source": "system", "fields": ["intake_classification"]}'),
   -- the intake form: which set of documents the answers lead to
-  ('portal.intake.submitted', 1, 'record_values', '{"source": "customer", "fields": ["intake_document_set"]}'),
+  ('portal.intake.submitted', 1, 'record_values', '{"source": "customer", "fields": ["intake_document_set", "license_state", "number_of_owners", "existing_customer"]}'),
   -- the release is the launch decision
   ('command_center.case.released', 1, 'record_decision', '{"kind": "launch", "outcome": "confirmed"}'),
   -- Step 2 starts again: what the earlier run saw (the Okta events, the failure, its two clocks) no longer counts
@@ -161,7 +161,7 @@ ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDE
 -- ---------------------------------------------------------------- facts
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -236,6 +236,57 @@ ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
   label = EXCLUDED.label, scope = EXCLUDED.scope, expression = EXCLUDED.expression, rule_uid = EXCLUDED.rule_uid,
   description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
 
+-- ---------------------------------------------------------------- rules this version pins
+-- The rule engine reads the pinned markdown. The rule ids use dashes (credit-application), the keys here underscores.
+-- Approved by the dev approver, who is not the author (rule_version_approved_by_ck). required_documents also reads the list
+-- documents-per-archetype, which is not pinned yet: the local engine reads it from the seed files (see app/rules/engine.py).
+INSERT INTO config.rule (created_by, updated_by, rule_key, name, kind, owner_function, description)
+VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'credit_application', 'Credit application', 'decision', 'Credit', 'Pinned by onboarding_v2 version 2 (the rule engine evaluates it).')
+ON CONFLICT (rule_key) DO NOTHING;
+INSERT INTO config.rule_version (created_by, updated_by, rule_uid, version_no, expression, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', r.uid, 1, '{"format": "markdown", "markdown": "---\nid: credit-application\nname: Credit application by number of owners\nkind: decision rule\nowner: Credit\nversion: 1\neffective: 2026-01-01\nuses: [existing_customer, number_of_owners]\nproduces: [credit_application]\n---\n\n## What It Does\n\nDecides which credit application a customer is asked to complete, based on whether they already have an account and how many owners they have.\n\n## Rule\n\n1. If the customer is an existing customer with more than 1 owner, ask for a Full application.\n2. If the customer is an existing customer, ask for None.\n3. If the number of owners is 1, ask for a Short form.\n4. Otherwise, ask for a Full application.\n\n## Examples\n\n| Example              | Existing customer | Number of owners | Credit application |\n| -------------------- | ----------------- | ---------------- | ------------------ |\n| Existing, one owner  | Yes               | 1                | None               |\n| Existing, two owners | Yes               | 2                | Full application   |\n| New, one owner       | No                | 1                | Short form         |\n| New, three owners    | No                | 3                | Full application   |\n\n## Notes\n\nSample data: the owner bands and application names are placeholders.\n", "effective_date": "2026-01-01", "author": "Credit"}'::jsonb, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM config.rule r WHERE r.rule_key = 'credit_application'
+ON CONFLICT (rule_uid, version_no) DO NOTHING;
+INSERT INTO config.workflow_version_rule (created_by, updated_by, workflow_version_uid, rule_uid, rule_version_uid)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', wv.uid, r.uid, rv.uid
+FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid, config.rule r
+JOIN config.rule_version rv ON rv.rule_uid = r.uid AND rv.version_no = 1
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND r.rule_key = 'credit_application'
+ON CONFLICT (workflow_version_uid, rule_uid) DO NOTHING;
+
+INSERT INTO config.rule (created_by, updated_by, rule_key, name, kind, owner_function, description)
+VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'required_documents', 'Required documents', 'decision', 'Onboarding', 'Pinned by onboarding_v2 version 2 (the rule engine evaluates it).')
+ON CONFLICT (rule_key) DO NOTHING;
+INSERT INTO config.rule_version (created_by, updated_by, rule_uid, version_no, expression, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', r.uid, 1, '{"format": "markdown", "markdown": "---\nid: required-documents\nname: Required documents\nkind: data requirement\nowner: Onboarding\nversion: 1\neffective: 2026-01-01\nuses: [archetype, license_state]\nproduces: [required_documents]\nlists: [documents-per-archetype]\n---\n\n## What It Does\n\nDecides which documents a customer is asked to provide, from the documents for their customer type and the license state.\n\n## Rule\n\n1. Always ask for the documents listed for the customer''s archetype in the Documents per archetype list.\n2. For every license state, ask for a State license copy.\n\n## Examples\n\n| Example                 | Customer type        | License state | Required documents                                          |\n| ----------------------- | -------------------- | ------------- | ----------------------------------------------------------- |\n| Pharmacy in Texas       | Independent pharmacy | Texas         | W-9, Bank statement, State license copy                     |\n| Pharmacy in Ohio        | Independent pharmacy | Ohio          | W-9, Bank statement, State license copy                     |\n| GPO in Colorado         | GPO                  | Colorado      | W-9, State license copy                                     |\n| LTC facility in Florida | LTC facility         | Florida       | W-9, Bank statement, Credit application, State license copy |\n\n## Notes\n\nSample data: document names are placeholders. This rule does not ask Ohio customers for the TDDD license yet.\n", "effective_date": "2026-01-01", "author": "Onboarding"}'::jsonb, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM config.rule r WHERE r.rule_key = 'required_documents'
+ON CONFLICT (rule_uid, version_no) DO NOTHING;
+INSERT INTO config.workflow_version_rule (created_by, updated_by, workflow_version_uid, rule_uid, rule_version_uid)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', wv.uid, r.uid, rv.uid
+FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid, config.rule r
+JOIN config.rule_version rv ON rv.rule_uid = r.uid AND rv.version_no = 1
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND r.rule_key = 'required_documents'
+ON CONFLICT (workflow_version_uid, rule_uid) DO NOTHING;
+
+-- the facts that read the rules (a fact that names a rule is satisfied when the engine has an answer for it)
+WITH v AS (
+  SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
+)
+INSERT INTO config.fact_definition
+  (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, f.fact_key, f.label, 'onboarding', f.expression::jsonb, r.uid, f.description
+FROM v
+CROSS JOIN (VALUES
+  ('credit_application_decided', 'The credit application is decided', 'credit_application', '{"rule_satisfied": "credit_application"}', 'The rule credit_application has an answer: short form, full application or none.'),
+  ('required_documents_known', 'The required documents are decided', 'required_documents', '{"rule_satisfied": "required_documents"}', 'The rule required_documents has an answer for the intake answers: Step 4 asks for those documents.')
+) AS f(fact_key, label, rule_key, expression, description)
+JOIN config.rule r ON r.rule_key = f.rule_key
+ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
+  label = EXCLUDED.label, expression = EXCLUDED.expression, rule_uid = EXCLUDED.rule_uid,
+  description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
+
+
 -- ---------------------------------------------------------------- handoff readiness
 -- The milestones each function needs, in order. Done when its fact is true; the next one is the first not done.
 -- The functions are listed for Provider Solutions (phase 1 has one internal tenant); product may vary them by customer type later.
@@ -243,7 +294,7 @@ INSERT INTO config.milestone
   (created_by, updated_by, workflow_version_uid, function_key, function_label, function_position, position, milestone_key, label, fact_key)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, m.function_key, m.function_label, m.function_position, m.position, m.milestone_key, m.label, m.fact_key
 FROM (SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1) v
+      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2) v
 CROSS JOIN (VALUES
   ('credit', 'Credit', 1, 1, 'intake_complete', 'Customer intake complete', 'milestone_intake_complete'),
   ('credit', 'Credit', 1, 2, 'credit_documents_received', 'Credit documents received', 'milestone_credit_documents_received'),
@@ -269,17 +320,17 @@ ON CONFLICT (workflow_version_uid, function_key, milestone_key) DO UPDATE SET
 DELETE FROM config.dependency_fact WHERE dependency_uid IN (
   SELECT d.uid FROM config.dependency d JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
   JOIN config.workflow_version v ON v.uid = s.workflow_version_uid JOIN config.workflow w ON w.uid = v.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 1);
+  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
 DELETE FROM config.dependency WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 1);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
 DELETE FROM config.workflow_step_action WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 1);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
 
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
 )
 INSERT INTO config.workflow_step
   (created_by, updated_by, workflow_version_uid, step_key, code, name, scope, who, done_when, group_label, position, description, documents)
@@ -316,7 +367,7 @@ WITH d AS (
     ('step_6', 'Step 5 is done', '{"fact": "step5_done"}', 'step5_done'),
     ('step_7', 'Step 6 is done', '{"fact": "step6_done"}', 'step6_done')
   ) AS x(step_key, label, condition, fact_key) ON x.step_key = s.step_key
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
   RETURNING uid, workflow_step_uid, label
 )
 INSERT INTO config.dependency_fact (created_by, updated_by, dependency_uid, fact_definition_uid)
@@ -372,7 +423,7 @@ LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
 LEFT JOIN config.queue q ON q.queue_key = x.queue_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S01';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S01';
 
 -- ---------------------------------------------------------------- the actions of S02 (the invitation)
 INSERT INTO config.notification_template (created_by, updated_by, template_key, channel, language, subject, body)
@@ -411,7 +462,7 @@ JOIN (VALUES
 ) AS x(position, action_type, template_key, audience_key, params) ON true
 LEFT JOIN config.notification_template t ON t.template_key = x.template_key AND t.channel = 'email' AND t.language = 'en'
 LEFT JOIN config.notification_audience au ON au.audience_key = x.audience_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S02';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S02';
 
 -- ---------------------------------------------------------------- the actions of S03 (customer setup: the intake)
 INSERT INTO config.workflow_step_action
@@ -422,7 +473,7 @@ JOIN config.workflow_version wv ON wv.uid = s.workflow_version_uid
 JOIN config.workflow w ON w.uid = wv.workflow_uid
 JOIN (VALUES
   (1, 'create_task', NULL, NULL,
-   '{"title": "Intake form: answer the questionnaire", "when": {"fact": "customer_signed_in"}, "answers": [{"status": "full", "label": "Submit the answers: they lead to 5 required documents from 5 teams", "event": "portal.intake.submitted", "values": {"intake_document_set": "full"}}, {"status": "small", "label": "Submit the answers: a smaller set, 3 required documents from 3 teams", "event": "portal.intake.submitted", "values": {"intake_document_set": "small"}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external"}'),
+   '{"title": "Intake form: answer the questionnaire", "when": {"fact": "customer_signed_in"}, "answers": [{"status": "submitted", "label": "Submit the answers: the rules decide which documents are required", "event": "portal.intake.submitted", "ask_values": ["license_state", "number_of_owners", "existing_customer"], "values": {"intake_document_set": "full"}}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external"}'),
   (2, 'create_task', NULL, NULL,
    '{"title": "Invite secondary users (only the primary user can)", "when": {"fact": "customer_signed_in"}, "open_question": "Open item Q2: whether the primary user fills in the whole intake form or hands sections to secondary users is not decided. Whether secondary users are enabled is a setting that is not built: this task is always raised.", "answers": [{"status": "added", "label": "Contacts added", "event": "portal.secondary_users.invited"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external"}'),
   (3, 'create_task', NULL, NULL,
@@ -436,7 +487,13 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 1 AND s.code = 'S03';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S03';
+
+-- S04: the documents come from the rule, not from a list in the step. One upload task per document the rule asks for.
+UPDATE config.workflow_step s SET documents = '[{"from_rule": "required_documents"}]'::jsonb, updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+FROM config.workflow_version wv, config.workflow w
+WHERE wv.uid = s.workflow_version_uid AND w.uid = wv.workflow_uid
+  AND w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S04';
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from typing import Any
 
 from mckesson_logging import get_logger
 from sqlalchemy import text
@@ -19,12 +20,14 @@ from app.mocks import mock_reason, step_mocks
 from app.repository.identifiers import TenantIdRepository
 from app.repository.intake import SYSTEM
 from app.repository.view import OutboxRow, ViewRepository
+from app.rules.mock import MockRules
 from app.testui import expected
 from app.testui.schemas import (
     AccountOut,
     ActionQueuedOut,
     BlockerOut,
     DecisionOut,
+    DocumentWhyOut,
     EventType,
     ExpectedEvent,
     IdentifierOut,
@@ -32,6 +35,11 @@ from app.testui.schemas import (
     NeedOut,
     OutboxItem,
     RequiredDocumentOut,
+    RuleResultOut,
+    RuleSimulation,
+    RuleSimulationIn,
+    RuleStatementOut,
+    RuleTrace,
     SalesforceIdCheck,
     ScheduledEventOut,
     StartOptions,
@@ -41,6 +49,7 @@ from app.testui.schemas import (
     ValueOut,
     WorkflowDetail,
     WorkflowItem,
+    WorkflowRuleOut,
 )
 
 log = get_logger(__name__)
@@ -175,6 +184,86 @@ async def set_trashed(session: AsyncSession, case_uid: uuid.UUID, *, trash: bool
     )
     await session.commit()
     log.info("case_trashed" if trash else "case_restored", onboarding_case_uid=str(case_uid))
+
+
+def _rule_results(evaluated: dict[str, Any]) -> list[RuleResultOut]:
+    return [
+        RuleResultOut(
+            rule_id=r["rule_id"],
+            name=r.get("rule_name", r["rule_id"]),
+            version=r.get("rule_version"),
+            status=r["status"],
+            outputs=r.get("outputs", {}),
+            decided_by=[
+                RuleStatementOut(statement=s["statement"], text=s["text"])
+                for s in r.get("decided_by", [])
+            ],
+            facts_not_given=r.get("facts_not_given", []),
+            reason=r.get("reason"),
+        )
+        for r in evaluated["rules"]
+    ]
+
+
+async def simulate_rules(
+    repo: ViewRepository,
+    case_uid: uuid.UUID,
+    rules: RuleEvaluator | None,
+    body: RuleSimulationIn,
+) -> RuleSimulation:
+    """The rules run on the case's facts with the ones in ``body`` replaced: which documents would
+    be asked for, and why. Read only: the case, its values and its tasks are not touched."""
+    from app.rules.engine import EngineRules  # local: loads nothing until the engine is on
+
+    if not isinstance(rules, EngineRules):
+        raise ApiError(409, "rule_engine_off", "Start the runner with WORKER_RULES=engine")
+    if await repo.workflow(case_uid) is None:
+        raise ApiError(404, "onboarding_not_found", "No such onboarding")
+    case_state = (await repo.state(case_uid)).state
+    state = rules.what_if(case_state, body.customer_type, dict(body.values))
+    evaluated = rules.evaluate_all(state)
+    return RuleSimulation(
+        facts=evaluated["facts"],
+        facts_dropped=evaluated["facts_dropped"],
+        rules=_rule_results(evaluated),
+        documents=[DocumentWhyOut(**d) for d in rules.why_documents(state)],
+    )
+
+
+async def rule_trace(
+    repo: ViewRepository, case_uid: uuid.UUID, rules: RuleEvaluator | None
+) -> RuleTrace:
+    """What the rule engine decides for this onboarding now, rule by rule, and which of the rules
+    the workflow's facts name it answers. Read only: nothing is written or queued."""
+    from app.rules.engine import EngineRules  # local: loads nothing until the engine is on
+
+    if await repo.workflow(case_uid) is None:
+        raise ApiError(404, "onboarding_not_found", "No such onboarding")
+    try:
+        snapshot = parse_snapshot(await repo.snapshot_json(case_uid))
+    except SnapshotError as exc:
+        raise ApiError(409, "snapshot_invalid", "The pinned snapshot is not valid") from exc
+    if not isinstance(rules, EngineRules):
+        return RuleTrace(
+            mode="mock" if isinstance(rules, MockRules) else "off",
+            pinned_rules=len(snapshot.rule_versions),
+        )
+    state = (await repo.state(case_uid)).state
+    evaluated = rules.evaluate_all(state)
+    keys = sorted({f.rule for f in snapshot.facts if f.rule})
+    return RuleTrace(
+        mode="engine",
+        pinned_rules=len(snapshot.rule_versions),
+        facts=evaluated["facts"],
+        facts_dropped=evaluated["facts_dropped"],
+        rules=_rule_results(evaluated),
+        workflow_rules=[
+            WorkflowRuleOut(
+                rule_key=k, answered_by=rules.answered_by(k), satisfied=rules.satisfied(k, state)
+            )
+            for k in keys
+        ],
+    )
 
 
 async def workflow_detail(

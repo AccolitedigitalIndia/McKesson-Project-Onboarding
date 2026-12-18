@@ -21,6 +21,9 @@ mckesson-onboard-db = {path = "../../packages/python/mckesson-onboard-db", devel
 mckesson-onboard-workflow-engine = {path = "../../packages/python/mckesson-onboard-workflow-engine", develop = true}
 # The shared interceptor: every route declares who may call it (ADR-0007).
 mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
+# WORKER_RULES=engine (local only): the rule engine in rule-engine/live, which is not a package yet (plan Phase 1).
+pyyaml = ">=6.0"
+common-expression-language = ">=0.5"
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

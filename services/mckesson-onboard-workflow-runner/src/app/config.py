@@ -62,6 +62,8 @@ class Settings:
     adapters_mode: str = "off"
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
+    # ``engine``: the real rule engine on the seed rules, the mock for the rules it lacks
+    # (ENVIRONMENT=local only).
     rules_mode: str = "off"
 
     @property
@@ -153,6 +155,12 @@ def get_settings() -> Settings:
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Runner must never run where real customers are"
         )
+    rules_mode = _choice("WORKER_RULES", "off", ("off", "mock", "engine"))
+    if rules_mode == "engine" and os.environ.get("ENVIRONMENT", "").strip().lower() != "local":
+        raise RuntimeError(
+            "WORKER_RULES=engine is allowed only with ENVIRONMENT=local: it runs the seed rules, "
+            "not approved ones, and needs the rule-engine folder of a repo checkout"
+        )
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
@@ -182,5 +190,5 @@ def get_settings() -> Settings:
         scheduler_overdue_grace_seconds=_seconds("SCHEDULER_OVERDUE_GRACE_SECONDS", 300.0),
         scheduler_alert_seconds=_seconds("SCHEDULER_ALERT_SECONDS", 900.0),
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
-        rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        rules_mode=rules_mode,
     )

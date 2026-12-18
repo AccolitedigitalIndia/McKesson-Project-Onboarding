@@ -48,6 +48,8 @@ OWNER = (
     "00000000-0000-0000-0002-000000000101"  # the test Onboarding Specialist (006_staff_users.sql)
 )
 TEAM_LEAD = "00000000-0000-0000-0002-000000000102"
+# what the intake form asks for: the facts the rules read (documents, credit application)
+INTAKE_ANSWERS = {"license_state": "Texas", "number_of_owners": 1, "existing_customer": False}
 
 
 # ---------------------------------------------------------------- helpers
@@ -777,16 +779,71 @@ async def test_step_3_raises_the_intake_form_and_the_secondary_user_invitation(
     assert {tasks[x] for x in titled(tasks, INTAKE) + titled(tasks, SECONDARY)} == {"primary"}
 
 
-async def test_the_intake_answer_records_the_document_set_and_starts_step_4(
+async def test_the_intake_answer_records_the_facts_and_starts_step_4(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
     case = await signed_in(client, db, "v21-s3-2")
-    assert (await answer(client, db, case, INTAKE, "small")).status_code == 200
+    assert (
+        await answer(client, db, case, INTAKE, "submitted", values=INTAKE_ANSWERS)
+    ).status_code == 200
     await settle(db, case)
-    assert await value(db, case, "intake_document_set") == "small"
+    assert await value(db, case, "license_state") == "Texas"
+    recorded = await rows(
+        db,
+        "SELECT f.field_key, v.value_numeric::int, v.value_boolean "
+        "FROM runtime.onboarding_case_value v JOIN config.data_field f ON f.uid = v.data_field_uid "
+        f"WHERE v.onboarding_case_uid = '{case}' AND v.is_current "
+        "AND f.field_key IN ('number_of_owners', 'existing_customer') ORDER BY 1",
+    )
+    assert recorded == [("existing_customer", None, False), ("number_of_owners", 1, None)]
     assert (await step_status(db, case))["S04"] == "started"
+
+
+async def test_the_intake_answer_needs_the_facts_the_rules_read(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await signed_in(client, db, "v21-s3-2b")
+    refused = await answer(client, db, case, INTAKE, "submitted", values={"license_state": "Texas"})
+    assert refused.status_code == 422 and "number_of_owners" in refused.text
+
+
+async def test_the_rule_engine_decides_the_documents_and_the_credit_application(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """The intake answers drive the pinned rules: S04's documents come from required_documents."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.repository.view import ViewRepository
+    from app.rules.engine import EngineRules
+    from app.testui.service import rule_trace, workflow_detail
+
+    rules = EngineRules()
+    case = await signed_in(client, db, "v21-s3-rules")
+    assert (
+        await answer(client, db, case, INTAKE, "submitted", values=INTAKE_ANSWERS)
+    ).status_code == 200
+    await settle(db, case, rules=rules)
+    assert (await step_status(db, case))["S04"] == "started"
+    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
+        repo = ViewRepository(session)
+        detail = await workflow_detail(repo, uuid.UUID(case), rules)
+        trace = await rule_trace(repo, uuid.UUID(case), rules)
+    # the documents are the rule's, for this customer type and the license state the form gave
+    assert detail.facts["required_documents_known"] and detail.facts["credit_application_decided"]
+    assert {d.key for d in detail.required_documents} >= {"w_9", "state_license_copy"}
+    credit = next(r for r in trace.rules if r.rule_id == "credit-application")
+    assert credit.outputs == {"credit_application": "Short form"}  # one owner, a new customer
+    assert {(w.rule_key, w.answered_by) for w in trace.workflow_rules} == {
+        ("credit_application", "engine"),
+        ("required_documents", "engine"),
+    }
+    assert trace.pinned_rules == 2
 
 
 async def test_contacts_the_customer_adds_go_to_sales_for_approval(
@@ -809,7 +866,9 @@ async def test_closing_the_intake_needs_the_documents_and_then_completes_step_3_
     hibcc_has_a_hin: None,
 ) -> None:
     case = await signed_in(client, db, "v21-s3-4")
-    assert (await answer(client, db, case, INTAKE, "full")).status_code == 200
+    assert (
+        await answer(client, db, case, INTAKE, "submitted", values=INTAKE_ANSWERS)
+    ).status_code == 200
     await settle(db, case)
     assert not titled(
         await open_tasks(db, case), CLOSE_INTAKE
@@ -851,7 +910,9 @@ async def test_the_runner_offers_only_the_events_the_state_of_the_case_waits_for
         now = await offered(screen, case)
         assert "portal.customer.signed_in" not in now  # it came: it is not offered again
         assert "portal.intake.closed" in now
-        assert (await answer(screen, db, case, INTAKE, "full")).status_code == 200
+        assert (
+            await answer(screen, db, case, INTAKE, "submitted", values=INTAKE_ANSWERS)
+        ).status_code == 200
         await settle(db, case)
         assert "portal.documents.complete" in await offered(screen, case)  # Step 4 waits for it
 

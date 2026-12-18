@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
 )
+from workflow_engine.rules import RuleEvaluator
 
 from app.adapters.factory import default_adapters
 from app.callers import BFF_CUSTOMER, BFF_INTERNAL, EVENT_SOURCE
@@ -155,12 +156,12 @@ async def post(client: httpx.AsyncClient, body: dict[str, Any]) -> httpx.Respons
     return await client.post("/events", json=body)
 
 
-async def evaluate(db: AsyncConnection, case: str) -> int:  # noqa: F811
+async def evaluate(db: AsyncConnection, case: str, rules: RuleEvaluator | None = None) -> int:  # noqa: F811
     import uuid
 
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
         events = await pending_events(session, uuid.UUID(case))
-        await evaluate_onboarding(session, uuid.UUID(case), events)
+        await evaluate_onboarding(session, uuid.UUID(case), events, rules)
         await session.commit()
     return len(events)
 
@@ -186,11 +187,14 @@ def sessions(conn: AsyncConnection) -> async_sessionmaker[AsyncSession]:
     )
 
 
-async def settle(conn: AsyncConnection, case: str, rounds: int = 12) -> None:
-    """Evaluate and send, over and over, until nothing is left to do."""
+async def settle(
+    conn: AsyncConnection, case: str, rounds: int = 12, rules: RuleEvaluator | None = None
+) -> None:
+    """Evaluate and send, over and over, until nothing is left to do. ``rules``: the rule engine
+    the controller asks (none: ``NoRules``)."""
     services = ExecutorServices(adapters=default_adapters("simulated"))
     for _ in range(rounds):
-        processed = await evaluate(conn, case)
+        processed = await evaluate(conn, case, rules)
         sent = (await scan_outbox(sessions(conn), default_factory(), services)).sent
         if processed == 0 and sent == 0:
             return

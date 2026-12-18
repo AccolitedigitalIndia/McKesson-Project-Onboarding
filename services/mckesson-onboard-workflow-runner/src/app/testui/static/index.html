@@ -296,6 +296,9 @@ async function call(path, opts = {}) {
   if (!r.ok) throw Object.assign(new Error((body && body.error && body.error.message) || r.statusText), { status: r.status, body });
   return { status: r.status, body };
 }
+// A value typed in a box is text; the service stores numbers and yes/no strictly, so turn what looks like one into one.
+const typedValue = (v) => (/^-?\d+(\.\d+)?$/.test(v) ? Number(v) : /^(true|yes)$/i.test(v) ? true : /^(false|no)$/i.test(v) ? false : v);
+const askHint = (f) => ({ license_state: "license state, full name (Texas)", number_of_owners: "number of owners (1, 2...)", existing_customer: "existing customer (yes / no)" }[f] || f.replace(/_/g, " "));
 function table(head, rows, rowClass) {  // rowClass(i): an optional class for row i (a mock is highlighted)
   return el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))),
     el("tbody", {}, rows.map((r, i) => el("tr", { class: rowClass ? rowClass(i) : "" }, r.map((c) => el("td", {}, c))))));
@@ -348,7 +351,7 @@ function renderDetail() {
   $("actionsBody").replaceChildren(el("div", { class: "mute", style: "margin:6px 0" }, "Onboarding " + d.opportunity_id + ". The steps chosen in the Workflows tab filter this list."), actionsCard(d));
   // the case on the left; the handoff readiness in the column on the right
   $("detail").replaceChildren(
-    el("div", { class: "detailMain" }, caseStateCard(d), stepsCard(d), timersCard(d), playEventCard(d), tasksCard(d, tasks, tasksError), docsCard(d)),
+    el("div", { class: "detailMain" }, caseStateCard(d), stepsCard(d), timersCard(d), playEventCard(d), tasksCard(d, tasks, tasksError), docsCard(d), rulesCard(cached.ruleTrace)),
     el("aside", { class: "detailSide" }, handoffCard(cached && cached.handoff)));
 }
 async function loadDetail() {
@@ -361,8 +364,10 @@ async function loadDetail() {
     try { tasks = (await call("/tasks?onboarding_id=" + d.onboarding_id)).body; } catch (e) { tasksError = e.message; }
     let handoff = null;
     try { handoff = (await call("/onboardings/" + d.onboarding_id + "/milestones")).body; } catch (e) { handoff = { error: e.message }; }
+    let ruleTrace = null;
+    try { ruleTrace = (await call("/test-ui/api/workflows/" + d.onboarding_id + "/rules")).body; } catch (e) { ruleTrace = null; }
     $("msg").textContent = "";
-    cached = { d, tasks, tasksError, handoff };
+    cached = { d, tasks, tasksError, handoff, ruleTrace };
     renderDetail();
   } catch (e) { cached = null; box.replaceChildren(); $("msg").textContent = e.message; }
 }
@@ -500,6 +505,69 @@ function actionsCard(d) {
     (i) => (queued[i].mock ? "mock" : "")));
   return card;
 }
+// The rule engine's view of the case: each rule, what it decided and by which statement, and the facts it was given.
+// Only with WORKER_RULES=engine (local). It refreshes with the case, so fire an event or answer a task and watch it change.
+// What-if: change the customer's facts and see which documents the rules ask for, and which statement asked. Nothing is saved.
+function ruleSimulator(onboardingId, t) {
+  const types = { "Healthcare network": "healthcare_network", "GPO": "gpo", "Independent pharmacy": "independent_pharmacy", "LTC facility": "ltc_facility", "Other": "other" };
+  const f = t.facts || {};
+  const ctype = el("select", {}, ...Object.entries(types).map(([label, key]) => el("option", { value: key, selected: label === f.archetype }, label)));
+  const state = el("input", { type: "text", placeholder: "e.g. Texas", value: f.license_state || "", style: "width:120px" });
+  const owners = el("input", { type: "number", min: "0", value: f.number_of_owners ?? "", style: "width:70px" });
+  const existing = el("select", {}, ...[["", "unknown"], ["true", "Yes"], ["false", "No"]].map(([v, l]) => el("option", { value: v, selected: v === (f.existing_customer === undefined ? "" : String(f.existing_customer)) }, l)));
+  const spend = el("input", { type: "number", min: "0", value: f.annual_spend ?? "", style: "width:110px" });
+  const out = el("div", { style: "margin-top:8px" });
+  let seq = 0;
+  const run = async () => {
+    const mine = ++seq;
+    const values = { license_state: state.value.trim(), number_of_owners: owners.value === "" ? "" : Number(owners.value),
+      existing_customer: existing.value === "" ? "" : existing.value === "true", est_drug_spend: spend.value === "" ? "" : Number(spend.value) };
+    try {
+      const { body } = await call("/test-ui/api/workflows/" + onboardingId + "/rules/simulate", { method: "POST", body: JSON.stringify({ customer_type: ctype.value, values }) });
+      if (mine !== seq) return;  // a later change already started another run
+      const credit = body.rules.find((r) => r.rule_id === "credit-application");
+      const docs = body.documents.length
+        ? table(["Document asked for", "Rule", "Why"], body.documents.map((d) => [el("b", {}, d.label), d.rule + (d.statement ? " #" + d.statement : ""), d.why || "-"]))
+        : el("div", { class: "mute" }, "No document yet: the rule has no answer for these facts (enter the customer type and the license state).");
+      out.replaceChildren(el("b", {}, "Documents the rules ask for"), docs,
+        el("div", { style: "margin-top:6px" }, el("b", {}, "Credit application: "),
+          credit && credit.status === "decided" ? credit.outputs.credit_application + " (statement " + credit.decided_by.map((x) => x.statement + ". " + x.text).join(" / ") + ")"
+            : el("span", { class: "mute" }, "not decided yet" + (credit && credit.facts_not_given.length ? ", needs " + credit.facts_not_given.join(", ") : ""))),
+        body.facts_dropped.length ? el("div", { class: "bad" }, "Not readable, left out: " + body.facts_dropped.join(", ")) : "");
+    } catch (e) { out.replaceChildren(el("div", { class: "bad" }, e.message)); }
+  };
+  for (const n of [ctype, state, owners, existing, spend]) n.addEventListener("change", run);
+  run();
+  const lab = (text, n) => el("label", { style: "margin-right:12px" }, text + " ", n);
+  return el("div", { style: "margin-top:10px;padding-top:8px;border-top:1px solid #ddd" }, el("b", {}, "What if? "),
+    el("span", { class: "mute" }, "Change the customer's facts: the real rules run again and say which documents are asked for and why. Nothing is saved or sent."),
+    el("div", { style: "margin-top:6px" }, lab("Customer type", ctype), lab("License state", state), lab("Owners", owners), lab("Existing customer", existing), lab("Est. drug spend $", spend)), out);
+}
+function rulesCard(t) {
+  if (!t) return "";
+  const card = el("div", { class: "card" }, el("h2", {}, "Rule engine"));
+  if (t.mode !== "engine") {
+    card.append(el("div", { class: "mute" }, "Off (WORKER_RULES=" + t.mode + "). Start the runner with WORKER_RULES=engine (ENVIRONMENT=local) to see each rule decide."));
+    return card;
+  }
+  card.append(el("div", { class: "mute" }, "The real rule engine on the seed rules (not approved versions). A rule it does not have is answered by the mock. ",
+    t.pinned_rules ? t.pinned_rules + " rule version(s) pinned in this workflow." : "This workflow pins no rule version yet."));
+  card.append(ruleSimulator(cached.d.onboarding_id, t));
+  const facts = Object.entries(t.facts);
+  card.append(el("div", { style: "margin:6px 0" }, el("b", {}, "Facts given to the engine: "),
+    facts.length ? facts.map(([k, v]) => el("span", { class: "tag" }, k + " = " + (Array.isArray(v) ? v.join(", ") : v))) : el("span", { class: "mute" }, "none yet"),
+    t.facts_dropped.length ? el("div", { class: "bad" }, "Not readable by the catalog, left out: " + t.facts_dropped.join(", ")) : ""));
+  const out = (o) => Object.entries(o).map(([k, v]) => k.replace(/_/g, " ") + ": " + (Array.isArray(v) ? v.join(", ") : v)).join(" | ");
+  card.append(table(["Rule", "Status", "Decided", "By statement", "Still needs"], t.rules.map((r) => [
+    el("b", {}, r.rule_id), r.status, Object.keys(r.outputs).length ? out(r.outputs) : (r.reason || "-"),
+    r.decided_by.map((s) => s.statement + ". " + s.text).join(" / ") || "-", r.status === "decided" ? "" : (r.facts_not_given || []).join(", ")]),
+    (i) => (t.rules[i].status === "decided" ? "" : "mock")));
+  if (t.workflow_rules.length) {
+    card.append(el("div", { style: "margin-top:8px" }, el("b", {}, "Rules this workflow's facts name")), table(["Rule", "Answered by", "Satisfied"],
+      t.workflow_rules.map((w) => [w.rule_key, w.answered_by, w.satisfied ? "yes" : "no"])));
+  } else card.append(el("div", { class: "mute", style: "margin-top:8px" }, "No fact of this workflow names a rule, so no step waits on one yet: the table above is what the engine would decide for the case."));
+  return card;
+}
 function docsCard(d) {
   const needed = (d.required_documents || []).filter((x) => anyStepShown(x.needed_by));
   if (!needed.length) return "";
@@ -533,7 +601,7 @@ function taskRow(d, k) {
     const out = el("div", { class: "result", hidden: true });
     // identifiers the completion event records (the HIN HIBCC issued): typed in by the person
     const asked = (k.asks_identifiers || []).map((t) => [t, el("input", { type: "text", placeholder: t.toUpperCase() + " number", style: "width:180px" })]);
-    const askedValues = (k.asks_values || []).map((f) => [f, el("input", { type: "text", placeholder: f.replace(/_/g, " "), style: "width:180px" })]);
+    const askedValues = (k.asks_values || []).map((f) => [f, el("input", { type: "text", placeholder: askHint(f), title: askHint(f), style: "width:230px" })]);
     const isUpload = k.role === "primary" && k.user_type === "external" && k.context["Document type"];
     const fileName = el("input", { type: "text", placeholder: "file name, e.g. w9.pdf", style: "width:180px" });
     const upload = el("button", { class: "go", on: { click: async () => {
@@ -567,7 +635,7 @@ function taskRow(d, k) {
         answerBoxes.append(answerIds[type]);
       }
       for (const f of (o ? o.ask_values || [] : [])) {
-        answerVals[f] = answerVals[f] || el("input", { type: "text", placeholder: f.replace(/_/g, " "), style: "width:180px" });
+        answerVals[f] = answerVals[f] || el("input", { type: "text", placeholder: askHint(f), title: askHint(f), style: "width:230px" });
         answerBoxes.append(answerVals[f]);
       }
       if (o && o.ask_owner) {
@@ -595,7 +663,7 @@ function taskRow(d, k) {
       for (const f of o.ask_values || []) {
         const v = answerVals[f].value.trim();
         if (!v) { out.hidden = false; out.textContent = "Enter the " + f.replace(/_/g, " ") + " first."; return; }
-        vals[f] = v;
+        vals[f] = typedValue(v);
       }
       let owner;
       if (o.ask_owner) {
@@ -618,7 +686,7 @@ function taskRow(d, k) {
       const ids = {};
       for (const [t, box] of asked) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + t.toUpperCase() + " first."; return; } ids[t] = box.value.trim(); }
       const vals = {};
-      for (const [f, box] of askedValues) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + f.replace(/_/g, " ") + " first."; return; } vals[f] = box.value.trim(); }
+      for (const [f, box] of askedValues) { if (!box.value.trim()) { out.hidden = false; out.textContent = "Enter the " + f.replace(/_/g, " ") + " first."; return; } vals[f] = typedValue(box.value.trim()); }
       btn.disabled = true; out.hidden = false;
       try {
         const r = await call("/tasks/" + k.task_id + "/approve", { method: "POST", body: JSON.stringify({ actor: "test-ui", identifiers: ids, values: vals }) });
