@@ -93,6 +93,20 @@ class UserService:
             log.info("user_status_changed", user_uid=uid, new_status=status, duration_ms=watch.ms)
         return user
 
+    async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
+        """``pending_approval`` -> ``invited`` (the first invitation is being sent). Idempotent."""
+        watch = Stopwatch()
+        user, changed = await self._repo.mark_invited(uid, actor)
+        if changed:  # a repeat call, or a user that was not pending, writes nothing
+            log.info(
+                "user_status_changed",
+                user_uid=uid,
+                old_status=UserStatus.PENDING_APPROVAL,
+                new_status=UserStatus.INVITED,
+                duration_ms=watch.ms,
+            )
+        return user
+
     async def tenant_uid_for_code(
         self, tenant_code: str, *, create: bool = False, actor: uuid.UUID | None = None
     ) -> uuid.UUID:

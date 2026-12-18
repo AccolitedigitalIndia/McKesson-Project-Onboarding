@@ -296,6 +296,27 @@ class UserRepository:
             return StatusResult(await self._commit_and_load(uid), False)
         return StatusResult(await self._apply(user, {"status": status}, actor), True)
 
+    async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> StatusResult:
+        """Move an external user from ``pending_approval`` to ``invited``.
+
+        ``pending_approval`` is what the onboarding makes the contact: recorded, not yet invited.
+        The invitation-service calls this when it sends the first invitation. ``user`` is ``None``
+        for an unknown uid or an internal user. ``changed`` is False, with the user as it is, when
+        the user was not pending (already ``invited``, or ``active`` / ``disabled``): the caller
+        reads the status to tell them apart. The row is locked first, so two simultaneous calls
+        report the change once.
+        """
+        user = await self._session.scalar(
+            self._select()
+            .where(User.uid == uid, User.user_type == UserType.EXTERNAL)
+            .with_for_update(of=User)
+        )
+        if user is None:
+            return StatusResult(None, False)
+        if user.status != UserStatus.PENDING_APPROVAL:
+            return StatusResult(await self._commit_and_load(uid), False)
+        return StatusResult(await self._apply(user, {"status": UserStatus.INVITED}, actor), True)
+
     async def tenant_uid_for_code(
         self, tenant_code: str, *, create: bool, actor: uuid.UUID | None
     ) -> tuple[uuid.UUID, bool]:

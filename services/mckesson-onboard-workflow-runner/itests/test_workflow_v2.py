@@ -17,6 +17,7 @@ from typing import Any
 
 import httpx
 import pytest
+import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.executor.base import PermanentFailure
@@ -48,6 +49,29 @@ OWNER = (
     "00000000-0000-0000-0002-000000000101"  # the test Onboarding Specialist (006_staff_users.sql)
 )
 TEAM_LEAD = "00000000-0000-0000-0002-000000000102"
+
+
+SPECIALISTS = (
+    "SELECT ug.user_uid FROM onboard.user_group ug JOIN onboard.auth_group g "
+    "ON g.uid = ug.group_uid WHERE g.group_name = 'onboarding.specialist'"
+)
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def a_person_picks_the_owner(db: AsyncConnection) -> None:  # noqa: F811
+    """The tests of this module walk the manual path of "Assign the case": nobody holds the
+    Onboarding Specialist role, so the system picks no owner and the Team Lead gets the task.
+    ``answer`` brings OWNER back when a test names him. (The automatic pick has its own tests in
+    ``test_auto_assign_owner.py``.) Rolled back with the test."""
+    await db.exec_driver_sql(
+        f"UPDATE onboard.\"user\" SET status = 'disabled' WHERE uid IN ({SPECIALISTS})"
+    )
+
+
+async def bring_back_specialists(db: AsyncConnection) -> None:  # noqa: F811
+    await db.exec_driver_sql(
+        f"UPDATE onboard.\"user\" SET status = 'active' WHERE uid IN ({SPECIALISTS})"
+    )
 
 
 # ---------------------------------------------------------------- helpers
@@ -110,6 +134,10 @@ async def answer(
     **body: Any,
 ) -> httpx.Response:
     task = await task_id(db, case, title_start)
+    if body.get("owner_user_uid") == OWNER:
+        await db.exec_driver_sql(
+            f"UPDATE onboard.\"user\" SET status = 'active' WHERE uid = '{OWNER}'"
+        )
     return await client.post(
         f"/tasks/{task}/approve", json={"actor": "a.shah", "answer": status, **body}
     )
@@ -517,6 +545,7 @@ async def test_the_assign_task_names_the_role_and_the_staff_list_offers_its_user
     (assign,) = [t for t in listed if t["title"].startswith(ASSIGN)]
     (option,) = assign["answer_options"]
     assert option["ask_owner"] is True and option["owner_role"] == "onboarding.specialist"
+    await bring_back_specialists(db)
     staff = await client.get("/staff", params={"role": option["owner_role"]})
     assert staff.status_code == 200
     assert [s["user_id"] for s in staff.json()] == [OWNER]  # one test user for the role
@@ -527,6 +556,7 @@ async def test_the_assign_task_names_the_role_and_the_staff_list_offers_its_user
 async def test_there_is_a_test_user_for_each_internal_role(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
+    await bring_back_specialists(db)
     roles = await rows(
         db,
         "SELECT g.group_name FROM onboard.auth_group g WHERE g.role_type = 'internal' "
@@ -582,7 +612,44 @@ async def test_the_invitation_starts_the_48_and_72_hour_clocks(
     ]
 
 
-async def test_after_48_hours_the_customer_gets_a_reminder_and_the_specialist_a_task(
+async def test_the_four_invitation_tasks_go_round_the_specialists_with_the_team_lead_as_fallback(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """The reach-out, failed, bounced and lock-out tasks of Step 2 ask for round robin over the
+    Onboarding Specialists and are addressed to the Team Lead when nobody holds that role. The
+    others of the step (assign the case, the shell account) are not given round robin."""
+    found = (
+        await db.exec_driver_sql(
+            "SELECT a.params->>'title', a.params->>'role', a.params->>'assign_round_robin' "
+            "FROM config.workflow_step_action a JOIN config.workflow_step s "
+            "ON s.uid = a.workflow_step_uid JOIN config.workflow_version v "
+            "ON v.uid = s.workflow_version_uid JOIN config.workflow w ON w.uid = v.workflow_uid "
+            "WHERE w.workflow_key = 'onboarding_v2' AND v.status = 'published' "
+            "AND s.code = 'S02' AND a.action_type = 'create_task' ORDER BY a.position"
+        )
+    ).all()
+    by_title = {str(t): (str(role), pool) for t, role, pool in found}
+    for start in ("48 hours", "The invitation call failed", "The invitation bounced", "72 hours"):
+        title = next(t for t in by_title if t.startswith(start))
+        assert by_title[title] == ("onboarding.team_lead", "onboarding.specialist"), title
+    assert [t for t, (_, pool) in by_title.items() if pool is None] == [
+        t for t in by_title if t.startswith(("Assign the case", "Create the shell account"))
+    ]
+    # "Assign the case" has the system pick the owner, and falls back to the Team Lead's pick
+    (owner_pool,) = (
+        await db.exec_driver_sql(
+            "SELECT a.params->>'auto_assign_owner' FROM config.workflow_step_action a "
+            "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+            "JOIN config.workflow_version v ON v.uid = s.workflow_version_uid "
+            "JOIN config.workflow w ON w.uid = v.workflow_uid "
+            "WHERE w.workflow_key = 'onboarding_v2' AND v.status = 'published' "
+            "AND s.code = 'S02' AND a.params->>'title' LIKE 'Assign the case%'"
+        )
+    ).one()
+    assert owner_pool == "onboarding.specialist"
+
+
+async def test_after_48_hours_the_team_lead_gets_a_task_and_the_customer_no_email(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -591,9 +658,9 @@ async def test_after_48_hours_the_customer_gets_a_reminder_and_the_specialist_a_
     await pull_back(db, case, 49)
     assert await deliver(db, case) == 1
     await settle(db, case)
-    assert (await outbox_calls(db, case)).count("send_notice") == 1
+    assert (await outbox_calls(db, case)).count("send_notice") == 0  # in-app only, no email
     tasks = await open_tasks(db, case)
-    assert tasks["48 hours, no sign-in: reach out to the customer"] == "onboarding.specialist"
+    assert tasks["48 hours, no sign-in: reach out to the customer"] == "onboarding.team_lead"
     assert not titled(tasks, "72 hours")
 
 
@@ -649,7 +716,9 @@ async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_ag
     await pull_back(db, case, 73)
     assert await deliver(db, case) == 2
     await settle(db, case)
-    assert titled(await open_tasks(db, case), "72 hours")
+    lockout = await open_tasks(db, case)
+    assert titled(lockout, "72 hours")
+    assert lockout[titled(lockout, "72 hours")[0]] == "onboarding.team_lead"
     await age_events(db, case)
     assert (await answer(client, db, case, "72 hours", "resend")).status_code == 200
     await settle(db, case)
@@ -660,7 +729,7 @@ async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_ag
     assert not titled(await open_tasks(db, case), "72 hours")  # the old task is gone
 
 
-async def test_a_bounce_gives_the_specialist_a_task_and_correcting_it_restarts_step_2(
+async def test_a_bounce_gives_the_team_lead_a_task_and_correcting_it_restarts_step_2(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -671,7 +740,7 @@ async def test_a_bounce_gives_the_specialist_a_task_and_correcting_it_restarts_s
     await settle(db, case)
     tasks = await open_tasks(db, case)
     bounced = titled(tasks, "The invitation bounced")
-    assert bounced and tasks[bounced[0]] == "onboarding.specialist"
+    assert bounced and tasks[bounced[0]] == "onboarding.team_lead"
     await age_events(db, case)
     assert (
         await answer(client, db, case, "The invitation bounced", "corrected")
@@ -930,3 +999,125 @@ async def test_the_lockout_that_comes_due_during_a_hold_is_answered_after_the_re
     assert (await post(client, resumed)).status_code == 202
     await settle(db, case)
     assert titled(await open_tasks(db, case), "72 hours")  # V1 answered it during the hold
+
+
+# ---------------------------------------------------------------- a timer carried by Service Bus
+async def reminder_row(db: AsyncConnection, case: str) -> tuple[str, str]:  # noqa: F811
+    """The 48 hour timer's dedupe key and its status."""
+    found = await rows(
+        db,
+        "SELECT dedupe_key, status FROM runtime.scheduled_event "
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = 'workflow.timer.s02_reminder.due'",
+    )
+    return str(found[0][0]), str(found[0][1])
+
+
+def timer_event(case: str, dedupe_key: str) -> dict[str, Any]:
+    return {
+        "event_type": "workflow.timer.s02_reminder.due",
+        "dedupe_key": dedupe_key,
+        "subject": {"onboarding_id": case},
+    }
+
+
+async def test_an_event_with_a_scheduled_rows_key_marks_the_row_delivered(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-1")
+    key, status = await reminder_row(db, case)
+    assert status == "scheduled"
+    assert (await post(client, timer_event(case, key))).status_code == 202
+    assert (await reminder_row(db, case)) == (key, "delivered")
+
+
+async def test_the_same_timer_sent_twice_is_one_inbox_row_and_one_delivered_row(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-2")
+    key, _ = await reminder_row(db, case)
+    assert (await post(client, timer_event(case, key))).status_code == 202
+    assert (await post(client, timer_event(case, key))).status_code == 200  # a duplicate
+    inbox = await rows(db, f"SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key = '{key}'")
+    assert inbox == [(1,)]
+    assert (await reminder_row(db, case)) == (key, "delivered")
+
+
+async def test_a_cancelled_scheduled_row_stays_cancelled_and_its_event_is_not_stored(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-3")
+    key, _ = await reminder_row(db, case)
+    await db.exec_driver_sql(
+        f"UPDATE runtime.scheduled_event SET status = 'cancelled' WHERE dedupe_key = '{key}'"
+    )
+    response = await post(client, timer_event(case, key))
+    assert response.status_code == 200
+    assert response.json()["status"] == "ignored"
+    assert (await reminder_row(db, case)) == (key, "cancelled")
+    inbox = await rows(db, f"SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key = '{key}'")
+    assert inbox == [(0,)]
+
+
+async def test_the_old_runs_lockout_arriving_after_a_restart_makes_no_72_hour_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-4")
+    old = await rows(
+        db,
+        "SELECT dedupe_key FROM runtime.scheduled_event "
+        f"WHERE onboarding_case_uid = '{case}' AND event_type = 'workflow.timer.s02_lockout.due'",
+    )
+    old_key = str(old[0][0])
+    bounce = event("okta.invitation.bounced", {"onboarding_id": case})
+    assert (await post(client, bounce)).status_code == 202
+    await settle(db, case)
+    await age_events(db, case)
+    assert (
+        await answer(client, db, case, "The invitation bounced", "corrected")
+    ).status_code == 200
+    await settle(db, case)
+    assert await run_no(db, case, "S02") == 2
+    late = {
+        "event_type": "workflow.timer.s02_lockout.due",
+        "dedupe_key": old_key,
+        "subject": {"onboarding_id": case},
+    }
+    assert (await post(client, late)).status_code == 200  # the old clock was cancelled
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), "72 hours")
+
+
+async def test_a_timer_arriving_after_the_customer_signed_in_makes_no_48_hour_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await released(client, db, "v21-sb-5")
+    key, _ = await reminder_row(db, case)
+    signed = event("portal.customer.signed_in", {"onboarding_id": case})
+    assert (await post(client, signed)).status_code == 202
+    await settle(db, case)
+    assert (await reminder_row(db, case)) == (key, "cancelled")
+    assert (await post(client, timer_event(case, key))).status_code == 200
+    await settle(db, case)
+    assert not titled(await open_tasks(db, case), "48 hours")
+
+
+async def test_an_event_of_one_case_with_another_cases_timer_key_leaves_that_row_scheduled(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case_a = await released(client, db, "v21-sb-6a")
+    case_b = await released(client, db, "v21-sb-6b")
+    key_b, _ = await reminder_row(db, case_b)
+    assert (await post(client, timer_event(case_a, key_b))).status_code in (200, 202)
+    assert (await reminder_row(db, case_b)) == (key_b, "scheduled")

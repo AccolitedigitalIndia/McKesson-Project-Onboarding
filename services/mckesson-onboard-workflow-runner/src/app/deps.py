@@ -83,6 +83,8 @@ class Actor:
     sign-in (``dev``): the service refuses to run the Runner outside ``ENVIRONMENT=local``."""
 
     uid: uuid.UUID | None
+    # what the person may do, as read from the database on this call (empty for the local Runner)
+    permissions: frozenset[str] = frozenset()
 
     @property
     def dev(self) -> bool:
@@ -148,6 +150,6 @@ def needs_any(*codes: str) -> Callable[..., Awaitable[Actor | None]]:
                 route=route,
             )
             raise AccessDenied(logged=True)
-        return Actor(uid)
+        return Actor(uid, frozenset(granted))
 
     return check

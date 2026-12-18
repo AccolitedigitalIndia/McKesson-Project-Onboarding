@@ -21,6 +21,9 @@ mckesson-onboard-db = {path = "../../packages/python/mckesson-onboard-db", devel
 mckesson-onboard-workflow-engine = {path = "../../packages/python/mckesson-onboard-workflow-engine", develop = true}
 # The shared interceptor: every route declares who may call it (ADR-0007).
 mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
+azure-servicebus = ">=7.12"
+azure-identity = ">=1.16"
+aiohttp = ">=3.9"
 # Calls to third-party systems: transport, errors, retry, rate limit, exchange records (ADR-0011).
 mckesson-onboard-3party-integration-core = {path = "../../packages/python/mckesson-onboard-3party-integration-core", develop = true}
 # The Blob sink for the exchange archive (ADR-0011 D8); used only when INTEGRATION_AUDIT_ENABLED is true.
