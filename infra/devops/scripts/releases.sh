@@ -162,6 +162,30 @@ case "$mode" in
     temporal_repo
     helm upgrade --install "$temporal_release" temporal/temporal --version "${TEMPORAL_CHART_VERSION:?}" \
       -n "$NAMESPACE" -f "$values_dir/$TEMPORAL_VALUES" --wait --timeout 10m
+    # What the Temporal UI shows for a case (list columns and filters). The runner starts a case's workflow with
+    # these; one the namespace does not know is only a warning in the runner log (the workflow still starts), so a
+    # failure here warns and does not fail the deploy. Keep in step with SEARCH_ATTRIBUTES in
+    # services/mckesson-onboard-workflow-runner/src/app/temporal/models.py (a test compares the two).
+    search_attributes="CaseId:Keyword CustomerName:Text TenantCode:Keyword OpportunityId:Keyword CustomerType:Keyword WorkflowVersion:Int CaseStatus:Keyword"
+    ns_name=${TEMPORAL_NAMESPACE_NAME:-}
+    if [ -n "$ns_name" ]; then
+      admin=(kubectl -n "$NAMESPACE" exec "deploy/$temporal_release-admintools" -- temporal operator search-attribute)
+      addr=(--namespace "$ns_name" --address "$temporal_release-frontend:7233")
+      if known=$("${admin[@]}" list "${addr[@]}" 2>&1); then
+        for pair in $search_attributes; do
+          name=${pair%%:*} type=${pair##*:}
+          if grep -Eq "(^|[[:space:]])$name([[:space:]]|\$)" <<<"$known"; then
+            echo "ok: search attribute $name exists"
+          elif created=$("${admin[@]}" create "${addr[@]}" --name "$name" --type "$type" 2>&1); then
+            echo "ok: search attribute $name ($type) created"
+          else
+            echo "::warning::could not create the Temporal search attribute $name: ${created//$'\n'/ }"
+          fi
+        done
+      else
+        echo "::warning::could not list the Temporal search attributes in $ns_name: ${known//$'\n'/ }"
+      fi
+    fi
     ;;
 
   temporal-check)

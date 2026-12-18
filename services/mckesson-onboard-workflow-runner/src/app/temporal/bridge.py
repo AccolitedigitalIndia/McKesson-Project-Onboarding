@@ -28,7 +28,7 @@ from app.runtime.scheduled import (
     DEFAULT_OVERDUE_GRACE_SECONDS,
     alert_overdue,
 )
-from app.temporal.client import wake_case
+from app.temporal.client import load_labels, wake_case
 
 log = get_logger(__name__)
 
@@ -78,7 +78,9 @@ async def wake_due(
         nonlocal woken
         async with gate:
             try:
-                await wake_case(client, settings, str(case_uid))
+                await wake_case(
+                    client, settings, str(case_uid), await load_labels(sessions, str(case_uid))
+                )
                 woken += 1
             except Exception as exc:
                 log.warning(

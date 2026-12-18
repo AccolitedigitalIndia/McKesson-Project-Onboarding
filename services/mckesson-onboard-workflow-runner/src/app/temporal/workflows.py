@@ -12,12 +12,13 @@ import asyncio
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
+from temporalio.common import RetryPolicy, SearchAttributeKey
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     from app.temporal.activities import say_hello
     from app.temporal.models import (
+        CASE_STATUS_ATTRIBUTE,
         DELIVER_ACTIVITY,
         EVALUATE_ACTIVITY,
         EXECUTE_ACTIVITY,
@@ -26,6 +27,9 @@ with workflow.unsafe.imports_passed_through():
         EvaluationResult,
         TimerSpec,
     )
+
+# The status of the case, as a search attribute of the workflow (a column of the Temporal UI list)
+CASE_STATUS = SearchAttributeKey.for_keyword(CASE_STATUS_ATTRIBUTE)
 
 # evaluate_and_apply is safe to run again (one transaction, row lock); three tries cover a blip.
 EVALUATE_TIMEOUT = timedelta(seconds=60)
@@ -81,6 +85,17 @@ class OnboardingWorkflow:
         that arrive while a turn runs are merged into one more look."""
         self._wake = True
 
+    def _show_status(self, status: str) -> None:
+        """Keep the case's status in the workflow's search attributes. Only for a workflow that
+        started with them (so the namespace knows the attribute): setting an unknown one would fail
+        the workflow task and stop the case."""
+        attributes = workflow.info().typed_search_attributes
+        current = attributes.get(CASE_STATUS)
+        if not status or current is None:  # no status, or it started without the attribute
+            return
+        if current != status:
+            workflow.upsert_search_attributes([CASE_STATUS.value_set(status)])
+
     def _sync_timers(self, specs: list[TimerSpec]) -> None:
         """Keep exactly the timers the case has open: start new ones, drop those whose event was
         cancelled or moved (a hold, a cancel)."""
@@ -135,6 +150,7 @@ class OnboardingWorkflow:
                 await workflow.sleep(EVALUATE_FAILURE_PAUSE)
                 self._wake = True
                 continue
+            self._show_status(result.status)
             self._sync_timers(result.timers)
             if result.actions:
                 outcomes = await asyncio.gather(
