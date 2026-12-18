@@ -17,8 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.errors import ApiError
 from app.repository.intake import CaseRef, IntakeRepository, ReleasedCase
+from app.runtime.owner_release import release_cases_of_lost_owners
 from itests.helpers import client, db, rows, sessions  # noqa: F401  (fixtures)
 from itests.test_evaluation import begin
+from itests.test_workflow_v2 import ASSIGN, OWNER, answer, hibcc_has_a_hin, released  # noqa: F401
 
 PS = str(PROVIDER_SOLUTIONS_TENANT_UID)
 SES = "00000000-0000-0000-0000-000000030000"
@@ -78,6 +80,18 @@ async def owner_of(db: AsyncConnection, case: str) -> str | None:  # noqa: F811
         db, f"SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = '{case}'"
     )
     return None if found[0][0] is None else str(found[0][0])
+
+
+async def _tenant_of(db: AsyncConnection, case: str) -> uuid.UUID:  # noqa: F811
+    return uuid.UUID(
+        str(
+            (
+                await rows(
+                    db, f"SELECT tenant_uid FROM runtime.onboarding_case WHERE uid = '{case}'"
+                )
+            )[0][0]
+        )
+    )
 
 
 async def release(db: AsyncConnection) -> list[ReleasedCase]:  # noqa: F811
@@ -196,3 +210,32 @@ async def test_assign_owner_refuses_a_user_whose_only_role_is_in_another_tenant(
                 CaseRef(uuid.UUID(case), uuid.UUID(PS)), uuid.UUID(user)
             )
     assert refused.value.code == "owner_not_allowed"
+
+
+async def test_ac8_an_owner_losing_access_returns_the_case_to_the_team_lead(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """The seeded Onboarding Specialist is named owner through the real assign task, then loses
+    access (disabled). One scheduler step later the case has no owner, which makes it the Team
+    Lead's, and another specialist can be named in their place."""
+    case = await released(client, db, "rel-ac8")
+    named = await answer(client, db, case, ASSIGN, "assign", owner_user_uid=OWNER)
+    assert named.status_code == 200, named.text
+    assert await owner_of(db, case) == OWNER
+    assert await release_cases_of_lost_owners(sessions(db)) == 0  # still has access: keeps it
+
+    await db.exec_driver_sql(
+        f"UPDATE onboard.\"user\" SET status = 'disabled' WHERE uid = '{OWNER}'"
+    )
+    assert await release_cases_of_lost_owners(sessions(db)) == 1
+    assert await owner_of(db, case) is None
+
+    replacement = await staff(db, 20)
+    async with sessions(db)() as session:
+        await IntakeRepository(session).assign_owner(
+            CaseRef(uuid.UUID(case), await _tenant_of(db, case)), uuid.UUID(replacement)
+        )
+        await session.commit()
+    assert await owner_of(db, case) == replacement
