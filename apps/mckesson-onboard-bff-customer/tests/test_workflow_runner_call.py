@@ -233,16 +233,17 @@ def test_a_bounce_without_a_time_is_not_passed(
     assert "no_occurred_at" in caplog.text
 
 
-@pytest.mark.parametrize("environment", ["production", "dev", ""])
-def test_a_deployed_app_refuses_to_start_without_the_runner_settings(
+@pytest.mark.parametrize("environment", ["dev", "qa"])
+def test_dev_and_qa_refuse_to_start_without_the_runner_settings(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
+    """Where the runner runs, a bounce that cannot be passed on is a reason to stop."""
     from app.boot_checks import assert_bounce_forwarding_configured
 
     monkeypatch.setenv("ENVIRONMENT", environment)
     monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://runner.test")
     monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", RUNNER_TOKEN)
-    assert_bounce_forwarding_configured()
+    assert assert_bounce_forwarding_configured() == []
 
     monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN")
     with pytest.raises(RuntimeError, match="WORKFLOW_RUNNER_TOKEN"):
@@ -254,6 +255,37 @@ def test_a_deployed_app_refuses_to_start_without_the_runner_settings(
         assert_bounce_forwarding_configured()
 
 
+@pytest.mark.parametrize("environment", ["production", "prod", "stage", ""])
+def test_production_starts_without_the_runner_settings_and_says_so(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, environment: str
+) -> None:
+    """No runner runs in production yet: the customer sign-in must not stop for a bounce. An
+    unset ENVIRONMENT counts as production."""
+    from app.boot_checks import assert_bounce_forwarding_configured
+
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.delenv("WORKFLOW_RUNNER_URL", raising=False)
+    monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN", raising=False)
+
+    missing = assert_bounce_forwarding_configured()
+
+    assert missing == ["WORKFLOW_RUNNER_URL", "WORKFLOW_RUNNER_TOKEN"]
+    assert "bounce_forwarding_not_configured" in caplog.text
+
+
+def test_production_with_the_runner_settings_says_nothing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app.boot_checks import assert_bounce_forwarding_configured
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://runner.test")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", RUNNER_TOKEN)
+
+    assert assert_bounce_forwarding_configured() == []
+    assert "bounce_forwarding_not_configured" not in caplog.text
+
+
 def test_local_starts_without_the_runner_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.boot_checks import assert_bounce_forwarding_configured
 
@@ -263,12 +295,12 @@ def test_local_starts_without_the_runner_settings(monkeypatch: pytest.MonkeyPatc
     assert_bounce_forwarding_configured()
 
 
-def test_create_app_refuses_in_production_without_the_runner_settings(
+def test_create_app_refuses_in_dev_without_the_runner_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.main import create_app
 
-    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("ENVIRONMENT", "dev")
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@127.0.0.1:1/none")
     monkeypatch.delenv("WORKFLOW_RUNNER_TOKEN", raising=False)
     with pytest.raises(RuntimeError, match="WORKFLOW_RUNNER"):
