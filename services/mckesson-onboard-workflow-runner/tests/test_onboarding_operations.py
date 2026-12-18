@@ -189,6 +189,7 @@ async def test_the_record_operations_send_the_start_event_data() -> None:
     assert sent["onboard.record_start_values"]["source"] == "sales"
     assert sent["onboard.record_start_values"]["values"]["legal_name"] == "Patel Ophthalmology"
     assert sent["onboard.record_start_identifiers"]["identifiers"] == {"npi": "1234567893"}
+    assert sent["onboard.record_start_identifiers"]["status"] == "unverified"
     assert sent["onboard.add_external_ref"]["id"] == "006-1"
 
 
@@ -250,10 +251,10 @@ async def test_the_workflow_is_initialised_and_started_by_their_own_operations()
 
 
 def test_the_inbox_says_in_words_what_an_onboarding_operation_did() -> None:
-    from app.executor.senders.adapter import _answer_text
+    from app.executor.senders.adapter import answer_text
 
-    assert _answer_text("onboard.create_user", "created") == "Onboarding create user answered: done"
-    assert _answer_text("onboard.init_wf", "created") == "Onboarding init wf answered: done"
+    assert answer_text("onboard.create_user", "created") == "Onboarding create user answered: done"
+    assert answer_text("onboard.init_wf", "created") == "Onboarding init wf answered: done"
 
 
 async def test_valid_records_pass_and_raise_the_validated_event() -> None:
@@ -317,6 +318,27 @@ async def test_the_primary_user_must_be_one_and_the_one_the_case_links() -> None
             assert "primary_user_conflict" in caught.value.problems
 
 
+async def test_a_tenant_with_no_member_is_missing_its_contact_and_has_no_primary_conflict() -> None:
+    from app.executor.base import ValidationFailed
+
+    op, service = operation("onboard.validate_records")
+    service.users.user_uids = []
+    service.users.member_count = 0
+    with pytest.raises(ValidationFailed) as caught:
+        await op.call(CTX)
+    assert "contact_user_missing" in caught.value.problems
+    assert "primary_user_conflict" not in caught.value.problems
+
+
+async def test_the_status_of_the_start_identifiers_is_a_parameter_of_the_step() -> None:
+    op, service = operation(
+        "onboard.record_start_identifiers",
+        {"params": {"status": "verified"}, "event_type": "x.y"},
+    )
+    await op.call(CTX)
+    assert service.case.calls[0][1]["status"] == "verified"
+
+
 def test_the_validation_is_the_last_operation_a_failed_one_restarts_s01() -> None:
     from app.executor.outbox import _STAFF_TASKS
 
@@ -360,10 +382,10 @@ async def test_each_entity_answer_says_which_keys_it_recorded_and_never_a_value(
 
 
 def test_the_inbox_line_carries_the_note() -> None:
-    from app.executor.senders.adapter import _answer_text
+    from app.executor.senders.adapter import answer_text
 
     assert (
-        _answer_text("onboard.record_start_values", "created", "values: address, legal_name")
+        answer_text("onboard.record_start_values", "created", "values: address, legal_name")
         == "Onboarding record start values answered: done (values: address, legal_name)"
     )
-    assert _answer_text("hibcc.lookup", "found") == "HIBCC lookup answered: found"
+    assert answer_text("hibcc.lookup", "found") == "HIBCC lookup answered: found"

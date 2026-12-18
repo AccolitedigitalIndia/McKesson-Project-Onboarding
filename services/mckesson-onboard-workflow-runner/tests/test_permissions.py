@@ -22,7 +22,7 @@ from app.db import get_session
 from app.deps import needs_any
 from app.main import create_app
 from app.permissions import RUNNER
-from tests.support import SERVICES
+from testing.support import SERVICES
 
 
 def _call(granted: set[str]) -> Any:

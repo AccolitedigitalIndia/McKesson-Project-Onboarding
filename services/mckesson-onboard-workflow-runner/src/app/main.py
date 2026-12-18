@@ -17,7 +17,10 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
+import httpx
 from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
 from mckesson_logging import (
@@ -30,6 +33,8 @@ from mckesson_logging import (
 
 from app import __version__
 from app.adapters.factory import AdapterFactory, default_adapters
+from app.adapters.live import LiveAdapters
+from app.adapters.npi.connector import build_npi_connector
 from app.clients import ServiceClients
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
@@ -39,6 +44,7 @@ from app.executor.factory import SenderFactory
 from app.executor.factory import default_factory as default_senders
 from app.executor.services import ExecutorServices
 from app.guard import build_interceptor
+from app.mocks import set_live
 from app.routes import (
     configurator,
     documents,
@@ -58,6 +64,9 @@ from app.temporal.models import run_url
 from app.temporal.runner_activities import Activities
 from app.temporal.service import run_temporal
 from app.testui import routes as testui_routes
+
+if TYPE_CHECKING:
+    from integration_storage import BlobExchangeSink
 
 configure_logging()
 log = get_logger(__name__)
@@ -92,15 +101,47 @@ def create_app(
         app.state.session_factory = sessions
         stop = asyncio.Event()
         senders = sender_factory or default_senders()
+        # the systems called for real: one HTTP client, owned here and closed at shutdown
+        live_http: httpx.AsyncClient | None = None
+        archive: BlobExchangeSink | None = None  # the exchange archive (ADR-0011 D8), when on
+        live = LiveAdapters()
+        if resolved.npi.live and adapter_factory is None:
+            live_http = httpx.AsyncClient(follow_redirects=False)
+            if resolved.audit.enabled:
+                # imported here: the Azure SDK is only needed when the archive is on
+                from integration_storage import BlobExchangeSink
+
+                archive = BlobExchangeSink(resolved.audit)
+                archive.start()
+            try:
+                live = LiveAdapters(
+                    npi=build_npi_connector(
+                        resolved.npi, live_http, audit=resolved.audit, sink=archive
+                    )
+                )
+            except BaseException:
+                # a start that fails must not leave the client or the uploader running
+                await live_http.aclose()
+                if archive is not None:
+                    await archive.aclose()
+                raise
+            log.info(
+                "live_adapter_enabled",
+                adapter="npi",
+                host=urlsplit(resolved.npi.base_url).hostname,
+                api_version=resolved.npi.api_version,
+            )
         services = ExecutorServices(
             adapters=adapter_factory
             or default_adapters(
                 resolved.adapters_mode,
                 clients,
+                live,
                 lookup_timeout_seconds=resolved.lookup_timeout_seconds,
             ),
             event_actions=app.state.action_factory,
         )
+        set_live(services.adapters.live_operations)  # the page must not call these mocks
         temporal: asyncio.Task[None] | None = None
         if resolved.temporal_enabled:
             # Temporal runs the evaluation, the sends and the timers (ADR-0010): the workflow of
@@ -149,6 +190,10 @@ def create_app(
                 except Exception:
                     # a worker that never connected ends with its error: the app still stops
                     log.exception("temporal_worker_failed")
+            if live_http is not None:
+                await live_http.aclose()
+            if archive is not None:
+                await archive.aclose()
             await engine.dispose()
             await clients.aclose()
             log.info("worker_stopped")

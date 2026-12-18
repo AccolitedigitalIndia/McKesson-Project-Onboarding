@@ -372,8 +372,10 @@ class UserRepository:
 
         One transaction: the tenant row and its number are written together or not at all.
         A returning customer (the number is known) gets its tenant, whatever code is sent. A code
-        that already names a tenant with no number gets this number; a code that names a tenant
-        with another number, or an internal tenant, is a 409 `tenant_code_taken`. A request that
+        that already names an empty tenant (external, no number, no case, no user) gets this
+        number; a code that names any other tenant (another number, an internal one, or one with
+        a case or a user) is a 409 `tenant_code_taken`: the code on a start event does not prove
+        the tenant is this customer's. A request that
         loses a race on the number or the code finds the winner's tenant.
         """
         # One writer at a time per Salesforce Account and per tenant code until the transaction
@@ -418,7 +420,18 @@ class UserRepository:
                         ),
                         {"t": tenant_uid},
                     )
-                    if row[1] != "external" or held:
+                    # A tenant is adopted only while it is an empty shell (external, with no
+                    # number, no case and no user). One that has a case or a user belongs to a
+                    # customer: the code on a start event is not proof it is this one.
+                    in_use = await self._session.scalar(
+                        text(
+                            "SELECT (EXISTS (SELECT 1 FROM runtime.onboarding_case "
+                            "WHERE tenant_uid = :t) OR EXISTS (SELECT 1 FROM onboard.user_tenant "
+                            "WHERE tenant_uid = :t))"
+                        ),
+                        {"t": tenant_uid},
+                    )
+                    if row[1] != "external" or held or in_use:
                         raise _refusal(
                             409,
                             "tenant_code_taken",

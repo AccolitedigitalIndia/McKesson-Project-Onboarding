@@ -82,7 +82,7 @@ class _Lookup(AdapterOperation):
     ask_on_found: ClassVar[tuple[str, ...]] = ()
     client: LookupClient
 
-    def human_task(self, ctx: AdapterContext) -> HumanTask:
+    def human_task(self, ctx: AdapterContext) -> HumanTask | None:
         """TODO(adapter): HARD-CODED human task, in place of the system (see ``HumanTask``). The
         person says whether the system knows the customer; the answer is recorded in the lookup's
         result field, as the simulated answer would have been."""

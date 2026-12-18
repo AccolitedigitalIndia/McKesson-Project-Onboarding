@@ -25,6 +25,7 @@ import asyncio
 import time
 from typing import Any
 
+from integration_core import IntegrationError
 from mckesson_db.workflow_constants import ActionType
 from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
@@ -39,6 +40,8 @@ from app.adapters.base import (
     AdapterResult,
     HumanTask,
 )
+from app.adapters.catalog import OperationPolicy, load_policy
+from app.adapters.failures import timeout_error, to_executor_error
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.repository.intake import IntakeRepository
@@ -70,7 +73,7 @@ _OUTCOMES = {
 }
 
 
-def _answer_text(operation_key: str, outcome: str, note: str = "") -> str:
+def answer_text(operation_key: str, outcome: str, note: str = "") -> str:
     """What the inbox says about an answer: which system, which call, and what it said
     (``HIBCC lookup answered: not found``), and what it was about if the operation says
     (``Onboarding record start values answered: done (values: address, legal_name)``). The event
@@ -88,10 +91,6 @@ class CallAdapterPayload(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=dict)
 
 
-# TODO(adapter): the executor does not read ``config.adapter_operation`` (``default_timeout``,
-# ``idempotent``). A lookup is timed by its class (``timed``) and the setting
-# ``LOOKUP_TIMEOUT_SECONDS``; any other call is not timed, and a call that is not idempotent (an
-# account request, an invitation) must not be retried blindly.
 class CallAdapterSender(ActionSender):
     action_type = ActionType.CALL_ADAPTER
     payload_model = CallAdapterPayload
@@ -126,25 +125,73 @@ class CallAdapterSender(ActionSender):
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
         )
 
-    async def _call_timed(
-        self, ctx: SendContext, operation: AdapterOperation, adapter_ctx: AdapterContext
+    async def _call_once(
+        self,
+        ctx: SendContext,
+        operation: AdapterOperation,
+        adapter_ctx: AdapterContext,
+        policy: OperationPolicy,
+        began: float,
     ) -> AdapterResult:
-        """A lookup: each try is cut off at ``lookup_timeout_seconds``, and it is tried twice (the
-        flow's "timeout 60 s, one retry"). A system that still does not answer is not an error to
-        retry for hours and not a dead letter: the answer is the not-enriched marker and the case
-        goes on to the Sales review. Both tries ask with the same idempotency key."""
-        limit = ctx.services.adapters.lookup_timeout_seconds
+        """One call, cut off at the catalog timeout. A framework error or a timeout is raised as the
+        executor's own error (retried with a back-off only when the call is idempotent)."""
+        try:
+            # None (no catalog timeout): the caller's send timeout still ends the call, because
+            # outbox.send_one wraps every send in asyncio.timeout(send_timeout_seconds)
+            async with asyncio.timeout(policy.timeout_seconds):
+                return await operation.call(adapter_ctx)
+        except IntegrationError as exc:
+            log.warning(
+                "adapter_call_failed",
+                operation=operation.key,
+                error_type=type(exc).__name__,
+                code=exc.code,
+                status_code=exc.status_code,
+                idempotent=policy.idempotent,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                duration_ms=round((time.monotonic() - began) * 1000, 2),
+            )
+            raise to_executor_error(exc, idempotent=policy.idempotent) from None
+        except TimeoutError:
+            log.warning(
+                "adapter_call_timed_out",
+                operation=operation.key,
+                timeout_seconds=policy.timeout_seconds,
+                idempotent=policy.idempotent,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            )
+            raise timeout_error(idempotent=policy.idempotent) from None
+
+    async def _call_timed(
+        self,
+        ctx: SendContext,
+        operation: AdapterOperation,
+        adapter_ctx: AdapterContext,
+        policy: OperationPolicy,
+        began: float,
+    ) -> AdapterResult:
+        """A lookup, simulated or real (the flow's "timeout 60 s, one retry, no dead end").
+
+        Each try is cut off at the operation's catalog timeout, else ``lookup_timeout_seconds``. A
+        try that times out, or fails (the adapter could not answer, or the integration framework
+        gave up its own retries), counts as failed; it is tried twice, and a system that still
+        does not answer is not an error to retry for hours and not a dead letter: the answer is
+        the not-enriched marker and the case goes on to the Sales review. Both tries ask with the
+        same idempotency key. An operation that is not timed (it creates something) keeps
+        ``_call_once``: its failure is the executor's to retry."""
+        limit = policy.timeout_seconds or ctx.services.adapters.lookup_timeout_seconds
         for attempt in range(1, LOOKUP_TRIES + 1):
             try:
                 async with asyncio.timeout(limit):
                     return await operation.call(adapter_ctx)
-            except (TimeoutError, AdapterError) as exc:
+            except (TimeoutError, AdapterError, IntegrationError) as exc:
                 log.warning(
                     "lookup_try_failed",
                     operation=operation.key,
                     attempt=attempt,
                     error_type=type(exc).__name__,
                     onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                    duration_ms=round((time.monotonic() - began) * 1000, 2),
                 )
         log.warning(
             "lookup_not_enriched",
@@ -161,23 +208,27 @@ class CallAdapterSender(ActionSender):
                 {"t": ctx.item.tenant_uid},
             )
         ).scalar_one()
+        # what the catalog says: whether the call may be repeated and how long it may take
+        policy = await load_policy(ctx.session, operation.key)
         adapter_ctx = AdapterContext(
             ctx.item.tenant_uid,
             tenant_code,
             ctx.item.onboarding_case_uid,
             ctx.session,
             ctx.item.idempotency_key,
+            policy.idempotent,
         )
-        if ctx.services.adapters.manual and operation.response_event is not None:
+        manual = ctx.services.adapters.manual and not ctx.services.adapters.is_live(operation.key)
+        if manual and operation.response_event is not None:
             human = operation.human_task(adapter_ctx)
             if human is not None:
                 await self._raise_human_task(ctx, operation, human)
                 return
         began = time.monotonic()
         if operation.timed:
-            result = await self._call_timed(ctx, operation, adapter_ctx)
+            result = await self._call_timed(ctx, operation, adapter_ctx, policy, began)
         else:
-            result = await operation.call(adapter_ctx)
+            result = await self._call_once(ctx, operation, adapter_ctx, policy, began)
         log.info(
             "adapter_called",
             operation=operation.key,
@@ -202,7 +253,7 @@ class CallAdapterSender(ActionSender):
                 ),
                 ctx.services.event_actions,
                 commit=False,
-                description=_answer_text(operation.key, result.outcome, result.note),
+                description=answer_text(operation.key, result.outcome, result.note),
             )
         except ApiError as exc:
             # the answer is refused (a status the event does not take, a field it may not write):

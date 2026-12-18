@@ -129,6 +129,56 @@ async def test_a_code_with_no_number_gets_the_number_attached(
     ]
 
 
+async def test_an_actor_that_is_no_user_is_422_actor_not_found_not_a_taken_code(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    payload = body()
+    response = await client.post(
+        "/tenant", json=payload, headers={"x-actor-uid": str(uuid.uuid4())}
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "actor_not_found"
+    # nothing was left behind, so the same call with a real (or no) actor creates it
+    assert (await client.post("/tenant", json=payload)).status_code == 201
+
+
+async def test_a_code_naming_a_tenant_that_already_has_a_user_is_not_adopted(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    """The code on a start event is not proof the tenant is this customer's: a tenant made by an
+    invitation or by hand (no number) that already has a user stays that customer's (409)."""
+    payload = body()
+    email = f"owner{uuid.uuid4().hex[:8]}@example.com"
+    async with engine.begin() as conn:
+        uid = (
+            await conn.execute(
+                text(
+                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+                    "VALUES (:c, 'external', 'x') RETURNING uid"
+                ),
+                {"c": payload["tenant_code"]},
+            )
+        ).scalar_one()
+    try:
+        joined = await client.put(
+            f"/tenants/{uid}/primary-contact", json={"email": email, "first_name": "Ann"}
+        )
+        assert joined.status_code == 200, joined.text
+        response = await client.post("/tenant", json=payload)
+        assert response.status_code == 409
+        assert response.json()["code"] == "tenant_code_taken"
+        assert await numbers(engine, str(uid)) == [], "no number was attached to it"
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("DELETE FROM onboard.user_tenant WHERE tenant_uid = :t"), {"t": uid}
+            )
+            await conn.execute(
+                text("DELETE FROM onboard.user_addon_info WHERE okta_login = :e"), {"e": email}
+            )
+            await conn.execute(text('DELETE FROM onboard."user" WHERE email = :e'), {"e": email})
+
+
 async def test_two_simultaneous_requests_make_one_tenant(
     database_url: str, engine: AsyncEngine
 ) -> None:

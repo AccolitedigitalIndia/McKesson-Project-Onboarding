@@ -84,3 +84,21 @@ def test_a_key_that_is_not_the_one_a_route_names_is_a_403_service_not_allowed(
         client.get("/probe-runner", headers={"x-service-token": keys[WORKFLOW_RUNNER]}).status_code
         == 200
     )
+
+
+def test_an_unhandled_error_is_the_shared_envelope_with_a_reference() -> None:
+    """No catch-all of this service's own (ADR-0005): the correlation middleware answers with the
+    standard envelope, and its reference is the request id."""
+    app = create_app(make_settings())
+
+    @app.get("/boom")
+    @trusted_service_for(WORKFLOW_RUNNER)
+    async def boom() -> dict[str, str]:
+        raise RuntimeError("secret detail that must not reach the caller")
+
+    response = TestClient(app, raise_server_exceptions=False).get("/boom", headers=SERVICE_HEADERS)
+    assert response.status_code == 500
+    error = response.json()["error"]
+    assert set(error) == {"code", "message", "reference"}
+    assert error["reference"] == response.headers["x-request-id"]
+    assert "secret detail" not in response.text

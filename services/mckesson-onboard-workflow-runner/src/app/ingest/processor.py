@@ -178,7 +178,10 @@ async def process(
         return
 
     context["opportunity_id"] = event.subject.ident  # an id, not personal data (ADR-0005)
-    conflicts = unavailable = not_found_attempts = 0
+    # One counter for each way of being turned away, so that a long run of one never spends the
+    # budget of another: 409 (conflicts), 404 (not_found_attempts), plain 500 (server_errors) and
+    # 502/503/504 (unavailable, which has no limit).
+    conflicts = unavailable = server_errors = not_found_attempts = 0
     while True:
         health.beat()
         outcome = await forwarder.forward(event, **context)
@@ -191,9 +194,10 @@ async def process(
             return
         if outcome.verdict is Verdict.RETRY_CONFLICT:
             not_found = outcome.status == 404
-            conflicts += 1
             if not_found:
                 not_found_attempts += 1
+            else:
+                conflicts += 1
             limit = policy.max_not_found_attempts if not_found else policy.max_conflict_attempts
             if (not_found_attempts if not_found else conflicts) >= limit:
                 reason = f"retries_exhausted_{outcome.code or outcome.status}"
@@ -201,8 +205,12 @@ async def process(
                 return
             attempt = not_found_attempts if not_found else conflicts
         else:
-            unavailable += 1
-            attempt = unavailable
+            if outcome.status == 500:
+                server_errors += 1
+                attempt = server_errors
+            else:
+                unavailable += 1
+                attempt = unavailable
             if outcome.status == 500 and attempt >= policy.max_server_error_attempts:
                 log.error(
                     "ingest_message_runner_500_exhausted",

@@ -223,6 +223,24 @@ async def test_an_onboarding_that_is_not_there_yet_is_a_bounded_retry_too() -> N
     ]
 
 
+async def test_the_retries_of_one_kind_do_not_spend_the_budget_of_another() -> None:
+    """Each way of being turned away has its own count (PR 92 review): a long run of 503s must not
+    make the first 500 the last, and retried 404s must not make the first 409 the last."""
+    enough = FAST.max_server_error_attempts + 2
+    source = FakeSource([raw(start_message())])
+    runner = Runner(*[error(503)] * enough, error(500, "unhandled"))
+    await handle(source, runner)
+    assert source.dead_lettered == [], "503s did not count against the plain-500 limit"
+
+    source = FakeSource([raw(start_message())])
+    runner = Runner(
+        *[error(404, "onboarding_not_found")] * (FAST.max_conflict_attempts + 1),
+        error(409, "no_workflow"),
+    )
+    await handle(source, runner)
+    assert source.dead_lettered == [], "404s did not count against the 409 limit"
+
+
 async def test_a_stop_during_a_retry_leaves_the_message_uncommitted() -> None:
     source = FakeSource([raw(start_message())], stop_on_idle=1)
     runner = Runner(*[error(503)] * 100)

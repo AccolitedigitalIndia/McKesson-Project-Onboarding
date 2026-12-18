@@ -17,7 +17,7 @@ from app.main import create_app
 from app.repository.intake import coerce
 from app.schemas import Contact, EventIn, Subject, TenantIn
 from app.tenant_code import tenant_code_for
-from tests.support import SERVICES
+from testing.support import SERVICES
 
 TOKEN = "t" * 24
 TOKENS = '{"event-source": "' + TOKEN + '"}'

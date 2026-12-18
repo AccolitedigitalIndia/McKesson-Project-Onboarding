@@ -18,8 +18,18 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from testing.support import SERVICE_ENV
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = REPO_ROOT / "packages" / "python" / "mckesson-onboard-db"
+
+
+@pytest.fixture(autouse=True)
+def _service_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings the runner cannot start without: the services it calls. Every test that builds
+    ``get_settings()`` gets them; a test about a missing one removes it itself."""
+    for name, value in SERVICE_ENV.items():
+        monkeypatch.setenv(name, value)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
-from tests.support import SERVICES
+from testing.support import SERVICES
 
 TOKEN = "t" * 24
 URL = "postgresql://x@localhost:1/none"
