@@ -54,6 +54,7 @@ from app.routes import (
 )
 from app.rules import default_rules
 from app.runtime.actions import ActionFactory, default_factory
+from app.runtime.bounces import run_bounce_reconciler
 from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler
 from app.runtime.scheduled import republish_scheduled
@@ -139,10 +140,24 @@ def create_app(
                 "worker_engine_off",
                 detail="WORKER_ENGINE is not temporal: events are stored, not processed",
             )
+        reconciler: asyncio.Task[None] | None = None
+        if resolved.bounce_reconcile_seconds > 0:
+            # a bounce the BFF recorded but could not pass on (the runner was down) still reaches
+            # its case: Okta never sends it again
+            reconciler = asyncio.create_task(
+                run_bounce_reconciler(
+                    sessions,
+                    app.state.action_factory,
+                    every_seconds=resolved.bounce_reconcile_seconds,
+                    stop=stop,
+                ),
+                name="bounce-reconciler",
+            )
         log.info(
             "worker_started",
             version=__version__,
             temporal=temporal is not None,
+            bounce_reconciler=reconciler is not None,
         )
         try:
             if resolved.timer_republish_on_start:
@@ -162,6 +177,14 @@ def create_app(
                 except Exception:
                     # a worker that never connected ends with its error: the app still stops
                     log.exception("temporal_worker_failed")
+            if reconciler is not None:
+                try:
+                    await asyncio.wait_for(reconciler, CONSUMER_STOP_TIMEOUT)
+                except TimeoutError:
+                    log.warning("bounce_reconciler_stop_timeout")
+                    reconciler.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await reconciler
             await close_timers()
             if invitations is not None:
                 await invitations.aclose()

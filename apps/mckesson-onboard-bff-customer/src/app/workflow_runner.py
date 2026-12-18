@@ -44,8 +44,10 @@ async def forward_invitation_bounce(
     answer is final. A ``WORKFLOW_RUNNER_URL`` that is not a URL (``httpx.InvalidURL``, which is not
     an ``httpx.HTTPError``) is final at once: trying again cannot fix it. When it still fails it is
     logged as ``bounce_not_forwarded`` (ERROR) with the Okta event id, so the bounce can be found in
-    Okta's System Log. Nothing is kept for later: the hook has already answered Okta, so it will
-    not send the event again.
+    Okta's System Log. Nothing is kept here for later (the hook has already answered Okta, so it
+    will not send the event again), but nothing is lost either: the bounce was recorded on the
+    contact first, and the runner passes on every recorded bounce that never reached its case
+    (``BOUNCE_RECONCILE_SECONDS``, ``runtime/bounces.py`` there).
     """
     token = os.getenv("WORKFLOW_RUNNER_TOKEN", "").strip()
     if not token or okta_event_id is None or occurred_at is None:

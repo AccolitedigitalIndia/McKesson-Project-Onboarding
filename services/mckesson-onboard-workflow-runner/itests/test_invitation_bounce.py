@@ -357,3 +357,115 @@ async def test_the_invitation_step_is_the_step_that_sends_the_invitation(
         )
     )
     assert [row[0] for row in found] == [INVITATION_STEP_CODE]
+
+
+# ---------------------------------------------------------------- a bounce the runner missed
+async def record_bounce(
+    db: AsyncConnection,  # noqa: F811
+    user: uuid.UUID,
+    event_id: str,
+    *,
+    cleared: bool = False,
+) -> None:
+    """What the customer BFF writes on the contact when Okta reports a bounce."""
+    cleared_at = "now() + interval '1 minute'" if cleared else "NULL"
+    await db.exec_driver_sql(
+        "UPDATE onboard.user_addon_info SET invitation_bounced_at = now(), "
+        f"invitation_bounce_event_id = '{event_id}', "
+        f"invitation_bounce_cleared_at = {cleared_at} WHERE user_uid = '{user}'"
+    )
+
+
+async def bounce_events(db: AsyncConnection, case: str) -> int:  # noqa: F811
+    found = await rows(
+        db,
+        "SELECT count(*) FROM runtime.event_inbox WHERE onboarding_case_uid = "
+        f"'{case}' AND event_type = 'okta.invitation.bounced'",
+    )
+    return int(found[0][0])
+
+
+async def reconcile(db: AsyncConnection) -> int:  # noqa: F811
+    from app.runtime.actions import default_factory as event_actions
+    from app.runtime.bounces import reconcile_bounces
+
+    return await reconcile_bounces(sessions(db), event_actions())
+
+
+async def test_a_bounce_on_record_that_never_reached_the_case_is_passed_on(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """The BFF recorded the bounce, then the runner was down for its call: nothing was raised."""
+    case = await released(client, db, "bnc-r1")
+    await record_bounce(db, await contact_of(db, case), "evt-missed-1")
+    assert await bounce_events(db, case) == 0
+
+    assert await reconcile(db) >= 1
+    await settle(db, case)
+
+    assert await bounce_events(db, case) == 1
+    assert titled(await open_tasks(db, case), "The invitation bounced")
+
+
+async def test_reconciling_again_changes_nothing(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-r2")
+    await record_bounce(db, await contact_of(db, case), "evt-missed-2")
+    await reconcile(db)
+
+    assert await reconcile(db) == 0
+    assert await bounce_events(db, case) == 1
+
+
+async def test_a_bounce_the_bff_already_passed_on_is_counted_once(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """The route and the reconciler use the same key (``<event id>:<case>``)."""
+    case = await released(client, db, "bnc-r3")
+    user = await contact_of(db, case)
+    await record_bounce(db, user, "evt-both-3")
+    now = "2099-01-01T00:00:00Z"
+    body = {"user_uid": str(user), "okta_event_id": "evt-both-3", "occurred_at": now}
+    async with build_client(db, caller=BFF_CUSTOMER) as bff:
+        assert (await bff.post("/invitation-bounces", json=body)).status_code == 200
+
+    assert await reconcile(db) == 0
+    assert await bounce_events(db, case) == 1
+
+
+async def test_a_bounce_cleared_by_a_later_send_is_not_passed_on(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-r4")
+    await record_bounce(db, await contact_of(db, case), "evt-cleared-4", cleared=True)
+
+    await reconcile(db)
+
+    assert await bounce_events(db, case) == 0
+
+
+async def test_a_case_that_is_past_step_2_gets_no_late_bounce(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await released(client, db, "bnc-r5")
+    user = await contact_of(db, case)
+    assert (
+        await post(client, event("portal.customer.signed_in", {"onboarding_id": case}))
+    ).status_code == 202
+    await settle(db, case)
+    await record_bounce(db, user, "evt-late-5")
+
+    await reconcile(db)
+
+    assert await bounce_events(db, case) == 0

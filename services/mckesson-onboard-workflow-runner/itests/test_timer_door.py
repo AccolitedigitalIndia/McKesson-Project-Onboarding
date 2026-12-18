@@ -130,6 +130,28 @@ async def test_a_cancelled_timer_is_answered_and_not_stored(
     ) == [(0,)]
 
 
+async def test_an_outside_event_that_reuses_a_cancelled_timers_key_is_not_ignored(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """Only a timer of the same onboarding counts as a cancelled timer: an event of another case, or
+    one that names no onboarding, with the same key and type is an event like any other."""
+    case = await released(client, db, "td-5b")
+    other = await released(client, db, "td-5c")
+    key, _ = await reminder_row(db, case)
+    await db.exec_driver_sql(
+        f"UPDATE runtime.scheduled_event SET status = 'cancelled' WHERE dedupe_key = '{key}'"
+    )
+
+    # the same key and type, for another onboarding: stored, not ignored
+    elsewhere = await post(client, event(REMINDER, {"onboarding_id": other}, dedupe_key=key))
+    assert elsewhere.status_code == 202 and elsewhere.json()["status"] == "accepted"
+    # and the cancelled timer's own onboarding still ignores it
+    own = await timer_post(db, timer_body(case, key))
+    assert own.status_code == 200 and own.json()["status"] == "ignored"
+
+
 async def test_the_event_source_key_is_refused_here(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811

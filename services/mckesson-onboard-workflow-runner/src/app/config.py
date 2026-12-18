@@ -67,6 +67,10 @@ class Settings:
     invitation_service_url: str = ""
     invitation_service_api_key: str = field(default="", repr=False)  # a secret: never in a repr
     invitation_service_timeout_seconds: float = 20.0
+    # How often the runner passes on invitation bounces that are on record (the BFF's record on the
+    # contact) but never reached their case, for example because the runner was down when the BFF
+    # called. Once at start-up as well. 0 switches it off. See ``runtime/bounces.py``.
+    bounce_reconcile_seconds: float = 300.0
     # Temporal (ADR-0010, spike): the worker that runs the workflows and activities, in this
     # process. Off by default: nothing runs on Temporal yet, and a worker needs a server.
     temporal_enabled: bool = False
@@ -129,6 +133,14 @@ def _seconds(name: str, default: float) -> float:
     if value <= 0:
         raise RuntimeError(f"{name} must be more than 0")
     return value
+
+
+def _seconds_or_off(name: str, default: float) -> float:
+    """Like ``_seconds``, but 0 is allowed and means off."""
+    raw = os.environ.get(name, "").strip()
+    if raw in ("0", "0.0"):
+        return 0.0
+    return _seconds(name, default)
 
 
 def _service_tokens(raw: str) -> dict[str, str]:
@@ -297,6 +309,7 @@ def get_settings() -> Settings:
         invitation_service_url=invitation_url,
         invitation_service_api_key=invitation_key,
         invitation_service_timeout_seconds=invitation_timeout,
+        bounce_reconcile_seconds=_seconds_or_off("BOUNCE_RECONCILE_SECONDS", 300.0),
         temporal_enabled=on_temporal,
         temporal_address=_text("TEMPORAL_ADDRESS", "localhost:7233"),
         temporal_namespace=_text("TEMPORAL_NAMESPACE", "default"),

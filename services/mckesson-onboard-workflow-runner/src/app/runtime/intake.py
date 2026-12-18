@@ -86,7 +86,11 @@ async def accept_event(
         log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
         raise
 
-    if await repo.is_cancelled_timer(event.dedupe_key, event.event_type):
+    # A timer always names its onboarding. An event that does not (an outside system's, by its
+    # own key) is never taken for a cancelled timer, and neither is one of another onboarding.
+    if event.subject.onboarding_id is not None and await repo.is_cancelled_timer(
+        event.dedupe_key, event.event_type, event.subject.onboarding_id
+    ):
         log.info("event_ignored", reason="timer_cancelled", event_type=event.event_type)
         return Accepted(None, True, None, ignored=True)
 

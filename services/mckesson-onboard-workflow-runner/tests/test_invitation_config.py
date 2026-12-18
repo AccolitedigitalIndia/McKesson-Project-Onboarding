@@ -92,3 +92,14 @@ def test_with_the_service_configured_the_executor_may_run_anywhere(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings(monkeypatch, WORKER_ENGINE="temporal", ENVIRONMENT="prod", **INVITE)
+
+
+def test_the_bounce_reconciler_is_on_by_default_and_can_be_switched_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("BOUNCE_RECONCILE_SECONDS", raising=False)
+    assert settings(monkeypatch).bounce_reconcile_seconds == 300.0
+    assert settings(monkeypatch, BOUNCE_RECONCILE_SECONDS="60").bounce_reconcile_seconds == 60.0
+    assert settings(monkeypatch, BOUNCE_RECONCILE_SECONDS="0").bounce_reconcile_seconds == 0.0
+    with pytest.raises(RuntimeError, match="BOUNCE_RECONCILE_SECONDS"):
+        settings(monkeypatch, BOUNCE_RECONCILE_SECONDS="-5")
