@@ -116,6 +116,7 @@ class TaskRepository:
         completion_event_data: dict[str, Any] | None = None,
         due_at: datetime | None = None,
         answers: list[dict[str, Any]] | None = None,
+        clock_name: str | None = None,
     ) -> uuid.UUID:
         """A task for an onboarding, addressed to a role and a kind of user (``internal`` or
         ``external``), with a priority (higher is more urgent). The tenant is the onboarding's.
@@ -133,10 +134,11 @@ class TaskRepository:
                 "INSERT INTO runtime.task (created_by, updated_by, tenant_uid, "
                 "onboarding_case_uid, workflow_step_instance_uid, outbox_action_uid, "
                 "title, context, completion_event_type, completion_event_status, "
-                "completion_event_data, priority, due_at, for_role, for_user_type, answers) "
+                "completion_event_data, priority, due_at, for_role, for_user_type, answers, "
+                "clock_name) "
                 "VALUES (:sys, :sys, :t, :c, :i, :o, "
                 ":title, CAST(:ctx AS jsonb), :ev, :evs, CAST(:evd AS jsonb), :p, :due, "
-                ":role, :utype, CAST(:answers AS jsonb)) "
+                ":role, :utype, CAST(:answers AS jsonb), :clock) "
                 "RETURNING uid"
             ),
             {
@@ -155,10 +157,45 @@ class TaskRepository:
                 "role": role,
                 "utype": user_type,
                 "answers": json.dumps(answers) if answers else None,
+                "clock": clock_name,
             },
         )
         uid: uuid.UUID = created.scalar_one()
+        if clock_name and step_instance_uid is not None:
+            await self.adopt_clock_deadline(uid, step_instance_uid, clock_name)
         return uid
+
+    async def adopt_clock_deadline(
+        self, task_uid: uuid.UUID, step_instance_uid: uuid.UUID, clock_name: str
+    ) -> None:
+        """Show the task's deadline: the due time of its clock's pending event, if it is queued."""
+        await self.session.execute(
+            text(
+                "UPDATE runtime.task SET due_at = (SELECT min(e.due_at) FROM "
+                "runtime.scheduled_event e WHERE e.workflow_step_instance_uid = :i "
+                "AND e.source_kind = 'task_clock' AND e.source_name = :n "
+                "AND e.status IN ('scheduled', 'paused')) "
+                "WHERE uid = :t AND due_at IS NULL"
+            ),
+            {"i": step_instance_uid, "n": clock_name, "t": task_uid},
+        )
+
+    async def stop_clock(self, task_uid: uuid.UUID) -> int:
+        """The task is finished: its clock's pending event is cancelled, so it never escalates.
+        Returns how many events were cancelled (0 for a task with no clock). Same transaction as
+        the completion; a delivery in flight holds the row lock, so one of the two goes first."""
+        stopped = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event e SET status = 'cancelled', "
+                "paused_remaining_seconds = NULL, updated_by = :sys "
+                "FROM runtime.task t WHERE t.uid = :t AND t.clock_name IS NOT NULL "
+                "AND e.workflow_step_instance_uid = t.workflow_step_instance_uid "
+                "AND e.source_kind = 'task_clock' AND e.source_name = t.clock_name "
+                "AND e.status IN ('scheduled', 'paused') RETURNING e.uid"
+            ),
+            {"sys": SYSTEM, "t": task_uid},
+        )
+        return len(stopped.all())
 
     async def adapter_call_of(self, outbox_uid: uuid.UUID) -> tuple[str, dict[str, Any]] | None:
         """The adapter call (operation key, inputs) an outbox row stands for, or None if the row
@@ -282,3 +319,4 @@ class TaskRepository:
             ),
             {"o": outcome, "a": actor, "n": note, "sys": SYSTEM, "u": task_uid},
         )
+        await self.stop_clock(task_uid)

@@ -17,6 +17,7 @@ inside a fact
 ``{"document_present": "key"}``             a current document of this type exists
 ``{"document_signed": "key"}``              it exists and is signed
 ``{"document_status": {...}}``              the scan or validation status of a document
+``{"customer_type_in": ["gpo", ...]}``     the customer type of the onboarding is one of these
 ``{"decision_is": {"kind", "outcomes"}}``   the current decision of this kind has one of these
 ``{"step_done": "S10"}``                    that step is done
 ``{"rule_satisfied": "key"}``               the rule engine says the rule has an answer
@@ -44,6 +45,7 @@ PRIMITIVES = (
     "document_signed",
     "document_status",
     "decision_is",
+    "customer_type_in",
     "step_done",
     "rule_satisfied",
     "task_complete",
@@ -81,6 +83,7 @@ _ARGS: dict[str, Callable[[Any], bool]] = {
     "decision_is": lambda a: (
         _keys(a, {"kind", "outcomes"}) and _is_str(a["kind"]) and _strings(a["outcomes"])
     ),
+    "customer_type_in": _strings,
     "step_done": _is_str,
     "rule_satisfied": _is_str,
     "task_complete": _is_str,

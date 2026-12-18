@@ -170,3 +170,5 @@ webCustomer:
 # from singleHost then). Kept, equal to singleHost, so a re-park of the customer app needs no extra edit.
 webInternal:
   customerAppUrl: https://mck-customer.dev-bounteous.com
+  # Serve the design documents at /docs/ without sign-in (dev and QA only; the build refuses it elsewhere)
+  designDocs: true

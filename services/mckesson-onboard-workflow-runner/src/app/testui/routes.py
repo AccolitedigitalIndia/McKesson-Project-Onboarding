@@ -14,6 +14,7 @@ from typing import Annotated
 from authz_core import public, trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
+from mckesson_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.simulated import has_a_hin
@@ -24,6 +25,7 @@ from app.errors import ApiError
 from app.permissions import RUNNER
 from app.repository.view import ViewRepository
 from app.runtime.scheduled import deliver_due
+from app.temporal.client import load_labels, wake_case
 from app.tenant_code import tenant_code_for
 from app.testui import service
 from app.testui.schemas import (
@@ -42,6 +44,8 @@ from app.testui.schemas import (
 )
 
 STATIC = Path(__file__).parent / "static"
+
+log = get_logger(__name__)
 
 page = APIRouter(tags=["test-ui"], include_in_schema=False)
 # The Runner raises any event and moves the clock: administrators and the wf_runner role only. The
@@ -75,9 +79,11 @@ async def workflows(session: Session, trashed: bool = False) -> list[WorkflowIte
 @trusted_service_for(BFF_INTERNAL)
 async def workflow(onboarding_id: uuid.UUID, session: Session, request: Request) -> WorkflowDetail:
     """Where the onboarding stands (each step) and which events it is waiting for."""
-    return await service.workflow_detail(
+    detail = await service.workflow_detail(
         ViewRepository(session), onboarding_id, request.app.state.rules
     )
+    detail.temporal_url = request.app.state.temporal_run_url(str(onboarding_id))
+    return detail
 
 
 @api.get("/workflows/{onboarding_id}/rules", response_model=RuleTrace)
@@ -134,6 +140,19 @@ async def move_time(
     delivered = await deliver_due(
         request.app.state.session_factory, request.app.state.action_factory, case_uid=onboarding_id
     )
+    client = request.app.state.temporal_client
+    if client is not None and moved:
+        # the workflow keeps a timer for each event at its old time: have it look again now
+        try:
+            labels = await load_labels(request.app.state.session_factory, str(onboarding_id))
+            await wake_case(client, request.app.state.temporal_settings, str(onboarding_id), labels)
+        except Exception as exc:
+            # the move is committed: report it, the bridge's next pass wakes the case
+            log.warning(
+                "workflow_wake_failed",
+                case_uid=str(onboarding_id),
+                error_type=type(exc).__name__,
+            )
     return {"events_moved": moved, "events_delivered": delivered}
 
 

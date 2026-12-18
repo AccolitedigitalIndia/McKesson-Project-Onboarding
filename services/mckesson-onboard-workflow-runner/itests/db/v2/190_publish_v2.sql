@@ -1,4 +1,4 @@
--- Approve and publish version 2 of the onboarding workflow (onboarding_v2), and make it current. NOT part of the normal run.
+-- Approve and publish version 3 of the onboarding workflow (onboarding_v2), and make it current. NOT part of the normal run.
 --
 -- This lives in its own folder because a published version cannot change: once it runs, a re-run of the scripts in the folder
 -- above (which update the draft) is refused by the database. Run it last, only when you need a published version.
@@ -15,13 +15,13 @@
 UPDATE config.workflow_version wv
 SET status = 'approved', approved_by = '00000000-0000-0000-0002-000000000001', approved_at = now(), updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
 FROM config.workflow w
-WHERE w.uid = wv.workflow_uid AND w.workflow_key IN ('onboarding_v2') AND wv.version_no = 2 AND wv.status = 'draft';
+WHERE w.uid = wv.workflow_uid AND w.workflow_key IN ('onboarding_v2') AND wv.version_no = 3 AND wv.status = 'draft';
 
 WITH v AS (
   SELECT wv.uid, wv.workflow_uid, wv.version_no, w.workflow_key
   FROM config.workflow_version wv
   JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key IN ('onboarding_v2') AND wv.version_no = 2
+  WHERE w.workflow_key IN ('onboarding_v2') AND wv.version_no = 3
 ),
 snap AS (
   SELECT v.uid, jsonb_build_object(
@@ -103,6 +103,9 @@ snap AS (
       SELECT coalesce(jsonb_agg(dt.type_key ORDER BY dt.type_key), '[]'::jsonb) FROM config.document_type dt),
     'document_names', (
       SELECT coalesce(jsonb_object_agg(dt.type_key, dt.name), '{}'::jsonb) FROM config.document_type dt),
+    'document_owners', (
+      SELECT coalesce(jsonb_object_agg(dt.type_key, dt.owner_role), '{}'::jsonb)
+      FROM config.document_type dt WHERE dt.owner_role IS NOT NULL),
     'calendars', (
       SELECT coalesce(jsonb_agg(jsonb_build_object(
         'calendar', cal.calendar_key, 'time_zone', cal.time_zone,
@@ -131,7 +134,7 @@ WHERE wv.uid = snap.uid AND wv.status = 'approved';
 INSERT INTO config.workflow_current_version (created_by, updated_by, workflow_uid, workflow_version_uid)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, wv.uid
 FROM config.workflow w
-JOIN config.workflow_version wv ON wv.workflow_uid = w.uid AND wv.version_no = 2
+JOIN config.workflow_version wv ON wv.workflow_uid = w.uid AND wv.version_no = 3
 WHERE w.workflow_key IN ('onboarding_v2') AND wv.status = 'published'
 ON CONFLICT (workflow_uid) DO UPDATE SET
   workflow_version_uid = EXCLUDED.workflow_version_uid,
