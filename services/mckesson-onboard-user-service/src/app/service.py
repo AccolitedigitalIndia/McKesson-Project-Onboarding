@@ -18,7 +18,7 @@ from mckesson_logging import get_logger
 from sqlalchemy.exc import IntegrityError
 
 from app.audit import Stopwatch, changed_fields
-from app.errors import InactiveDaysRequiredError, map_integrity_error
+from app.errors import InactiveDaysRequiredError, actor_not_found_error, map_integrity_error
 from app.repository import BounceOutcome, OktaEventResult, UserRepository
 from app.schemas import InactiveUserReport, InactiveUserReportItem, UserCreate, UserOut
 
@@ -144,6 +144,9 @@ class UserService:
                 # the same address was made by a request for another tenant a moment ago (the
                 # lock is per tenant): the second look finds that user and links it
                 await self._repo.rollback()
+                actor_error = actor_not_found_error(exc)
+                if actor_error is not None:
+                    raise actor_error from exc  # retrying cannot make the actor exist
                 if attempt == 2:
                     raise map_integrity_error(exc) from exc
 

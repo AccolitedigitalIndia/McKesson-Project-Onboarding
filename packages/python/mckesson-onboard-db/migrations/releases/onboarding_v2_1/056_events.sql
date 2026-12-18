@@ -89,18 +89,17 @@ ON CONFLICT (event_type) DO NOTHING;
 -- record_values, record_decision, record_document, add_external_ref); all but create_account and record_document are written, and
 -- a row for one of those is refused. Every runtime row carries the tenant of its onboarding.
 -- E01, the opportunity reaching Secure VOC (the event carries tenant.name and contact.email):
---   1 create_tenant       the customer's tenant, found or made by user-service from the Salesforce Account
+--   1 create_tenant       the customer's new tenant, external, its code made from the opportunity id (one tenant for each onboarding)
 --   2 create_onboarding   the onboarding for the opportunity, in that tenant, on the published workflow of the customer type
---  13 to 17 record_values, add_external_ref, create_user, record_identifier, create_account: DISABLED. Step S01 of the workflow
---           now makes these records through user-service and case-service. The rows stay because later events still use these action types.
--- Migration WFE_0011 puts check_start_event (the start event's shape and the existing-customer gate) at position 1 and moves
--- create_tenant and create_onboarding to 2 and 3: the check constraint that allows that action type is widened by the same migration.
+--   3 record_values       the envelope's values, as version 1 of the onboarding's values, from Sales
+--   4 add_external_ref    the opportunity id against the onboarding, so later events from Salesforce find it
+--   5 create_user         the contact as the primary user of the tenant, in the status pending_approval: recorded, not invited
 -- command_center.contact.decided (E37, S21 Contact approval): Sales Ops approves or rejects the contact.
 --   1 record_decision     a decision of kind contact_approval, its outcome the event's status (approved or rejected)
 -- The same value or decision sent again changes nothing, and a different one becomes the next version.
 INSERT INTO config.event_prerequisite_action
   (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, a.position, a.action_type, a.params::jsonb, (a.position < 10), 'approved', '__RELEASE_APPROVER__', now()
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, a.position, a.action_type, a.params::jsonb, true, 'approved', '__RELEASE_APPROVER__', now()
 FROM (VALUES
   ('portal.document.uploaded', 1, 'record_document', '{"mode": "uploaded"}'),
   ('document_ai.document.checked', 1, 'record_document', '{"mode": "checked"}'),
@@ -109,11 +108,11 @@ FROM (VALUES
   ('manufacturer.declaration.responded', 1, 'record_document', '{"mode": "received", "document_type": "manufacturer_response"}'),
   ('salesforce.opportunity.secure_voc', 1, 'create_tenant', '{}'),
   ('salesforce.opportunity.secure_voc', 2, 'create_onboarding', '{}'),
-  ('salesforce.opportunity.secure_voc', 13, 'record_values', '{"source": "sales"}'),
-  ('salesforce.opportunity.secure_voc', 14, 'add_external_ref', '{}'),
-  ('salesforce.opportunity.secure_voc', 15, 'create_user', '{"is_primary": true}'),
-  ('salesforce.opportunity.secure_voc', 16, 'record_identifier', '{"types": ["npi"], "status": "unverified"}'),
-  ('salesforce.opportunity.secure_voc', 17, 'create_account', '{}'),
+  ('salesforce.opportunity.secure_voc', 3, 'record_values', '{"source": "sales"}'),
+  ('salesforce.opportunity.secure_voc', 4, 'add_external_ref', '{}'),
+  ('salesforce.opportunity.secure_voc', 5, 'create_user', '{"is_primary": true}'),
+  ('salesforce.opportunity.secure_voc', 6, 'record_identifier', '{"types": ["npi"], "status": "unverified"}'),
+  ('salesforce.opportunity.secure_voc', 7, 'create_account', '{}'),
   ('salesforce.account.number_returned', 1, 'record_values', '{"source": "system", "fields": ["sap_account_number"]}'),
   ('command_center.contact.decided', 1, 'record_decision', '{"kind": "contact_approval", "outcome_from": "status"}'),
   ('command_center.launch.confirmed', 1, 'record_decision', '{"kind": "launch", "outcome": "confirmed"}'),

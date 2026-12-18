@@ -17,13 +17,29 @@ from mckesson_db.constants import (
     UserType,
 )
 from mckesson_db.models import Tenant, User, UserAddonInfo, UserOktaStatusEvent, UserTenant
+from mckesson_logging import get_logger
 from sqlalchemy import ColumnElement, Select, delete, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.errors import ApiError, LastTenantError
+from app.errors import ApiError, LastTenantError, actor_not_found_error, constraint_name
 from app.schemas import UserCreate
+
+log = get_logger(__name__)
+
+# The unique constraints a lost race on POST /tenant can violate (the tenant code, the number).
+_TENANT_RACE_CONSTRAINTS = frozenset(
+    {"tenant_code_uk", "tenant_id_value_uk", "tenant_id_salesforce_account_uk"}
+)
+
+
+def _refusal(status: int, code: str, message: str, **ids: object) -> ApiError:
+    """A refusal, logged as one WARNING event named like its code. Ids only: never an email or
+    a name."""
+    log.warning(code, **ids)
+    return ApiError(status, code, message)
+
 
 MUTABLE_FIELDS = frozenset({"display_name", "email", "status"})
 OKTA_FIELDS = frozenset({"okta_user_id", "okta_status", "okta_created_at"})
@@ -348,8 +364,10 @@ class UserRepository:
 
         One transaction: the tenant row and its number are written together or not at all.
         A returning customer (the number is known) gets its tenant, whatever code is sent. A code
-        that already names a tenant with no number gets this number; a code that names a tenant
-        with another number, or an internal tenant, is a 409 `tenant_code_taken`. A request that
+        that already names an empty tenant (external, no number, no case, no user) gets this
+        number; a code that names any other tenant (another number, an internal one, or one with
+        a case or a user) is a 409 `tenant_code_taken`: the code on a start event does not prove
+        the tenant is this customer's. A request that
         loses a race on the number or the code finds the winner's tenant.
         """
         # One writer at a time per Salesforce Account and per tenant code until the transaction
@@ -394,9 +412,23 @@ class UserRepository:
                         ),
                         {"t": tenant_uid},
                     )
-                    if row[1] != "external" or held:
-                        raise ApiError(
-                            409, "tenant_code_taken", "That tenant code belongs to another customer"
+                    # A tenant is adopted only while it is an empty shell (external, with no
+                    # number, no case and no user). One that has a case or a user belongs to a
+                    # customer: the code on a start event is not proof it is this one.
+                    in_use = await self._session.scalar(
+                        text(
+                            "SELECT (EXISTS (SELECT 1 FROM runtime.onboarding_case "
+                            "WHERE tenant_uid = :t) OR EXISTS (SELECT 1 FROM onboard.user_tenant "
+                            "WHERE tenant_uid = :t))"
+                        ),
+                        {"t": tenant_uid},
+                    )
+                    if row[1] != "external" or held or in_use:
+                        raise _refusal(
+                            409,
+                            "tenant_code_taken",
+                            "That tenant code belongs to another customer",
+                            tenant_uid=tenant_uid,
                         )
                 await self._session.execute(
                     text(
@@ -406,13 +438,19 @@ class UserRepository:
                     ),
                     {"by": by, "t": tenant_uid, "v": salesforce_account_id},
                 )
-        except IntegrityError:
+        except IntegrityError as exc:
+            # X-Actor-Uid names no user: a foreign key of the audit columns, not a lost race.
+            actor_error = actor_not_found_error(exc)
+            if actor_error is not None:
+                raise actor_error from None
+            if constraint_name(exc) not in _TENANT_RACE_CONSTRAINTS:
+                raise  # not ours to explain: the caller maps it (or it is a 500)
             # A simultaneous request made the tenant or took the number first: use theirs.
             winner = await self._tenant_of_number(salesforce_account_id)
             if winner is None:
                 # Not a lost race on the number (the locks above serialize those): the code is
                 # taken.
-                raise ApiError(
+                raise _refusal(
                     409, "tenant_code_taken", "That tenant code belongs to another customer"
                 ) from None
             await self._session.commit()
@@ -487,6 +525,43 @@ class UserRepository:
             {"u": user_uid, "t": tenant_uid, "by": by},
         )
 
+    async def _linkable(self, user_uid: uuid.UUID, by: uuid.UUID) -> bool:
+        """Whether an existing user may be added to a tenant by the contact flow: pending
+        approval, never invited or signed in, and made by this same caller (``created_by``)."""
+        row = (
+            await self._session.execute(
+                text(
+                    "SELECT u.status = 'pending_approval' AND u.last_login_at IS NULL "
+                    "AND a.okta_user_id IS NULL AND u.created_by = :by "
+                    'FROM onboard."user" u '
+                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid WHERE u.uid = :u"
+                ),
+                {"u": user_uid, "by": by},
+            )
+        ).scalar_one_or_none()
+        return bool(row)
+
+    async def _has_profile(self, user_uid: uuid.UUID) -> bool:
+        return (
+            await self._session.scalar(
+                text("SELECT 1 FROM onboard.user_addon_info WHERE user_uid = :u"), {"u": user_uid}
+            )
+        ) is not None
+
+    async def _upsert_profile(
+        self, user_uid: uuid.UUID, email: str, is_primary: bool, by: uuid.UUID
+    ) -> None:
+        await self._session.execute(
+            text(
+                "INSERT INTO onboard.user_addon_info (user_uid, user_type, okta_login, "
+                "is_primary, created_by, updated_by) "
+                "VALUES (:u, 'external', :e, :p, :by, :by) "
+                "ON CONFLICT (user_uid) DO UPDATE SET is_primary = EXCLUDED.is_primary, "
+                "updated_by = EXCLUDED.updated_by"
+            ),
+            {"u": user_uid, "e": email, "p": is_primary, "by": by},
+        )
+
     async def _untouched(self, user_uid: uuid.UUID) -> tuple[str, bool, bool]:
         """(email, is_primary, untouched): untouched means still pending approval, never invited,
         never signed in, and in no tenant but one."""
@@ -528,6 +603,16 @@ class UserRepository:
 
         Returns (user uid, outcome, is_primary). Safe to repeat. Written in one transaction under
         the tenant's user lock. See the routes for the rules.
+
+        The primary rule: a tenant has at most one primary user, and a contact becomes it only
+        when the tenant has none. A new contact is created, and a member of the tenant always has
+        its profile row (``user_addon_info``, which carries ``is_primary``: without a row the user
+        holds no permissions). The email comes from an unverified Salesforce field, so an address
+        that already has an account is never pulled into the tenant on that basis alone: it is
+        added only when that user is ``pending_approval``, never invited or signed in, and was
+        made by this same flow (same ``created_by``). An active user, or one made by anything
+        else, is a 409 ``existing_user_not_linkable``; a user who is the primary user of another
+        customer is a 409 ``primary_user_conflict`` when this tenant already has another primary.
         """
         if not await self._external_tenant_exists(tenant_uid):
             raise ApiError(404, "not_found", "Tenant not found")
@@ -535,24 +620,35 @@ class UserRepository:
         await self._lock_tenant_users(tenant_uid)
         if current_user_uid is not None:
             if not await self._is_member(current_user_uid, tenant_uid):
-                raise ApiError(
+                raise _refusal(
                     422,
                     "current_user_not_in_tenant",
                     "current_user_uid is not a user of the tenant",
+                    tenant_uid=tenant_uid,
+                    user_uid=current_user_uid,
                 )
             current_email, current_primary, untouched = await self._untouched(current_user_uid)
             if current_email.strip().lower() == email.lower():
                 await self._session.commit()
                 return current_user_uid, "unchanged", current_primary
             if not untouched:
-                raise ApiError(
+                raise _refusal(
                     409,
                     "primary_user_already_invited",
                     "The primary user was invited or signed in: the email cannot be corrected",
+                    tenant_uid=tenant_uid,
+                    user_uid=current_user_uid,
                 )
             clash = await self._user_by_email(email)
             if clash is not None and clash[0] != current_user_uid:
-                raise ApiError(409, "email_in_use", "Another user has this email")
+                raise _refusal(
+                    409,
+                    "email_in_use",
+                    "Another user has this email",
+                    tenant_uid=tenant_uid,
+                    user_uid=current_user_uid,
+                    other_user_uid=clash[0],
+                )
             await self._session.execute(
                 text('UPDATE onboard."user" SET email = :e, updated_by = :by WHERE uid = :u'),
                 {"e": email, "u": current_user_uid, "by": by},
@@ -572,19 +668,42 @@ class UserRepository:
         if known is not None:
             user_uid, user_is_primary = known
             if await self._is_disabled(user_uid):
-                raise ApiError(409, "user_disabled", "The contact's account is disabled")
+                raise _refusal(
+                    409,
+                    "user_disabled",
+                    "The contact's account is disabled",
+                    tenant_uid=tenant_uid,
+                    user_uid=user_uid,
+                )
             if existing_primary is not None and user_is_primary and user_uid != existing_primary:
-                raise ApiError(
+                raise _refusal(
                     409,
                     "primary_user_conflict",
                     "The contact is already the primary user of another customer",
+                    tenant_uid=tenant_uid,
+                    user_uid=user_uid,
                 )
             if await self._is_member(user_uid, tenant_uid):
+                # A member without a profile row holds no permissions: give it one (primary when
+                # the tenant has no primary user).
+                if not await self._has_profile(user_uid):
+                    user_is_primary = existing_primary is None
+                    await self._upsert_profile(user_uid, email, user_is_primary, by)
                 await self._session.commit()
                 return user_uid, "unchanged", user_is_primary
+            if not await self._linkable(user_uid, by):
+                raise _refusal(
+                    409,
+                    "existing_user_not_linkable",
+                    "That email belongs to an existing user who cannot be added to this tenant",
+                    tenant_uid=tenant_uid,
+                    user_uid=user_uid,
+                )
+            make_primary = existing_primary is None
+            await self._upsert_profile(user_uid, email, make_primary, by)
             await self._add_member(user_uid, tenant_uid, by)
             await self._session.commit()
-            return user_uid, "member_added", user_is_primary
+            return user_uid, "member_added", make_primary
         make_primary = existing_primary is None
         user_uid = (
             await self._session.execute(

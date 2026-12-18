@@ -225,7 +225,7 @@ class RecordStartIdentifiersOperation(EntityOperation):
 
     key = "onboard.record_start_identifiers"
     response_event = "onboard.identifiers.recorded"
-    default_params = {"types": ["npi"]}
+    default_params = {"types": ["npi"], "status": "unverified"}
 
     async def make(self, event: EventIn, ctx: AdapterContext, params: dict[str, Any]) -> None:
         wanted = set(params["types"])
@@ -240,6 +240,7 @@ class RecordStartIdentifiersOperation(EntityOperation):
             {
                 "identifiers": dict(event.identifiers),
                 "source_system": params["source_system"],
+                "status": params["status"],  # case-service refuses a status it does not know
             },
         )
 
@@ -321,7 +322,11 @@ class ValidateRecords(AdapterOperation):
         # exactly one primary user in the tenant, and it is the one this onboarding linked
         case = await clients.case.get_case(ctx.onboarding_case_uid)
         linked = case.primary_user_uid if case else None
-        if len(users.user_uids) != 1 or (linked is not None and linked not in users.user_uids):
+        # Only a tenant that has members can have the wrong primary user: with none, the one
+        # problem is the missing contact.
+        if users.member_count and (
+            len(users.user_uids) != 1 or (linked is not None and linked not in users.user_uids)
+        ):
             problems.append("primary_user_conflict")
         return problems
 

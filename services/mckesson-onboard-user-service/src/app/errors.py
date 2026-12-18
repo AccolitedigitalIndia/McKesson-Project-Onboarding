@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import logging
-
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from mckesson_logging import get_logger
 from sqlalchemy.exc import IntegrityError
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-logger = logging.getLogger("user_service")
+log = get_logger(__name__)
 
 
 class LastTenantError(Exception):
@@ -96,7 +94,30 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
     "user_status_ck": (422, "invalid_user", "The user data violates a rule"),
     "user_created_by_fk": (422, "invalid_actor", "The acting user does not exist"),
     "user_updated_by_fk": (422, "invalid_actor", "The acting user does not exist"),
+    "tenant_created_by_fk": (422, "actor_not_found", "The acting user does not exist"),
+    "tenant_updated_by_fk": (422, "actor_not_found", "The acting user does not exist"),
+    "tenant_id_created_by_fk": (422, "actor_not_found", "The acting user does not exist"),
+    "tenant_id_updated_by_fk": (422, "actor_not_found", "The acting user does not exist"),
+    "user_addon_info_created_by_fk": (422, "actor_not_found", "The acting user does not exist"),
+    "user_addon_info_updated_by_fk": (422, "actor_not_found", "The acting user does not exist"),
 }
+
+# The audit columns (created_by / updated_by) of the rows the tenant and primary-contact routes
+# write: X-Actor-Uid is written to them, so a UUID that is no user violates one of these.
+ACTOR_FOREIGN_KEYS = frozenset(
+    {
+        "tenant_created_by_fk",
+        "tenant_updated_by_fk",
+        "tenant_id_created_by_fk",
+        "tenant_id_updated_by_fk",
+        "user_created_by_fk",
+        "user_updated_by_fk",
+        "user_addon_info_created_by_fk",
+        "user_addon_info_updated_by_fk",
+        "user_tenant_created_by_fk",
+        "user_tenant_updated_by_fk",
+    }
+)
 
 
 def _constraint_name(exc: IntegrityError) -> str | None:
@@ -110,54 +131,32 @@ def _constraint_name(exc: IntegrityError) -> str | None:
     return None
 
 
+def constraint_name(exc: IntegrityError) -> str | None:
+    """The name of the violated constraint, or None when the driver did not report one."""
+    return _constraint_name(exc)
+
+
+def actor_not_found_error(exc: IntegrityError) -> ApiError | None:
+    """422 `actor_not_found` when the violation is an audit-column foreign key (the X-Actor-Uid
+    names no user); None for any other violation, which the caller handles or re-raises."""
+    name = _constraint_name(exc)
+    if name not in ACTOR_FOREIGN_KEYS:
+        return None
+    log.warning("actor_not_found", constraint=name)
+    return ApiError(422, "actor_not_found", "The acting user does not exist")
+
+
 def map_integrity_error(exc: IntegrityError) -> ApiError:
     name = _constraint_name(exc)
     if name in _BY_CONSTRAINT:
         status, code, message = _BY_CONSTRAINT[name]
         return ApiError(status, code, message)
     # Constraint name only: the message and parameters hold emails and names.
-    logger.error("unmapped integrity error, constraint=%s", name)
+    log.error("integrity_error_unmapped", constraint=name)
     return ApiError(500, "database_error", "The request could not be completed")
 
 
-_UNEXPECTED_BODY = {"code": "internal_error", "message": "The request could not be completed"}
-
-
-class UnexpectedErrorMiddleware:
-    """Answers an unhandled error with this service's own 500 body.
-
-    It sits INSIDE the correlation middleware, which would otherwise turn the error into its
-    standard envelope: callers keep the ``{"code", "message"}`` body, and the response still
-    carries ``x-request-id`` because the correlation middleware adds it on the way out.
-    """
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        started = False
-
-        async def tracking_send(message: Message) -> None:
-            nonlocal started
-            started = started or message["type"] == "http.response.start"
-            await send(message)
-
-        try:
-            await self.app(scope, receive, tracking_send)
-        except Exception as exc:
-            if started:
-                raise  # part of a response is already out: nothing safe to send
-            # Type only, never the message (it can carry personal data).
-            logger.error("unhandled %s", type(exc).__name__)
-            await JSONResponse(_UNEXPECTED_BODY, status_code=500)(scope, receive, send)
-
-
 def register_error_handlers(app: FastAPI) -> None:
-    app.add_middleware(UnexpectedErrorMiddleware)  # innermost: added before the correlation one
-
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse({"code": exc.code, "message": exc.message}, status_code=exc.status_code)
@@ -172,9 +171,3 @@ def register_error_handlers(app: FastAPI) -> None:
             {"code": "validation_error", "message": f"Invalid request: {', '.join(fields)}"},
             status_code=422,
         )
-
-    @app.exception_handler(Exception)
-    async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
-        # Type only, never the message (it can carry personal data).
-        logger.error("unhandled %s", type(exc).__name__)
-        return JSONResponse(_UNEXPECTED_BODY, status_code=500)

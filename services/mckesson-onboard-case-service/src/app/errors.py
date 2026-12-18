@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import logging
-
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from mckesson_logging import get_logger
 from sqlalchemy.exc import IntegrityError
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-logger = logging.getLogger("case_service")
+log = get_logger(__name__)
 
 
 class ApiError(Exception):
@@ -44,48 +42,11 @@ def map_integrity_error(exc: IntegrityError) -> ApiError:
         status, code, message = _BY_CONSTRAINT[name]
         return ApiError(status, code, message)
     # Constraint name only: the message and parameters hold emails and names.
-    logger.error("unmapped integrity error, constraint=%s", name)
+    log.error("integrity_error_unmapped", constraint=name)
     return ApiError(500, "database_error", "The request could not be completed")
 
 
-_UNEXPECTED_BODY = {"code": "internal_error", "message": "The request could not be completed"}
-
-
-class UnexpectedErrorMiddleware:
-    """Answers an unhandled error with this service's own 500 body.
-
-    It sits INSIDE the correlation middleware, which would otherwise turn the error into its
-    standard envelope: callers keep the ``{"code", "message"}`` body, and the response still
-    carries ``x-request-id`` because the correlation middleware adds it on the way out.
-    """
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        started = False
-
-        async def tracking_send(message: Message) -> None:
-            nonlocal started
-            started = started or message["type"] == "http.response.start"
-            await send(message)
-
-        try:
-            await self.app(scope, receive, tracking_send)
-        except Exception as exc:
-            if started:
-                raise  # part of a response is already out: nothing safe to send
-            # Type only, never the message (it can carry personal data).
-            logger.error("unhandled %s", type(exc).__name__)
-            await JSONResponse(_UNEXPECTED_BODY, status_code=500)(scope, receive, send)
-
-
 def register_error_handlers(app: FastAPI) -> None:
-    app.add_middleware(UnexpectedErrorMiddleware)  # innermost: added before the correlation one
-
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse({"code": exc.code, "message": exc.message}, status_code=exc.status_code)
@@ -93,6 +54,8 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(IntegrityError)
     async def _integrity(_: Request, exc: IntegrityError) -> JSONResponse:
         mapped = map_integrity_error(exc)
+        if mapped.status_code < 500:
+            log.warning("request_refused", code=mapped.code, constraint=_constraint_name(exc))
         return JSONResponse(
             {"code": mapped.code, "message": mapped.message}, status_code=mapped.status_code
         )
@@ -107,9 +70,3 @@ def register_error_handlers(app: FastAPI) -> None:
             {"code": "validation_error", "message": f"Invalid request: {', '.join(fields)}"},
             status_code=422,
         )
-
-    @app.exception_handler(Exception)
-    async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
-        # Type only, never the message (it can carry personal data).
-        logger.error("unhandled %s", type(exc).__name__)
-        return JSONResponse(_UNEXPECTED_BODY, status_code=500)
