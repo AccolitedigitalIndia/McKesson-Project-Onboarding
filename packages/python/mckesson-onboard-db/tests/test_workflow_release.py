@@ -70,7 +70,7 @@ def test_a_release_names_are_checked_and_an_existing_folder_is_never_overwritten
     folder, revision_file = wr.generate(
         workflow_key="onboarding_v2",
         version=DRAFT,
-        name="onboarding_v2_1",
+        name="onboarding_v2_2",
         migrations_dir=tmp_path,
         down_revision="RULE_0001",
     )
@@ -87,7 +87,7 @@ def test_a_release_names_are_checked_and_an_existing_folder_is_never_overwritten
         wr.generate(
             workflow_key="onboarding_v2",
             version=DRAFT,
-            name="onboarding_v2_1",
+            name="onboarding_v2_2",
             migrations_dir=tmp_path,
             down_revision="RULE_0001",
         )
@@ -122,7 +122,7 @@ def test_a_statement_not_limited_to_what_the_release_owns_is_refused_unless_allo
         wr.generate(
             workflow_key="onboarding_v2",
             version=DRAFT,
-            name="onboarding_v2_1",
+            name="onboarding_v2_2",
             source=source,
             migrations_dir=tmp_path,
             down_revision="RULE_0001",
@@ -131,7 +131,7 @@ def test_a_statement_not_limited_to_what_the_release_owns_is_refused_unless_allo
     _, revision_file = wr.generate(
         workflow_key="onboarding_v2",
         version=DRAFT,
-        name="onboarding_v2_1",
+        name="onboarding_v2_2",
         source=source,
         migrations_dir=tmp_path,
         down_revision="RULE_0001",
@@ -145,7 +145,7 @@ def test_the_real_scripts_only_rewrite_rows_the_release_owns(tmp_path: Path) -> 
     _, revision_file = wr.generate(
         workflow_key="onboarding_v2",
         version=DRAFT,
-        name="onboarding_v2_1",
+        name="onboarding_v2_2",
         migrations_dir=tmp_path,
         down_revision="RULE_0001",
     )  # no allow_updates: every UPDATE/DELETE is limited
