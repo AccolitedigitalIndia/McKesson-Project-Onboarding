@@ -312,3 +312,26 @@ async def test_super_tenant_grants_and_removals_are_logged_with_the_actor(
             "actor_uid": actor,
         },
     ]
+
+
+async def test_marking_a_user_invited_logs_the_transition_only_when_it_happened(
+    service: UserService, repo: Any, logs: list[dict[str, Any]]
+) -> None:
+    repo.mark_invited.return_value = StatusResult(make_user("invited"), changed=True)
+    await service.mark_invited(UID, None)
+    assert events(logs) == [
+        {
+            "event": "user_status_changed",
+            "user_uid": UID,
+            "old_status": "pending_approval",
+            "new_status": "invited",
+        }
+    ]
+    assert EMAIL not in repr(logs)
+
+    logs.clear()
+    repo.mark_invited.return_value = StatusResult(make_user("invited"), changed=False)
+    await service.mark_invited(UID, None)  # a retry
+    repo.mark_invited.return_value = StatusResult(None, changed=False)
+    assert await service.mark_invited(UID, None) is None
+    assert logs == []

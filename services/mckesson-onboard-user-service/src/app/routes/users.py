@@ -207,6 +207,25 @@ async def update_okta_details(
     return user
 
 
+@router.post("/{uid}/invite", response_model=UserOut)
+@trusted_service_for(INVITATION_SERVICE)
+async def mark_invited(uid: uuid.UUID, service: Service, actor: Actor) -> object:
+    """The invitation-service is about to send the first invitation: ``pending_approval`` ->
+    ``invited``.
+
+    The onboarding records its contact as ``pending_approval`` (no invitation yet). This is the only
+    way the invitation-service changes a status. Calling it for a user that is already ``invited``
+    is a 200 and writes nothing (a retry); an ``active`` or ``disabled`` user is a 409
+    ``not_pending_approval``; an unknown or internal user is a 404.
+    """
+    user = await service.mark_invited(uid, actor)
+    if user is None:
+        raise ApiError(404, "not_found", "No external user with that uid")
+    if user.status != UserStatus.INVITED:
+        raise ApiError(409, "not_pending_approval", "The user is not waiting for an invitation")
+    return user
+
+
 @router.delete("/{uid}/invitation-bounce", status_code=204)
 @trusted_service_for(INVITATION_SERVICE)
 async def clear_invitation_bounce(uid: uuid.UUID, service: Service, actor: Actor) -> Response:

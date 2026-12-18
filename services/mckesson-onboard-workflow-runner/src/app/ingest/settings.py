@@ -10,6 +10,7 @@ Kafka outside local, or the runner's key sent over plain http across a network.
 from __future__ import annotations
 
 import ipaddress
+import math
 import os
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
@@ -59,9 +60,18 @@ def _number(name: str, default: str, minimum: float) -> float:
         value = float(raw)
     except ValueError:
         raise RuntimeError(f"{name} must be a number") from None
+    if not math.isfinite(value):
+        raise RuntimeError(f"{name} must be a finite number")
     if value < minimum:
         raise RuntimeError(f"{name} must be at least {minimum:g}")
     return value
+
+
+def _integer(name: str, default: str, minimum: int) -> int:
+    value = _number(name, default, minimum)
+    if value != int(value):
+        raise RuntimeError(f"{name} must be a whole number")
+    return int(value)
 
 
 def runner_url(raw: str) -> str:
@@ -114,20 +124,21 @@ def get_settings() -> IngestSettings:
         request_timeout_seconds=_number("INGEST_REQUEST_TIMEOUT_SECONDS", "10", 1),
         retry_base_seconds=_number("INGEST_RETRY_BASE_SECONDS", "1", 0.1),
         retry_cap_seconds=_number("INGEST_RETRY_CAP_SECONDS", "60", 1),
-        max_conflict_attempts=int(_number("INGEST_MAX_CONFLICT_ATTEMPTS", "5", 1)),
-        escalate_every=int(_number("INGEST_ESCALATE_EVERY", "10", 1)),
-        max_poll_interval_seconds=int(_number("INGEST_MAX_POLL_INTERVAL_SECONDS", "300", 30)),
-        health_port=int(_number("INGEST_HEALTH_PORT", "8008", 1)),
+        max_conflict_attempts=_integer("INGEST_MAX_CONFLICT_ATTEMPTS", "5", 1),
+        escalate_every=_integer("INGEST_ESCALATE_EVERY", "10", 1),
+        max_poll_interval_seconds=_integer("INGEST_MAX_POLL_INTERVAL_SECONDS", "300", 30),
+        health_port=_integer("INGEST_HEALTH_PORT", "8008", 1),
         liveness_seconds=_number("INGEST_LIVENESS_SECONDS", "180", 30),
     )
     if settings.health_port > 65535:
         raise RuntimeError("INGEST_HEALTH_PORT must be a port number (1 to 65535)")
     # the loop shows it is alive between calls and between wait slices: a call that can last the
     # whole timeout must fit inside the window, or the pod is killed while it waits for the runner
-    needed = settings.request_timeout_seconds + SLICE_SECONDS
+    # (the timeout is per phase: connect, write, read, pool, so one call can take four times it)
+    needed = 4 * settings.request_timeout_seconds + SLICE_SECONDS
     if settings.liveness_seconds <= needed:
         raise RuntimeError(
-            f"INGEST_LIVENESS_SECONDS must be more than INGEST_REQUEST_TIMEOUT_SECONDS + "
+            f"INGEST_LIVENESS_SECONDS must be more than 4 x INGEST_REQUEST_TIMEOUT_SECONDS + "
             f"{SLICE_SECONDS:g} (more than {needed:g})"
         )
     return settings

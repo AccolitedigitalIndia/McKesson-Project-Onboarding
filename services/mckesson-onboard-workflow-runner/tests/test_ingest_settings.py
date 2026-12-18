@@ -132,14 +132,34 @@ def test_the_liveness_window_must_outlast_a_request_to_the_runner(
 ) -> None:
     """A call that can take the whole timeout must fit in the window, or the pod is killed while it
     waits for the runner."""
-    env(monkeypatch, INGEST_REQUEST_TIMEOUT_SECONDS="60", INGEST_LIVENESS_SECONDS="62")
+    env(monkeypatch, INGEST_REQUEST_TIMEOUT_SECONDS="60", INGEST_LIVENESS_SECONDS="244")
     with pytest.raises(RuntimeError, match="INGEST_LIVENESS_SECONDS"):
         get_settings()
-    env(monkeypatch, INGEST_REQUEST_TIMEOUT_SECONDS="60", INGEST_LIVENESS_SECONDS="66")
-    assert get_settings().liveness_seconds == 66
+    env(monkeypatch, INGEST_REQUEST_TIMEOUT_SECONDS="60", INGEST_LIVENESS_SECONDS="246")
+    assert get_settings().liveness_seconds == 246
 
 
 def test_the_health_port_must_be_a_port(monkeypatch: pytest.MonkeyPatch) -> None:
     env(monkeypatch, INGEST_HEALTH_PORT="70000")
     with pytest.raises(RuntimeError, match="INGEST_HEALTH_PORT"):
+        get_settings()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("INGEST_REQUEST_TIMEOUT_SECONDS", "inf"),
+        ("INGEST_RETRY_BASE_SECONDS", "nan"),
+        ("INGEST_LIVENESS_SECONDS", "inf"),
+        ("INGEST_HEALTH_PORT", "8008.5"),
+        ("INGEST_MAX_CONFLICT_ATTEMPTS", "2.5"),
+        ("INGEST_ESCALATE_EVERY", "nan"),
+    ],
+)
+def test_a_value_that_is_not_finite_or_not_whole_is_a_configuration_error(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    """It must be the RuntimeError the entry point turns into exit 2, not an OverflowError."""
+    env(monkeypatch, **{name: value})
+    with pytest.raises(RuntimeError, match=name):
         get_settings()

@@ -128,8 +128,6 @@ def test_step_one_maps_only_the_start_event() -> None:
     "bad",
     [
         {"schema_version": 2},
-        {"id": "x" * 151},
-        {"id": 5},
         {"type": "Not A Type"},
         {"unexpected": True},
     ],
@@ -174,3 +172,9 @@ def test_a_number_or_address_that_cannot_be_right_is_unmappable(field: str, bad:
     with pytest.raises(UnmappableMessage) as caught:
         map_message(parsed(data=data))
     assert caught.value.code == "invalid_data" and field in caught.value.detail
+
+
+@pytest.mark.parametrize("sender_id", [90611, 1.5, True, "x" * 400, {"a": 1}, [1]])
+def test_an_id_of_any_kind_never_refuses_a_message(sender_id: object) -> None:
+    """The id is never read, so a numeric or long correlation id is not a reason to dead-letter."""
+    assert map_message(parsed(id=sender_id)).dedupe_key == DEDUPE_KEY

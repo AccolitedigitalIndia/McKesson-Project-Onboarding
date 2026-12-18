@@ -87,7 +87,9 @@ async def events(world: World, case: uuid.UUID) -> list[tuple[str, str | None]]:
 async def values(world: World, case: uuid.UUID) -> dict[str, tuple[Any, str, int]]:
     async with world.engine.connect() as conn:
         found = await conn.exec_driver_sql(
-            "SELECT f.field_key AS field, v.value_json AS answer, v.source AS source, "
+            # a flag is stored in value_boolean, a structure in value_json: read whichever is set
+            "SELECT f.field_key AS field, "
+            "COALESCE(v.value_json, to_jsonb(v.value_boolean)) AS answer, v.source AS source, "
             "v.version_no AS version FROM runtime.onboarding_case_value v "
             "JOIN config.data_field f ON f.uid = v.data_field_uid "
             f"WHERE v.onboarding_case_uid = '{case}' AND v.is_current"

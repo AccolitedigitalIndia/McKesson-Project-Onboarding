@@ -77,9 +77,11 @@ class Stage(BaseModel):
     @model_validator(mode="after")
     def _interval(self) -> Stage:
         try:
-            parse_interval(self.after)
+            length = parse_interval(self.after)
         except IntervalError as exc:
             raise ValueError(f"after: {exc}") from None
+        if length.total_seconds() <= 0:
+            raise ValueError("after: must be a length of time greater than zero")
         return self
 
 

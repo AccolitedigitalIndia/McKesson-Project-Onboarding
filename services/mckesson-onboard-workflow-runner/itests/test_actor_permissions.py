@@ -30,6 +30,11 @@ STAFF_ROUTES = [
     ("POST", "/documents/upload"),
     ("GET", "/configurator/workflows"),
     ("POST", f"/configurator/versions/{uuid.uuid4()}/publish"),
+    ("GET", "/configurator/step2-settings"),
+    ("GET", "/configurator/step2-settings/history"),
+    ("PUT", "/configurator/step2-settings/timers"),
+    ("PUT", "/configurator/step2-settings/link-lifetime"),
+    ("PUT", "/configurator/step2-settings/sender"),
 ]
 
 

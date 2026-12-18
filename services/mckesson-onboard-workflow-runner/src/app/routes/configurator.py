@@ -15,6 +15,11 @@ draft can be edited; the database refuses anything else and this API says so (40
 ``GET    /configurator/steps/{id}/sla-rules``         the SLA rules of a step (reminder, expiry)
 ``PUT    /configurator/steps/{id}/sla-rules/{name}``  make or replace a rule (it becomes actions)
 ``DELETE /configurator/steps/{id}/sla-rules/{name}``  remove a rule
+``GET    /configurator/step2-settings``               the Step 2 timers, link lifetime and sender
+``GET    /configurator/step2-settings/history``       who changed them, with the old values
+``PUT    /configurator/step2-settings/timers``        reach-out and lock-out times, into the draft
+``PUT    /configurator/step2-settings/link-lifetime`` the activation link lifetime (hours)
+``PUT    /configurator/step2-settings/sender``        the sender the invitation email shows
 ``GET    /configurator/steps/{id}/task-clocks``       the task clocks of a step
 ``PUT    /configurator/steps/{id}/task-clocks/{name}``  make or replace a clock on one task
 ``DELETE /configurator/steps/{id}/task-clocks/{name}``  remove a clock
@@ -42,6 +47,7 @@ from workflow_engine.snapshot import SnapshotError, parse_snapshot
 from workflow_engine.snapshot.conditions import shape_problems
 
 from app import sla_rules, task_clocks
+from app import step2_settings as step2
 from app.callers import BFF_INTERNAL
 from app.db import get_session
 from app.deps import Actor, needs_any
@@ -169,7 +175,12 @@ async def version(version_id: uuid.UUID, session: Session, actor: Who) -> dict[s
 @trusted_service_for(BFF_INTERNAL)
 async def make_draft(workflow_key: str, session: Session, actor: Who) -> Draft:
     """The open draft of the workflow, or a new one cloned from its newest version."""
-    repo = repo_of(session, actor)
+    return await _open_draft(repo_of(session, actor), session, workflow_key)
+
+
+async def _open_draft(
+    repo: ConfiguratorRepository, session: AsyncSession, workflow_key: str
+) -> Draft:
     open_draft = await repo.draft_for(workflow_key)
     if open_draft is not None:
         found = await repo.version(open_draft)
@@ -238,7 +249,58 @@ async def patch_dependency(
 async def patch_action(
     action_id: uuid.UUID, body: ActionPatch, session: Session, actor: Who
 ) -> Changed:
+    if body.params is not None:
+        await _check_timer_edit(repo_of(session, actor), action_id, body.params)
     return await _edit(session, "workflow_step_action", action_id, body, actor)
+
+
+async def _check_timer_edit(
+    repo: ConfiguratorRepository, action_id: uuid.UUID, params: dict[str, Any]
+) -> None:
+    """A timer must be a length of time above zero, and a Step 2 timer must fit the other Step 2
+    values (the reach-out time earlier than the lock-out time and the link lifetime). The generic
+    editor gets the same answer as the Step 2 settings."""
+    event = params.get("event")
+    if event is None:
+        return  # not a schedule_event param set (it names the event it schedules): not a timer
+    try:
+        step2.check_one_timer(params)
+    except step2.TimerProblem as exc:
+        log.warning("step2_setting_refused", setting="timer", action_uid=str(action_id))
+        raise ApiError(422, "step2_setting_not_valid", str(exc)) from None
+    if event not in step2.TIMER_EVENTS.values():
+        return
+    version = await repo.action_version(action_id)
+    if version is None:
+        return
+    timers = {name: after for name, (_, after) in (await repo.step2_timers(version)).items()}
+    name = next(n for n, e in step2.TIMER_EVENTS.items() if e == event)
+    timers[name] = str(params.get("after", timers.get(name, "")))
+    if set(timers) == set(step2.TIMER_EVENTS):
+        await _need_allowed(repo, timers["reach_out"], timers["lock_out"], None)
+
+
+async def _lifetime(repo: ConfiguratorRepository) -> tuple[int, bool]:
+    """(the link lifetime in hours, whether it is the built-in default)."""
+    saved = await repo.parameter(step2.LINK_LIFETIME_KEY)
+    if saved is None:
+        return step2.DEFAULT_LINK_LIFETIME_HOURS, True
+    try:
+        return int(saved["value"]), False
+    except ValueError:  # a bad row must not stop the screen
+        return step2.DEFAULT_LINK_LIFETIME_HOURS, True
+
+
+async def _need_allowed(
+    repo: ConfiguratorRepository, reach_out: str, lock_out: str, lifetime_hours: int | None
+) -> None:
+    """Raise a 422 with the reason when the values are not allowed together."""
+    hours = lifetime_hours if lifetime_hours is not None else (await _lifetime(repo))[0]
+    try:
+        step2.check(reach_out, lock_out, hours)
+    except step2.TimerProblem as exc:
+        log.warning("step2_setting_refused", setting="timers")
+        raise ApiError(422, "step2_setting_not_valid", str(exc)) from None
 
 
 @router.patch("/facts/{fact_id}", response_model=Changed)
@@ -385,6 +447,144 @@ async def delete_sla_rule(
     return Changed(id=step_id, changed=[name])
 
 
+# ------------------------------------------------------------------ Step 2 settings
+class Step2Draft(BaseModel):
+    version_id: uuid.UUID
+    version_no: int
+    created: bool
+    reach_out_after: str
+    lock_out_after: str
+
+
+async def _timer_values(repo: ConfiguratorRepository, version: uuid.UUID) -> dict[str, str] | None:
+    timers = await repo.step2_timers(version)
+    if set(timers) != set(step2.TIMER_EVENTS):
+        return None
+    return {
+        "reach_out_after": timers["reach_out"][1],
+        "lock_out_after": timers["lock_out"][1],
+    }
+
+
+@router.get("/step2-settings")
+@trusted_service_for(BFF_INTERNAL)
+async def get_step2_settings(session: Session, actor: Who) -> dict[str, Any]:
+    """The Step 2 settings as they are now: the timers of the current published version (and of
+    the open draft, when there is one), the link lifetime and the sender."""
+    repo = repo_of(session, actor)
+    current = await repo.current_version(step2.WORKFLOW_KEY)
+    live = None
+    if current is not None:
+        live = {"version_no": current[1], **(await _timer_values(repo, current[0]) or {})}
+    draft = None
+    open_uid = await repo.draft_for(step2.WORKFLOW_KEY)
+    if open_uid is not None:
+        found = await repo.version(open_uid)
+        if found is not None:
+            draft = {
+                "version_id": open_uid,
+                "version_no": found["version_no"],
+                "status": found["status"],
+                **(await _timer_values(repo, open_uid) or {}),
+            }
+    hours, hours_default = await _lifetime(repo)
+    sender = await repo.parameter(step2.SENDER_KEY)
+    return {
+        "workflow_key": step2.WORKFLOW_KEY,
+        "current": live,
+        "draft": draft,
+        "link_lifetime_hours": hours,
+        "link_lifetime_is_default": hours_default,
+        "sender": sender["value"] if sender else step2.DEFAULT_SENDER,
+        "sender_is_default": sender is None,
+    }
+
+
+@router.get("/step2-settings/history")
+@trusted_service_for(BFF_INTERNAL)
+async def step2_settings_history(session: Session, actor: Who) -> list[dict[str, Any]]:
+    """The newest changes to these settings, each with the old and the new value."""
+    return await repo_of(session, actor).step2_history()
+
+
+@router.put("/step2-settings/timers", response_model=Step2Draft)
+@trusted_service_for(BFF_INTERNAL)
+async def put_step2_timers(body: step2.TimersBody, session: Session, actor: Who) -> Step2Draft:
+    """Set the reach-out and lock-out times in the open draft (one is made when there is none).
+    Nothing is live until the draft is approved and published, and the version the onboardings
+    already running started on keeps its times; a new onboarding gets the new ones."""
+    repo = repo_of(session, actor)
+    await _need_allowed(repo, body.reach_out_after, body.lock_out_after, None)
+    open_uid = await repo.draft_for(step2.WORKFLOW_KEY)
+    if open_uid is not None and await repo.status(open_uid) != "draft":
+        raise ApiError(
+            409, "version_not_editable", "The open version is already approved: publish it first"
+        )
+    draft = await _open_draft(repo, session, step2.WORKFLOW_KEY)
+    timers = await repo.step2_timers(draft.version_id)
+    if set(timers) != set(step2.TIMER_EVENTS):
+        raise ApiError(422, "step2_timers_not_found", "This workflow has no Step 2 timers")
+    await repo.set_timer(timers["reach_out"][0], body.reach_out_after.strip())
+    await repo.set_timer(timers["lock_out"][0], body.lock_out_after.strip())
+    await session.commit()
+    log.info("step2_timers_changed", version_uid=str(draft.version_id), version_no=draft.version_no)
+    return Step2Draft(
+        **draft.model_dump(),
+        reach_out_after=body.reach_out_after.strip(),
+        lock_out_after=body.lock_out_after.strip(),
+    )
+
+
+async def _save_parameter(
+    session: AsyncSession,
+    repo: ConfiguratorRepository,
+    key: str,
+    value: str,
+    unit: str | None,
+    reason: str | None,
+) -> dict[str, str]:
+    await repo.set_parameter(key, value, unit, reason)
+    await session.commit()
+    log.info("step2_setting_changed", setting=key)
+    return {"setting": key, "value": value}
+
+
+@router.put("/step2-settings/link-lifetime")
+@trusted_service_for(BFF_INTERNAL)
+async def put_link_lifetime(body: step2.ValueBody, session: Session, actor: Who) -> dict[str, str]:
+    """How long the activation link stays valid, in hours. It has to be longer than the reach-out
+    time of the current version and of the open draft."""
+    repo = repo_of(session, actor)
+    try:
+        hours = step2.link_lifetime_hours(body.value)
+    except step2.TimerProblem as exc:
+        log.warning("step2_setting_refused", setting=step2.LINK_LIFETIME_KEY)
+        raise ApiError(422, "step2_setting_not_valid", str(exc)) from None
+    versions = [await repo.draft_for(step2.WORKFLOW_KEY)]
+    current = await repo.current_version(step2.WORKFLOW_KEY)
+    versions.append(current[0] if current else None)
+    for version in versions:
+        values = await _timer_values(repo, version) if version else None
+        if values:
+            await _need_allowed(repo, values["reach_out_after"], values["lock_out_after"], hours)
+    return await _save_parameter(
+        session, repo, step2.LINK_LIFETIME_KEY, str(hours), "hours", body.reason
+    )
+
+
+@router.put("/step2-settings/sender")
+@trusted_service_for(BFF_INTERNAL)
+async def put_sender(body: step2.ValueBody, session: Session, actor: Who) -> dict[str, str]:
+    """The sender the invitation email shows (Okta sends it; this is the value kept and shown)."""
+    repo = repo_of(session, actor)
+    try:
+        value = step2.sender(body.value)
+    except step2.TimerProblem as exc:
+        log.warning("step2_setting_refused", setting=step2.SENDER_KEY)
+        raise ApiError(422, "step2_setting_not_valid", str(exc)) from None
+    return await _save_parameter(session, repo, step2.SENDER_KEY, value, "text", body.reason)
+
+
 @router.get("/steps/{step_id}/task-clocks")
 @trusted_service_for(BFF_INTERNAL)
 async def get_task_clocks(
@@ -440,11 +640,12 @@ async def delete_task_clock(
 # ------------------------------------------------------------------ validate, approve, publish
 async def _problems(repo: ConfiguratorRepository, version_id: uuid.UUID) -> list[str]:
     """What the controller would refuse in this version's snapshot (empty: it is usable)."""
+    snapshot = await repo.snapshot(version_id)
     try:
-        parse_snapshot(await repo.snapshot(version_id))
+        parse_snapshot(snapshot)
     except SnapshotError as exc:
         return exc.problems
-    return []
+    return step2.snapshot_problems(snapshot, (await _lifetime(repo))[0])
 
 
 async def _known(repo: ConfiguratorRepository, version_id: uuid.UUID) -> str:
@@ -497,6 +698,9 @@ async def publish(version_id: uuid.UUID, session: Session, actor: Who) -> Moved:
         parse_snapshot(snapshot)
     except SnapshotError as exc:
         raise ApiError(422, "version_not_valid", f"Not valid: {exc.problems[0]}") from None
+    step2_found = step2.snapshot_problems(snapshot, (await _lifetime(repo))[0])
+    if step2_found:
+        raise ApiError(422, "version_not_valid", f"Not valid: {step2_found[0]}")
     await repo.publish(version_id, snapshot)
     await session.commit()
     log.info("configurator_published", version_uid=str(version_id))

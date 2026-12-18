@@ -40,7 +40,7 @@ class SourceMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # accepted (the model forbids unknown fields) and ignored: see the module note
-    id: str | None = Field(default=None, max_length=150)
+    id: Any = None  # any JSON value: an unread field must never be the reason a message is refused
     type: str = Field(pattern=r"^[a-z0-9_]+(\.[a-z0-9_]+){1,3}$", max_length=120)
     schema_version: Literal[1]
     occurred_at: datetime | None = None

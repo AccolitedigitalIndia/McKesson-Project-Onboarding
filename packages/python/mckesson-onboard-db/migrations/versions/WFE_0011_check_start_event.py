@@ -25,13 +25,13 @@ Both states end the same.
 There is no WFE_0010 (an earlier version of this change had one and it was dropped).
 
 Revision ID: WFE_0011
-Revises: PWLOGIN_0003
+Revises: WFR_0004
 """
 
 from alembic import op
 
 revision = "WFE_0011"
-down_revision = "WFR_0003"
+down_revision = "WFR_0004"
 branch_labels = None
 depends_on = None
 

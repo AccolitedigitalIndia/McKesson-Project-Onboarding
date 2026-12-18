@@ -210,6 +210,84 @@ class IntakeRepository:
             {"c": case.uid, "t": case.tenant_uid, "i": inbox_uid, "sys": SYSTEM},
         )
 
+    async def is_cancelled_timer(
+        self, dedupe_key: str, event_type: str, case_uid: uuid.UUID
+    ) -> bool:
+        """The key names a scheduled event of THIS onboarding that was cancelled (its step finished
+        or restarted). Such a timer still arrives (the runner does not cancel the Service Bus
+        message: that needs its sequence number kept on the row, which is not built); it is
+        answered and not stored, or it would count as an event of the new run. The case is part
+        of the question: another onboarding's cancelled timer, or an outside event that happens
+        to reuse its key and type, is not this."""
+        result = await self.session.execute(
+            text(
+                "SELECT 1 FROM runtime.scheduled_event "
+                "WHERE dedupe_key = :k AND event_type = :t AND onboarding_case_uid = :c "
+                "AND status = 'cancelled'"
+            ),
+            {"k": dedupe_key, "t": event_type, "c": case_uid},
+        )
+        return result.first() is not None
+
+    async def timer_is_recorded(
+        self, dedupe_key: str, event_type: str, case_uid: uuid.UUID
+    ) -> bool:
+        """A ``scheduled_event`` row with this key, event type and case exists, whatever its status
+        (a delivered or cancelled one is answered by ``accept_event``). A key nobody scheduled, or
+        one of another case or event type, is not a timer the runner can deliver."""
+        result = await self.session.execute(
+            text(
+                "SELECT 1 FROM runtime.scheduled_event WHERE dedupe_key = :k "
+                "AND event_type = :t AND onboarding_case_uid = :c"
+            ),
+            {"k": dedupe_key, "t": event_type, "c": case_uid},
+        )
+        return result.first() is not None
+
+    async def mark_scheduled_delivered(
+        self, dedupe_key: str, case_uid: uuid.UUID | None, event_type: str
+    ) -> bool:
+        """A scheduled event whose key arrived through the door (a Service Bus message carried
+        it) is delivered. Only a row still ``scheduled`` for this case and event type changes: a
+        cancelled one stays cancelled, a key with no row (an event nobody scheduled) or another
+        case's key changes nothing."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'delivered', delivered_at = now(), "
+                "updated_by = :sys WHERE dedupe_key = :k AND status = 'scheduled' "
+                "AND onboarding_case_uid = :c AND event_type = :t RETURNING uid"
+            ),
+            {"k": dedupe_key, "sys": SYSTEM, "c": case_uid, "t": event_type},
+        )
+        return result.first() is not None
+
+    async def bounced_contacts(
+        self, limit: int, after: tuple[datetime, uuid.UUID] | None = None
+    ) -> list[tuple[uuid.UUID, str, datetime]]:
+        """The contacts whose invitation bounce is on record and not cleared by a later send:
+        (user, Okta event id, when it bounced), oldest first. A person who has been sent a new
+        invitation since (the BFF's record is cleared then) is not listed. ``after`` is the
+        (bounced at, user) of the last contact of the page before: the next page starts past it,
+        so a long list is read to its end and a pass never re-reads the same oldest ones."""
+        keyset = "AND (a.invitation_bounced_at, a.user_uid) > (:at, :uid) " if after else ""
+        params: dict[str, object] = {"n": limit}
+        if after:
+            params.update(at=after[0], uid=after[1])
+        found = await self.session.execute(
+            text(
+                "SELECT a.user_uid, a.invitation_bounce_event_id, a.invitation_bounced_at "
+                "FROM onboard.user_addon_info a "
+                "WHERE a.invitation_bounced_at IS NOT NULL "
+                "AND a.invitation_bounce_event_id IS NOT NULL "
+                "AND (a.invitation_bounce_cleared_at IS NULL "
+                "OR a.invitation_bounce_cleared_at < a.invitation_bounced_at) "
+                f"{keyset}"
+                "ORDER BY a.invitation_bounced_at, a.user_uid LIMIT :n"
+            ),
+            params,
+        )
+        return [(r[0], str(r[1]), r[2]) for r in found]
+
     async def cases_awaiting_invitation(
         self, user_uid: uuid.UUID, occurred_at: datetime | None = None
     ) -> list[uuid.UUID]:
