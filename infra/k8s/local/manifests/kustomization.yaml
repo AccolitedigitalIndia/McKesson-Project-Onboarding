@@ -4,6 +4,7 @@ namespace: mckesson
 resources:
   - namespace.yaml
   - postgres.yaml
+  - temporal.yaml
   - web-customer.yaml
   - web-internal.yaml
   - bff-customer.yaml
@@ -11,7 +12,7 @@ resources:
 # Naming rule: each application manifest is named after its service
 # (<service>.yaml == the service's key in SERVICES in ../toolbox/local-cluster.sh,
 # == its Deployment/Service name). Infrastructure files (namespace.yaml,
-# postgres.yaml) are named after what they are.
+# postgres.yaml, temporal.yaml) are named after what they are.
 # These manifests are local-only (kind): NodePorts, :local image tags, localhost CORS.
 #
 # To add a service: copy bff-internal.yaml to <new-service>.yaml and change

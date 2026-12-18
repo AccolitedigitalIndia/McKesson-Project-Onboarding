@@ -56,7 +56,6 @@ from app.executor.services import ExecutorServices
 from app.repository.intake import SYSTEM
 from app.repository.parameters import whole_number
 from app.repository.tasks import TaskRepository
-from app.runtime.inbox_signal import InboxSignal
 
 log = get_logger(__name__)
 
@@ -132,6 +131,39 @@ async def claim_next(
             "claimed_by = :w, updated_by = :sys WHERE uid = :u"
         ),
         {"w": worker, "sys": SYSTEM, "u": row[0]},
+    )
+    payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
+    return OutboxItem(row[0], row[1], row[2], row[3], row[4], payload, row[6], row[7])
+
+
+async def claim_one(
+    session: AsyncSession, uid: uuid.UUID, worker: str, claim_timeout_seconds: int
+) -> OutboxItem | None:
+    """Take this one row, for the Temporal ``execute_action`` activity, or None if it cannot be
+    taken (it is gone, already finished, or being sent by someone whose claim has not expired).
+
+    Unlike ``claim_next`` it does not look at ``next_attempt_at``: when Temporal runs the action it
+    decides when (its retry back-off), not the row. Commits nothing."""
+    row = (
+        await session.execute(
+            text(
+                "SELECT uid, tenant_uid, onboarding_case_uid, workflow_step_instance_uid, "
+                "action_type, payload, retry_count, idempotency_key FROM runtime.outbox_action "
+                "WHERE uid = :u AND (status IN ('pending', 'failed') OR (status = 'processing' "
+                "AND claimed_at < now() - make_interval(secs => :stale))) "
+                "FOR UPDATE SKIP LOCKED"
+            ),
+            {"u": uid, "stale": claim_timeout_seconds},
+        )
+    ).first()
+    if row is None:
+        return None
+    await session.execute(
+        text(
+            "UPDATE runtime.outbox_action SET status = 'processing', claimed_at = now(), "
+            "claimed_by = :w, updated_by = :sys WHERE uid = :u"
+        ),
+        {"w": worker, "sys": SYSTEM, "u": uid},
     )
     payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
     return OutboxItem(row[0], row[1], row[2], row[3], row[4], payload, row[6], row[7])
@@ -459,47 +491,3 @@ async def scan_outbox(
         else:
             result.dead += 1
     return result
-
-
-async def run_executor(
-    signal: InboxSignal,
-    sessions: Sessions,
-    factory: SenderFactory,
-    services: ExecutorServices | None = None,
-    *,
-    fallback_seconds: float,
-    claim_timeout_seconds: int = DEFAULT_CLAIM_TIMEOUT_SECONDS,
-    send_timeout_seconds: float = DEFAULT_SEND_TIMEOUT_SECONDS,
-    stop: asyncio.Event,
-) -> None:
-    """Scan, then wait for a signal (or the fallback timer), until ``stop`` is set.
-
-    The first scan runs at once, so rows queued while the service was down are found.
-    """
-    log.info("action_executor_started", fallback_seconds=fallback_seconds)
-    reason = "start"
-    while not stop.is_set():
-        began = time.monotonic()
-        try:
-            result = await scan_outbox(
-                sessions,
-                factory,
-                services,
-                claim_timeout_seconds=claim_timeout_seconds,
-                send_timeout_seconds=send_timeout_seconds,
-            )
-        except Exception:
-            # the scan itself (not one send) failed: the database is unreachable, most likely
-            log.exception("outbox_scan_failed")
-        else:
-            (log.info if result.uids else log.debug)(
-                "outbox_scanned",
-                reason=reason,
-                sent=result.sent,
-                retried=result.retried,
-                dead=result.dead,
-                duration_ms=round((time.monotonic() - began) * 1000, 2),
-            )
-        signalled = await signal.wait(fallback_seconds)
-        reason = "signal" if signalled else "timer"
-    log.info("action_executor_stopped")

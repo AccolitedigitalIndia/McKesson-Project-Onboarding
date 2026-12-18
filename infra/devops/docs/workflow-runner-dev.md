@@ -126,10 +126,11 @@ curl.exe localhost:8004/health; curl.exe localhost:8004/ready   # both 200 ({"st
 
 ## 9. Turn on the background work, one part at a time
 
-In the values file set `WORKER_CONSUMER_ENABLED: "true"`, run step 7's release command again, and look for
-`worker_started` with `consumer: true` in the log. Then the same for `WORKER_EXECUTOR_ENABLED`. Each opens its own
-database connection to `LISTEN`; if the pod restarts after this step, look at the form of `dev-database-url` first
-(that connection takes `sslmode=require`, and may not take `ssl=require`).
+Add `-f infra/devops/values/values-workflow-temporal-dev.yaml` (`WORKER_ENGINE: temporal`) to step 7's release
+command and look for `worker_started` with `temporal: true`, then `temporal_worker_started`, in the log. The worker needs
+a reachable Temporal server (docs/temporal-operations.md). It opens its own database connection to `LISTEN`; if the pod
+restarts after this step, look at the form of `dev-database-url` first (that connection takes `sslmode=require`, and
+may not take `ssl=require`). The inbox consumer, the executor and the scheduler no longer exist.
 
 With `WORKER_ADAPTERS: "off"` the onboarding's own records are still written (they are not an outside system), and
 the lookups (NPI, HIBCC, LexisNexis) wait. `simulated` answers them with made-up data (development only); `manual`

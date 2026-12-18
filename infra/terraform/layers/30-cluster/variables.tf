@@ -135,11 +135,16 @@ variable "github_deploy" {
       refs        git refs whose runs may (federated credentials), e.g. ["refs/heads/dev"]; must match ALLOWED_REF
                   in infra/devops/environments/<env>.conf
       namespace   the only Kubernetes namespace it may change (the Helm release's)
+      postgresql_admin  true makes it a Microsoft Entra administrator of the environment's PostgreSQL server, so the
+                  pipeline can run infra/devops/jobs/temporal-db-setup.yaml (Temporal's role and databases; the
+                  server has no public access). An administrator can create roles and databases: leave it false
+                  where nothing needs that. Default false.
   EOT
   type = object({
-    repository = string
-    refs       = list(string)
-    namespace  = string
+    repository       = string
+    refs             = list(string)
+    namespace        = string
+    postgresql_admin = optional(bool, false)
   })
   default = null
 }

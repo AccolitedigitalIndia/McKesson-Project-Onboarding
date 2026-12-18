@@ -183,3 +183,45 @@ def test_the_snapshot_refuses_a_document_that_does_not_exist(
     with pytest.raises(SnapshotError) as caught:
         parse_snapshot(raw)
     assert any(problem in p for p in caught.value.problems)
+
+
+def owned(s: Snapshot) -> Snapshot:
+    return s.model_copy(update={"document_owners": {"w_9": "finance.credit"}})
+
+
+@pytest.mark.parametrize("check", ["passed", "discrepancy"])
+def test_an_owned_document_gets_a_decision_by_its_team_whatever_the_check_said(check: str) -> None:
+    doc = DocumentState(
+        scan_status="clean", validation_status=check, version_no=1, file_name="a.pdf"
+    )
+    (task,) = plan(owned(snap(S02=[{"type": "w_9"}])), state("S02", w_9=doc))
+    assert (task.action_type, task.target) == ("create_task", "finance.credit")
+    assert task.payload["title"] == "Validate W-9"
+    assert [a["status"] for a in task.payload["answers"]] == ["valid", "not_valid"]
+    assert task.payload["answers"][1]["requires_note"] is True
+    assert task.payload["answers"][0]["event_status"] == "resolved"
+    assert task.payload["answers"][1]["event_status"] == "rejected"
+    assert task.idempotency_key.startswith("doc-decision:w_9:v1")
+
+
+def test_an_owned_document_is_checked_first_and_a_valid_answer_verifies_it() -> None:
+    s = owned(snap(S02=[{"type": "w_9"}]))
+    pending = DocumentState(scan_status="clean", validation_status="pending", version_no=1)
+    (check,) = plan(s, state("S02", w_9=pending))
+    assert check.action_type == "call_adapter"
+    resolved = DocumentState(scan_status="clean", validation_status="resolved", version_no=1)
+    assert plan(s, state("S02", w_9=resolved)) == []
+
+
+def test_a_not_valid_answer_asks_the_customer_for_a_new_version() -> None:
+    s = owned(snap(S02=[{"type": "w_9"}]))
+    doc = DocumentState(scan_status="clean", validation_status="rejected", version_no=1)
+    (ask,) = plan(s, state("S02", w_9=doc))
+    assert (ask.action_type, ask.target) == ("create_task", "primary")
+    assert ask.payload["context"]["Why"].startswith("The team said")
+    assert ask.idempotency_key.startswith("doc-request:w_9:v2")
+
+
+def test_a_document_with_no_owning_team_keeps_the_automatic_verdict() -> None:
+    doc = DocumentState(scan_status="clean", validation_status="passed", version_no=1)
+    assert plan(snap(S02=[{"type": "w_9"}]), state("S02", w_9=doc)) == []

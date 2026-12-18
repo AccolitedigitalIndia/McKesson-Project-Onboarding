@@ -627,31 +627,17 @@ async def test_one_scheduled_event_that_cannot_be_raised_is_set_aside_and_the_re
     assert await deliver(db, case) == 0, "a failed event is not picked up again"
 
 
-async def test_the_scheduler_delivers_what_is_due_and_reports_what_is_overdue(
+async def test_an_event_past_its_time_is_reported_as_overdue(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
-    import asyncio
-
-    from app.runtime.scheduled import alert_overdue, run_scheduler
+    from app.runtime.scheduled import alert_overdue
 
     case = await released(client, db, "v21-inv-5")
     await pull_back(db, case, 49)
     overdue, failed = await alert_overdue(sessions(db), 0)
     assert overdue >= 1 and failed == 0
-    stop = asyncio.Event()
-    carrier = asyncio.create_task(
-        run_scheduler(sessions(db), event_actions(), interval_seconds=0.05, stop=stop)
-    )
-    deadline = asyncio.get_running_loop().time() + 10
-    delivered = False
-    while not delivered and asyncio.get_running_loop().time() < deadline:
-        await asyncio.sleep(0.05)
-        delivered = any(status == "delivered" for _, status in await scheduled(db, case))
-    stop.set()
-    await asyncio.wait_for(carrier, 5)
-    assert delivered, "the carrier delivered nothing that was due"
 
 
 async def test_after_72_hours_the_link_is_locked_out_and_resend_starts_step_2_again(
@@ -803,6 +789,47 @@ async def test_contacts_the_customer_adds_go_to_sales_for_approval(
     assert not titled(await open_tasks(db, case), APPROVE_CONTACTS)
 
 
+DOCUMENTS = {  # the stand-in set of Step 4: type -> (name, the team that decides)
+    "w_9": ("W-9", "credit.specialist"),
+    "credit_application": ("Credit application", "credit.specialist"),
+    "state_license_copy": ("State license copy", "mdm.specialist"),
+    "dea_registration_copy": ("DEA registration copy", "gpo.specialist"),
+    "attestation_letter": ("Attestation letter", "technology.specialist"),
+}
+
+
+async def upload_document(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    case: str,
+    key: str,
+    file_name: str | None = None,
+) -> None:
+    response = await client.post(
+        "/documents/upload",
+        json={
+            "onboarding_id": case,
+            "document_type": key,
+            "file_name": file_name or f"{key}.pdf",
+        },
+    )
+    assert response.status_code == 201, response.text
+    for _ in range(3):  # the scan, the automatic check, then the team's task
+        await settle(db, case)
+
+
+async def all_documents_valid(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    case: str,
+) -> None:
+    """Step 4 from the customer's uploads to every team's Valid answer."""
+    for key, (name, _) in DOCUMENTS.items():
+        await upload_document(client, db, case, key)
+        assert (await answer(client, db, case, f"Validate {name}", "valid")).status_code == 200
+        await settle(db, case)
+
+
 async def test_closing_the_intake_needs_the_documents_and_then_completes_step_3_not_the_case(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
@@ -814,11 +841,7 @@ async def test_closing_the_intake_needs_the_documents_and_then_completes_step_3_
     assert not titled(
         await open_tasks(db, case), CLOSE_INTAKE
     )  # the documents (Step 4) are not done
-    # Step 4 is not built: the event stands for "every document passed"
-    assert (
-        await post(client, event("portal.documents.complete", {"onboarding_id": case}))
-    ).status_code == 202
-    await settle(db, case)
+    await all_documents_valid(client, db, case)
     assert titled(await open_tasks(db, case), CLOSE_INTAKE)
     assert (await answer(client, db, case, CLOSE_INTAKE, "closed")).status_code == 200
     await settle(db, case)
@@ -853,7 +876,8 @@ async def test_the_runner_offers_only_the_events_the_state_of_the_case_waits_for
         assert "portal.intake.closed" in now
         assert (await answer(screen, db, case, INTAKE, "full")).status_code == 200
         await settle(db, case)
-        assert "portal.documents.complete" in await offered(screen, case)  # Step 4 waits for it
+        # Step 4 waits for uploads, which come through /documents/upload, not an event to play
+        assert "portal.documents.complete" not in await offered(screen, case)
 
 
 # ---------------------------------------------------------------- time and a hold

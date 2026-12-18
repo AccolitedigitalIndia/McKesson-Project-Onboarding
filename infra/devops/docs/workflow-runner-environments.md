@@ -24,7 +24,7 @@ Admin ── browser ──> staff host ──> web-internal (the portal)
 | --- | --- | --- | --- |
 | Identities (one per app) | `id-bff-internal-dev` (by hand, earlier); `id-workflow-runner-dev`, `id-onboard-rules-dev`, `id-onboard-mcp-dev` (by hand, 2026-12-13) | **built by Terraform** | `infra/terraform/envs/<env>/workloads.tfvars`: one entry per app gives the identity, its federated credential and Key Vault read access |
 | Runner page allowed | `ENVIRONMENT=dev` | `ENVIRONMENT=qa` | worker `RUNNER_ENVIRONMENTS` in `app/config.py` (`local`, `dev`, `qa`; anything else refuses to start with `WORKER_TEST_UI=true`) |
-| Worker switches | `values-workflow-dev.yaml` | a QA copy of it (not written yet) | `WORKER_TEST_UI`, `WORKER_CONSUMER_ENABLED`, `WORKER_EXECUTOR_ENABLED` true; `WORKER_ADAPTERS=manual`; `WORKER_RULES=mock` |
+| Worker switches | `values-workflow-dev.yaml` | a QA copy of it (not written yet) | `WORKER_TEST_UI` true; `WORKER_ENGINE=temporal` (overlay `values-workflow-temporal-dev.yaml`); `WORKER_ADAPTERS=manual`; `WORKER_RULES=mock` |
 | Staff API switches | `values-staff-dev.yaml` | a QA copy (not written yet) | `WF_RUNNER_UI=true`, `WORKFLOW_RUNNER_URL`, `WORKFLOW_RUNNER_TOKEN` |
 | Ingress route | `internalIngress.wfRunner: true` | the same | chart `templates/internal-ingress.yaml` |
 | Workflow definitions | not loaded yet | not loaded | `infra/devops/jobs/workflow-seed.yaml` (writes to the database) |
