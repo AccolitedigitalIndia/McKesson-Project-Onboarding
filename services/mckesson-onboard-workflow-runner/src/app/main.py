@@ -47,6 +47,7 @@ from app.guard import build_interceptor
 from app.invitation_client import InvitationClient
 from app.mocks import set_live
 from app.routes import (
+    case_views,
     configurator,
     documents,
     events,
@@ -64,6 +65,7 @@ from app.runtime.bounces import run_bounce_reconciler
 from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler
 from app.runtime.scheduled import republish_scheduled
+from app.task_types import run_assignment_alerts
 from app.temporal.models import run_url
 from app.temporal.runner_activities import Activities
 from app.temporal.service import run_temporal
@@ -193,6 +195,12 @@ def create_app(
                 ),
                 name="bounce-reconciler",
             )
+        alerts: asyncio.Task[None] | None = None
+        if resolved.assignment_alert_seconds > 0:
+            alerts = asyncio.create_task(
+                run_assignment_alerts(sessions, stop, resolved.assignment_alert_seconds),
+                name="assignment-alerts",
+            )
         log.info(
             "worker_started",
             version=__version__,
@@ -206,6 +214,9 @@ def create_app(
             yield
         finally:
             stop.set()
+            if alerts is not None:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await asyncio.wait_for(alerts, CONSUMER_STOP_TIMEOUT)
             if temporal is not None:
                 try:
                     await asyncio.wait_for(temporal, CONSUMER_STOP_TIMEOUT)
@@ -273,6 +284,7 @@ def create_app(
     app.include_router(staff.router)
     app.include_router(outbox.router)
     app.include_router(milestones.router)
+    app.include_router(case_views.router)
     app.include_router(documents.router)
     app.include_router(configurator.router)
     app.include_router(health.router)
