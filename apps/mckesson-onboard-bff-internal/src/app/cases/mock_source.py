@@ -246,7 +246,7 @@ class MockCaseSource:
                 owner is None
                 or StaffRole.onboarding_specialist not in owner.roles
                 # A case is worked inside the tenant that owns it.
-                or owner.tenant_uid != case.tenant_uid
+                or not owner.assignable_in(case.tenant_uid)
             ):
                 raise CaseActionRefusedError("unknown_assignee")
             case.owner_id = owner.id
