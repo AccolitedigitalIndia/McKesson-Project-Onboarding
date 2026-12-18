@@ -94,6 +94,19 @@ async def test_a_code_held_by_another_customer_is_refused(
     assert response.json()["code"] == "tenant_code_taken"
 
 
+async def test_an_actor_that_is_no_user_is_422_actor_not_found_not_a_taken_code(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    payload = body()
+    response = await client.post(
+        "/tenant", json=payload, headers={"x-actor-uid": str(uuid.uuid4())}
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "actor_not_found"
+    # nothing was left behind, so the same call with a real (or no) actor creates it
+    assert (await client.post("/tenant", json=payload)).status_code == 201
+
+
 async def test_a_code_with_no_number_gets_the_number_attached(
     client: httpx.AsyncClient, engine: AsyncEngine
 ) -> None:

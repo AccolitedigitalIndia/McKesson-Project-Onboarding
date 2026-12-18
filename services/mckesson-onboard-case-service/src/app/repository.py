@@ -276,6 +276,36 @@ class CaseRepository:
             ).first()
         )
 
+    async def external_tenant_exists(self, tenant_uid: uuid.UUID) -> bool:
+        """The tenant exists and is a customer (external) tenant, not a McKesson one."""
+        return bool(
+            (
+                await self.session.execute(
+                    text(
+                        "SELECT 1 FROM onboard.tenant WHERE uid = :t AND tenant_type = 'external'"
+                    ),
+                    {"t": tenant_uid},
+                )
+            ).first()
+        )
+
+    async def user_kind(self, user_uid: uuid.UUID) -> tuple[str, bool] | None:
+        """(user_type, is_primary) of the user, None when there is no such user. ``is_primary`` is
+        ``onboard.user_addon_info.is_primary`` (false when the user has no such row), read the
+        way user-service reads it."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT u.user_type, COALESCE(a.is_primary, false) "
+                    'FROM onboard."user" u '
+                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE u.uid = :u"
+                ),
+                {"u": user_uid},
+            )
+        ).first()
+        return (str(row[0]), bool(row[1])) if row else None
+
     async def start_case(self, case_uid: uuid.UUID) -> None:
         """The workflow starts now, not when the (empty) onboarding was created at intake. The
         first start counts: the same call again keeps the time."""
@@ -296,14 +326,21 @@ class CaseRepository:
         account_uid: uuid.UUID | None = None,
     ) -> bool:
         """Record an id of another system against the onboarding (or one of its accounts), so
-        later events can find it. False when the id was already there (this onboarding's own, or
-        another one's: the caller finds out which with ``external_ref_owner``)."""
+        later events can find it. False when nothing was written: the id is another onboarding's, or
+        this one's already (the caller finds out which with ``external_ref_owner``). An id this
+        onboarding holds with no account yet (PUT /external-refs came before PUT /accounts) is
+        given its account, so the site is not left without its Salesforce id."""
         inserted = await self.session.execute(
             text(
                 "INSERT INTO runtime.external_ref (created_by, updated_by, tenant_uid, "
                 "onboarding_case_uid, onboarding_case_account_uid, system, external_id) "
                 "VALUES (:sys, :sys, :t, :c, :a, :s, :e) "
-                "ON CONFLICT (system, external_id) DO NOTHING RETURNING 1"
+                "ON CONFLICT (system, external_id) DO UPDATE SET "
+                "onboarding_case_account_uid = EXCLUDED.onboarding_case_account_uid, "
+                "updated_by = EXCLUDED.updated_by "
+                "WHERE external_ref.onboarding_case_uid = EXCLUDED.onboarding_case_uid "
+                "AND external_ref.onboarding_case_account_uid IS NULL "
+                "AND EXCLUDED.onboarding_case_account_uid IS NOT NULL RETURNING 1"
             ),
             {
                 "sys": SYSTEM,

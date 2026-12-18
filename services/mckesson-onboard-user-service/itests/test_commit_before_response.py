@@ -27,6 +27,6 @@ async def test_failed_commit_is_a_500_and_stores_nothing(
             response = await c.post("/users", json=internal("lost@mckesson.com"))
             monkeypatch.undo()
     assert response.status_code == 500
-    assert response.json()["code"] == "internal_error"
+    assert response.json()["error"]["code"] == "internal_error"
     listing = (await client.get("/users", params={"email": "lost@mckesson.com"})).json()
     assert listing["total"] == 0

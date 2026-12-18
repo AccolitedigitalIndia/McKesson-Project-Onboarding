@@ -21,6 +21,13 @@ if TYPE_CHECKING:
 __all__ = ["CaseServiceClient", "ServiceClients", "ServiceUnavailable", "UserServiceClient"]
 
 
+def _required(value: str, name: str) -> str:
+    """No quiet fallback to an address nobody answers: a missing one is a start-up error."""
+    if not value:
+        raise RuntimeError(f"{name} is required to call the service")
+    return value
+
+
 @dataclass(frozen=True)
 class ServiceClients:
     """The two services the runner calls, as one thing to pass around."""
@@ -36,12 +43,12 @@ class ServiceClients:
 
         return cls(
             CaseServiceClient(
-                settings.case_service_url or "http://case-service.invalid",
+                _required(settings.case_service_url, "CASE_SERVICE_URL"),
                 settings.case_service_token,
                 http(),
             ),
             UserServiceClient(
-                settings.user_service_url or "http://user-service.invalid",
+                _required(settings.user_service_url, "USER_SERVICE_URL"),
                 settings.user_service_token,
                 http(),
             ),

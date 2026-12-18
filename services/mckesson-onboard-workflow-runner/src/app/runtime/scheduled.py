@@ -26,6 +26,7 @@ from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.errors import ApiError
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.inbox import Sessions
@@ -76,6 +77,13 @@ async def deliver_due(
                 )
                 await session.commit()
             except Exception as exc:
+                if _service_away(exc):
+                    # A service the event's actions call is away (case-service, user-service): the
+                    # row stays ``scheduled`` and is tried again on the next pass.
+                    await session.rollback()
+                    skip.append(uid)
+                    _log_deferred(uid, event_type, case)
+                    continue
                 # One event that cannot be raised must not stop the ones after it: set it aside as
                 # ``failed`` (with the error's type, never its message) and carry on.
                 await session.rollback()
@@ -124,6 +132,12 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
             )
             await session.commit()
         except Exception as exc:
+            if _service_away(exc):
+                # the row stays ``scheduled`` and the timer asks again soon, so a reminder or
+                # expiry due during a short outage is not lost
+                await session.rollback()
+                _log_deferred(uid, event_type, case)
+                return DEFER_SECONDS
             # as ``deliver_due`` does: set the one event aside (an alert shows it), never retry it
             await session.rollback()
             log.error(
@@ -138,6 +152,27 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
             return 0.0
     log.info("scheduled_event_delivered", event_type=event_type, onboarding_case_uid=str(case))
     return 0.0
+
+
+# How long a timer waits before it asks again when a service was away (a short outage)
+DEFER_SECONDS = 30.0
+
+
+def _service_away(exc: Exception) -> bool:
+    """A 503: ``accept_event`` turns a service that is unavailable into one. Only a refusal (4xx) or
+    a bug is set aside as ``failed``: an outage must not lose a reminder or an expiry."""
+    return isinstance(exc, ApiError) and exc.status_code == 503
+
+
+def _log_deferred(uid: uuid.UUID, event_type: str, case: uuid.UUID) -> None:
+    log.warning(
+        "scheduled_event_deferred",
+        scheduled_event_uid=str(uid),
+        event_type=event_type,
+        onboarding_case_uid=str(case),
+        reason="service_unavailable",
+        retry_in_seconds=DEFER_SECONDS,
+    )
 
 
 async def _set_aside(sessions: Sessions, uid: uuid.UUID, error_type: str) -> None:

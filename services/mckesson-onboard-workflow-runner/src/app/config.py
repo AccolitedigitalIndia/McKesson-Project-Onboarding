@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from app.callers import KNOWN_CALLERS
+from app.ingest.settings import runner_url
 from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
 
 MIN_TOKEN_LENGTH = 24
@@ -192,6 +193,16 @@ def _required(name: str) -> str:
     return value
 
 
+def _service(url_name: str, token_name: str) -> tuple[str, str]:
+    """A service the runner calls: its address (http only inside the cluster or on this machine,
+    as the ingest requires of the runner's) and its key (long enough), checked at start-up."""
+    url = runner_url(_required(url_name), url_name)
+    token = _required(token_name)
+    if len(token) < MIN_TOKEN_LENGTH:
+        raise RuntimeError(f"{token_name} must be at least {MIN_TOKEN_LENGTH} characters")
+    return url, token
+
+
 def _flag(name: str, default: str = "false") -> bool:
     return os.environ.get(name, default).strip().lower() == "true"
 
@@ -243,15 +254,17 @@ def get_settings() -> Settings:
             raise RuntimeError(
                 f"{removed}=true: the loop was removed; set WORKER_ENGINE=temporal instead"
             )
+    case_service = _service("CASE_SERVICE_URL", "CASE_SERVICE_TOKEN")
+    user_service = _service("USER_SERVICE_URL", "USER_SERVICE_TOKEN")
     on_temporal = engine == "temporal" or _flag("WORKER_TEMPORAL_ENABLED")
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
         service_tokens=tokens,
-        case_service_url=_required("CASE_SERVICE_URL"),
-        case_service_token=_required("CASE_SERVICE_TOKEN"),
-        user_service_url=_required("USER_SERVICE_URL"),
-        user_service_token=_required("USER_SERVICE_TOKEN"),
+        case_service_url=case_service[0],
+        case_service_token=case_service[1],
+        user_service_url=user_service[0],
+        user_service_token=user_service[1],
         service_timeout_seconds=_seconds(
             "SERVICE_TIMEOUT_SECONDS", DEFAULT_SERVICE_TIMEOUT_SECONDS
         ),

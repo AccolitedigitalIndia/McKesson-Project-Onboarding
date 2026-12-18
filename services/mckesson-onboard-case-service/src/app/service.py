@@ -49,6 +49,10 @@ class CaseService:
         """The onboarding for the opportunity, in the tenant, on the published workflow of its
         type. An opportunity that already has an onboarding does not start a second one."""
         watch = Stopwatch()
+        if not await self._repo.external_tenant_exists(tenant_uid):
+            # Not found and "is a McKesson tenant" look the same: a customer tenant is required.
+            log.warning("tenant_not_found", tenant_uid=tenant_uid, opportunity_id=opportunity_id)
+            raise ApiError(422, "tenant_not_found", "The tenant does not exist")
         customer_type_uid = await self._repo.customer_type_uid(customer_type)
         if customer_type_uid is None:
             raise ApiError(422, "unknown_customer_type", "The customer type is not known")
@@ -62,15 +66,22 @@ class CaseService:
         case, created = await self._repo.create_case(
             tenant_uid, opportunity_id, customer_type_uid, version
         )
-        await self._repo.commit()
         if not created and case.tenant_uid != tenant_uid:
-            # The caller made (or found) another tenant for this opportunity: the case keeps its own
+            # Nothing was written (the insert found the opportunity taken). Refused with no id in
+            # the body: the caller must not learn which tenant, or which case, holds it.
             log.warning(
-                "onboarding_case_found_in_other_tenant",
+                "opportunity_in_other_tenant",
+                opportunity_id=opportunity_id,
                 onboarding_case_uid=case.uid,
                 tenant_uid=case.tenant_uid,
                 requested_tenant_uid=tenant_uid,
             )
+            raise ApiError(
+                409,
+                "opportunity_in_other_tenant",
+                "The opportunity already has an onboarding in another tenant",
+            )
+        await self._repo.commit()
         log.info(
             "onboarding_case_created" if created else "onboarding_case_found",
             onboarding_case_uid=case.uid,
@@ -92,8 +103,22 @@ class CaseService:
         watch = Stopwatch()
         case = await self._case(case_uid, lock=True)
         if not await self._repo.user_in_tenant(user_uid, case.tenant_uid):
+            log.warning(
+                "primary_user_refused", onboarding_case_uid=case.uid, reason="not_in_tenant"
+            )
             raise ApiError(
                 422, "user_not_in_tenant", "The user is not a member of the case's tenant"
+            )
+        kind = await self._repo.user_kind(user_uid)
+        if kind is None or kind[0] != "external":
+            log.warning("primary_user_refused", onboarding_case_uid=case.uid, reason="not_external")
+            raise ApiError(
+                422, "user_not_external", "The primary user must be an external (customer) user"
+            )
+        if not kind[1]:
+            log.warning("primary_user_refused", onboarding_case_uid=case.uid, reason="not_primary")
+            raise ApiError(
+                422, "user_not_primary", "The user is not marked as a primary user of the customer"
             )
         await self._repo.set_case_primary_user(case.uid, user_uid)
         await self._repo.commit()
@@ -172,6 +197,7 @@ class CaseService:
             return
         owner = await self._repo.external_ref_owner("salesforce", entry.salesforce_id)
         if owner is not None and owner != case.uid:
+            log.warning("salesforce_id_in_use", onboarding_case_uid=case.uid, account_key=entry.key)
             raise ApiError(
                 409,
                 "salesforce_id_in_use",
@@ -193,6 +219,7 @@ class CaseService:
             return
         owner = await self._repo.external_ref_owner(system, external_id)
         if owner is not None and owner != case.uid:
+            log.warning(code, onboarding_case_uid=case.uid, system=system)
             raise ApiError(409, code, "That id already belongs to another onboarding")
 
     async def _account_extras(
@@ -304,6 +331,7 @@ class CaseService:
         row = await self._case(case_uid, lock=True)
         owner = await self._repo.external_ref_owner(system, external_id)
         if owner is not None and owner != row.uid:
+            log.warning("external_ref_in_use", onboarding_case_uid=row.uid, system=system)
             raise ApiError(
                 409, "external_ref_in_use", "That id already belongs to another onboarding"
             )

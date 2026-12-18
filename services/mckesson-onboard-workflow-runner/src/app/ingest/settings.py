@@ -64,17 +64,18 @@ def _number(name: str, default: str, minimum: float) -> float:
     return value
 
 
-def runner_url(raw: str) -> str:
-    """The runner's address. The ``event-source`` key goes in a header of every call, so plain http
-    is accepted only where the traffic stays on the machine or in the cluster: a loopback address,
-    or a service name (no dot, or ``.svc`` / ``.cluster.local``). Anything else needs https."""
+def runner_url(raw: str, name: str = "RUNNER_URL") -> str:
+    """An internal service's address (the runner's by default). A service key goes in a header of
+    every call, so plain http is accepted only where the traffic stays on the machine or in the
+    cluster: a loopback address, or a service name (no dot, or ``.svc`` / ``.cluster.local``).
+    Anything else needs https."""
     parts = urlsplit(raw.strip())
     host = parts.hostname or ""
     if parts.scheme not in ("http", "https") or not host:
-        raise RuntimeError("RUNNER_URL must be an http or https URL")
+        raise RuntimeError(f"{name} must be an http or https URL")
     if parts.scheme == "http" and not _stays_inside(host):
         raise RuntimeError(
-            "RUNNER_URL must be https unless it is a loopback address or a cluster service name: "
+            f"{name} must be https unless it is a loopback address or a cluster service name: "
             "the service key travels with every call"
         )
     return raw.strip().rstrip("/")

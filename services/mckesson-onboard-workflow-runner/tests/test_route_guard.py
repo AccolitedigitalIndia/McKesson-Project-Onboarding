@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from tests.support import SERVICES
 
 TOKEN = "t" * 24
 URL = "postgresql://x@localhost:1/none"
@@ -20,7 +21,7 @@ URL = "postgresql://x@localhost:1/none"
 
 def app_with(token: str | None = TOKEN, **settings: bool) -> FastAPI:
     tokens = {} if token is None else {"bff-internal": token, "event-source": "e" * 24}
-    return create_app(Settings(database_url=URL, service_tokens=tokens, **settings))
+    return create_app(Settings(database_url=URL, service_tokens=tokens, **SERVICES, **settings))
 
 
 def endpoints(app: FastAPI) -> list[tuple[str, Any]]:

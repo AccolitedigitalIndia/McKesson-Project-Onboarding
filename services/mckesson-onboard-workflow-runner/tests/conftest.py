@@ -6,9 +6,9 @@ from __future__ import annotations
 import pytest
 
 SERVICE_ENV = {
-    "CASE_SERVICE_URL": "http://case-service.test",
+    "CASE_SERVICE_URL": "http://case-service:8006",
     "CASE_SERVICE_TOKEN": "case-service-key-0123456789-abcdef",
-    "USER_SERVICE_URL": "http://user-service.test",
+    "USER_SERVICE_URL": "http://user-service:8003",
     "USER_SERVICE_TOKEN": "user-service-key-0123456789-abcdef",
 }
 

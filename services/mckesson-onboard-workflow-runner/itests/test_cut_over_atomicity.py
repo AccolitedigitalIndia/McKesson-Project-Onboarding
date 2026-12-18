@@ -90,6 +90,7 @@ async def test_failure_in_each_intake_action_keeps_no_inbox_row_and_the_retry_co
     assert after_failure["cases"] <= before["cases"] + 1
     retry = await post(client, body)
     assert retry.status_code == 202, retry.text
+    assert retry.json()["started"] is True, "the retry starts the onboarding, it is not 'ignored'"
     after_retry = await stored(db)
     assert after_retry["tenants"] == before["tenants"] + 1, "one tenant, however many tries"
     assert after_retry["cases"] == before["cases"] + 1, "one case, however many tries"

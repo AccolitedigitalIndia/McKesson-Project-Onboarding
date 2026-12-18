@@ -10,6 +10,7 @@ database and rebuilds it afterwards.
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shutil
 from pathlib import Path
@@ -321,9 +322,15 @@ def _run_revision(sync_conn: Connection, revision_file: Path) -> None:
 async def _release_v2(
     engine: AsyncEngine, tmp_path: Path, *, replaces: int | None
 ) -> list[tuple[object, ...]]:
-    alembic(
-        "upgrade", "DOCT_0002"
-    )  # the schema the local scripts need (the owner of a document type)
+    # The schema the local scripts need (the owner of a document type, the start event gate). The
+    # releases on the way (WFR_0002 publishes version 2, WFR_0003 deletes version 1) are not what
+    # this test is about: they are passed over with the flag off, recorded and loading nothing.
+    flag = os.environ.pop("APPLY_WORKFLOW_RELEASES", None)
+    try:
+        alembic("upgrade", "WFE_0011")
+    finally:
+        if flag is not None:
+            os.environ["APPLY_WORKFLOW_RELEASES"] = flag
     migrations = tmp_path / "migrations"
     (migrations / "versions").mkdir(parents=True)
     _, revision_file = wr.generate(

@@ -18,7 +18,14 @@ from testing.ingest_fakes import FakeSource
 from testing.ingest_helpers import DEDUPE_KEY, raw, start_message
 from testing.ingest_runner import Runner, error
 
-FAST = RetryPolicy(base_seconds=0.001, cap_seconds=0.002, max_conflict_attempts=3, escalate_every=2)
+FAST = RetryPolicy(
+    base_seconds=0.001,
+    cap_seconds=0.002,
+    max_conflict_attempts=3,
+    max_not_found_attempts=5,
+    max_server_error_attempts=4,
+    escalate_every=2,
+)
 TOKEN = "k" * 24
 
 
@@ -186,11 +193,31 @@ async def test_a_conflict_that_does_not_resolve_is_dead_lettered_after_the_limit
     assert len(source.committed) == 1
 
 
+async def test_a_plain_500_is_retried_a_bounded_number_of_times_then_dead_lettered() -> None:
+    """One payload that makes the runner fail with a 500 every time must not block the partition
+    for ever (PR 92 review, item 10)."""
+    source = FakeSource([raw(start_message())])
+    runner = Runner(*[error(500, "unhandled")] * 20)
+    await handle(source, runner)
+    assert len(runner.requests) == FAST.max_server_error_attempts
+    assert [reason for _, reason in source.dead_lettered] == ["runner_500"]
+    assert len(source.committed) == 1
+
+
+async def test_a_503_is_never_given_up_on() -> None:
+    """The runner or a service behind it is away: waiting is right, dead-lettering is not."""
+    source = FakeSource([raw(start_message())], stop_on_idle=12)
+    runner = Runner(*[error(503)] * 30)
+    await handle(source, runner)
+    assert len(runner.requests) > FAST.max_server_error_attempts
+    assert source.dead_lettered == [] and source.committed == []
+
+
 async def test_an_onboarding_that_is_not_there_yet_is_a_bounded_retry_too() -> None:
     source = FakeSource([raw(start_message())])
     runner = Runner(*[error(404, "onboarding_not_found")] * 10)
     await handle(source, runner)
-    assert len(runner.requests) == FAST.max_conflict_attempts
+    assert len(runner.requests) == FAST.max_not_found_attempts > FAST.max_conflict_attempts
     assert [reason for _, reason in source.dead_lettered] == [
         "retries_exhausted_onboarding_not_found"
     ]
@@ -272,3 +299,13 @@ async def test_process_alone_commits_after_the_runner_answers() -> None:
     source = FakeSource()
     await process(raw(start_message()), source, forwarder(Runner()), FAST, health())
     assert len(source.committed) == 1
+
+
+def test_a_second_event_type_needs_a_decision_on_how_long_it_may_arrive_early() -> None:
+    """Only E01 is mapped, and E01 creates its onboarding, so it never meets a 404. The 404 budget
+    (``max_not_found_attempts``) was sized for that. When another type is mapped, decide whether an
+    event of it can arrive minutes before its onboarding, size the budget, then update this test
+    (PR 92 review, item 11)."""
+    from app.ingest.mapper import supported_types
+
+    assert supported_types() == {"salesforce.opportunity.secure_voc"}

@@ -76,6 +76,56 @@ async def test_an_unknown_tenant_is_422(client: httpx.AsyncClient) -> None:
     assert response.json()["code"] == "tenant_not_found"
 
 
+async def test_an_internal_tenant_cannot_be_the_customer_tenant(client: httpx.AsyncClient) -> None:
+    response = await client.post(
+        "/cases",
+        json={"tenant_uid": str(OWNING), "opportunity_id": opportunity(), "customer_type": "gpo"},
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "tenant_not_found"
+
+
+async def test_an_opportunity_held_in_another_tenant_is_a_409_with_no_ids(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    opp = opportunity()
+    case = await make_case(client, tenant, opp)
+    engine = create_async_engine(normalize_url(seeded_database))
+    async with engine.begin() as conn:
+        other = (
+            await conn.execute(
+                text(
+                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
+                    "VALUES (:c, 'external', 'Other') RETURNING uid"
+                ),
+                {"c": "CS" + uuid.uuid4().hex[:10].upper()},
+            )
+        ).scalar_one()
+    try:
+        response = await client.post(
+            "/cases",
+            json={"tenant_uid": str(other), "opportunity_id": opp, "customer_type": "gpo"},
+        )
+        assert response.status_code == 409
+        assert response.json() == {
+            "code": "opportunity_in_other_tenant",
+            "message": "The opportunity already has an onboarding in another tenant",
+        }
+        assert case["case_uid"] not in response.text and str(tenant) not in response.text
+        async with engine.connect() as conn:
+            held = (
+                await conn.execute(
+                    text("SELECT tenant_uid::text FROM runtime.onboarding_case WHERE uid = :u"),
+                    {"u": case["case_uid"]},
+                )
+            ).scalar_one()
+        assert held == str(tenant)
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM onboard.tenant WHERE uid = :t"), {"t": other})
+        await engine.dispose()
+
+
 async def test_the_case_is_found_by_opportunity_and_by_uid(
     client: httpx.AsyncClient, tenant: uuid.UUID
 ) -> None:
@@ -118,6 +168,14 @@ async def test_the_primary_user_is_linked_and_the_link_can_be_repeated(
                 {"e": f"amit.{uuid.uuid4().hex[:8]}@example.com"},
             )
         ).scalar_one()
+        # Marked primary, the way user-service keeps it
+        await conn.execute(
+            text(
+                "INSERT INTO onboard.user_addon_info (user_uid, user_type, okta_login, "
+                "is_primary, created_by, updated_by) VALUES (:u, 'external', :e, true, :u, :u)"
+            ),
+            {"u": user, "e": f"amit.{uuid.uuid4().hex[:8]}@example.com"},
+        )
         await conn.commit()
     await engine.dispose()
     stranger = await client.put(
@@ -146,6 +204,19 @@ async def test_the_primary_user_is_linked_and_the_link_can_be_repeated(
     assert missing.status_code == 422  # not a member of the tenant (and no such user)
     absent = await client.put(f"/cases/{uuid.uuid4()}/primary-user", json={"user_uid": str(user)})
     assert absent.status_code == 404
+
+
+async def test_only_an_external_primary_member_can_become_the_primary_user(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    case = await make_case(client, tenant)
+    path = f"/cases/{case['case_uid']}/primary-user"
+    # (An internal user cannot be a member of an external tenant: a database check refuses it, so
+    # ``user_not_external`` is a second guard, tested in tests/test_case_service.py.)
+    secondary = await _new_user(seeded_database, "external", "active", tenant, role=False)
+    refused = await client.put(path, json={"user_uid": str(secondary)})
+    assert refused.status_code == 422 and refused.json()["code"] == "user_not_primary"
+    assert (await client.get(f"/cases/{case['case_uid']}")).json()["primary_user_uid"] is None
 
 
 async def _new_user(

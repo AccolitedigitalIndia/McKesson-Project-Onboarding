@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from mckesson_logging import (
     CorrelationMiddleware,
     configure_logging,
+    get_logger,
     register_access_denied_handler,
 )
 from sqlalchemy import text
@@ -27,6 +28,7 @@ VERSION = "0.1.0"
 os.environ.setdefault("SERVICE_NAME", "case-service")
 os.environ.setdefault("APP_VERSION", VERSION)
 configure_logging()
+log = get_logger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -71,7 +73,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             async with request.app.state.session_factory() as session:
                 await session.execute(text("SELECT 1"))
-        except Exception:  # any failure means "not ready"; the reason is not exposed
+        except Exception as exc:  # any failure means "not ready"; the reason is not exposed
+            # Exception type only (never the message: it can carry the connection string).
+            log.warning("readiness_check_failed", error_type=type(exc).__name__)
             return JSONResponse(
                 {"code": "not_ready", "message": "The database is not reachable"}, status_code=503
             )

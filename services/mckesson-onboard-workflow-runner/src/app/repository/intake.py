@@ -14,12 +14,19 @@ from decimal import Decimal
 from typing import Any
 
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SYSTEM_USER_UID
+from mckesson_logging import get_logger
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels import INBOX_CHANNEL
+from app.errors import ApiError
+
+log = get_logger(__name__)
 
 SYSTEM = str(SYSTEM_USER_UID)
+# How long a second start event for the same opportunity waits for the first (see lock_opportunity)
+OPPORTUNITY_LOCK_WAIT_MS = 10_000
 # The step that invites the customer's primary contact and waits for the sign-in: the one place
 # that names it. A bounced invitation only matters to a case whose instance of this step is started.
 INVITATION_STEP_CODE = "S02"
@@ -271,10 +278,24 @@ class IntakeRepository:
 
     async def lock_opportunity(self, opportunity_id: str) -> None:
         """Serialise the start events of one opportunity until the transaction ends, so the second
-        sees the first's case and is ignored instead of being attached to it."""
-        await self.session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:o, 1))"), {"o": opportunity_id}
-        )
+        sees the first's case and is ignored instead of being attached to it.
+
+        The wait is bounded (``OPPORTUNITY_LOCK_WAIT_MS``): the holder calls other services while
+        it holds the lock, so a slow service must not pile up events that all wait on it and fill
+        the intake slots. A wait that runs out is a 503 ``runner_busy``: the sender tries again."""
+        await self.session.execute(text(f"SET LOCAL lock_timeout = '{OPPORTUNITY_LOCK_WAIT_MS}ms'"))
+        try:
+            await self.session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:o, 1))"),
+                {"o": opportunity_id},
+            )
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "55P03":  # lock_not_available
+                raise
+            log.warning("opportunity_lock_timed_out", wait_ms=OPPORTUNITY_LOCK_WAIT_MS)
+            raise ApiError(503, "runner_busy", "The runner is busy; try again shortly") from None
+        # the timeout was for this wait only: the rest of the transaction waits as usual
+        await self.session.execute(text("SET LOCAL lock_timeout = 0"))
 
     # ------------------------------------------------------------------ the onboarding
     async def case_by_opportunity(self, opportunity_id: str) -> CaseRef | None:

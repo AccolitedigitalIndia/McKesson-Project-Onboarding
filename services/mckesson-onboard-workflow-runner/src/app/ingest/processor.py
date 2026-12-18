@@ -41,13 +41,19 @@ SLICE_SECONDS = 5.0  # a wait is cut into slices so the health beat and a stop r
 
 @dataclass(frozen=True)
 class RetryPolicy:
-    # 409 and 404 onboarding_not_found share max_conflict_attempts (up to about 15 s of waiting with
-    # these delays, plus the calls).
-    # Intended for step 1: E01 creates its onboarding, so it never meets a 404. When an event that
-    # can arrive before its onboarding is mapped, give not-found its own, longer, time budget.
+    # A 409 gets max_conflict_attempts (up to about 15 s of waiting with these delays, plus the
+    # calls). A 404 onboarding_not_found has its own, longer budget: an event can arrive before
+    # its onboarding exists (E01 never meets one, an event of a later step can), and a workflow
+    # publish takes a while too. 1, 2, 4, 8, 16, 32 s and then 60 s each: a few minutes.
+    max_not_found_attempts: int = 8
     base_seconds: float = 1.0
     cap_seconds: float = 60.0
     max_conflict_attempts: int = 5
+    # A plain 500 from the runner is a bug it did not expect: one payload that triggers it blocks
+    # every message behind it (the partition is read in order and committed after the forward). It
+    # gets a bounded budget, then goes to the dead-letter topic as ``runner_500``. A 502, 503 or
+    # 504 (the runner or a service behind it is away) is still tried without limit.
+    max_server_error_attempts: int = 10
     escalate_every: int = 10
     jitter: float = 0.2  # a delay is up to this fraction shorter, so replicas do not retry together
 
@@ -172,7 +178,7 @@ async def process(
         return
 
     context["opportunity_id"] = event.subject.ident  # an id, not personal data (ADR-0005)
-    conflicts = unavailable = 0
+    conflicts = unavailable = not_found_attempts = 0
     while True:
         health.beat()
         outcome = await forwarder.forward(event, **context)
@@ -184,15 +190,30 @@ async def process(
             await _dead_letter(source, health, policy, message, reason, event.subject.ident)
             return
         if outcome.verdict is Verdict.RETRY_CONFLICT:
+            not_found = outcome.status == 404
             conflicts += 1
-            if conflicts >= policy.max_conflict_attempts:
+            if not_found:
+                not_found_attempts += 1
+            limit = policy.max_not_found_attempts if not_found else policy.max_conflict_attempts
+            if (not_found_attempts if not_found else conflicts) >= limit:
                 reason = f"retries_exhausted_{outcome.code or outcome.status}"
                 await _dead_letter(source, health, policy, message, reason, event.subject.ident)
                 return
-            attempt = conflicts
+            attempt = not_found_attempts if not_found else conflicts
         else:
             unavailable += 1
             attempt = unavailable
+            if outcome.status == 500 and attempt >= policy.max_server_error_attempts:
+                log.error(
+                    "ingest_message_runner_500_exhausted",
+                    event_type=event.event_type,
+                    attempts=attempt,
+                    **context,
+                )
+                await _dead_letter(
+                    source, health, policy, message, "runner_500", event.subject.ident
+                )
+                return
         stuck = attempt % policy.escalate_every == 0
         (log.error if stuck else log.warning)(
             "ingest_message_stuck" if stuck else "ingest_retry_scheduled",
