@@ -26,6 +26,7 @@ from enum import Enum
 from typing import Any
 
 import httpx
+from integration_core import IntegrationError, RequestAuth
 from mckesson_logging import get_logger
 
 from app.schemas import EventIn
@@ -59,20 +60,41 @@ def request_id(event: EventIn) -> str:
 
 
 class Forwarder:
-    def __init__(self, client: httpx.AsyncClient, token: str) -> None:
+    def __init__(self, client: httpx.AsyncClient, auth: RequestAuth) -> None:
+        """``auth``: the OAuth 2.0 client-credentials token for the runner (``Authorization:
+        Bearer``). A 401 drops the token, asks for a new one and repeats the call once."""
         self._client = client
-        self._token = token
+        self._auth = auth
+
+    async def _post(self, event: EventIn, rid: str) -> httpx.Response:
+        body = event.model_dump(mode="json", exclude_none=True)
+        for attempt in (1, 2):
+            headers = {**await self._auth.headers(), "x-request-id": rid}
+            response = await self._client.post("/events", json=body, headers=headers)
+            if response.status_code != 401 or attempt == 2:
+                return response
+            await self._auth.invalidate()
+        raise AssertionError("unreachable")  # pragma: no cover
 
     async def forward(self, event: EventIn, **context: Any) -> Outcome:
         """``context``: fields added to the log lines (the opportunity id, Kafka coordinates)."""
         began = time.monotonic()
         rid = request_id(event)
         try:
-            response = await self._client.post(
-                "/events",
-                json=event.model_dump(mode="json", exclude_none=True),
-                headers={"X-Service-Token": self._token, "x-request-id": rid},
+            response = await self._post(event, rid)
+        except IntegrationError as exc:
+            # no token (the token endpoint is down, or refused the client): not the message's
+            # fault, so it is retried and nothing is committed. Never the endpoint's own text.
+            log.error(
+                "ingest_token_unavailable",
+                event_type=event.event_type,
+                request_id=rid,
+                error_type=type(exc).__name__,
+                code=getattr(exc, "code", None),
+                duration_ms=_ms(began),
+                **context,
             )
+            return Outcome(Verdict.RETRY_UNAVAILABLE)
         except httpx.HTTPError as exc:
             log.warning(
                 "ingest_forward_failed",

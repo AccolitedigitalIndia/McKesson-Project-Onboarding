@@ -15,11 +15,12 @@ import os
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from integration_core import OAuthConfig
 from mckesson_kafka import KafkaSettings
 
 from app.ingest.processor import SLICE_SECONDS
 
-MIN_TOKEN_LENGTH = 24
+OAUTH_VENDOR = "ingest_runner"  # the variables are INGEST_RUNNER_OAUTH_*
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ class IngestSettings:
     kafka: KafkaSettings
     topics: Topics
     runner_url: str
-    token: str = field(repr=False)
+    oauth: OAuthConfig = field(repr=False)
     request_timeout_seconds: float = 10.0
     retry_base_seconds: float = 1.0
     retry_cap_seconds: float = 60.0
@@ -85,7 +86,7 @@ def runner_url(raw: str) -> str:
     if parts.scheme == "http" and not _stays_inside(host):
         raise RuntimeError(
             "RUNNER_URL must be https unless it is a loopback address or a cluster service name: "
-            "the service key travels with every call"
+            "the access token travels with every call"
         )
     return raw.strip().rstrip("/")
 
@@ -112,15 +113,28 @@ def get_topics() -> Topics:
     return Topics(topic, dead, group)
 
 
+def _oauth() -> OAuthConfig:
+    """The client-credentials settings for the runner (``INGEST_RUNNER_OAUTH_*``): required."""
+    try:
+        config = OAuthConfig.from_env(OAUTH_VENDOR)
+    except ValueError as exc:  # names the variable, never a value
+        raise RuntimeError(str(exc)) from None
+    if config is None:
+        raise RuntimeError(
+            "INGEST_RUNNER_OAUTH_TOKEN_URL, INGEST_RUNNER_OAUTH_CLIENT_ID and "
+            "INGEST_RUNNER_OAUTH_CLIENT_SECRET are required: the runner is called with an OAuth "
+            "2.0 client-credentials token"
+        )
+    return config
+
+
 def get_settings() -> IngestSettings:
-    token = _required("INGEST_RUNNER_TOKEN")
-    if len(token) < MIN_TOKEN_LENGTH:
-        raise RuntimeError(f"INGEST_RUNNER_TOKEN must be at least {MIN_TOKEN_LENGTH} characters")
+    oauth = _oauth()
     settings = IngestSettings(
         kafka=KafkaSettings.from_env(),
         topics=get_topics(),
         runner_url=runner_url(_required("RUNNER_URL")),
-        token=token,
+        oauth=oauth,
         request_timeout_seconds=_number("INGEST_REQUEST_TIMEOUT_SECONDS", "10", 1),
         retry_base_seconds=_number("INGEST_RETRY_BASE_SECONDS", "1", 0.1),
         retry_cap_seconds=_number("INGEST_RETRY_CAP_SECONDS", "60", 1),

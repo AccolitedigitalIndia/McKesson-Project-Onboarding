@@ -108,12 +108,14 @@ services:
       INGEST_TOPIC: salesforce.opportunity # TODO: the real topic names, from the integration team
       INGEST_DEAD_LETTER_TOPIC: salesforce.opportunity.dead-letter
       KAFKA_BOOTSTRAP_SERVERS: "TODO-broker-host:9093" # TODO: from the Kafka platform team
+      INGEST_RUNNER_OAUTH_TOKEN_URL: "TODO-https://token-endpoint" # TODO: from the identity provider
+      INGEST_RUNNER_OAUTH_CLIENT_ID: "TODO-client-id" # TODO: the ingest client in the provider
       KAFKA_SECURITY_PROTOCOL: SASL_SSL # clear text is refused outside ENVIRONMENT=local
       KAFKA_SASL_MECHANISM: SCRAM-SHA-512 # PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512; for a private CA add KAFKA_SSL_CAFILE
     secrets:
-      # The runner's event-source key: the SAME value as the "event-source" entry in dev-workflow-runner-tokens
-      # (a separate secret that holds only this key). Rotate both together.
-      - { objectName: dev-workflow-ingest-runner-token, envName: INGEST_RUNNER_TOKEN }
+      # The OAuth 2.0 client the ingest uses to call the runner (client credentials). The runner
+      # (EVENT_SOURCE_OIDC_*) must trust the same issuer, audience and client id.
+      - { objectName: dev-workflow-ingest-oauth-client-secret, envName: INGEST_RUNNER_OAUTH_CLIENT_SECRET }
       - { objectName: dev-kafka-ingest-username, envName: KAFKA_SASL_USERNAME }
       - { objectName: dev-kafka-ingest-password, envName: KAFKA_SASL_PASSWORD }
     resources:

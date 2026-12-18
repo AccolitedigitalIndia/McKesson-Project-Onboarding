@@ -21,6 +21,7 @@ from mckesson_kafka import KafkaPublisher, KafkaSettings, KafkaSource
 from app.ingest.forwarder import Forwarder
 from app.ingest.health import Health
 from app.ingest.processor import RetryPolicy, run
+from testing.ingest_fakes import FakeAuth
 from testing.ingest_helpers import DEDUPE_KEY, start_message
 from testing.ingest_runner import Runner, error
 
@@ -73,7 +74,7 @@ async def ingest_until(
         kafka, topic=topics[0], group_id=group, dead_letter_topic=topics[1], poll_timeout_ms=200
     )
     client = httpx.AsyncClient(transport=httpx.MockTransport(runner), base_url="http://runner")
-    task = asyncio.create_task(run(source, Forwarder(client, "k" * 24), FAST, Health(60)))
+    task = asyncio.create_task(run(source, Forwarder(client, FakeAuth()), FAST, Health(60)))
     try:
         for _ in range(150):
             if done() or task.done():

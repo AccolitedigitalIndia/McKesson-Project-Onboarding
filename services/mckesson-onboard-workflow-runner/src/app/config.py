@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from integration_core import AuditConfig, OAuthConfig, RetryPolicy, Timeouts, worst_case_seconds
 
 from app.callers import KNOWN_CALLERS
+from app.event_source_oidc import EventSourceOidc
 from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
 
 MIN_TOKEN_LENGTH = 24
@@ -70,6 +71,9 @@ class Settings:
     # the key says who is calling. get_settings() always sets them. Left empty (Settings built by
     # hand) every call to a non-public route is refused: never an allow.
     service_tokens: Mapping[str, str] = field(default_factory=dict)
+    # The ingest process (``event-source``) may send an OAuth 2.0 access token instead of its key
+    # (``app.event_source_oidc``). None: only the keys are accepted.
+    event_source_oidc: EventSourceOidc | None = None
     max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES
     # How often the bridge looks for cases with a new event when no signal comes. The signal is only
     # a hint and can be lost (a restart, a dropped connection), so this is what guarantees an event
@@ -336,6 +340,13 @@ def _invitation_service(send_timeout_seconds: int) -> tuple[str, str, float]:
     return url, key, timeout
 
 
+def _event_source_oidc() -> EventSourceOidc | None:
+    try:
+        return EventSourceOidc.from_env()
+    except ValueError as exc:  # names the variables, never a value
+        raise RuntimeError(str(exc)) from None
+
+
 def _flag(name: str, default: str = "false") -> bool:
     return os.environ.get(name, default).strip().lower() == "true"
 
@@ -444,6 +455,7 @@ def get_settings() -> Settings:
             _whole_number("INTAKE_CONCURRENCY", "1") if "INTAKE_CONCURRENCY" in os.environ else None
         ),
         intake_wait_seconds=_seconds("INTAKE_WAIT_SECONDS", DEFAULT_INTAKE_WAIT_SECONDS),
+        event_source_oidc=_event_source_oidc(),
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",
