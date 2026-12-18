@@ -15,6 +15,7 @@ from uuid import uuid4
 import pytest
 
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 from app.executor import outbox
 from app.executor.senders.adapter import answer_text
 
@@ -54,7 +55,9 @@ def intake(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 def _services(mode: str) -> Any:
-    return SimpleNamespace(adapters=default_adapters(mode), event_actions=None)
+    return SimpleNamespace(
+        adapters=default_adapters(mode, ServiceClients.unconnected()), event_actions=None
+    )
 
 
 async def test_a_simulated_lookup_that_failed_for_good_answers_error(intake: list[Any]) -> None:
