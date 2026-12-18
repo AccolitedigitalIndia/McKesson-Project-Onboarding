@@ -43,7 +43,7 @@ The format is also in the OpenAPI document (`/openapi.json`, schema `EventIn`).
 ```json
 {
   "event_type": "salesforce.opportunity.secure_voc",
-  "dedupe_key": "salesforce:evt-90611",
+  "dedupe_key": "salesforce:salesforce.opportunity.secure_voc:006-4411",
   "occurred_at": "2026-11-28T09:30:00Z",
   "subject": {"opportunity_id": "006-4411"},
   "customer_type": "independent_pharmacy",
@@ -187,6 +187,94 @@ tables that describe a source message are for it, not for the listener, and the 
 `event_definition.correlation_path`, `status_path` and `topic`. The listener uses from the definition only
 `event_type`, `source_system` and `statuses`. (The trigger table and its start map are gone: the envelope's `values`
 are already keyed by data field, and what happens for an event is the prerequisite actions.)
+
+### The ingest process: Kafka to `POST /events` (`app/ingest/`)
+
+The transformer above. Salesforce calls MuleSoft, MuleSoft publishes to Kafka, and this **separate process**
+(`python -m app.ingest`, the same image, no database) reads the topic, maps each message to the canonical envelope
+and posts it to `POST /events` with the `event-source` key. Step 1 maps one event, E01
+(`salesforce.opportunity.secure_voc`).
+
+```
+Salesforce -> MuleSoft -> Kafka topic -> ingest: parse -> map -> POST /events -> inbox -> controller
+                                            \-> <topic>.dead-letter   (a message that can never be accepted)
+```
+
+**Kafka is not this service's.** Connection (TLS, SASL), consuming, commit, dead letters and replay are the shared
+package `packages/python/mckesson-onboard-kafka` (`mckesson_kafka`), which any service that needs Kafka uses. What is
+in `app/ingest/` is only what is the ingest's own:
+
+| Part | |
+|---|---|
+| `contract.py` | the wrapper MuleSoft publishes (`type`, `schema_version`, `occurred_at`, `data`, and an optional `id` that nothing reads) and E01's `data`. **Provisional**: the Salesforce field names are not agreed yet. The five fields S01 requires (`legal_name`, `address`, contact email, `specialty`, `location_count`) are all in it, and so is the organization `npi` (sent on as the unverified `npi` identifier: step S02 looks the organization up by it and cannot finish without it) |
+| `mapper.py` | message to `EventIn`, pure. `dedupe_key` is built per event type from business attributes (`Rule.key`; for E01 `salesforce:<type>:<opportunity id>`), never from a sender id or the Kafka offset: one onboarding starts for an opportunity, so a MuleSoft retry, a redelivery and a flow that fires again are one event. A new event type brings its own rule (a status change needs the new status and the source time in its key). A missing `legal_name` or `address` is **not** filled in from another field: S01 then asks Sales, which is what it is for. Add an event by adding a rule to `_RULES` |
+| `forwarder.py` | the HTTP call and how the answer is read (below). Redirects are never followed |
+| `processor.py` | one message: map, forward, retry, commit or dead-letter. The offset is committed only after the runner answered |
+| `health.py` | `/health` and `/ready` on `INGEST_HEALTH_PORT` (8008): the loop's heartbeat, since the process has no API |
+| `settings.py` | the environment, refusing anything missing or unsafe |
+| `replay.py` | `python -m app.ingest.replay`: put dead letters back on the topic, on purpose |
+
+The source reads **one message at a time** (`max_records=1`): one round trip to the runner per message, in order, with the offset committed after each. That is deliberate (the simplest commit and retry), and the throughput limit; batching comes only if the volume needs it.
+
+What the runner's answer does: **200, 202** delivered, commit. **400, 413, 422**, and only these (the event itself
+is refused): dead-letter as `runner_<status>_<code>`, commit. **409**, or **404 `onboarding_not_found`**: retry, then
+dead-letter as `retries_exhausted_<code>` after `INGEST_MAX_CONFLICT_ATTEMPTS` (5 tries with delays of 1, 2, 4 and 8 s: up to about 15 s of waiting, plus the calls). That is enough for E01, which makes its own onboarding and so never gets `onboarding_not_found`; an event type that can arrive before its onboarding needs its own, longer budget when it is mapped. **Everything else** (401, 403, other
+404, 3xx, 408, 429, 5xx, a timeout, no connection): the runner or our setup is the problem, not the message: retry
+without limit, never dead-letter. A message that is not JSON, not the wrapper, has bad `data` or a type with no
+mapper is dead-lettered (`invalid_message`, `invalid_data`, `unsupported_type`), and so is a message that breaks the
+reader itself (`processing_error`, for example JSON nested far too deep), because a crash would restart and read it
+again for ever.
+
+A long wait does not lose the partition: while it retries, the process stays in the consumer group (`idle` pauses the
+partitions and keeps polling). It also means **one message that keeps failing holds up the topic**: that is on
+purpose (order, no loss), and it is why `ingest_message_stuck` is an ERROR.
+
+| Variable | |
+|---|---|
+| `RUNNER_URL` | required: the runner. Plain `http` only for loopback or an in-cluster service name; anything else must be `https` |
+| `INGEST_RUNNER_OAUTH_TOKEN_URL`, `INGEST_RUNNER_OAUTH_CLIENT_ID`, `INGEST_RUNNER_OAUTH_CLIENT_SECRET` | required (the token URL must be `https`): the OAuth 2.0 client-credentials client the ingest uses to call the runner. `INGEST_RUNNER_OAUTH_SCOPE`, `_AUDIENCE`, `_CLIENT_AUTH` (`basic` or `body`) and `_REFRESH_MARGIN_SECONDS` (60) are optional. The token is cached until shortly before it expires, sent as `Authorization: Bearer`, and on a 401 renewed once and the call repeated (`integration_core.OAuthClientCredentials`) |
+| `EVENT_SOURCE_OIDC_JWKS_URL`, `_ISSUER`, `_AUDIENCE`, `_CLIENT_ID` | on the **runner**, all four or none: it then accepts that access token as the `event-source` caller (signature, issuer, audience, expiry, and the token's `cid`/`azp` is the client). The other callers keep their `X-Service-Token` |
+| `INGEST_TOPIC` | required. `INGEST_DEAD_LETTER_TOPIC` defaults to `<topic>.dead-letter`, `INGEST_GROUP_ID` to `workflow-runner-ingest` |
+| `KAFKA_*` | the connection, from `mckesson_kafka`: `KAFKA_BOOTSTRAP_SERVERS` (required), `KAFKA_SECURITY_PROTOCOL` (`SSL`, `SASL_SSL`; `PLAINTEXT` and `SASL_PLAINTEXT` only with `ENVIRONMENT=local`), `KAFKA_SASL_MECHANISM` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`), `KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`, `KAFKA_SSL_CAFILE`, `KAFKA_SSL_CERTFILE` + `KAFKA_SSL_KEYFILE` |
+| `INGEST_REQUEST_TIMEOUT_SECONDS`, `INGEST_RETRY_BASE_SECONDS`, `INGEST_RETRY_CAP_SECONDS`, `INGEST_MAX_CONFLICT_ATTEMPTS`, `INGEST_ESCALATE_EVERY` | 10, 1, 60, 5, 10 |
+| `INGEST_MAX_POLL_INTERVAL_SECONDS`, `INGEST_HEALTH_PORT`, `INGEST_LIVENESS_SECONDS` | 300, 8008, 180 |
+
+```bash
+# from this folder (the image sets PYTHONPATH itself)
+PYTHONPATH=src ENVIRONMENT=local RUNNER_URL=http://localhost:8004 INGEST_RUNNER_OAUTH_TOKEN_URL=https://... \
+  INGEST_RUNNER_OAUTH_CLIENT_ID=... INGEST_RUNNER_OAUTH_CLIENT_SECRET=... \
+  KAFKA_BOOTSTRAP_SERVERS=localhost:9092 INGEST_TOPIC=salesforce.opportunity poetry run python -m app.ingest
+```
+
+**Dead letters.** A message set aside keeps its body as it came and gets the headers `dead_letter_reason`,
+`dead_lettered_at`, `source_topic`, `source_partition`, `source_offset`. The body holds the same data as the source
+topic (names, emails, addresses), unredacted, because a replay needs it: the dead-letter topic needs the same access
+control as the source topic and a retention of days (7), not months. After the cause is fixed, replay them (counts
+only without `--yes`; the `dedupe_key` stops a message that was already handled from being handled twice). Run it
+with a **replay identity** of its own (DESCRIBE and READ on the dead-letter topic, WRITE on the source topic), from the
+on-call group's machine, not from the pod: the ingest's identity cannot read dead letters, by design
+(`infra/devops/docs/workflow-ingest-dev.md`):
+
+```bash
+PYTHONPATH=src poetry run python -m app.ingest.replay                                   # how many
+PYTHONPATH=src poetry run python -m app.ingest.replay --reason invalid_data --limit 10 --yes
+```
+
+Logging (ADR-0005), with topic, partition, offset, the opportunity id (an id, not personal data) and `duration_ms`, never the message:
+`ingest_message_received`, `ingest_event_forwarded`, `ingest_forward_failed`, `ingest_retry_scheduled`,
+`ingest_message_unreadable`, `ingest_message_unmappable`, `ingest_started`, `ingest_stopped`, and at **ERROR**, the
+ones to alert on: `ingest_message_dead_lettered`, `ingest_message_stuck`, `ingest_commit_failed`,
+`ingest_dead_letter_failed`, `ingest_crashed`. The call to the runner carries `x-request-id` (a hash of the dedupe
+key) so the runner's `event_accepted` line can be matched to the message.
+
+**Local development and tests.** `docker compose -f infra/docker/docker-compose.kafka.yml up -d` starts one Kafka with
+the topics (the dead-letter topic with 7-day retention). `scripts/dev_mulesoft.py` is a stand-in for MuleSoft (it
+refuses to run outside `ENVIRONMENT=local`): `POST http://127.0.0.1:8081/api/salesforce/opportunities/secure-voc`
+with the contract's `data` as the body. Tests: `tests/test_ingest_*.py` use a scripted source (`testing/ingest_fakes.py`)
+because a broker cannot be made to fail a commit on demand; `itests/test_ingest_kafka.py` runs the real source and loop
+against a real broker (`KAFKA_TEST_BOOTSTRAP=localhost:9092`, skipped without it); what Kafka itself does is tested in
+`packages/python/mckesson-onboard-kafka/itests`. Deployment (disabled until a cluster exists):
+`infra/devops/docs/workflow-ingest-dev.md`.
 
 ### Open points
 
@@ -872,7 +960,8 @@ adapter mode.
 **Invalid records.** `validate_records` fails for good with the codes of the problems (`ValidationFailed`, never values), and
 staff get the task **"The onboarding details need correcting"** (queue `onboarding_specialist`). That is the chance to
 correct the details and restart S01: send the corrected request for the opportunity again (the actions read the latest start
-event), then **complete the task**. Completing it raises `onboard.setup.restarted`, whose prerequisite action `restart_step`
+event), then **complete the task**. Send it straight to `POST /events` with a **new** `dedupe_key`: through the Kafka ingest a
+message for the same opportunity has the same key, so the runner answers 200 `event_duplicate_ignored` and the correction never arrives. Completing it raises `onboard.setup.restarted`, whose prerequisite action `restart_step`
 bumps S01's run number (the database allows one instance of a step for each scope; the actions carry the run number in
 their key, so they are queued again) and the `onboard.*` events of the earlier run stop counting, so the actions wait for each other again in order.
 The records the first run created stay: the actions are idempotent, a corrected value becomes the next version, but a corrected

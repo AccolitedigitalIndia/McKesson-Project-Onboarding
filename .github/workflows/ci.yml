@@ -44,6 +44,7 @@ jobs:
           - { check: typecheck (database), run: "pnpm typecheck:db", projects: "packages/python/mckesson-onboard-db" }
           - { check: typecheck (session-core), run: "pnpm typecheck:session", projects: "packages/python/mckesson-onboard-session-core" }
           - { check: typecheck (authz-core), run: "pnpm typecheck:authz", projects: "packages/python/mckesson-onboard-authz-core" }
+          - { check: typecheck (kafka), run: "pnpm typecheck:kafka", projects: "packages/python/mckesson-onboard-kafka" }
           - { check: typecheck (session-login), run: "pnpm typecheck:login", projects: "packages/python/mckesson-onboard-session-login" }
           - { check: typecheck (integration-core), run: "pnpm typecheck:integration", projects: "packages/python/mckesson-onboard-3party-integration-core" }
           - { check: typecheck (integration-storage), run: "pnpm typecheck:blob", projects: "packages/python/blob-storage/mckesson-onboard-3party-integration-storage,packages/python/mckesson-onboard-3party-integration-core" }
@@ -78,7 +79,7 @@ jobs:
           - { module: timer-listener, run: "pnpm turbo run test --filter=@mckesson/timer-listener", projects: "services/mckesson-onboard-timer-listener" }
           - { module: rules, run: "pnpm turbo run test --filter=@mckesson/onboard-rules", projects: "services/mckesson-onboard-rules" }
           - { module: mcp, run: "pnpm turbo run test --filter=@mckesson/onboard-mcp && pnpm test:mcp", projects: "services/mckesson-onboard-mcp" }
-          - { module: python libraries, run: "pnpm db:test && pnpm test:session && pnpm test:authz && pnpm test:login && pnpm test:integration && pnpm test:blob && pnpm test:wf", projects: "packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-3party-integration-core,packages/python/blob-storage/mckesson-onboard-3party-integration-storage,packages/python/mckesson-onboard-workflow-engine" }
+          - { module: python libraries, run: "pnpm db:test && pnpm test:session && pnpm test:authz && pnpm test:kafka && pnpm test:login && pnpm test:integration && pnpm test:blob && pnpm test:wf", projects: "packages/python/mckesson-onboard-kafka,packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-3party-integration-core,packages/python/blob-storage/mckesson-onboard-3party-integration-storage,packages/python/mckesson-onboard-workflow-engine" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -237,6 +238,41 @@ jobs:
       - name: Run
         run: ${{ matrix.run }}
 
+  # The Kafka code against a real broker: the shared package's source, publisher and replay, and the ingest
+  # of the workflow runner end to end (commit offsets, dead letters, staying in the group, a rebalance during a
+  # retry). A scripted fake cannot show what Kafka does, so these cannot be unit tests. The broker is a throwaway
+  # single-node KRaft one (the image's default listener is localhost:9092).
+  integration-kafka:
+    name: "integration tests: kafka"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      kafka:
+        image: apache/kafka:3.9.0
+        ports:
+          - 9092:9092
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+          --health-start-period 15s
+    env:
+      KAFKA_TEST_BOOTSTRAP: localhost:9092
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/setup-repo
+        with:
+          python-projects: packages/python/mckesson-onboard-kafka,services/mckesson-onboard-workflow-runner,packages/python/mckesson-onboard-db
+
+      - name: The Kafka package
+        run: pnpm test:kafka:int
+
+      - name: The runner's ingest
+        working-directory: services/mckesson-onboard-workflow-runner
+        run: poetry run pytest -q itests/test_ingest_kafka.py
+
   build:
     name: builds
     runs-on: ubuntu-latest
@@ -256,7 +292,7 @@ jobs:
   verify:
     name: pnpm verify
     if: always()
-    needs: [changes, static, unit, integration, integration-db, build]
+    needs: [changes, static, unit, integration, integration-kafka, integration-db, build]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed
@@ -264,7 +300,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           bad=0
-          for job in changes static unit integration build; do
+          for job in changes static unit integration integration-kafka build; do
             result=$(jq -r --arg j "$job" '.[$j].result' <<<"$NEEDS")
             echo "$job: $result"
             [ "$result" = success ] || bad=1

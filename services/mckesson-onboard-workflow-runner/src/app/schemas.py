@@ -8,7 +8,7 @@ the listener only checks it and stores it. So nothing here depends on how a sour
 
     {
       "event_type": "salesforce.opportunity.secure_voc",   # a config.event_definition
-      "dedupe_key": "salesforce:evt-90611",                # the sender's id: accepted once
+      "dedupe_key": "salesforce:salesforce.opportunity.secure_voc:006-4411",  # accepted once
       "occurred_at": "2026-11-28T09:30:00Z",               # optional: when, at the source
       "subject": {"opportunity_id": "006-4411"},           # which onboarding: exactly one of three
       "status": "approved",                                # only if the event type has statuses

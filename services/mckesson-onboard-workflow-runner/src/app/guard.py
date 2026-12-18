@@ -26,7 +26,9 @@ from authz_core import Caller, Interceptor
 from fastapi import Request
 from mckesson_logging import AccessDenied, get_logger
 
+from app.callers import EVENT_SOURCE
 from app.errors import ApiError
+from app.event_source_oidc import EventSourceOidc, is_event_source_token
 
 log = get_logger(__name__)
 
@@ -49,6 +51,13 @@ class ServiceTokenResolver:
             # No route of this service is for a user (nothing declares @requires): never an allow.
             log.error("access_denied", reason="user_route_not_supported", route=route)
             raise AccessDenied(logged=True)
+        oidc: EventSourceOidc | None = getattr(request.app.state, "event_source_oidc", None)
+        authorization = request.headers.get("authorization", "")
+        if oidc is not None and authorization[:7].lower() == "bearer ":
+            if await is_event_source_token(oidc, authorization[7:].strip()):
+                return replace(TRUSTED_CALLER, service_name=EVENT_SOURCE)
+            log.warning("auth_refused", reason="access_token_rejected", route=route)
+            raise ApiError(401, "unauthorized", "A valid service token is required")
         expected: dict[str, str] = request.app.state.service_tokens
         if not expected:
             log.error("auth_refused", reason="service_token_unconfigured", route=route)
