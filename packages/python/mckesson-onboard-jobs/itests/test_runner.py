@@ -73,8 +73,10 @@ async def test_a_failed_job_is_recorded_without_its_message(factory: Factory) ->
 
 
 async def test_a_failure_does_not_stop_the_next_run(factory: Factory) -> None:
+    # the second run starts a day later: with the same start time the order of the two rows would
+    # depend on their random uids
     await run_job(factory, "job", broken, {}, clock=clock)
-    await run_job(factory, "job", counted, {}, clock=clock)
+    await run_job(factory, "job", counted, {}, clock=lambda: T0 + timedelta(days=1))
 
     first, second = await runs(factory, "job")
     assert (first.status, second.status) == ("failed", "succeeded")
