@@ -9,9 +9,11 @@ from __future__ import annotations
 import uuid
 
 import httpx
+import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.callers import BFF_CUSTOMER, EVENT_SOURCE
+from app.errors import ApiError
 from app.repository.intake import IntakeRepository
 from itests.helpers import (  # noqa: F401  (fixtures)
     build_client,
@@ -385,6 +387,22 @@ async def bounce_events(db: AsyncConnection, case: str) -> int:  # noqa: F811
     return int(found[0][0])
 
 
+async def stray_bounce(db: AsyncConnection, event_id: str) -> uuid.UUID:  # noqa: F811
+    """A contact no case waits on, whose bounce is on record and older than any other."""
+    user = uuid.uuid4()
+    email = f"stray-{user}@example.test"
+    await db.exec_driver_sql(
+        'INSERT INTO onboard."user" (uid, user_type, email, display_name) '
+        f"VALUES ('{user}', 'external', '{email}', 'Stray')"
+    )
+    await db.exec_driver_sql(
+        "INSERT INTO onboard.user_addon_info (user_uid, okta_login, invitation_bounced_at, "
+        f"invitation_bounce_event_id) VALUES ('{user}', '{email}', "
+        f"now() - interval '1 day', '{event_id}')"
+    )
+    return user
+
+
 async def reconcile(db: AsyncConnection) -> int:  # noqa: F811
     from app.runtime.actions import default_factory as event_actions
     from app.runtime.bounces import reconcile_bounces
@@ -451,6 +469,52 @@ async def test_a_bounce_cleared_by_a_later_send_is_not_passed_on(
     await reconcile(db)
 
     assert await bounce_events(db, case) == 0
+
+
+async def test_a_long_list_of_old_bounces_does_not_hide_a_newer_one(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pages of one contact: the oldest bounce is a contact no case waits on, and the newer one
+    behind it is still reached."""
+    from app.runtime import bounces
+
+    monkeypatch.setattr(bounces, "BATCH", 1)
+    await stray_bounce(db, "evt-page-old")
+    case = await released(client, db, "bnc-p1")
+    await record_bounce(db, await contact_of(db, case), "evt-page-new")
+
+    await reconcile(db)
+
+    assert await bounce_events(db, case) == 1
+
+
+async def test_a_contact_that_fails_does_not_stop_the_others(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stray contact with an older bounce comes first and fails; the real one is still done."""
+    from app.runtime import bounces
+
+    case = await released(client, db, "bnc-f1")
+    await record_bounce(db, await contact_of(db, case), "evt-fail-2")
+    bad_user = await stray_bounce(db, "evt-fail-1")
+    real = bounces.raise_bounce
+
+    async def flaky(repo, factory, *, user_uid, **rest):  # type: ignore[no-untyped-def]
+        if user_uid == bad_user:
+            raise ApiError(422, "unknown_event_type", "x")
+        return await real(repo, factory, user_uid=user_uid, **rest)
+
+    monkeypatch.setattr(bounces, "raise_bounce", flaky)
+
+    assert await reconcile(db) >= 1
+
+    assert await bounce_events(db, case) == 1
 
 
 async def test_a_case_that_is_past_step_2_gets_no_late_bounce(

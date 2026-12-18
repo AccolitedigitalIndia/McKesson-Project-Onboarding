@@ -233,8 +233,8 @@ def test_a_bounce_without_a_time_is_not_passed(
     assert "no_occurred_at" in caplog.text
 
 
-@pytest.mark.parametrize("environment", ["dev", "qa"])
-def test_dev_and_qa_refuse_to_start_without_the_runner_settings(
+@pytest.mark.parametrize("environment", ["dev", "qa", "stage", "uat", "dev-2", "prd", ""])
+def test_every_environment_but_prod_refuses_to_start_without_the_runner_settings(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
     """Where the runner runs, a bounce that cannot be passed on is a reason to stop."""
@@ -255,12 +255,11 @@ def test_dev_and_qa_refuse_to_start_without_the_runner_settings(
         assert_bounce_forwarding_configured()
 
 
-@pytest.mark.parametrize("environment", ["production", "prod", "stage", ""])
+@pytest.mark.parametrize("environment", ["production", "prod"])
 def test_production_starts_without_the_runner_settings_and_says_so(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, environment: str
 ) -> None:
-    """No runner runs in production yet: the customer sign-in must not stop for a bounce. An
-    unset ENVIRONMENT counts as production."""
+    """No runner runs in production yet: the customer sign-in must not stop for a bounce."""
     from app.boot_checks import assert_bounce_forwarding_configured
 
     monkeypatch.setenv("ENVIRONMENT", environment)

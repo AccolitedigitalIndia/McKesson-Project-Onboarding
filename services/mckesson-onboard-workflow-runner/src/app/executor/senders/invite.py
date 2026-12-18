@@ -47,7 +47,7 @@ from app.adapters.base import ADAPTER_ROLE, ADAPTER_USER_TYPE
 from app.contact_names import person_names
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
-from app.invitation_client import InvitationClient, InvitationServiceError
+from app.invitation_client import InvitationClient, InvitationServiceError, InviteResult
 from app.repository.intake import IntakeRepository
 from app.repository.parameters import whole_number
 from app.repository.tasks import TaskRepository
@@ -61,6 +61,9 @@ INVITATION_SENT = "INVITATION_SENT"
 # invited by the invitation service when the first invitation goes out.
 PENDING_APPROVAL = "pending_approval"
 INVITED = "invited"
+# What the invitation service answers (409) to a first invitation for an address that is already a
+# member of the tenant and invited: here it means the earlier attempt's email went out.
+ALREADY_MEMBER = "already_member"
 # The event that says the invitation was sent: S21 waits for it. Raised by the invitation service
 # once it is connected (TODO(invitation)); until then by the task a person completes, or the mock.
 INVITATION_SENT_EVENT = "okta.invitation.sent"
@@ -165,18 +168,26 @@ class InviteUserSender(ActionSender):
         after a temporary failure, a resend, a corrected bounce) finds them ``invited`` and is
         ``POST /invitationService/resend``.
 
-        The choice is made from the contact's status when the send starts, so a repeat of a send
-        that already reached the service (its answer was lost, or this transaction failed after
-        it) takes the resend branch. That is safe because both calls carry the row's idempotency
-        key and the invitation service remembers a key that already sent the email: the repeat
-        gets the first answer and no second email goes out (``app/idempotency.py`` there; it is
-        in that process's memory, so one replica until it moves to a shared store).
+        The choice is made from the contact's status when the send starts, with one exception: a
+        **retry of the first invitation**. If the first attempt reached the service and its answer
+        was lost, the contact is already ``invited`` and a resend would email them a second time
+        (the service's idempotency memory is in its process, so it cannot be relied on across a
+        restart or a replica). So a retry (``retry_count`` > 0) of a row that is the first
+        invitation of the tenant (no earlier ``invite_user`` row is done) repeats the **first**
+        call. The service answers it from the durable state of the contact: still without an
+        Okta status (the Okta call failed): it delivers; with one (the email went out): 409
+        ``already_member``, which here means the invitation was already sent, so the event is
+        raised and nothing is emailed again.
         """
         email, status, display_name = await self._primary_contact(ctx)
         # the name Step 1 recorded, so Okta and the activation email use it (not "Test User")
         first_name, last_name = person_names(display_name, email)
+        retry_of_first = (
+            status == INVITED and ctx.item.retry_count > 0 and not await self._invited_before(ctx)
+        )
+        already_sent = False
         try:
-            if status == PENDING_APPROVAL:
+            if status == PENDING_APPROVAL or retry_of_first:
                 result = await client.invite(
                     email=email,
                     tenant_uid=ctx.item.tenant_uid,
@@ -196,11 +207,20 @@ class InviteUserSender(ActionSender):
                 # signed up already, or disabled: there is nobody to invite
                 raise PermanentFailure(f"the primary contact is {status}: nothing to send")
         except InvitationServiceError as exc:
-            if exc.retryable:
+            if retry_of_first and exc.code == ALREADY_MEMBER:
+                already_sent = True  # the earlier attempt's email went out; its answer was lost
+                result = InviteResult(had_account=False)
+                log.info(
+                    "invitation_already_sent",
+                    onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                    tenant_uid=str(ctx.item.tenant_uid),
+                )
+            elif exc.retryable:
                 raise  # a failed attempt: the executor tries again later
-            raise PermanentFailure(
-                f"the invitation service refused the invitation: {exc.code}"
-            ) from None
+            else:
+                raise PermanentFailure(
+                    f"the invitation service refused the invitation: {exc.code}"
+                ) from None
         if result.had_account:
             log.warning(
                 "invitation_not_sent",
@@ -225,10 +245,23 @@ class InviteUserSender(ActionSender):
             result=INVITATION_SENT,
             mock=False,
             link_lifetime_hours=hours,
-            call="first" if status == PENDING_APPROVAL else "resend",
+            call="resend" if status == INVITED and not retry_of_first else "first",
+            already_sent=already_sent,
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
             tenant_uid=str(ctx.item.tenant_uid),
         )
+
+    async def _invited_before(self, ctx: SendContext) -> bool:
+        """Has an earlier ``invite_user`` row of this tenant been done? Then this row is not the
+        tenant's first invitation but a resend, and a retry of it is a resend again."""
+        found = await ctx.session.execute(
+            text(
+                "SELECT 1 FROM runtime.outbox_action WHERE action_type = 'invite_user' "
+                "AND tenant_uid = :t AND status = 'done' AND uid <> :u LIMIT 1"
+            ),
+            {"t": ctx.item.tenant_uid, "u": ctx.item.uid},
+        )
+        return found.first() is not None
 
     async def _raise_sent(self, ctx: SendContext, description: str) -> None:
         """The event S21 waits for, through the event door, in the executor's transaction (so the

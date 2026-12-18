@@ -15,8 +15,11 @@ mistake. The key is the caller's opaque id; the address is kept only as a hash. 
 
 Limit: the memory is in this process. A restart forgets it, and with several replicas a repeat
 that lands on another one is not recognised (at worst a second email, as before this existed).
-Move it to a store the replicas share (the user-service's database) before running more than one
-replica.
+The runner does not depend on this memory for the case that matters most: a retry of the *first*
+invitation repeats the first call (not a resend), and the service answers it from the contact's
+durable state (no Okta status: deliver; an Okta status: 409 ``already_member``, "already sent").
+A repeated *resend* is still protected only by this memory: move it to a store the replicas share
+(the user-service's database) before running more than one replica.
 """
 
 from __future__ import annotations

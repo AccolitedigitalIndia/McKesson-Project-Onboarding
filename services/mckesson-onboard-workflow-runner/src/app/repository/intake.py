@@ -296,10 +296,18 @@ class IntakeRepository:
         )
         return result.first() is not None
 
-    async def bounced_contacts(self, limit: int) -> list[tuple[uuid.UUID, str, datetime]]:
+    async def bounced_contacts(
+        self, limit: int, after: tuple[datetime, uuid.UUID] | None = None
+    ) -> list[tuple[uuid.UUID, str, datetime]]:
         """The contacts whose invitation bounce is on record and not cleared by a later send:
         (user, Okta event id, when it bounced), oldest first. A person who has been sent a new
-        invitation since (the BFF's record is cleared then) is not listed."""
+        invitation since (the BFF's record is cleared then) is not listed. ``after`` is the
+        (bounced at, user) of the last contact of the page before: the next page starts past it,
+        so a long list is read to its end and a pass never re-reads the same oldest ones."""
+        keyset = "AND (a.invitation_bounced_at, a.user_uid) > (:at, :uid) " if after else ""
+        params: dict[str, object] = {"n": limit}
+        if after:
+            params.update(at=after[0], uid=after[1])
         found = await self.session.execute(
             text(
                 "SELECT a.user_uid, a.invitation_bounce_event_id, a.invitation_bounced_at "
@@ -308,9 +316,10 @@ class IntakeRepository:
                 "AND a.invitation_bounce_event_id IS NOT NULL "
                 "AND (a.invitation_bounce_cleared_at IS NULL "
                 "OR a.invitation_bounce_cleared_at < a.invitation_bounced_at) "
+                f"{keyset}"
                 "ORDER BY a.invitation_bounced_at, a.user_uid LIMIT :n"
             ),
-            {"n": limit},
+            params,
         )
         return [(r[0], str(r[1]), r[2]) for r in found]
 

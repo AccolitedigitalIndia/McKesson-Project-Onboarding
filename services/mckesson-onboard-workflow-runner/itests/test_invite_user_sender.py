@@ -341,3 +341,77 @@ async def test_the_name_is_never_logged(
 ) -> None:
     await sent_body(world, await world.case())
     assert "Amit" not in caplog.text and "Patel" not in caplog.text
+
+
+# ---------------------------------------------------- a retry of the first invitation
+async def _retry_after_a_lost_answer(world: World, uid: uuid.UUID) -> None:
+    """The first attempt reached the service and its answer was lost: the row is `failed` once."""
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "UPDATE runtime.outbox_action SET status = 'failed', retry_count = 1, "
+            f"next_attempt_at = now() - interval '1 second' WHERE uid = '{uid}'"
+        )
+
+
+@pytest.mark.parametrize("contact", ["invited"], indirect=True)
+async def test_a_retry_of_the_first_invitation_repeats_the_first_call_not_a_resend(
+    world: World, contact: str
+) -> None:
+    """The contact is `invited` because the first attempt got through; a resend would email them
+    again. The first call is repeated, and the service's 409 `already_member` says it went out."""
+    case = await world.case()
+    uid = await invite_row(world, case)
+    await _retry_after_a_lost_answer(world, uid)
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(409, json={"detail": {"code": "already_member", "message": "x"}})
+
+    await run(world, services_for(handler))
+
+    assert paths == ["/invitationService"], "never /resend"
+    assert (await row(world, uid))["status"] == "done"
+    assert [e for e in await events(world, case) if e[0] == SENT] == [(SENT, None)]
+
+
+@pytest.mark.parametrize("contact", ["invited"], indirect=True)
+async def test_a_retry_of_the_first_invitation_that_never_reached_okta_is_delivered(
+    world: World, contact: str
+) -> None:
+    case = await world.case()
+    uid = await invite_row(world, case)
+    await _retry_after_a_lost_answer(world, uid)
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return accepted()(request)
+
+    await run(world, services_for(handler))
+
+    assert paths == ["/invitationService"]
+    assert (await row(world, uid))["status"] == "done"
+
+
+@pytest.mark.parametrize("contact", ["invited"], indirect=True)
+async def test_a_retry_of_a_resend_is_still_a_resend(world: World, contact: str) -> None:
+    """An earlier invitation of the tenant is done: this row is a resend, and so is its retry."""
+    case = await world.case()
+    earlier = await invite_row(world, case)
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            f"UPDATE runtime.outbox_action SET status = 'done' WHERE uid = '{earlier}'"
+        )
+    uid = await invite_row(world, case)
+    await _retry_after_a_lost_answer(world, uid)
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, json={})
+
+    await run(world, services_for(handler))
+
+    assert paths == ["/invitationService/resend"]
+    assert (await row(world, uid))["status"] == "done"

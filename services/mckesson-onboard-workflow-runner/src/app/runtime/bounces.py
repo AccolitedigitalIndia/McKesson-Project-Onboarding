@@ -64,27 +64,48 @@ async def raise_bounce(
 
 async def reconcile_bounces(sessions: Sessions, factory: ActionFactory) -> int:
     """Pass on every bounce that is on record and has not reached its cases. Returns how many
-    events were new (0: nothing was missed)."""
+    events were new (0: nothing was missed).
+
+    Every contact on record is looked at, a page at a time (a keyset on when they bounced and who
+    they are), so a long list of contacts that no case waits on any more never hides a newer
+    bounce. Each contact is its own savepoint: one whose events cannot be accepted (an event
+    definition problem, a bad row) is logged and skipped, and the others are still passed on.
+    """
     began = time.monotonic()
     new = 0
+    contacts_seen = 0
+    failed = 0
     async with sessions() as session:
         repo = IntakeRepository(session)
-        contacts = await repo.bounced_contacts(BATCH)
-        for user_uid, okta_event_id, occurred_at in contacts:
-            _, made = await raise_bounce(
-                repo,
-                factory,
-                user_uid=user_uid,
-                okta_event_id=okta_event_id,
-                occurred_at=occurred_at,
-            )
-            new += made
-        await session.commit()
-    if new:
+        after: tuple[datetime, uuid.UUID] | None = None
+        while True:
+            page = await repo.bounced_contacts(BATCH, after)
+            for user_uid, okta_event_id, occurred_at in page:
+                try:
+                    async with session.begin_nested():
+                        _, made = await raise_bounce(
+                            repo,
+                            factory,
+                            user_uid=user_uid,
+                            okta_event_id=okta_event_id,
+                            occurred_at=occurred_at,
+                        )
+                except Exception:  # rolled back to its savepoint; the others go on
+                    failed += 1
+                    log.exception("bounce_reconcile_contact_failed", user_uid=str(user_uid))
+                    continue
+                new += made
+            contacts_seen += len(page)
+            await session.commit()
+            if len(page) < BATCH:
+                break
+            after = (page[-1][2], page[-1][0])
+    if new or failed:
         log.info(
             "invitation_bounces_reconciled",
-            contacts=len(contacts),
+            contacts=contacts_seen,
             new=new,
+            failed=failed,
             duration_ms=round((time.monotonic() - began) * 1000, 2),
         )
     return new

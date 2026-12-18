@@ -29,21 +29,23 @@ def assert_customer_isolation_configured() -> None:
         )
 
 
-# The deployed environments where a workflow runner runs (the runner's own list, the staff app's
-# Workflow Runner, is local, dev and qa). Only there is a bounce a reason to stop the app.
-RUNNER_ENVIRONMENTS = ("dev", "qa")
+# The only deployed environments that have no workflow runner yet (values-prod.yaml sets
+# `environment: prod`). Everywhere else outside local the runner settings are required, so a name
+# nobody listed (stage, uat, dev-2, a typo, or an unset ENVIRONMENT) fails closed.
+RUNNERLESS_ENVIRONMENTS = ("prod", "production")
 
 
 def assert_bounce_forwarding_configured() -> list[str]:
     """Check the runner settings a bounced invitation needs (AC6); return the ones that are missing.
 
     Without ``WORKFLOW_RUNNER_URL`` and ``WORKFLOW_RUNNER_TOKEN`` every bounce would be dropped
-    with only a log line, and Okta never sends it again. In ``dev`` and ``qa``, where the runner
-    runs, that is a reason to refuse to start. Anywhere else outside ENVIRONMENT=local (production,
-    or an unset ENVIRONMENT, which counts as production) no runner runs yet, and the customer
-    sign-in must not stop for a bounce that cannot be forwarded: an ERROR names the missing
+    with only a log line, and Okta never sends it again. Outside ENVIRONMENT=local that is a
+    reason to refuse to start, for every environment except the named runner-less ones
+    (``RUNNERLESS_ENVIRONMENTS``: production, which has no runner yet and whose customer sign-in
+    must not stop for a bounce that cannot be forwarded). There an ERROR names the missing
     settings, and each dropped bounce is logged with its Okta event id (``bounce_not_forwarded``).
-    The URL has no default, so it cannot point at localhost by mistake.
+    An unset or unknown ENVIRONMENT is refused. The URL has no default, so it cannot point at
+    localhost by mistake.
     """
     if is_development_env():
         return []
@@ -55,10 +57,10 @@ def assert_bounce_forwarding_configured() -> list[str]:
     if not missing:
         return []
     environment = os.getenv("ENVIRONMENT", "").strip().lower()
-    if environment in RUNNER_ENVIRONMENTS:
+    if environment not in RUNNERLESS_ENVIRONMENTS:
         raise RuntimeError(
-            f"{missing[0]} must be set in {environment}: without it a bounced invitation "
-            "cannot be passed to the workflow runner."
+            f"{missing[0]} must be set in {environment or 'an unset ENVIRONMENT'}: without it a "
+            "bounced invitation cannot be passed to the workflow runner."
         )
     log.error("bounce_forwarding_not_configured", missing=missing, environment=environment)
     return missing
