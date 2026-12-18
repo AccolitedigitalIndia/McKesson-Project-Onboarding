@@ -45,11 +45,12 @@ services:
       LOG_FORMAT: json
       SERVICE_NAME: workflow-runner
       # An Admin runs a workflow end to end from the staff app's /wf-runner (bff-internal WF_RUNNER_UI), so the
-      # controller and the executor are on. The adapters are "manual" (an action waits for a person in the runner to
-      # complete it) and the business rules are the built-in mocks; the one call that leaves the cluster is the NPI
+      # controller runs on Temporal once values-workflow-temporal-dev.yaml is added (ADR-0010: the consumer, the
+      # executor and the scheduler were removed). The adapters are "manual" (an action waits for a person in the runner
+      # to complete it) and the business rules are the built-in mocks; the one call that leaves the cluster is the NPI
       # registry lookup (NPI_MODE below).
-      WORKER_CONSUMER_ENABLED: "true"
-      WORKER_EXECUTOR_ENABLED: "true"
+      # This base file starts the worker with the HTTP side only; add values-workflow-temporal-dev.yaml (WORKER_ENGINE:
+      # temporal) once a Temporal server is reachable, or nothing is evaluated or sent.
       WORKER_ADAPTERS: manual
       WORKER_RULES: mock
       # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the

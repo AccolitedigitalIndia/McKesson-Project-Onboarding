@@ -238,22 +238,32 @@ get an event on each.
 
 ## How the API triggers the controller: signal, then scan
 
-The API does not call the controller. It **sends a signal**, and the controller **scans the inbox table**.
+The API does not call the controller. It **sends a signal**, and the bridge **wakes the case's workflow**.
+
+> **Temporal drives the cases (ADR-0010).** The inbox consumer (`run_consumer`), the action executor
+> (`run_executor`) and the scheduler (`run_scheduler`), with `WORKER_CONSUMER_ENABLED`, `WORKER_EXECUTOR_ENABLED`
+> and `WORKER_SCHEDULER_ENABLED`, were removed in phase 10 of the Temporal plan; setting one to `true` stops the
+> start-up with an error. `WORKER_ENGINE=temporal` starts the workflows. What the old sections below call "the
+> consumer" or "the executor" is now an activity of the case's workflow: `evaluate_and_apply` (the same
+> `evaluate_onboarding`, in the same row-locked transaction), `execute_action` (the same `execute_one` and senders),
+> `deliver_scheduled_event` (the same `accept_event`). `scan_inbox`, `scan_outbox` and `deliver_due` remain as
+> one-shot drivers for tests and operations. Code: `app/temporal/`.
 
 ```
 POST /events -> stores the event in runtime.event_inbox -> pg_notify('workflow_inbox')   (the signal)
                                                                   |
-InboxSignal  (one dedicated LISTEN connection) --------------------+--> sets a flag
+InboxSignal  (one dedicated LISTEN connection) --------------------+--> bridge.run_bridge
                                                                   |
-run_consumer (waits on the flag, or on a timer) --> scan_inbox --> claim_next (row lock) --> handler --> commit
+bridge: cases with a new event --> wake_case (signal-with-start) --> OnboardingWorkflow
+        --> evaluate_and_apply (row lock, handler, commit) --> execute_action per queued row, timers per scheduled event
 ```
 
 | Part | |
 |---|---|
 | `channels.py` | the channel name, `workflow_inbox`, shared by the sender and the receiver |
 | `runtime/inbox_signal.py` | `InboxSignal`: listens on its own connection (outside the pool) and turns any signal into one flag |
-| `runtime/inbox.py` | `scan_inbox`: claims one due onboarding at a time, reads its new events, calls the handler, commits, repeats until nothing is due. `run_consumer`: scan, wait for a signal or the timer, scan again |
-| `main.py` | starts the consumer in the same process when `WORKER_CONSUMER_ENABLED=true` |
+| `runtime/inbox.py` | `scan_inbox`: claims one due onboarding at a time, reads its new events, calls the handler, commits, repeats until nothing is due (a one-shot driver). `evaluate_case`: the same for one named onboarding, called by the `evaluate_and_apply` activity |
+| `main.py` | starts the Temporal worker and the bridge in the same process when `WORKER_ENGINE=temporal` |
 
 - **The signal carries no data.** The receiver ignores the message and reads the table, so a signal that is
   lost, duplicated or late costs a delay, never an event.
@@ -267,7 +277,7 @@ run_consumer (waits on the flag, or on a timer) --> scan_inbox --> claim_next (r
 - **If an event arrives while an onboarding is being evaluated**, the controller sends the signal again when it
   finishes, so the event does not wait for the timer.
 - **It can run in this process or in another.** The signal is a Postgres NOTIFY, so the API and the controller can
-  be separate processes (or hosts). The lock is in the database, so several consumers are safe.
+  be separate processes (or hosts). The lock is in the database, so several workers are safe.
 
 ### The handler (the evaluation) and what the scanner checks
 
@@ -294,9 +304,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 |---|---|
 | `WORKER_ADAPTERS` | `off` (default), `simulated` or `manual`: which adapters the executor can call (see "The adapters") |
 | `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
-| `WORKER_EXECUTOR_ENABLED` | default `false`. `true` starts the action executor in this process (see "The action executor"). Also `EXECUTOR_FALLBACK_SECONDS` (30) and `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300) |
-| `WORKER_SCHEDULER_ENABLED` | default `true` (`false` when `ENVIRONMENT=local`). `true` starts the scheduled-event carrier in this process: every `SCHEDULER_INTERVAL_SECONDS` (30) it delivers the reminders and expiries that are due and logs `scheduled_events_overdue` (still `scheduled` more than `SCHEDULER_OVERDUE_GRACE_SECONDS`, 300, past due) and `scheduled_events_failed_waiting` (set aside as `failed`) as warnings, which is what an alert watches. Without it no reminder or SLA expiry ever fires, so do not set it to `false` in a deployed environment. A `failed` row is never retried by the worker: the alert repeats every 15 minutes (`SCHEDULER_ALERT_SECONDS`) until someone sets the row back to `scheduled` (or `cancelled`) by hand. Several workers may run it (a row is delivered once) |
-| `WORKER_CONSUMER_ENABLED` | default `false`. `true` starts the Postgres listener and the inbox consumer in this process; each claimed onboarding is evaluated (see "The controller slice") |
+| `WORKER_ENGINE` | `temporal` starts the workflows, the bridge and the activities in this process (unset: HTTP only; `WORKER_TEMPORAL_ENABLED=true` does the same). `legacy` and the old loop flags are refused. `TEMPORAL_ADDRESS` (`localhost:7233`), `TEMPORAL_NAMESPACE` (`default`), `TEMPORAL_TASK_QUEUE` (`onboarding`), `TEMPORAL_UI_URL` (link on the runner page), `TEMPORAL_TLS` with `TEMPORAL_TLS_CA_FILE`, `TEMPORAL_TLS_CERT_FILE`, `TEMPORAL_TLS_KEY_FILE` (mutual TLS) or `TEMPORAL_API_KEY` (Cloud), `TEMPORAL_ADOPT_ON_START` (default true: wake every open case at start). `EXECUTOR_SEND_TIMEOUT_SECONDS` (60) bounds one send. Retry limit and back-off come from `outbox_max_attempts` and `outbox_retry_base_seconds`. Local server: `temporal server start-dev`. See `infra/devops/docs/temporal-operations.md` |
 | `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below); the service refuses to start unless `ENVIRONMENT=local` |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
@@ -405,13 +413,13 @@ It is triggered the way the controller is:
 
 1. **Signal.** When an evaluation queued actions, the controller sends `pg_notify('workflow_outbox')` in the same
    transaction (`notify_outbox`), so it is delivered when that transaction commits.
-2. **Scan.** `run_executor` wakes on the signal, or on a timer if none came (`EXECUTOR_FALLBACK_SECONDS`, 30). The
-   signal is only a hint and can be lost; the timer guarantees a row is found, and it is what finds a *failed* row
-   whose backoff has passed (time passing is not an event).
+2. **Wake.** (Historical: `run_executor` is removed.) Now the workflow's `evaluate_and_apply` returns the ids of the
+   rows to send and the workflow runs one `execute_action` per row; Temporal's retry back-off finds a *failed* row
+   again (time passing is not an event).
 3. **Claim and send.** `scan_outbox` claims one due row at a time (`FOR UPDATE SKIP LOCKED`, in its own short
    transaction: the row becomes `processing` with `claimed_at` and `claimed_by`, and the lock is released), sends it
    with the sender of its type, and repeats until nothing is due. Several executors are safe. A row left
-   `processing` by an executor that died is claimed again after `EXECUTOR_CLAIM_TIMEOUT_SECONDS` (300).
+   `processing` by a worker that died is claimed again after twice `EXECUTOR_SEND_TIMEOUT_SECONDS` (120).
 
 **Factory of senders** (`executor/`): the same pattern as the prerequisite actions. A sender is a class that declares
 its `action_type` and the `payload_model` its payload must fit, and does its work in `send`; the `SenderFactory` picks
@@ -598,6 +606,75 @@ For the contact-approval step (S21) the seed gives its `create_task` action `"on
 `contact_approval = approved` is recorded and the controller finishes S21 on its next evaluation. Rejecting, claiming
 and cancelling a task have no API yet.
 
+## Flow v2.1, Steps 4 to 7 (draft definition)
+
+Built in `itests/db/v2/100_workflow_v2.sql` (a draft until it is frozen into a release) and tested in
+`itests/test_step4_documents.py`, `test_step5_team_review.py` and `test_step6_7_first_order.py`.
+
+* **Step 4, documents.** Each document of the intake set is a task for the customer (upload) and, once the upload
+  scans clean and is checked, a task of its own for the team that owns the document type
+  (`config.document_type.owner_role`): **Valid**, or **Not valid** with a note, which asks the customer again. The set is a
+  placeholder until the document catalogue (open item Q3) exists. The decision is `workflow_engine/documents.py`.
+* **Step 5, team review.** Credit, MDM, GPO enrollment, Manufacturer Declaration, Technology and Customer Success each
+  start on their own fact (`<function>_start`) and report with `command_center.<function>.reported` (green, failed,
+  exception, restarted), recorded as the decision `<function>_function`. A failure is a task for the team lead
+  (Terminate / Restart with a reason / Return to onboarding), a problem a task for the case owner. A restart is a new
+  version of the decision, so the function's task is asked again (`generation_of`). The gate to Step 6 is Credit and MDM
+  green and the pricing loaded; Technology, GPO and Customer Success never block. The credit override of a decline is
+  `credit_decline_override_enabled` (a `customer_type_in` fact, empty: off everywhere).
+* **Steps 6 and 7.** MDM confirms the lift; a refusal is a new task naming what is missing; the unlock
+  (`salesforce.unlock_account`, a mock) is sent once; E17 records it. The test order, the E18 rejection and fix, the first
+  order (E27), the 10 day support period and the hand-over follow. 30 days with no first order tells the lead only.
+  The timers are literals in the definition (like Step 2's), not parameters.
+* **Not built:** the customer's "place the first order" task (no way yet to close a task by an event), the Credit and MDM
+  SLA clocks (configure them with task clocks), the HIBCC event of a missing HIN, the case status names (Ready to order,
+  Onboarding_success) and the DocuSign signing that makes the paperwork "signed".
+
+## Task clocks: a deadline on one task
+
+An author puts a deadline on **one task** of a step, and says what happens when it runs out. Step-level SLA rules
+(`app/sla_rules.py`) put a reminder or expiry on a whole step; a task clock is on a single `create_task` action.
+
+```
+PUT    /configurator/steps/{id}/task-clocks/{name}     make or replace a clock (a draft version only)
+GET    /configurator/steps/{id}/task-clocks            the clocks of a step, read back
+DELETE /configurator/steps/{id}/task-clocks/{name}     remove one
+```
+
+```json
+{
+  "task_position": 30,
+  "after": "48 hours",
+  "calendar": "business_us",
+  "escalation": {
+    "role": "onboarding.team_lead",
+    "title": "Sales review is overdue: decide what to do",
+    "answers": [
+      {"status": "cancel", "label": "Cancel the case", "event": "command_center.onboarding.cancelled",
+       "reason": "terminated_by_person", "requires_note": true}
+    ],
+    "clock": {"after": "24 hours", "escalation": {"role": "onboarding.manager"}}
+  }
+}
+```
+
+- `task_position` is the position of the `create_task` action in the step. `after` is an interval ("48 hours",
+  "30 minutes", "1 day 4 hours"); `calendar` is optional (working time; left out: wall-clock time).
+- **The default escalation** (when `escalation` is left out) is a task for `onboarding.team_lead` with one answer:
+  **cancel the case**. Any other answers are configuration: each answer raises its own event, so "give 24 more hours",
+  "reassign" or "release anyway" are answers that raise events the workflow already responds to.
+- **Chains.** An escalation can carry its own `clock`: Sales, then the team lead after 48 hours, then a manager after
+  24 more. At most 5 levels.
+- **How it works.** The Configurator expands the clock into ordinary actions of the step (a `schedule_event`, and an
+  `on_event` `create_task` for the escalation), so the controller has no special case. The deadline starts when the
+  task is queued and is shown as the task's `due_at`.
+- **Completing the task stops the clock** (the pending event is cancelled, so nothing escalates). **A case on hold
+  stops it** and keeps the time that was left; the resume runs it again for that time (wall-clock seconds, whatever
+  calendar counted them). **Cancelling the case ends it.**
+- Rows: `runtime.scheduled_event` with `source_kind = 'task_clock'` and status `paused` while on hold;
+  `runtime.task.clock_name`. Migration `TCLK_0001`. Tests: `tests/test_task_clocks.py`,
+  `itests/test_temporal_task_clocks.py`.
+
 ## The Workflow Runner (development only)
 
 `WORKER_TEST_UI=true` (default `false`) serves a page at `GET /test-ui` and its read APIs under `/test-ui/api`.
@@ -678,10 +755,11 @@ $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/<database>'  
 .\scripts\dev-start.ps1                     # background, waits for /ready, prints the test page link
 ```
 
-`dev-start.ps1` turns on the Workflow Runner and the consumer (`-NoConsumer` leaves the consumer off) and uses a local
+`dev-start.ps1` turns on the Workflow Runner and `WORKER_ENGINE=temporal` (`-NoTemporal` serves only HTTP; it needs a
+Temporal server at `localhost:7233`) and uses a local
 development token unless `WORKFLOW_RUNNER_TOKEN` is set. It refuses to start while 8004 is in use. Output goes to
 `logs/worker-dev.log` (git-ignored). Run `dev-stop.ps1` before every start, because an instance that is still
-running keeps its old code and its consumer keeps claiming events from the same database. One server is several
+running keeps its old code and its worker keeps taking the cases from the same database. One server is several
 `python.exe` processes; the stop script ends all of them and leaves other Python programs alone.
 
 ## Develop

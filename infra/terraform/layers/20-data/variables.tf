@@ -69,6 +69,7 @@ variable "postgresql" {
     administrator_password_version = optional(number)
     password_auth_enabled          = optional(bool, true)
     active_directory_auth_enabled  = optional(bool, false)
+    allowed_extensions             = optional(list(string))
     databases = optional(map(object({
       charset   = optional(string, "UTF8")
       collation = optional(string, "en_US.utf8")

@@ -152,6 +152,12 @@ variable "databases" {
   default = {}
 }
 
+variable "allowed_extensions" {
+  description = "Extensions the server allows (azure.extensions), upper case, for example [\"BTREE_GIST\", \"BTREE_GIN\"]. null leaves the parameter as it is."
+  type        = list(string)
+  default     = null
+}
+
 variable "diagnostics_enabled" {
   description = "Send the server's logs to Log Analytics."
   type        = bool

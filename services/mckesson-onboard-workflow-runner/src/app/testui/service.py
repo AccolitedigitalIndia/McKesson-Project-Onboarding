@@ -470,6 +470,8 @@ def _scheduled_by(code: str | None, name: str | None, kind: str, source: str | N
         return f"{step}: started the SLA clock {source}"
     if kind == "sla_rule":
         return f"{step}: SLA rule {source}"
+    if kind == "task_clock":
+        return f"{step}: the deadline of a task (task clock {source})"
     return f"{step}: a schedule_event action"
 
 
