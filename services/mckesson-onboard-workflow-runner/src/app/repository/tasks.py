@@ -54,9 +54,10 @@ class TaskRow:
     for_user_type: str | None = None
     # The choices the task is completed with, when its action named them (retry, ignore ...).
     answers: list[dict[str, Any]] | None = None
-    # The person the task was given to: by round robin when it was made, or by the department's team
-    # lead (``POST /tasks/{id}/assign``). Then it is theirs, and ``for_role`` is only who it would have
-    # gone to. None: everyone who holds the role (a department task waits in the lead's queue).
+    # The person the task was given to: by round robin when it was made, or by the department's
+    # team lead (``POST /tasks/{id}/assign``). Then it is theirs, and ``for_role`` is only who it
+    # would have gone to. None: everyone who holds the role (a department task waits in the
+    # lead's queue).
     for_user_uid: uuid.UUID | None = None
     for_user_name: str | None = None
     # The kind of department task it is (config.task_type) and how often the lead was alerted that
@@ -288,8 +289,8 @@ class TaskRepository:
         assigned_to: uuid.UUID | None = None,
     ) -> list[TaskRow]:
         """Tasks of the cases the viewer's tenant scope allows (an empty scope finds nothing, it is
-        never read as "no filter"), narrowed by their roles (``app.visibility``), optionally only those
-        given to one person."""
+        never read as "no filter"), narrowed by their roles (``app.visibility``), optionally only
+        those given to one person."""
         scope_sql, scope_params = scope_condition(viewer)
         role_sql, role_params = task_condition(viewer)
         where: list[str] = [scope_sql, role_sql]
