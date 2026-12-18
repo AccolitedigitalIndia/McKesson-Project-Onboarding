@@ -27,8 +27,11 @@ Notes:
 - **Synthetic documents only.** Files you upload are written to `playground/.uploads/<run>/`
   (git-ignored) for one run and deleted when it ends. Their contents go to Claude, as in any
   Claude Code session. Do not use real customer documents.
-- A full run is allowed `Read`, `Write` and commands that start with `python` (Bash or
-  PowerShell) and nothing else. If Claude is refused a command, the affected checks come back
+- A full run (`claude -p --permission-mode dontAsk`) may read its own upload directory and the
+  skill, write only inside its upload directory, and run only the skill's scripts
+  (`python .claude/skills/document-validation/scripts/...`). Everything else is refused. On
+  macOS and Linux the Claude Code sandbox is also on; it is not available on Windows. One run at
+  a time, and every POST needs the token of this server process (the page carries it). If Claude is refused a command, the affected checks come back
   undecided and the document is `needs_review`: the run fails safe, it does not guess.
 - The ledger is the skill's own: `.claude/document-validation/ledger.jsonl` (git-ignored). A
   second run of the same file should report `identification: from_memory`. Only the type is

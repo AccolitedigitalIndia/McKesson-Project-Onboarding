@@ -128,7 +128,8 @@ A JSON object. Every field is optional.
       [--document-number N]
     ```
     Each catalog section says which options its type takes. Leave `--type` out when the type
-    could not be identified. Pass `--document-number` only where the section says so: the script
+    could not be identified, and for a look-alike of what was stated (`invalid`, `detected_type`
+    null). A `valid` verdict always needs it. Pass `--document-number` only where the section says so: the script
     stores a keyed hash of it, never the number.
 12. **Print** the JSON result in a fenced `json` block, then the summary sentence on its own line.
 

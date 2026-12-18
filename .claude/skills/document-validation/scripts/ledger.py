@@ -111,11 +111,27 @@ def _check_date(name: str, value: str | None) -> str | None:
 
 def _load_salt(ledger_dir: Path) -> bytes:
     path = ledger_dir / SALT_NAME
-    if path.exists():
-        return bytes.fromhex(path.read_text(encoding="ascii").strip())
     ledger_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        # O_EXCL: of two processes starting together, only one creates the salt.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return _read_salt(path)
     salt = secrets.token_bytes(32)
-    path.write_text(salt.hex(), encoding="ascii")
+    with os.fdopen(fd, "w", encoding="ascii") as handle:
+        handle.write(salt.hex())
+    return salt
+
+
+def _read_salt(path: Path) -> bytes:
+    try:
+        salt = bytes.fromhex(path.read_text(encoding="ascii").strip())
+    except (OSError, ValueError) as exc:
+        raise LedgerError(
+            f"the salt file {path.name} is damaged; delete it to start a new one"
+        ) from exc
+    if len(salt) != 32:
+        raise LedgerError(f"the salt file {path.name} is damaged; delete it to start a new one")
     return salt
 
 
@@ -135,7 +151,8 @@ def read_entries(ledger_dir: Path) -> tuple[list[dict[str, Any]], list[int]]:
     damaged: list[int] = []
     if not path.exists():
         return entries, damaged
-    with open(path, encoding="utf-8") as handle:
+    # errors="replace": a truncated write must give a damaged line, not a traceback.
+    with open(path, encoding="utf-8", errors="replace") as handle:
         for number, line in enumerate(handle, start=1):
             if not line.strip():
                 continue
@@ -214,8 +231,10 @@ def record(
     _check_type(doc_type)
     if verdict not in VERDICTS:
         raise LedgerError("verdict must be valid, invalid or needs_review")
-    if verdict != "needs_review" and not doc_type:
-        raise LedgerError("a valid or invalid verdict needs --type")
+    # `valid` always has a type. `invalid` may have none: a look-alike of what was stated
+    # (detected_type null, reason type_mismatch) is recorded without one.
+    if verdict == "valid" and not doc_type:
+        raise LedgerError("a valid verdict needs --type")
     facts = {name: _check_date(name, (time_facts or {}).get(name)) for name in TIME_FACT_FIELDS}
     key = (
         identity_key(ledger_dir, doc_type, document_number)

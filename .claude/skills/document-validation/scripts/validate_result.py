@@ -41,6 +41,34 @@ COVERAGE = {
     "forward": ("projected_months", "projection_covered"),
 }
 COVERAGE_CHECKS = {check for _, check in COVERAGE.values()}
+# The time check a valid document must carry, by time model. A periodic type whose catalog
+# period is "within N days" (the brokerage statement) is checked on its date, not on coverage.
+REQUIRED_TIME_CHECK = {
+    "dated": "recent_enough",
+    "periodic": "period_covered",
+    "annual": "years_covered",
+    "forward": "projection_covered",
+}
+_PERIOD_COUNT_RE = re.compile(r"^(\d+) (?:most recent|projected)\b")
+
+
+def required_time_check(cat: Catalog, doc_type: str) -> str | None:
+    """The time check every valid document of this type must carry (None for a lifetime type)."""
+    entry = cat.types[doc_type]
+    model = entry["time_model"]
+    if model == "periodic" and not _PERIOD_COUNT_RE.match(entry["period"]):
+        return "recent_enough"
+    return REQUIRED_TIME_CHECK.get(model)
+
+
+def required_count(cat: Catalog, doc_type: str) -> int | None:
+    """How many months or years the catalog asks for, for a type that has a coverage entry."""
+    if cat.types[doc_type]["time_model"] not in COVERAGE:
+        return None
+    match = _PERIOD_COUNT_RE.match(cat.types[doc_type]["period"])
+    return int(match.group(1)) if match else None
+
+
 _FINGERPRINT_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
@@ -155,6 +183,12 @@ def _check_document(doc: Any, where: str, cat: Catalog, errors: list[str]) -> No
     if detected is not None and time_model in ALLOWED_TIME_CHECKS:
         for name in sorted((TIME_CHECKS & set(names)) - ALLOWED_TIME_CHECKS[time_model]):
             errors.append(f"{where}.checks: a {time_model} document must not have a {name} check")
+        needed = required_time_check(cat, detected)
+        if verdict == "valid" and needed is not None and needed not in names:
+            errors.append(
+                f"{where}.checks: a valid {detected} needs the {needed} check "
+                "(run it with check_dates.py)"
+            )
     elif detected is None:
         for name in sorted(TIME_CHECKS & set(names)):
             errors.append(f"{where}.checks: no time check without a detected_type ({name})")
@@ -240,6 +274,14 @@ def _check_coverage(
         required = entry.get("required")
         if not isinstance(required, int) or isinstance(required, bool) or required < 1:
             errors.append(f"{at}.required: must be a whole number, 1 or more")
+        else:
+            wanted = required_count(cat, doc_type)
+            # Annual types may need fewer years than the catalog (a business open less than
+            # two years); the others need exactly what the catalog asks for.
+            if wanted is not None and (
+                required > wanted if model == "annual" else required != wanted
+            ):
+                errors.append(f"{at}.required: the catalog asks {wanted} {unit} for {doc_type}")
         for field in ("covered_from", "covered_to"):
             if field not in entry or not (entry[field] is None or _is_date(entry[field])):
                 errors.append(f"{at}.{field}: must be a date as YYYY-MM-DD, or null")
@@ -326,7 +368,13 @@ def _check_requirements(
         satisfied = [
             alternative
             for alternative in cat.requirements[name]
-            if all(item in valid_types and coverage.get(item) is not False for item in alternative)
+            if all(
+                item in valid_types
+                and coverage.get(item) is not False
+                # A type that has coverage needs a coverage entry: a missing one is not met.
+                and (item in coverage or required_count(cat, item) is None)
+                for item in alternative
+            )
         ]
         if met is True and not satisfied:
             errors.append(

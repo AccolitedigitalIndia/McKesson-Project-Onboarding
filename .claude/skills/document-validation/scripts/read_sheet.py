@@ -47,7 +47,15 @@ def _read_member(archive: zipfile.ZipFile, name: str) -> bytes:
         raise SheetError(f"the workbook has no {name}") from exc
     if info.file_size > MAX_MEMBER_BYTES:
         raise SheetError(f"{name} is too large to read")
-    return archive.read(info)
+    # The declared size can lie: read at most one byte more than the cap.
+    with archive.open(info) as handle:
+        data = handle.read(MAX_MEMBER_BYTES + 1)
+    if len(data) > MAX_MEMBER_BYTES:
+        raise SheetError(f"{name} is too large to read")
+    # A spreadsheet has no use for a DTD. Refusing it stops entity expansion (billion laughs).
+    if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+        raise SheetError(f"{name} holds a DTD or entity declaration, which is not accepted")
+    return data
 
 
 def _xml(archive: zipfile.ZipFile, name: str) -> ElementTree.Element:

@@ -228,3 +228,26 @@ def test_fingerprint_is_stable_and_depends_on_the_bytes(tmp_path, capsys):
     files = json.loads(capsys.readouterr().out)["files"]
     assert files[0]["fingerprint"] == first
     assert "error" in files[1]
+
+
+def test_invalid_look_alike_can_be_recorded_without_a_type(tmp_path):
+    entry = ledger.record(tmp_path, FP_A, "invalid", V1)
+    assert entry["detected_type"] is None
+    assert ledger.lookup(tmp_path, FP_A, V1)["reuse_type"] is False
+    with pytest.raises(ledger.LedgerError):
+        ledger.record(tmp_path, FP_A, "valid", V1)
+
+
+def test_non_utf8_bytes_in_the_ledger_are_a_damaged_line_not_a_crash(tmp_path):
+    ledger.record(tmp_path, FP_A, "valid", V1, "voided_check")
+    with open(tmp_path / ledger.LEDGER_NAME, "ab") as handle:
+        handle.write(b'{"fingerprint": "\xff\xfe\n')
+    out = ledger.list_entries(tmp_path)
+    assert len(out["entries"]) == 1
+    assert out["damaged_lines"] == [2]
+
+
+def test_a_corrupt_salt_is_a_ledger_error(tmp_path):
+    (tmp_path / ledger.SALT_NAME).write_text("not-hex", encoding="ascii")
+    with pytest.raises(ledger.LedgerError):
+        ledger.identity_key(tmp_path, "voided_check", "123")

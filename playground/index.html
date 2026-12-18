@@ -339,9 +339,13 @@ function el(tag, props, ...children) {
   return node;
 }
 
+const PLAYGROUND_TOKEN = "__PLAYGROUND_TOKEN__";
+
 async function api(path, body) {
   const options = body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Playground-Token": PLAYGROUND_TOKEN },
+    body: JSON.stringify(body),
   };
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({ error: "The server sent no JSON." }));

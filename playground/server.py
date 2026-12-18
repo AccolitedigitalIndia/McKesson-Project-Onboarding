@@ -19,11 +19,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hmac
 import json
 import re
+import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from datetime import date
@@ -68,6 +71,14 @@ CONTEXT_KEYS = {
     "acquisition",
 }
 CLAUDE_TIMEOUT_SECONDS = 900
+# Set per process and put into the page that this server serves. A POST without it is refused, so
+# a script or another page cannot start a run (or clear the ledger) on the developer's behalf.
+TOKEN = secrets.token_urlsafe(32)
+TOKEN_HEADER = "X-Playground-Token"
+# One full run at a time: each is a `claude -p` of up to 15 minutes, billed to the developer, and
+# all of them write the same ledger.
+_RUN_LOCK = threading.Lock()
+SCRIPTS_RULE = "python .claude/skills/document-validation/scripts/"
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]")
 
 
@@ -327,7 +338,11 @@ def api_validate_result(body: dict[str, Any]) -> dict[str, Any]:
 def api_ledger(_: dict[str, Any]) -> dict[str, Any]:
     directory = ledger.default_ledger_dir()
     out = ledger.list_entries(directory)
-    out["path"] = str((directory / ledger.LEDGER_NAME).relative_to(REPO))
+    path = (directory / ledger.LEDGER_NAME).resolve()
+    try:
+        out["path"] = str(path.relative_to(REPO))
+    except ValueError:  # DOCVAL_LEDGER_DIR points outside the repo
+        out["path"] = str(path)
     out["catalog_version"] = ledger.read_catalog_version()
     return out
 
@@ -382,8 +397,9 @@ def build_prompt(
         "",
         f"Write any temporary file (for example the result to check) inside "
         f"`{files[0].parent.relative_to(REPO).as_posix()}/` and nowhere else.",
-        "This run may use only Read, Write and commands that start with `python`. Run each",
-        "script as one plain command from the repo root, exactly in the form",
+        "This run may only read these files and the skill, write inside that directory, and run",
+        "the skill's scripts. Run each script as one plain command from the repo root, exactly in",
+        "the form",
         "`python .claude/skills/document-validation/scripts/<name>.py ...`: no `cd`, no pipes,",
         "no `&&`, no other program. If a command is refused, retry it in that plain form.",
         "Do not ask questions. End your answer with the JSON result in one fenced json block,",
@@ -418,6 +434,23 @@ def api_validate(body: dict[str, Any]) -> dict[str, Any]:
     if len(uploads) + len(samples) > MAX_FILES:
         raise BadRequest(f"at most {MAX_FILES} files in one run")
 
+    if not _RUN_LOCK.acquire(blocking=False):
+        raise BadRequest("A validation is already running. Wait for it to finish.")
+    try:
+        return _run_validation(claude, uploads, samples, requirement, expected_type, context, today)
+    finally:
+        _RUN_LOCK.release()
+
+
+def _run_validation(
+    claude: str,
+    uploads: list[tuple[str, bytes]],
+    samples: list[Path],
+    requirement: str | None,
+    expected_type: str | None,
+    context: dict[str, Any] | None,
+    today: date | None,
+) -> dict[str, Any]:
     run_dir = UPLOADS / uuid.uuid4().hex[:12]
     run_dir.mkdir(parents=True)
     try:
@@ -427,22 +460,34 @@ def api_validate(body: dict[str, Any]) -> dict[str, Any]:
             files.append(run_dir / name)
         for sample in samples:
             target = run_dir / sample.name
-            if not target.exists():
-                shutil.copyfile(sample, target)
-                files.append(target)
+            counter = 0
+            while target.exists():  # an upload with the same name: keep both, never drop one
+                counter += 1
+                target = run_dir / f"{sample.stem}_sample{counter}{sample.suffix}"
+            shutil.copyfile(sample, target)
+            files.append(target)
 
+        run_rel = run_dir.relative_to(REPO).as_posix()
+        skill_rel = SKILL.relative_to(REPO).as_posix()
+        # Only the skill's own scripts may run, Write is limited to this run's directory and
+        # Read to it and the skill. Anything else is refused (dontAsk), never prompted for. The
+        # uploads are untrusted: a document can carry text that tries to steer Claude.
         command = [
             claude,
             "-p",
             "--output-format",
             "json",
+            "--permission-mode",
+            "dontAsk",
             "--allowedTools",
-            "Read",
-            "Write",
-            "Bash(python:*)",
-            "Bash(python3:*)",
-            "PowerShell(python:*)",
+            f"Read({run_rel}/**)",
+            f"Read({skill_rel}/**)",
+            f"Write({run_rel}/**)",
+            f"Bash({SCRIPTS_RULE}:*)",
+            f"PowerShell({SCRIPTS_RULE}:*)",
         ]
+        if sys.platform != "win32":  # the Claude Code sandbox is not available on Windows
+            command += ["--settings", json.dumps({"sandbox": {"enabled": True}})]
         started = time.monotonic()
         try:
             done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
@@ -554,9 +599,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
-            self._send(
-                HTTPStatus.OK, (PLAYGROUND / "index.html").read_bytes(), "text/html; charset=utf-8"
-            )
+            page = (PLAYGROUND / "index.html").read_text(encoding="utf-8")
+            page = page.replace("__PLAYGROUND_TOKEN__", TOKEN)
+            self._send(HTTPStatus.OK, page.encode("utf-8"), "text/html; charset=utf-8")
         elif path in GET_ROUTES:
             self._run(GET_ROUTES[path], {})
         elif path.startswith("/samples/"):
@@ -573,6 +618,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - http.server API
         if not self._local_only():
             self._json(HTTPStatus.FORBIDDEN, {"error": "local requests only"})
+            return
+        if not hmac.compare_digest(self.headers.get(TOKEN_HEADER) or "", TOKEN):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "reload the page: its token is missing"})
             return
         handler = POST_ROUTES.get(self.path.split("?", 1)[0])
         if handler is None:

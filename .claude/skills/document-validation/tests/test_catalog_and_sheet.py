@@ -203,3 +203,20 @@ def test_cli(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["sheets"][0]["name"] == "Projections"
     assert read_sheet.main([str(tmp_path / "missing.xlsx")]) == 2
     assert "error" in json.loads(capsys.readouterr().out)
+
+
+def test_xlsx_with_an_entity_declaration_is_refused(tmp_path):
+    import zipfile
+
+    path = make_xlsx(tmp_path / "bomb.xlsx")
+    with zipfile.ZipFile(path) as source:
+        members = {name: source.read(name) for name in source.namelist()}
+    members["xl/sharedStrings.xml"] = (
+        b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]>'
+        b'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>&a;</t></si></sst>'
+    )
+    with zipfile.ZipFile(path, "w") as target:
+        for name, data in members.items():
+            target.writestr(name, data)
+    with pytest.raises(read_sheet.SheetError, match="DTD"):
+        read_sheet.read_sheet(path)

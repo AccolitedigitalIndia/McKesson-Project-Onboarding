@@ -495,7 +495,7 @@ def test_undecided_coverage_is_needs_review():
     undecided = result(
         [off_cycle],
         overall="needs_review",
-        coverage=[coverage(passed=None, required=1)],
+        coverage=[coverage(passed=None, required=3)],
         requirements=[requirement(met=None, detail="The statement period could not be decided.")],
     )
     assert validate_result(undecided) == []
@@ -708,3 +708,46 @@ def test_no_example_holds_a_value_of_the_application_context():
     ]
     for value in private:
         assert value.lower() not in examples, value
+
+
+def test_valid_periodic_document_must_carry_its_time_check():
+    no_check = statement()
+    no_check["checks"] = [c for c in no_check["checks"] if c["check"] != "period_covered"]
+    bad = result([no_check], coverage=[coverage()], requirements=[requirement()])
+    assert_error(validate_result(bad), "needs the period_covered check")
+
+
+def test_valid_dated_document_must_carry_recent_enough():
+    letter = doc(
+        file="letter.pdf",
+        detected_type="bank_letter",
+        time_model="dated",
+    )
+    assert_error(validate_result(result([letter])), "needs the recent_enough check")
+
+
+def test_valid_brokerage_needs_recent_enough_not_coverage():
+    brokerage = doc(
+        file="brokerage.pdf",
+        detected_type="brokerage_statement",
+        time_model="periodic",
+        checks=[
+            {"check": "holder_match", "passed": True},
+            {"check": "recent_enough", "passed": True},
+        ],
+    )
+    assert validate_result(result([brokerage])) == []
+
+
+def test_coverage_required_must_match_the_catalog():
+    bad = result(
+        [statement()],
+        coverage=[coverage(required=1)],
+        requirements=[requirement()],
+    )
+    assert_error(validate_result(bad), "the catalog asks 3 months for wholesaler_statement")
+
+
+def test_met_without_a_coverage_entry_is_refused():
+    bad = result([statement()], requirements=[requirement()])
+    assert_error(validate_result(bad), "do not make up any accepted alternative")
