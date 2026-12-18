@@ -41,9 +41,13 @@ async def forward_invitation_bounce(
     """Tell the runner that this person's invitation email bounced.
 
     A connection error or a 5xx is tried again (four tries, 0.5 s, 1 s and 2 s apart); any other
-    answer is final. When it still fails it is logged as ``bounce_not_forwarded`` (ERROR) with the
-    Okta event id, so the bounce can be found in Okta's System Log. Nothing is kept for later: the
-    hook has already answered Okta, so it will not send the event again.
+    answer is final. A ``WORKFLOW_RUNNER_URL`` that is not a URL (``httpx.InvalidURL``, which is not
+    an ``httpx.HTTPError``) is final at once: trying again cannot fix it. When it still fails it is
+    logged as ``bounce_not_forwarded`` (ERROR) with the Okta event id, so the bounce can be found in
+    Okta's System Log. Nothing is kept here for later (the hook has already answered Okta, so it
+    will not send the event again), but nothing is lost either: the bounce was recorded on the
+    contact first, and the runner passes on every recorded bounce that never reached its case
+    (``BOUNCE_RECONCILE_SECONDS``, ``runtime/bounces.py`` there).
     """
     token = os.getenv("WORKFLOW_RUNNER_TOKEN", "").strip()
     if not token or okta_event_id is None or occurred_at is None:
@@ -73,6 +77,16 @@ async def forward_invitation_bounce(
                     json=body,
                     headers={"X-Service-Token": token},
                 )
+        except httpx.InvalidURL as e:
+            log.error(
+                "bounce_not_forwarded",
+                event_id=okta_event_id,
+                reason="bad_url",
+                error_type=type(e).__name__,
+                attempts=attempts,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            return
         except httpx.HTTPError as e:
             response, error_type = None, type(e).__name__
             continue

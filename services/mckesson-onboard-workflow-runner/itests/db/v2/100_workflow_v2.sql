@@ -15,8 +15,9 @@
 --     5. Release (command_center.case.released) ends S01. The email check allows every address in release 1 (no action).
 --   S02  Step 2: Invitation (starts at the release)
 --     1. invite_user (the invitation service). It fails -> a task: Retry / Terminate. It succeeds (okta.invitation.sent) -> two clocks:
---        48 hours (a reminder email to the customer and a task for the Onboarding Specialist) and 72 hours (the link is locked out: a task,
---        Resend or Terminate). A bounce (okta.invitation.bounced) -> a task: correct the address, then Step 2 restarts.
+--        48 hours (a task for the team lead: reach out to the customer; no email, everything is in the app) and 72 hours (the link is
+--        locked out: a task for the team lead, Resend or Terminate). A bounce (okta.invitation.bounced) -> a task for the team lead: correct the
+--        address, then Step 2 restarts.
 --     2. The customer signs in (portal.customer.signed_in) -> S02 is done.
 --     3. At the release, at the same time: a task for the team lead to assign the case to an Onboarding Specialist (command_center.case.assigned
 --        sets the owner), and a task for MDM to create the shell account in SAP. The SAP account number then comes back as the event
@@ -36,7 +37,7 @@ VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-fffffff
 ON CONFLICT (workflow_key) DO NOTHING;
 
 INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no, status)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 2, 'draft'
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 3, 'draft'
 FROM config.workflow w WHERE w.workflow_key = 'onboarding_v2'
 ON CONFLICT (workflow_uid, version_no) DO NOTHING;
 
@@ -161,7 +162,7 @@ ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDE
 -- ---------------------------------------------------------------- facts
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -243,7 +244,7 @@ INSERT INTO config.milestone
   (created_by, updated_by, workflow_version_uid, function_key, function_label, function_position, position, milestone_key, label, fact_key)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, m.function_key, m.function_label, m.function_position, m.position, m.milestone_key, m.label, m.fact_key
 FROM (SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2) v
+      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3) v
 CROSS JOIN (VALUES
   ('credit', 'Credit', 1, 1, 'intake_complete', 'Customer intake complete', 'milestone_intake_complete'),
   ('credit', 'Credit', 1, 2, 'credit_documents_received', 'Credit documents received', 'milestone_credit_documents_received'),
@@ -269,17 +270,17 @@ ON CONFLICT (workflow_version_uid, function_key, milestone_key) DO UPDATE SET
 DELETE FROM config.dependency_fact WHERE dependency_uid IN (
   SELECT d.uid FROM config.dependency d JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
   JOIN config.workflow_version v ON v.uid = s.workflow_version_uid JOIN config.workflow w ON w.uid = v.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
+  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 3);
 DELETE FROM config.dependency WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 3);
 DELETE FROM config.workflow_step_action WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 2);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 3);
 
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
 )
 INSERT INTO config.workflow_step
   (created_by, updated_by, workflow_version_uid, step_key, code, name, scope, who, done_when, group_label, position, description, documents)
@@ -289,7 +290,7 @@ CROSS JOIN (VALUES
   ('on_svoc', 'S01', 'ON SVOC', '{system,sales}', '{"fact": "step1_complete"}', 'Step 1', 1,
    'Starts when: the onboarding exists (Sales moved the opportunity to Secure VOC). Done when: Sales released the case. The step creates the onboarding''s entities and checks the mandatory fields (a missing one gives Sales a task: correct it or override it with a reason). It then asks NPI, HIBCC and LexisNexis at the same time; a HIN HIBCC does not have is requested by the system itself. The case always goes to Sales review when the lookups are done: release, run the lookups again, or cancel the case. Material inputs: legal name, address, NPI. If an input changes: Sales runs the lookups again.'),
   ('step_2', 'S02', 'Step 2: Invitation', '{system,onboarding_specialist}', '{"fact": "step2_done"}', 'Step 2', 2,
-   'Starts when: Sales released the case. Done when: the customer signed in. The invitation service invites the primary contact (valid 72 hours); a failed call gives a task (retry or terminate). After 48 hours without sign-in the customer gets a reminder and the Onboarding Specialist a task; after 72 hours the link is locked out and a task offers Resend or Terminate; a bounce gives a task to correct the address, then the step restarts. At the release, at the same time, a team lead assigns the case to an Onboarding Specialist and MDM creates the shell account in SAP. Material inputs: contact email. If an input changes: not defined yet.'),
+   'Starts when: Sales released the case. Done when: the customer signed in. The invitation service invites the primary contact (valid 72 hours); a failed call gives a task (retry or terminate). After 48 hours without sign-in the team lead gets a task to reach out (no email goes to the customer); after 72 hours the link is locked out and a team lead task offers Resend or Terminate; a bounce gives the team lead a task to correct the address, then the step restarts. At the release, at the same time, a team lead assigns the case to an Onboarding Specialist and MDM creates the shell account in SAP. Material inputs: contact email. If an input changes: not defined yet.'),
   ('step_3', 'S03', 'Step 3: Customer setup', '{customer,sales}', '{"fact": "step3_done"}', 'Step 3', 3, 'Starts when: the customer signed in. Done when: the primary user closed the intake task and the classifier sorted the answers (a mock). The primary user answers the intake form (the answers decide the required documents), may add secondary users (Sales approves them), and closes the intake once every document of Step 4 has passed.'),
   ('step_4', 'S04', 'Step 4: Documents', '{customer}', '{"fact": "step4_done"}', 'Step 4', 4, 'Starts when: the intake form was submitted. Done when: every required document is valid. The customer uploads each document (a task for the primary contact); once it scans clean, a separate task goes to the team that owns that document type (config.document_type.owner_role): Valid, or Not valid with a note, which asks the customer to upload it again. The document set is a placeholder until the catalogue exists (open item Q3).'),
   ('step_5', 'S05', 'Step 5: Team review', '{system}', '{"fact": "step5_done"}', 'Step 5', 5, 'Starts when: the intake is classified. Done when: Credit and MDM are green and the approved pricing is loaded (Technology, GPO enrollment, Manufacturer Declaration and Customer Success do not block). Each function is a task for its team on its own start condition (MDM waits for Credit, pricing, the intake and GPO enrollment; GPO enrollment waits for the account number and the HIN). A failure gives the team lead a task (Terminate / Restart with a reason / Return to onboarding); a problem gives the case owner a task. Credit declined: Sales decides; the override is off for every customer type until Credit agrees.'),
@@ -304,7 +305,7 @@ ON CONFLICT (workflow_version_uid, step_key) DO UPDATE SET
 UPDATE config.workflow_step s SET documents = '[{"type": "w_9"}, {"type": "credit_application"}, {"type": "state_license_copy"}, {"type": "dea_registration_copy"}, {"type": "attestation_letter"}]'::jsonb
 FROM config.workflow_version wv, config.workflow w
 WHERE wv.uid = s.workflow_version_uid AND w.uid = wv.workflow_uid
-  AND w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.step_key = 'step_4';
+  AND w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.step_key = 'step_4';
 
 -- when each step starts
 WITH d AS (
@@ -322,7 +323,7 @@ WITH d AS (
     ('step_6', 'Step 5 is done', '{"fact": "step5_done"}', 'step5_done'),
     ('step_7', 'Step 6 is done', '{"fact": "step6_done"}', 'step6_done')
   ) AS x(step_key, label, condition, fact_key) ON x.step_key = s.step_key
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
   RETURNING uid, workflow_step_uid, label
 )
 INSERT INTO config.dependency_fact (created_by, updated_by, dependency_uid, fact_definition_uid)
@@ -378,7 +379,7 @@ LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
 LEFT JOIN config.queue q ON q.queue_key = x.queue_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S01';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S01';
 
 -- ---------------------------------------------------------------- the actions of S02 (the invitation)
 INSERT INTO config.notification_template (created_by, updated_by, template_key, channel, language, subject, body)
@@ -399,25 +400,24 @@ JOIN (VALUES
   -- 2. once it was sent: the 48 hour reminder and the 72 hour lock-out are scheduled
   (2, 'schedule_event', NULL, NULL, '{"event": "workflow.timer.s02_reminder.due", "after": "48 hours", "when": {"fact": "invitation_sent"}}'),
   (3, 'schedule_event', NULL, NULL, '{"event": "workflow.timer.s02_lockout.due", "after": "72 hours", "when": {"fact": "invitation_sent"}}'),
-  (4, 'send_notice', 'invitation_reminder', 'customer', '{"when": {"all": [{"fact": "reminder_due"}, {"not": {"fact": "customer_signed_in"}}]}, "variables": {"onboarding_ref": {"case": "opportunity_id"}}}'),
   (5, 'create_task', NULL, NULL,
-   '{"open_question": "Open item Q6: who gets this task is not decided (the Onboarding Specialist, as in the flow, or the team lead, as in the 9 December definition).", "title": "48 hours, no sign-in: reach out to the customer", "when": {"all": [{"fact": "reminder_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "contacted", "label": "Customer contacted"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.specialist", "user_type": "internal"}'),
+   '{"title": "48 hours, no sign-in: reach out to the customer", "when": {"all": [{"fact": "reminder_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "contacted", "label": "Customer contacted"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal", "assign_round_robin": "onboarding.specialist"}'),
   -- 3. the invitation did not go out (a dead letter), bounced, or the link is locked out
   (6, 'create_task', NULL, NULL,
-   '{"title": "The invitation call failed: retry it, or terminate the case", "when": {"all": [{"fact": "invitation_failed"}, {"not": {"fact": "invitation_sent"}}]}, "answers": [{"status": "retry", "label": "Retry the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.specialist", "user_type": "internal"}'),
+   '{"title": "The invitation call failed: retry it, or terminate the case", "when": {"all": [{"fact": "invitation_failed"}, {"not": {"fact": "invitation_sent"}}]}, "answers": [{"status": "retry", "label": "Retry the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal", "assign_round_robin": "onboarding.specialist"}'),
   (7, 'create_task', NULL, NULL,
-   '{"open_question": "Open item Q6: who gets this task is not decided (the Onboarding Specialist, as in the flow, or the team lead, as in the 9 December definition).", "title": "The invitation bounced: correct the address in Salesforce, then send it again", "when": {"all": [{"fact": "invitation_bounced"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "corrected", "label": "Address corrected: send the invitation again", "event": "command_center.invitation.resend_requested"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.specialist", "user_type": "internal"}'),
+   '{"title": "The invitation bounced: correct the address in Salesforce, then send it again", "when": {"all": [{"fact": "invitation_bounced"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "corrected", "label": "Address corrected: send the invitation again", "event": "command_center.invitation.resend_requested"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal", "assign_round_robin": "onboarding.specialist"}'),
   (8, 'create_task', NULL, NULL,
-   '{"open_question": "Open item Q6: who gets this task is not decided (the Onboarding Specialist, as in the flow, or the team lead). Who contacts the customer after 72 hours is also open.", "title": "72 hours: the invitation link is locked out. Resend it, or terminate the case", "when": {"all": [{"fact": "lockout_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "resend", "label": "Resend the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.specialist", "user_type": "internal"}'),
+   '{"title": "72 hours: the invitation link is locked out. Resend it, or terminate the case", "when": {"all": [{"fact": "lockout_due"}, {"not": {"fact": "customer_signed_in"}}]}, "answers": [{"status": "resend", "label": "Resend the invitation", "event": "command_center.invitation.resend_requested"}, {"status": "terminate", "label": "Terminate the case", "event": "command_center.onboarding.cancelled", "reason": "terminated_by_person", "requires_note": true}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal", "assign_round_robin": "onboarding.specialist"}'),
   -- 4. at the release, at the same time: who owns the case, and the shell account. Nothing waits for them
   (9, 'create_task', NULL, NULL,
-   '{"title": "Assign the case: pick the Onboarding Specialist who owns it", "when": {"all": [{"fact": "step1_complete"}, {"not": {"fact": "owner_assigned"}}]}, "answers": [{"status": "assign", "label": "Assign an Onboarding Specialist as the case owner", "event": "command_center.case.assigned", "ask_owner": true, "owner_role": "onboarding.specialist"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal"}'),
+   '{"title": "Assign the case: pick the Onboarding Specialist who owns it", "when": {"all": [{"fact": "step1_complete"}, {"not": {"fact": "owner_assigned"}}]}, "answers": [{"status": "assign", "label": "Assign an Onboarding Specialist as the case owner", "event": "command_center.case.assigned", "ask_owner": true, "owner_role": "onboarding.specialist"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "onboarding.team_lead", "user_type": "internal", "auto_assign_owner": "onboarding.specialist"}'),
   (10, 'create_task', NULL, NULL,
    '{"title": "Create the shell account (stub values) in SAP", "open_question": "How the SAP account number gets back to OnBoard is not decided (a person typing it in, Salesforce or SAP through an integration, or OnBoard reading it). Open item Q9. Until then the number is sent as the event salesforce.account.number_returned by hand.", "when": {"all": [{"fact": "step1_complete"}, {"not": {"fact": "shell_account_created_in_sap"}}]}, "answers": [{"status": "created", "label": "Done: account created in SAP (the number is recorded when it comes back)", "event": "command_center.shell_account.created"}], "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "mdm.specialist", "user_type": "internal"}')
 ) AS x(position, action_type, template_key, audience_key, params) ON true
 LEFT JOIN config.notification_template t ON t.template_key = x.template_key AND t.channel = 'email' AND t.language = 'en'
 LEFT JOIN config.notification_audience au ON au.audience_key = x.audience_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S02';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S02';
 
 -- ---------------------------------------------------------------- the actions of S03 (customer setup: the intake)
 INSERT INTO config.workflow_step_action
@@ -442,7 +442,7 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S03';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S03';
 
 
 -- ---------------------------------------------------------------- Step 5: the team review (V2.1)
@@ -488,7 +488,7 @@ ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDE
 
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -589,7 +589,7 @@ JOIN (VALUES
   (22, 'create_task', NULL, NULL,
    '{"user_type": "external", "title": "Request Customer Center access (held until the paperwork is signed)", "role": "primary", "when": {"all": [{"fact": "intake_classified"}, {"fact": "paperwork_signed"}, {"not": {"fact": "customer_center_requested"}}]}, "answers": [{"status": "sent", "label": "Request sent", "event": "command_center.customer_center.requested"}]}')
 ) AS x(position, action_type, template_key, audience_key, params) ON true
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S05';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S05';
 
 
 -- ---------------------------------------------------------------- Step 6: the order block, and Step 7: the first order (V2.1)
@@ -630,7 +630,7 @@ ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDE
 
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -678,7 +678,7 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S06';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S06';
 
 -- the actions of S07
 INSERT INTO config.workflow_step_action
@@ -696,7 +696,7 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 2 AND s.code = 'S07';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 3 AND s.code = 'S07';
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type

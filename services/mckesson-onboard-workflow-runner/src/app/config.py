@@ -81,6 +81,17 @@ class Settings:
     # A send that runs longer is a failed attempt. The row's claim lasts twice this, or a slow send
     # is claimed again while it still runs and goes out twice.
     executor_send_timeout_seconds: int = 60
+    # What holds a scheduled event until it is due. ``none``: nothing (the saved row is delivered by
+    # the polling scheduler). ``servicebus``: a scheduled Azure Service Bus message, delivered by
+    # the timer-listener service. A deployed worker signs in with its managed identity
+    # (``servicebus_namespace``); a connection string is accepted only with ENVIRONMENT=local.
+    timer_carrier: str = "none"
+    servicebus_namespace: str | None = None
+    servicebus_queue: str | None = None
+    servicebus_connection_string: str | None = field(default=None, repr=False)
+    # Once, at start: publish every row still ``scheduled`` (the cut-over to Service Bus: rows saved
+    # while ``timer_carrier`` was ``none`` were never published). Off after the cut-over.
+    timer_republish_on_start: bool = False
     # Which adapters the executor can call. ``off``: none, so every call_adapter row waits.
     # ``simulated``: the lookups, answered by a simulation (development only: no real system is
     # called). Real adapters are new modes, as they are written.
@@ -88,6 +99,16 @@ class Settings:
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
     rules_mode: str = "off"
+    # The invitation service (``invite_user``): where it is, the key it admits this service with
+    # (its INTERNAL_API_KEY), and how long one call may take. Unset: the invitation is the mock
+    # (or, in ``manual`` mode, a task for a person). Both are set together or neither.
+    invitation_service_url: str = ""
+    invitation_service_api_key: str = field(default="", repr=False)  # a secret: never in a repr
+    invitation_service_timeout_seconds: float = 20.0
+    # How often the runner passes on invitation bounces that are on record (the BFF's record on the
+    # contact) but never reached their case, for example because the runner was down when the BFF
+    # called. Once at start-up as well. 0 switches it off. See ``runtime/bounces.py``.
+    bounce_reconcile_seconds: float = 300.0
     npi: NpiSettings = field(default_factory=NpiSettings)
     # What is archived of each call to an outside system (INTEGRATION_AUDIT_*). Off by default.
     audit: AuditConfig = field(default_factory=AuditConfig)
@@ -159,6 +180,14 @@ def _seconds(name: str, default: float) -> float:
     if value <= 0:
         raise RuntimeError(f"{name} must be more than 0")
     return value
+
+
+def _seconds_or_off(name: str, default: float) -> float:
+    """Like ``_seconds``, but 0 is allowed and means off."""
+    raw = os.environ.get(name, "").strip()
+    if raw in ("0", "0.0"):
+        return 0.0
+    return _seconds(name, default)
 
 
 def _timeouts(vendor: str, defaults: Timeouts) -> Timeouts:
@@ -253,6 +282,28 @@ def _service_tokens(raw: str) -> dict[str, str]:
     return tokens
 
 
+def _invitation_service(send_timeout_seconds: int) -> tuple[str, str, float]:
+    """INVITATION_SERVICE_URL, INVITATION_SERVICE_API_KEY and the per-call timeout, checked.
+
+    The URL and the key come together or not at all. One call must end before the executor's own
+    send timeout cancels the whole send, or the cancel would hide the real error.
+    """
+    url = os.environ.get("INVITATION_SERVICE_URL", "").strip()
+    key = os.environ.get("INVITATION_SERVICE_API_KEY", "").strip()
+    timeout = _seconds("INVITATION_SERVICE_TIMEOUT_SECONDS", 20.0)
+    if bool(url) != bool(key):
+        raise RuntimeError(
+            "INVITATION_SERVICE_URL and INVITATION_SERVICE_API_KEY must be set together"
+        )
+    if url and not url.lower().startswith(("http://", "https://")):
+        raise RuntimeError("INVITATION_SERVICE_URL must start with http:// or https://")
+    if url and timeout >= send_timeout_seconds:
+        raise RuntimeError(
+            "INVITATION_SERVICE_TIMEOUT_SECONDS must be less than EXECUTOR_SEND_TIMEOUT_SECONDS"
+        )
+    return url, key, timeout
+
+
 def _flag(name: str, default: str = "false") -> bool:
     return os.environ.get(name, default).strip().lower() == "true"
 
@@ -301,6 +352,51 @@ def get_settings() -> Settings:
                 f"{removed}=true: the loop was removed; set WORKER_ENGINE=temporal instead"
             )
     on_temporal = engine == "temporal" or _flag("WORKER_TEMPORAL_ENABLED")
+    carrier = _choice("WORKER_TIMER_CARRIER", "none", ("none", "servicebus"))
+    sb_namespace = os.environ.get("WORKER_SERVICEBUS_NAMESPACE", "").strip() or None
+    sb_queue = os.environ.get("WORKER_SERVICEBUS_QUEUE", "").strip() or None
+    sb_connection = os.environ.get("WORKER_SERVICEBUS_CONNECTION_STRING", "").strip() or None
+    environment = os.environ.get("ENVIRONMENT", "").strip().lower()
+    if sb_connection and environment != "local":
+        raise RuntimeError(
+            "WORKER_SERVICEBUS_CONNECTION_STRING is accepted only with ENVIRONMENT=local: "
+            "a deployed worker signs in to Service Bus with its managed identity"
+        )
+    republish = os.environ.get("WORKER_TIMER_REPUBLISH_ON_START", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    if republish and carrier != "servicebus":
+        raise RuntimeError(
+            "WORKER_TIMER_REPUBLISH_ON_START=true needs WORKER_TIMER_CARRIER=servicebus: "
+            "with no carrier there is nothing to publish to"
+        )
+    if carrier == "servicebus":
+        if not sb_queue:
+            raise RuntimeError("WORKER_TIMER_CARRIER=servicebus needs WORKER_SERVICEBUS_QUEUE")
+        if not (sb_namespace or sb_connection):
+            raise RuntimeError(
+                "WORKER_TIMER_CARRIER=servicebus needs WORKER_SERVICEBUS_NAMESPACE "
+                "(or, with ENVIRONMENT=local, WORKER_SERVICEBUS_CONNECTION_STRING)"
+            )
+    invitation_url, invitation_key, invitation_timeout = _invitation_service(send_timeout)
+    adapters = _choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual"))
+    # With no adapters and no invitation service, the executor would "send" every invitation with
+    # the mock: nobody is invited and the flow carries on as if they were. Allowed on a laptop;
+    # anywhere else (an unset ENVIRONMENT counts as production, ADR-0007) it must be configured.
+    # ``manual`` (a person does it) and ``simulated`` (development) say plainly they are not real.
+    if (
+        on_temporal
+        and adapters == "off"
+        and not invitation_url
+        and os.environ.get("ENVIRONMENT", "").strip().lower() != "local"
+    ):
+        raise RuntimeError(
+            "INVITATION_SERVICE_URL is required when the executor is on and WORKER_ADAPTERS is "
+            "off, outside ENVIRONMENT=local: the invitation would otherwise be a mock"
+        )
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
@@ -310,8 +406,17 @@ def get_settings() -> Settings:
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",
         test_ui_enabled=test_ui,
         executor_send_timeout_seconds=send_timeout,
-        adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
+        timer_carrier=carrier,
+        servicebus_namespace=sb_namespace,
+        servicebus_queue=sb_queue,
+        servicebus_connection_string=sb_connection,
+        timer_republish_on_start=republish,
+        adapters_mode=adapters,
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        invitation_service_url=invitation_url,
+        invitation_service_api_key=invitation_key,
+        invitation_service_timeout_seconds=invitation_timeout,
+        bounce_reconcile_seconds=_seconds_or_off("BOUNCE_RECONCILE_SECONDS", 300.0),
         npi=npi,
         audit=_audit_config(),
         temporal_enabled=on_temporal,

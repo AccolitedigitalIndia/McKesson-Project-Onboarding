@@ -12,6 +12,10 @@ bffCustomer:
     TRUSTED_PROXY_COUNT: "1"
     CORS_ORIGINS: http://app.4.187.181.218.nip.io
     WEB_APP_URL: http://app.4.187.181.218.nip.io
+    # A bounced invitation is passed on to the workflow runner (needs the `bff-customer` entry in its
+    # tokens). The app refuses to start outside local without WORKFLOW_RUNNER_URL and WORKFLOW_RUNNER_TOKEN.
+    # (Key Vault is off here: WORKFLOW_RUNNER_TOKEN must be in the existing Secret below.)
+    WORKFLOW_RUNNER_URL: http://workflow-runner:8004
   # Existing Kubernetes Secret in the namespace (holds the API secrets today).
   existingSecret: bff-customer-env
 

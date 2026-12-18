@@ -22,7 +22,16 @@ action type               params                                       payload
                           ``priority`` (a number, 1 or more: higher    ``on_complete``
                           is more urgent, default 1), ``on_complete``
                           ({"event": type, and optionally "status"
-                          and "data"})
+                          and "data"}), ``assign_round_robin`` (a
+                          role key: the task is given to the person of
+                          that role who was given a task least
+                          recently; ``role`` is who it is for when
+                          nobody holds that role), ``auto_assign_owner``
+                          (a role key: the task asks a person to pick the
+                          case owner; the person of that role who owns
+                          the fewest open cases is made the owner
+                          instead, and the task is made only if nobody
+                          holds the role)
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
 ``invite_user``           (none)                                       ``what``, ``goes_to``
@@ -113,6 +122,8 @@ _ALLOWED = {
         "priority",
         "answers",
         "open_question",
+        "assign_round_robin",
+        "auto_assign_owner",
         "only_if",
         "when",
         "rule",
@@ -236,6 +247,21 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
         question = action.params.get("open_question")
         if question is not None and (not isinstance(question, str) or not question.strip()):
             problems.append("open_question is text: what is not decided about this task")
+        pool = action.params.get("assign_round_robin")
+        if pool is not None and not (isinstance(pool, str) and _ROLE_KEY.match(pool)):
+            problems.append(
+                "assign_round_robin is a role key such as 'onboarding.specialist': the person of "
+                "that role who was given a task least recently gets this one"
+            )
+        owner_pool = action.params.get("auto_assign_owner")
+        if owner_pool is not None and not (
+            isinstance(owner_pool, str) and _ROLE_KEY.match(owner_pool)
+        ):
+            problems.append(
+                "auto_assign_owner is a role key such as 'onboarding.specialist': the person of "
+                "that role who owns the fewest open cases becomes the owner, and the task is only "
+                "needed when nobody holds the role"
+            )
     for marker in ("rule", "part"):
         if marker in action.params and not isinstance(action.params[marker], str):
             problems.append(f"{marker} must be text")
@@ -448,6 +474,12 @@ def plan_actions(
                 payload["answers"] = action.params["answers"]
             if action.params.get("open_question"):
                 payload["open_question"] = action.params["open_question"]
+            if action.params.get("assign_round_robin"):
+                payload["assign_round_robin"] = current_role(
+                    str(action.params["assign_round_robin"])
+                )
+            if action.params.get("auto_assign_owner"):
+                payload["auto_assign_owner"] = current_role(str(action.params["auto_assign_owner"]))
             if action.params.get("clock"):
                 # the task runs a task clock of this name (app/task_clocks.py): completing the
                 # task stops the clock

@@ -10,13 +10,13 @@ not signed in for the configured number of days when that run started. Both foll
 columns of the onboard schema. Deleting a user or a run deletes its report rows.
 
 Revision ID: JOBS_0001
-Revises: WFR_0003
+Revises: WFR_0004
 """
 
 from alembic import op
 
 revision = "JOBS_0001"
-down_revision = "WFR_0003"
+down_revision = "WFR_0004"
 branch_labels = None
 depends_on = None
 

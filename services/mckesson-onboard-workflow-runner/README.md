@@ -103,7 +103,7 @@ controller sets. They never arrive here.
 | Variable | |
 |---|---|
 | `DATABASE_URL` | required |
-| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "...", "bff-customer": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events`: Salesforce, Okta, adapters; `bff-customer` only `POST /invitation-bounces`; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
+| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "...", "timer-listener": "...", "bff-customer": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `timer-listener` only `POST /timer-events`; `event-source` only `POST /events`: Salesforce, Okta, adapters; `bff-customer` only `POST /invitation-bounces`; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
 | `WORKER_ENABLE_DOCS` | `true` serves FastAPI's `/docs`, `/redoc` and `/openapi.json` (open to anyone, so off by default) |
 | `DB_POOL_SIZE` | default 5 |
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
@@ -303,8 +303,12 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | Variable | |
 |---|---|
 | `WORKER_ADAPTERS` | `off` (default), `simulated` or `manual`: which adapters the executor can call (see "The adapters") |
+| `INVITATION_SERVICE_URL`, `INVITATION_SERVICE_API_KEY` | Where the invitation service is and the key it admits this service with (its `INTERNAL_API_KEY`, from the secret store). Set together or not at all. Set: `invite_user` makes the real call. Unset: the mock, or in `manual` mode a task for a person. Outside `ENVIRONMENT=local`, the executor with `WORKER_ADAPTERS=off` refuses to start without them (the invitation would be a mock) |
+| `INVITATION_SERVICE_TIMEOUT_SECONDS` | One call to the invitation service (default 20); must be less than `EXECUTOR_SEND_TIMEOUT_SECONDS` |
 | `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
 | `WORKER_ENGINE` | `temporal` starts the workflows, the bridge and the activities in this process (unset: HTTP only; `WORKER_TEMPORAL_ENABLED=true` does the same). `legacy` and the old loop flags are refused. `TEMPORAL_ADDRESS` (`localhost:7233`), `TEMPORAL_NAMESPACE` (`default`), `TEMPORAL_TASK_QUEUE` (`onboarding`), `TEMPORAL_UI_URL` (link on the runner page), `TEMPORAL_TLS` with `TEMPORAL_TLS_CA_FILE`, `TEMPORAL_TLS_CERT_FILE`, `TEMPORAL_TLS_KEY_FILE` (mutual TLS) or `TEMPORAL_API_KEY` (Cloud), `TEMPORAL_ADOPT_ON_START` (default true: wake every open case at start). `EXECUTOR_SEND_TIMEOUT_SECONDS` (60) bounds one send. Retry limit and back-off come from `outbox_max_attempts` and `outbox_retry_base_seconds`. Local server: `temporal server start-dev`. See `infra/devops/docs/temporal-operations.md` |
+| `BOUNCE_RECONCILE_SECONDS` | default `300`; `0` switches it off. Every this many seconds (and once at start-up) the runner passes on invitation bounces that are on record but never reached their case. The customer BFF records a bounce on the contact (`onboard.user_addon_info.invitation_bounced_at` and the Okta event id) and then calls `POST /invitation-bounces` with a few quick tries; if the runner was down for that moment the call is lost and Okta never sends the bounce again. The reconciler reads the record, finds the cases that still wait on that contact's invitation (Step 2 started, the run not newer than the bounce) and gives each the event with the same key as the route (`<Okta event id>:<case>`), so a bounce that was passed on is counted once. A contact who was sent a new invitation since (the record is cleared) is skipped (`runtime/bounces.py`) |
+| `WORKER_TIMER_CARRIER` | `none` (default) or `servicebus`. What holds a scheduled event (`schedule_event`: the 48 and 72 hour timers of Step 2) until it is due. `none`: the row in `runtime.scheduled_event` is the only record and the Temporal workflow's timers deliver it (ADR-0010). `servicebus`: the sender also publishes one scheduled Azure Service Bus message per timer (`app/carriers/servicebus.py`; `message_id` is the dedupe key, body `{"event_type", "onboarding_id", "dedupe_key"}`, no names or emails), and the **timer-listener** service (`services/mckesson-onboard-timer-listener`) posts it to `POST /timer-events` when the message is due (that door delivers only a timer the runner recorded: 409 `timer_not_recorded` otherwise, and the listener tries again; the `timer-listener` key opens that route and no other). The queue should have duplicate detection on. With Temporal driving the runner the carrier is **optional and redundant**: its timers and the workflow's arrive as the same event with the same key, and the door counts it once. Needs `WORKER_SERVICEBUS_QUEUE` and `WORKER_SERVICEBUS_NAMESPACE` (the runner signs in with its managed identity); `WORKER_SERVICEBUS_CONNECTION_STRING` is accepted only with `ENVIRONMENT=local`. **Cut-over:** rows saved while the carrier was `none` were never published and nothing re-publishes them. Start once with `WORKER_TIMER_REPUBLISH_ON_START=true` (every row still `scheduled` is published; repeating is harmless: the key is the message id and the door counts it once), then switch it off again. A `due_at` without a timezone is refused. The Service Bus message of a cancelled timer is not cancelled (its sequence number is not kept): it still arrives and is answered `ignored` |
 | `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below); the service refuses to start unless `ENVIRONMENT=local` |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
@@ -384,6 +388,38 @@ event arriving (the moment the reminder task is made). An SLA clock that a step 
 `workflow.sla.<clock>.warning` and `.breach` (a step can watch for them; none does yet). Event types are registered in
 `config.event_definition` like any other.
 
+**Round-robin tasks (`assign_round_robin`).** A `create_task` action may carry `"assign_round_robin": "<role key>"`.
+The task sender then gives the task to one person: the active internal user who holds that role, belongs to the internal
+tenant that works the case, and was given a task least recently (someone never given one goes first; ties go to who holds
+fewer tasks, then by name). The turn is read under an advisory lock held to the end of the transaction, so two tasks made
+at once go to two people. The person is stored in `runtime.task.for_user_uid` (migration `WFE_0010`) and returned as
+`assigned_to` and `assigned_to_name` (`GET /tasks?assigned_to=<user>` keeps one person's tasks). **A task given to a person is theirs to complete:** `POST /tasks/{id}/approve` answers 403 (`task_assigned_to_someone_else`) to anyone else, except a person who holds `task.reassign` (the Team Lead, for the person who is away); a task given to no one is open to everyone who may act on tasks, as before, and the local Runner (no person) is not held to it. The role stays on the task as its fallback address, so if nobody holds the role the
+task goes to the role as any other (`task_assignment_fell_back_to_role` is logged). Release `onboarding_v2` version 3
+(`WFR_0003`) uses it for the four invitation tasks of Step 2 (48-hour reach-out, invitation failed, bounce, 72-hour
+lock-out): round robin over `onboarding.specialist`, fallback `onboarding.team_lead`.
+
+**The case owner, picked by the system (`auto_assign_owner`).** The task "Assign the case: pick the Onboarding Specialist
+who owns it" carries `"auto_assign_owner": "onboarding.specialist"` (release version 4, `WFR_0004`). When its row runs, the
+sender picks the owner instead of a person: the same people as above, the one who owns the fewest open cases (active, on
+hold or postponed) first, ties to who was given a case longest ago, then by name (`StaffRepository.next_owner`, under a
+lock). The owner is set through the event `command_center.case.assigned`, the event and checks a person's answer would
+use, inside a savepoint; the task is kept in the history as done with the outcome `auto_assigned`. If nobody holds the
+role, or the owner is refused, the task is made as before and the Team Lead picks (`case_owner_left_to_a_person` is
+logged); a case that already has an owner gets no task. The shell account task is not round robin. Not built: skipping a person who is away, or weighting by open work.
+
+**Step 2 settings (`app/step2_settings.py`, Configurator routes `/configurator/step2-settings`).** The reach-out
+(48 hours) and lock-out (72 hours) timers of step S02 are `schedule_event` actions, so they are part of the workflow
+version: `PUT .../timers` writes them into the open draft (one is made if there is none), approve and publish make them
+live, a running onboarding keeps the times it started on. The activation link lifetime (`invitation_link_lifetime`,
+hours, default 72, the same as the lock-out) and the sender (`invitation_sender`) are `config.config_parameter` rows saved at once through
+`PUT .../link-lifetime` and `PUT .../sender`; every save writes a `config.config_change_log` row with the old value, the
+person and an optional reason (`GET .../history`). A value is refused (422 `step2_setting_not_valid`, with the reason)
+if a time is not above zero, the reach-out time is not earlier than the lock-out time, or the reach-out time is not
+earlier than the link lifetime; the generic action editor, validate, approve and publish apply the same rules. The
+`invite_user` sender reads the lifetime when it sends. Okta owns the link and sends the email, so the lifetime and sender
+are recorded values: the Okta organisation's own activation-email lifetime has to be set to match. All routes need
+`configurator.access`. The Configurator tab of the test page has a "Step 2 settings" view.
+
 **SLA rules (reminder and expiry on any step, no code change).** An author does not write the actions by hand: the
 Configurator takes one rule (`app/sla_rules.py`) and expands it into the `schedule_event` and response actions of the
 step, and registers the event types (`workflow.timer.<step>_<name>.reminder_due` and `.expiry_due`).
@@ -432,7 +468,7 @@ off, giving up), so a sender only sends.
 | `create_task` | `CreateTaskSender`: makes the task in the queue, links the step instance (`task_ref`), and the row is marked `done` **in the same transaction**, so there is never a task with a pending row, or a done row without its task | written |
 | `call_adapter` | `CallAdapterSender`: asks the outside system through the adapter factory (see "The adapters"), and raises the answer as an event | written; the operations are the S02 lookups, simulated |
 | `send_notice` | `SendNoticeSender`: meant to render the template and send it to the audience | **mock** (`TODO(notice)`): sends nothing, answers `NOTICE_SENT`, the row is marked `done` |
-| `invite_user` | `InviteUserSender`: meant to ask the invitation service to invite the primary contact | **mock** (`TODO(invitation)`): sends nothing, answers `INVITATION_SENT`, the row is marked `done` |
+| `invite_user` | `InviteUserSender`: asks the invitation service to invite the primary contact (the tenant's primary user, made at Step 1) | **real when `INVITATION_SERVICE_URL` is set** (the row's `idempotency_key` goes as `Idempotency-Key`; the event `okta.invitation.sent` is raised only when an invitation really went out; a temporary failure is retried, a refusal or an address that already had an account is a permanent failure and raises Step 2's "invitation failed" task). Otherwise the mock (`TODO(invitation)`): sends nothing, answers `INVITATION_SENT`. **Dependency** (`TODO(invitation-pending-approval)`): the contact is `pending_approval`; the invitation service must accept that status before the first invitation can go out |
 | `create_credit_application` | `CreateCreditApplicationSender`: meant to create the Credit Application in Salesforce (S10 starts) | **mock** (`TODO(credit-application)`): creates nothing, answers `CREDIT_APPLICATION_CREATED`, the row is marked `done` |
 | `send_credit_package` | `SendCreditPackageSender`: meant to build the credit package and send it to the credit team (S10 starts) | **mock** (`TODO(credit-package)`): builds and sends nothing, answers `CREDIT_PACKAGE_SENT`, the row is marked `done` |
 

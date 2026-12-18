@@ -35,6 +35,7 @@ from app import __version__
 from app.adapters.factory import AdapterFactory, default_adapters
 from app.adapters.live import LiveAdapters
 from app.adapters.npi.connector import build_npi_connector
+from app.carriers.servicebus import open_carrier
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.deps import staff_permissions
@@ -43,6 +44,7 @@ from app.executor.factory import SenderFactory
 from app.executor.factory import default_factory as default_senders
 from app.executor.services import ExecutorServices
 from app.guard import build_interceptor
+from app.invitation_client import InvitationClient
 from app.mocks import set_live
 from app.routes import (
     configurator,
@@ -54,11 +56,14 @@ from app.routes import (
     outbox,
     staff,
     tasks,
+    timer_events,
 )
 from app.rules import default_rules
 from app.runtime.actions import ActionFactory, default_factory
+from app.runtime.bounces import run_bounce_reconciler
 from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler
+from app.runtime.scheduled import republish_scheduled
 from app.temporal.job_activities import JobActivities
 from app.temporal.models import run_url
 from app.temporal.runner_activities import Activities
@@ -99,6 +104,18 @@ def create_app(
         app.state.session_factory = sessions
         stop = asyncio.Event()
         senders = sender_factory or default_senders()
+        # where a scheduled event waits until it is due (none: Temporal's timers and the rows do),
+        # and the invitation service the invite_user sender calls (unset: the mock)
+        timers, close_timers = await open_carrier(resolved)
+        invitations = (
+            InvitationClient(
+                resolved.invitation_service_url,
+                resolved.invitation_service_api_key,
+                timeout_seconds=resolved.invitation_service_timeout_seconds,
+            )
+            if resolved.invitation_service_url
+            else None
+        )
         # the systems called for real: one HTTP client, owned here and closed at shutdown
         live_http: httpx.AsyncClient | None = None
         archive: BlobExchangeSink | None = None  # the exchange archive (ADR-0011 D8), when on
@@ -132,6 +149,8 @@ def create_app(
         services = ExecutorServices(
             adapters=adapter_factory or default_adapters(resolved.adapters_mode, live),
             event_actions=app.state.action_factory,
+            timers=timers,
+            invitations=invitations,
         )
         set_live(services.adapters.live_operations)  # the page must not call these mocks
         temporal: asyncio.Task[None] | None = None
@@ -162,12 +181,29 @@ def create_app(
                 "worker_engine_off",
                 detail="WORKER_ENGINE is not temporal: events are stored, not processed",
             )
+        reconciler: asyncio.Task[None] | None = None
+        if resolved.bounce_reconcile_seconds > 0:
+            # a bounce the BFF recorded but could not pass on (the runner was down) still reaches
+            # its case: Okta never sends it again
+            reconciler = asyncio.create_task(
+                run_bounce_reconciler(
+                    sessions,
+                    app.state.action_factory,
+                    every_seconds=resolved.bounce_reconcile_seconds,
+                    stop=stop,
+                ),
+                name="bounce-reconciler",
+            )
         log.info(
             "worker_started",
             version=__version__,
             temporal=temporal is not None,
+            bounce_reconciler=reconciler is not None,
         )
         try:
+            if resolved.timer_republish_on_start:
+                # inside the try, so a failure still closes the carrier and the engine; bounded
+                await republish_scheduled(sessions, timers)
             yield
         finally:
             stop.set()
@@ -182,6 +218,17 @@ def create_app(
                 except Exception:
                     # a worker that never connected ends with its error: the app still stops
                     log.exception("temporal_worker_failed")
+            if reconciler is not None:
+                try:
+                    await asyncio.wait_for(reconciler, CONSUMER_STOP_TIMEOUT)
+                except TimeoutError:
+                    log.warning("bounce_reconciler_stop_timeout")
+                    reconciler.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await reconciler
+            await close_timers()
+            if invitations is not None:
+                await invitations.aclose()
             if live_http is not None:
                 await live_http.aclose()
             if archive is not None:
@@ -222,6 +269,7 @@ def create_app(
     app.router.dependencies.append(Depends(build_interceptor()))
     app.include_router(events.router)
     app.include_router(invitation_bounces.router)
+    app.include_router(timer_events.router)
     app.include_router(tasks.router)
     app.include_router(staff.router)
     app.include_router(outbox.router)

@@ -368,3 +368,62 @@ async def test_a_fix_in_the_same_sprint_retires_the_old_snapshot_and_keeps_its_r
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()
+
+
+# ---------------------------------------------------------------- WFR_0004 (Step 2: round robin, the owner)
+S02_TASKS = (
+    "SELECT a->'params'->>'title', a->'params'->>'role', a->'params'->>'assign_round_robin', "
+    "a->'params'->>'auto_assign_owner', a->>'action_type' "
+    "FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid, "
+    "jsonb_array_elements(v.definition_snapshot->'steps') s, jsonb_array_elements(s->'actions') a "
+    "WHERE w.workflow_key = 'onboarding_v2' AND s->>'code' = 'S02' AND v.version_no = {version} "
+    "AND a->>'action_type' IN ('create_task', 'send_notice')"
+)
+ROUND_ROBIN_TASKS = (
+    "48 hours, no sign-in: reach out to the customer",
+    "The invitation call failed: retry it, or terminate the case",
+    "The invitation bounced: correct the address in Salesforce, then send it again",
+    "72 hours: the invitation link is locked out. Resend it, or terminate the case",
+)
+
+
+async def test_wfr_0004_gives_step_2_round_robin_tasks_and_an_owner_picked_by_the_system(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Version 3 builds on version 2 (the one WFR_0002 released): the four invitation tasks go to the
+    Team Lead role and are given to an Onboarding Specialist round robin, the system picks the case
+    owner, and no email goes to the customer. Version 2 is as it was released."""
+    try:
+        await _make_admin(engine)
+        alembic("downgrade", revision_before("WFR_0001"))
+        monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+        alembic("upgrade", "WFR_0004")
+        found = {r[0]: r[1] for r in await _versions(engine)}
+        assert found[2] == "retired" and found[3] == "published", found
+        async with engine.connect() as c:
+            assert await scalar(c, CURRENT) == 3
+            v3 = [tuple(r) for r in (await c.execute(text(S02_TASKS.format(version=3)))).all()]
+            v2 = [tuple(r) for r in (await c.execute(text(S02_TASKS.format(version=2)))).all()]
+            assert (
+                await scalar(
+                    c,
+                    "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'runtime' "
+                    "AND table_name = 'task' AND column_name = 'for_user_uid'",
+                )
+                == 1
+            )
+        by_title = {
+            t: (role, pool, owner) for t, role, pool, owner, kind in v3 if kind == "create_task"
+        }
+        for title in ROUND_ROBIN_TASKS:
+            # the Team Lead is who it goes to when nobody holds the Onboarding Specialist role
+            assert by_title[title] == ("onboarding.team_lead", "onboarding.specialist", None), title
+        (assign,) = [v for t, v in by_title.items() if t.startswith("Assign the case")]
+        assert assign == ("onboarding.team_lead", None, "onboarding.specialist")
+        assert "send_notice" not in [kind for *_, kind in v3]  # no email to the customer
+        assert all(pool is None and owner is None for _, _, pool, owner, _ in v2), (
+            "version 2 is as released"
+        )
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
