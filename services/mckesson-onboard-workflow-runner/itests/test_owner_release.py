@@ -20,7 +20,7 @@ from app.repository.intake import CaseRef, IntakeRepository, ReleasedCase
 from app.runtime.owner_release import release_cases_of_lost_owners
 from itests.helpers import client, db, rows, sessions  # noqa: F401  (fixtures)
 from itests.test_evaluation import begin
-from itests.test_workflow_v2 import ASSIGN, OWNER, answer, hibcc_has_a_hin, released  # noqa: F401
+from itests.test_workflow_v2 import OWNER, hibcc_has_a_hin, released  # noqa: F401
 
 PS = str(PROVIDER_SOLUTIONS_TENANT_UID)
 SES = "00000000-0000-0000-0000-000000030000"
@@ -217,13 +217,12 @@ async def test_ac8_an_owner_losing_access_returns_the_case_to_the_team_lead(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    """The seeded Onboarding Specialist is named owner through the real assign task, then loses
-    access (disabled). One scheduler step later the case has no owner, which makes it the Team
-    Lead's, and another specialist can be named in their place."""
+    """The system picks the seeded Onboarding Specialist as the owner of a released case (the
+    "Assign the case" step, ``auto_assign_owner``), who then loses access (disabled). On the next
+    pass the case has no owner, which makes it the Team Lead's, and another specialist can be named
+    in their place."""
     case = await released(client, db, "rel-ac8")
-    named = await answer(client, db, case, ASSIGN, "assign", owner_user_uid=OWNER)
-    assert named.status_code == 200, named.text
-    assert await owner_of(db, case) == OWNER
+    assert await owner_of(db, case) == OWNER  # the only specialist: picked by the workflow
     assert await release_cases_of_lost_owners(sessions(db)) == 0  # still has access: keeps it
 
     await db.exec_driver_sql(
