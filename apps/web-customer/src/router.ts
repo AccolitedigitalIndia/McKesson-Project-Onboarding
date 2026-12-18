@@ -40,6 +40,7 @@ import { Route as devDesignSystemRoute } from "./routes/dev/design-system";
 import { Route as devLegalPageRoute } from "./routes/dev/legal-page";
 import { Route as devStatusPageRoute } from "./routes/dev/status-page";
 import { Route as legalRoute } from "./routes/legal";
+import { Route as playgroundRoute } from "./routes/playground";
 
 const onboardingTree = onboardingLayoutRoute.addChildren([
   welcomeRoute,
@@ -72,6 +73,7 @@ const routeTree = rootRoute.addChildren([
   noAccessRoute,
   accessDeniedRoute,
   legalRoute,
+  playgroundRoute,
   onboardingTree,
   internalLayoutRoute.addChildren([
     internalIndexRoute,

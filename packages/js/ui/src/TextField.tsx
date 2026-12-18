@@ -26,6 +26,11 @@ export interface TextFieldProps extends InputHTMLAttributes<HTMLInputElement> {
   invalid?: boolean;
   /** Content at the right of the field, before the state icon (e.g. a toggle). */
   trailing?: ReactNode;
+  /**
+   * The label is read by screen readers but not shown. Use it when a heading right above the
+   * field already asks the question (one question per page), so the words are not repeated.
+   */
+  labelHidden?: boolean;
   /** Supporting text under the field ("Please provide your first name"). */
   helperText?: string;
   /** Error text under the field, in place of the helper text; turns the field red. */
@@ -44,6 +49,7 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
   {
     id,
     label,
+    labelHidden,
     invalid,
     trailing,
     className,
@@ -118,15 +124,19 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
         <label
           htmlFor={id}
           className={cx(
+            labelHidden && "sr-only",
             // Floated: Figma "Small input", 15px from the outer edge, 9px above it.
-            "type-body-s bg-(--field-bg) absolute -top-[10px] left-[14px] px-1.5 py-0.5 transition-all duration-150 motion-reduce:transition-none",
-            red
-              ? "text-(--field-error-fg)"
-              : disabled
-                ? "text-(--field-fg-disabled)"
-                : "text-(--field-label) group-focus-within/field:text-(--field-label-focus)",
+            !labelHidden &&
+              "type-body-s bg-(--field-bg) absolute -top-[10px] left-[14px] px-1.5 py-0.5 transition-all duration-150 motion-reduce:transition-none",
+            !labelHidden &&
+              (red
+                ? "text-(--field-error-fg)"
+                : disabled
+                  ? "text-(--field-fg-disabled)"
+                  : "text-(--field-label) group-focus-within/field:text-(--field-label-focus)"),
             // Resting: the input's text style and position (20px from the outer edge).
-            !labelAlwaysUp &&
+            !labelHidden &&
+              !labelAlwaysUp &&
               "peer-[:placeholder-shown:not(:focus)]:text-body-l peer-[:placeholder-shown:not(:focus)]:left-[13px] peer-[:placeholder-shown:not(:focus)]:top-1/2 peer-[:placeholder-shown:not(:focus)]:-translate-y-1/2 peer-[:placeholder-shown:not(:focus)]:py-0",
           )}
         >

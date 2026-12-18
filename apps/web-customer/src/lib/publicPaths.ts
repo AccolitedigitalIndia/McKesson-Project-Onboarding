@@ -25,6 +25,7 @@ export function isSignInFlowPath(path: string): boolean {
 export function isOpenContentPath(path: string): boolean {
   return (
     path.startsWith("/legal/") ||
+    path === "/playground" ||
     (import.meta.env.DEV &&
       ["/dev/design-system", "/dev/legal-page", "/dev/status-page"].includes(path))
   );

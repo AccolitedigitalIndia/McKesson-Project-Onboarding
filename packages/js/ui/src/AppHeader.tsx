@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import { NotificationsIcon } from "./icons";
 
@@ -45,6 +46,12 @@ export interface AppHeaderProps {
   accountMenu?: AccountMenuItem[];
   /** Screen-reader text before the account's name. */
   accountLabel?: string;
+  /** Optional navigation links, shown between the logo and the notifications and account. */
+  nav?: ReactNode;
+  /** When set, the logo is a button that calls this (e.g. to go to the home screen). */
+  onLogoClick?: () => void;
+  /** Shown at the far right, after the notifications and account (e.g. a mobile menu button). */
+  trailing?: ReactNode;
 }
 
 const FOCUS_RING =
@@ -62,10 +69,33 @@ export function AppHeader({
   notifications,
   accountMenu,
   accountLabel = "Signed in as",
+  nav,
+  onLogoClick,
+  trailing,
 }: AppHeaderProps) {
   return (
     <header className="bg-(--app-header-bg) relative z-10 flex h-[72px] shrink-0 items-center justify-between gap-4 px-6 lg:px-20">
-      <img src={logo.src} alt={logo.alt} width={160} height={22} className="h-[22px] w-[160px]" />
+      <div className="flex h-full min-w-0 items-center gap-3 md:gap-10">
+        {onLogoClick ? (
+          <button
+            type="button"
+            onClick={onLogoClick}
+            aria-label={`${logo.alt} home`}
+            className={`flex min-h-11 shrink-0 cursor-pointer items-center ${FOCUS_RING}`}
+          >
+            <img src={logo.src} alt="" width={160} height={22} className="h-[22px] w-[160px]" />
+          </button>
+        ) : (
+          <img
+            src={logo.src}
+            alt={logo.alt}
+            width={160}
+            height={22}
+            className="h-[22px] w-[160px]"
+          />
+        )}
+        {nav}
+      </div>
       <div className="flex min-w-0 items-center gap-3">
         {notifications && (
           <button
@@ -85,6 +115,7 @@ export function AppHeader({
               <AccountContent account={account} accountLabel={accountLabel} />
             </div>
           ))}
+        {trailing}
       </div>
     </header>
   );
