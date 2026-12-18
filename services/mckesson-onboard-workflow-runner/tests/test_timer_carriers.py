@@ -175,3 +175,25 @@ def test_republishing_without_the_service_bus_carrier_refuses_to_start(
     _env(monkeypatch, WORKER_TIMER_REPUBLISH_ON_START="true")
     with pytest.raises(RuntimeError, match="WORKER_TIMER_CARRIER=servicebus"):
         get_settings()
+
+
+async def test_a_long_dedupe_key_is_published_under_a_short_message_id() -> None:
+    """Service Bus caps a message id at 128 characters and the listener adds ``:retryNN``: a key
+    of 200 characters (a long clock name makes one) is hashed for the id and kept whole in the
+    body, which is what the runner's door counts."""
+    sender = _FakeSbSender()
+    long_key = "11111111-1111-1111-1111-111111111111:clock:" + "n" * 90 + ":20261216T091500Z:due"
+    assert len(long_key) > 128
+    await ServiceBusCarrier(sender).schedule(_timer(long_key))
+    await ServiceBusCarrier(sender).schedule(_timer(long_key))  # the same timer again
+    [(first, _), (second, _)] = sender.calls
+    assert first.message_id == second.message_id, "the same key gives the same id"
+    assert first.message_id.startswith("sha256:") and len(first.message_id) + len(":retry20") <= 128
+    assert json.loads(b"".join(first.body))["dedupe_key"] == long_key
+
+
+async def test_a_key_that_fits_is_the_message_id_as_it_is() -> None:
+    sender = _FakeSbSender()
+    await ServiceBusCarrier(sender).schedule(_timer("k" * 120))
+    [(message, _)] = sender.calls
+    assert message.message_id == "k" * 120

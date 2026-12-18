@@ -8,6 +8,7 @@ the managed identity where deployed, with a connection string only locally.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -22,12 +23,25 @@ log = get_logger(__name__)
 
 DEAD_LETTER_REASON = "timer_not_deliverable"  # a fixed word: never the message's own text
 RETRY_PROPERTY = "retry"
+MAX_MESSAGE_ID = 128  # Service Bus's limit on a message id
 MAX_RETRIES = 20  # with the delays below: about four hours of the runner being unreachable
 _RETRY_FIRST_SECONDS = 30
 _RETRY_CAP_SECONDS = 900
 
 # Called to put a copy of a message back on the queue for later: (message, raw body, attempt).
 Reschedule = Callable[[Any, bytes, int], Awaitable[None]]
+
+
+def retry_message_id(original_id: object, attempt: int) -> str:
+    """The id of the copy for attempt ``attempt``: the original's id (without an earlier
+    ``:retryN``) and the attempt. Service Bus caps an id at 128 characters, so a long one is
+    hashed (the same original always gives the same copy id, as duplicate detection needs). The
+    runner already shortens the ids it publishes (``app/carriers/servicebus.py``)."""
+    base = str(original_id).split(":retry")[0]
+    candidate = f"{base}:retry{attempt}"
+    if len(candidate) <= MAX_MESSAGE_ID:
+        return candidate
+    return f"sha256:{hashlib.sha256(base.encode('utf-8')).hexdigest()}:retry{attempt}"
 
 
 def retry_delay(attempt: int) -> int:
@@ -170,10 +184,9 @@ async def open_receiver(
     async def reschedule(message: Any, raw: bytes, attempt: int) -> None:
         """A copy of the timer for later, with the attempt counted. Its own message id: Service
         Bus drops a message whose id it saw recently (duplicate detection)."""
-        base = str(message.message_id).split(":retry")[0]
         copy = ServiceBusMessage(
             raw,
-            message_id=f"{base}:retry{attempt}",
+            message_id=retry_message_id(message.message_id, attempt),
             content_type="application/json",
             application_properties={RETRY_PROPERTY: attempt},
         )

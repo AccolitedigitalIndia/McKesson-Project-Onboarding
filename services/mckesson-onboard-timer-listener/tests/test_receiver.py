@@ -176,3 +176,23 @@ async def test_when_the_copy_cannot_be_scheduled_the_message_is_abandoned_not_lo
     receiver = _FakeReceiver([[_msg()]])
     await _run_with_reschedule(receiver, [], fail=True)
     assert [kind for kind, _ in receiver.calls] == ["abandon"]
+
+
+def test_a_retry_copy_gets_the_next_attempt_in_its_id() -> None:
+    from app.receiver import retry_message_id
+
+    assert retry_message_id("key-1", 3) == "key-1:retry3"
+    assert retry_message_id("key-1:retry3", 4) == "key-1:retry4"  # the old attempt is replaced
+
+
+def test_a_retry_id_never_passes_the_service_bus_limit() -> None:
+    """The copy's id is the original's plus ``:retryNN``: a long original is hashed, the same
+    original always gives the same copy id, and it stays short however many times it is retried."""
+    from app.receiver import MAX_MESSAGE_ID, retry_message_id
+
+    long_id = "x" * 125  # fits as an id, but not with ":retry20"
+    first = retry_message_id(long_id, 20)
+    assert len(first) <= MAX_MESSAGE_ID and first.startswith("sha256:")
+    assert retry_message_id(long_id, 20) == first
+    again = retry_message_id(first, 21)  # a copy of a copy
+    assert len(again) <= MAX_MESSAGE_ID and again.endswith(":retry21")

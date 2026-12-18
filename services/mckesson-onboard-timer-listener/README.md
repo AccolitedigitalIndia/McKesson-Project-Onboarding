@@ -56,6 +56,8 @@ Port 8009 in `pnpm dev`. The image is built from the repo root (see the header o
 
 Every dead letter is logged at ERROR (`timer_dead_lettered`, with `reason`: `message_not_valid`, `body_not_json`, `runner_refused`, `retries_exhausted`) and is worth an alert on that event. After a runner outage of about four hours the 48 and 72 hour timers end up here with `retries_exhausted`. To replay: fix the cause, read the message from the queue's dead-letter sub-queue (Service Bus Explorer, or the SDK), and send its body again to the main queue; the runner counts a key once, so a replay of a timer that was delivered meanwhile is a 200.
 
+**A dead-lettered message does not lose the timer when Temporal runs the runner** (`WORKER_ENGINE=temporal`, ADR-0010): the case's own workflow keeps a durable timer for every `scheduled` row and delivers it when it is due, whatever happened to the Service Bus message, and an overdue row is warned about. The Service Bus path is then a second, redundant way to deliver. **Without Temporal nothing else delivers the row**, so a dead letter means the reminder or the lock-out never fires: replay it as above, or restart the runner once with `WORKER_TIMER_REPUBLISH_ON_START=true` (it publishes every row still `scheduled`; repeating is harmless). Alert on `timer_dead_lettered` (ERROR) in any case.
+
 ## Throughput
 
 One message at a time. That is enough for timers. After a backlog, run a second replica: the key makes two replicas safe.

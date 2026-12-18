@@ -63,20 +63,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         stop = asyncio.Event()
         http = httpx.AsyncClient()
         close_receiver = None
-        if resolved.receiver_enabled:
-            receiver, reschedule, close_receiver = await open_receiver(resolved)
-            app.state.receiver_task = asyncio.create_task(
-                run_receiver(
-                    receiver,
-                    partial(deliver, http=http, settings=resolved),
-                    stop,
-                    reschedule=reschedule,
-                ),
-                name="timer-receiver",
-            )
-            app.state.receiver_task.add_done_callback(_log_receiver_end)
-        log.info("startup", version=__version__, environment=resolved.environment)
+        # Everything that can fail at start-up is inside the try, so the client is closed and a
+        # half-opened receiver is cleaned up whatever raises (the app then does not start).
         try:
+            if resolved.receiver_enabled:
+                receiver, reschedule, close_receiver = await open_receiver(resolved)
+                app.state.receiver_task = asyncio.create_task(
+                    run_receiver(
+                        receiver,
+                        partial(deliver, http=http, settings=resolved),
+                        stop,
+                        reschedule=reschedule,
+                    ),
+                    name="timer-receiver",
+                )
+                app.state.receiver_task.add_done_callback(_log_receiver_end)
+            log.info("startup", version=__version__, environment=resolved.environment)
             yield
         finally:
             stop.set()
@@ -89,8 +91,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
-                except Exception:
-                    pass  # the loop crashed earlier: already logged by _log_receiver_end
+                except Exception as exc:
+                    # the loop crashed earlier and ``_log_receiver_end`` logged why; say that
+                    # stopping found it so (never a silent except)
+                    log.warning("receiver_ended_with_error", error_type=type(exc).__name__)
             if close_receiver is not None:
                 await close_receiver()
             await http.aclose()

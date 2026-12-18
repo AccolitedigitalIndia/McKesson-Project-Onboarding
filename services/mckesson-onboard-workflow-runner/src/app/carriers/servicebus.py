@@ -10,6 +10,7 @@ Service Bus; if it is not on, the event door still counts the key once. The time
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -23,6 +24,20 @@ from app.carriers import ScheduledTimer, TimerCarrier
 from app.config import Settings
 
 log = get_logger(__name__)
+
+
+MAX_MESSAGE_ID = 128  # Service Bus's limit on a message id
+RETRY_ROOM = 8  # the timer-listener appends ":retryNN" to the id of the copy it reschedules
+
+
+def message_id(dedupe_key: str) -> str:
+    """The Service Bus message id for a timer's dedupe key. The key can be up to 200 characters (a
+    long clock name makes one), Service Bus allows 128, and the listener adds ``:retryNN``: a long
+    key is hashed, so the same key always gives the same id (duplicate detection) and the timer
+    is still published. The message body keeps the whole key: the runner's door counts that."""
+    if len(dedupe_key) <= MAX_MESSAGE_ID - RETRY_ROOM:
+        return dedupe_key
+    return "sha256:" + hashlib.sha256(dedupe_key.encode("utf-8")).hexdigest()
 
 
 class _Sender(Protocol):
@@ -43,7 +58,7 @@ class ServiceBusCarrier:
             sort_keys=True,
         )
         message = ServiceBusMessage(
-            body, message_id=timer.dedupe_key, content_type="application/json"
+            body, message_id=message_id(timer.dedupe_key), content_type="application/json"
         )
         await self._sender.schedule_messages(message, timer.due_at)
 
