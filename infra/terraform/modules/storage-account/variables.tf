@@ -54,6 +54,27 @@ variable "containers" {
   default     = []
 }
 
+variable "lifecycle_rules" {
+  description = "Blob lifecycle rules: blobs under prefix (container/path/) move to the cold tier after cold_after_days and are deleted after delete_after_days (0 = never). Setting any rule creates the account's one management policy, which replaces a policy made by hand."
+  type = list(object({
+    name              = string
+    prefix            = string
+    cold_after_days   = number
+    cold_tier         = optional(string, "cold")
+    delete_after_days = optional(number, 0)
+  }))
+  default = []
+
+  validation {
+    condition     = alltrue([for r in var.lifecycle_rules : contains(["cool", "cold", "archive"], r.cold_tier)])
+    error_message = "lifecycle_rules[*].cold_tier must be cool, cold or archive."
+  }
+  validation {
+    condition     = alltrue([for r in var.lifecycle_rules : r.delete_after_days == 0 || r.delete_after_days > r.cold_after_days])
+    error_message = "lifecycle_rules[*].delete_after_days must be 0 or later than cold_after_days."
+  }
+}
+
 variable "diagnostics_enabled" {
   description = "Send blob logs to Log Analytics."
   type        = bool

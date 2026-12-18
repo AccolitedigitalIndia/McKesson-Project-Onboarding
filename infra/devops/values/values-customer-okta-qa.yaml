@@ -162,3 +162,7 @@ services:
 # once the API pod is up (its Key Vault mount creates bff-customer-env, which the Job reads).
 migration:
   enabled: false
+
+# The staff app serves the design documents at /docs/ without sign-in (dev and QA only; the build refuses it elsewhere).
+webInternal:
+  designDocs: true

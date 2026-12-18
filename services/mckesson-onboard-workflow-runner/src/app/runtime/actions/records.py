@@ -194,6 +194,7 @@ _CHECK_STATUS: dict[str, tuple[str | None, str | None]] = {
     "passed": (None, "passed"),
     "failed": (None, "discrepancy"),
     "resolved": (None, "resolved"),
+    "rejected": (None, "rejected"),
 }
 
 
@@ -275,7 +276,9 @@ class RecordDocument(ActionExecutor):
             raise ApiError(422, "invalid_status", "This event type records the check as its status")
         scan, validation = _CHECK_STATUS[status]
         reviewer = (
-            (ctx.event.actor or ctx.definition.source_system) if status == "resolved" else None
+            (ctx.event.actor or ctx.definition.source_system)
+            if status in ("resolved", "rejected")
+            else None
         )
         if not await repo.set_status(
             case, key, scan=scan, validation=validation, reviewed_by=reviewer

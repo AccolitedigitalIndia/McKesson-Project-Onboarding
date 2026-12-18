@@ -46,6 +46,8 @@ jobs:
           - { check: typecheck (authz-core), run: "pnpm typecheck:authz", projects: "packages/python/mckesson-onboard-authz-core" }
           - { check: typecheck (kafka), run: "pnpm typecheck:kafka", projects: "packages/python/mckesson-onboard-kafka" }
           - { check: typecheck (session-login), run: "pnpm typecheck:login", projects: "packages/python/mckesson-onboard-session-login" }
+          - { check: typecheck (integration-core), run: "pnpm typecheck:integration", projects: "packages/python/mckesson-onboard-3party-integration-core" }
+          - { check: typecheck (integration-storage), run: "pnpm typecheck:blob", projects: "packages/python/blob-storage/mckesson-onboard-3party-integration-storage,packages/python/mckesson-onboard-3party-integration-core" }
           - { check: typecheck (workflow), run: "pnpm typecheck:wf", projects: "packages/python/mckesson-onboard-workflow-engine,services/mckesson-onboard-workflow-runner" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -75,7 +77,7 @@ jobs:
           - { module: workflow-runner, run: "pnpm turbo run test --filter=@mckesson/workflow-runner", projects: "services/mckesson-onboard-workflow-runner" }
           - { module: rules, run: "pnpm turbo run test --filter=@mckesson/onboard-rules", projects: "services/mckesson-onboard-rules" }
           - { module: mcp, run: "pnpm turbo run test --filter=@mckesson/onboard-mcp && pnpm test:mcp", projects: "services/mckesson-onboard-mcp" }
-          - { module: python libraries, run: "pnpm db:test && pnpm test:session && pnpm test:authz && pnpm test:kafka && pnpm test:login && pnpm test:wf", projects: "packages/python/mckesson-onboard-kafka,packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-workflow-engine" }
+          - { module: python libraries, run: "pnpm db:test && pnpm test:session && pnpm test:authz && pnpm test:kafka && pnpm test:login && pnpm test:integration && pnpm test:blob && pnpm test:wf", projects: "packages/python/mckesson-onboard-kafka,packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-3party-integration-core,packages/python/blob-storage/mckesson-onboard-3party-integration-storage,packages/python/mckesson-onboard-workflow-engine" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
