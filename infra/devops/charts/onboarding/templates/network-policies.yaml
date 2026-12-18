@@ -1,0 +1,81 @@
+{{- /*
+Who may reach the self-hosted Temporal server (ADR-0010). Ingress only; a pod that no policy selects stays open, so
+these policies close the Temporal pods to everything but:
+  * Temporal's own pods (the same Helm release: the services among themselves, the admin tools, the schema and
+    namespace jobs), on every port;
+  * the workflow runner, on the frontend's gRPC port (7233) only;
+  * bff-internal, on the web UI's port (8080) only (the UI is served to staff at /temporal).
+Policies add up: a pod is reachable if any policy selecting it allows the caller. The pods of the Temporal chart carry
+app.kubernetes.io/name=temporal and app.kubernetes.io/instance=<release> (chart 1.9.0). Needs a network plugin that
+enforces policies (the AKS cluster runs Calico). Same namespace as the release it is installed with.
+*/}}
+{{- with .Values.networkPolicies.temporal }}
+{{- if .enabled }}
+{{- $release := required "networkPolicies.temporal.release is required" .release }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: temporal-internal
+  labels:
+    app.kubernetes.io/name: temporal-network-policy
+    {{- include "onboarding.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+      app.kubernetes.io/instance: {{ $release | quote }}
+    matchExpressions:
+      - { key: app.kubernetes.io/component, operator: NotIn, values: [web] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: temporal
+              app.kubernetes.io/instance: {{ $release | quote }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: temporal-frontend-from-runner
+  labels:
+    app.kubernetes.io/name: temporal-network-policy
+    {{- include "onboarding.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+      app.kubernetes.io/instance: {{ $release | quote }}
+      app.kubernetes.io/component: frontend
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .runnerName | quote }}
+      ports:
+        - { protocol: TCP, port: 7233 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: temporal-web-from-staff-bff
+  labels:
+    app.kubernetes.io/name: temporal-network-policy
+    {{- include "onboarding.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+      app.kubernetes.io/instance: {{ $release | quote }}
+      app.kubernetes.io/component: web
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .uiClientName | quote }}
+      ports:
+        - { protocol: TCP, port: 8080 }
+{{- end }}
+{{- end }}

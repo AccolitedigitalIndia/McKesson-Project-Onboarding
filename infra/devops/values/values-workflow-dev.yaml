@@ -45,15 +45,29 @@ services:
       LOG_FORMAT: json
       SERVICE_NAME: workflow-runner
       # An Admin runs a workflow end to end from the staff app's /wf-runner (bff-internal WF_RUNNER_UI), so the
-      # controller and the executor are on. Nothing leaves the cluster: the adapters are "manual" (an action waits
-      # for a person in the runner to complete it) and the business rules are the built-in mocks.
-      WORKER_CONSUMER_ENABLED: "true"
-      WORKER_EXECUTOR_ENABLED: "true"
+      # controller runs on Temporal once values-workflow-temporal-dev.yaml is added (ADR-0010: the consumer, the
+      # executor and the scheduler were removed). The adapters are "manual" (an action waits for a person in the runner
+      # to complete it) and the business rules are the built-in mocks; the one call that leaves the cluster is the NPI
+      # registry lookup (NPI_MODE below).
+      # This base file starts the worker with the HTTP side only; add values-workflow-temporal-dev.yaml (WORKER_ENGINE:
+      # temporal) once a Temporal server is reachable, or nothing is evaluated or sent.
       WORKER_ADAPTERS: manual
       WORKER_RULES: mock
       # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the
       # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
       WORKER_TEST_UI: "true"
+      # The NPI registry lookup is real: the runner calls npiregistry.cms.hhs.gov (public, no credentials; ADR-0011).
+      # The cluster's egress must allow it on port 443; check from the pod first.
+      NPI_MODE: live
+      # Archive of every third-party API call (request and response, secrets removed and bodies redacted) to Azure
+      # Blob storage (ADR-0011 D8; packages/python/blob-storage), container 3-party-api-logs. Records are written hot and
+      # the lifecycle rule in infra/terraform/envs/dev/data.tfvars moves them to cold and deletes them (the only place retention is set). Needs the
+      # container and "Storage Blob Data Contributor" for id-workflow-runner-dev on it, both from Terraform
+      # (infra/terraform/envs/dev): apply that first, or every upload fails (logged as integration_archive_write_failed;
+      # the lookup itself is not affected).
+      INTEGRATION_AUDIT_ENABLED: "true"
+      INTEGRATION_AUDIT_ACCOUNT_URL: https://stmckessondev01.blob.core.windows.net
+      INTEGRATION_AUDIT_CONTAINER: 3-party-api-logs
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL } # shared: same database
       # JSON {"bff-internal": "<key>"}: a key per calling service, each 24+ characters. The runner (formerly the

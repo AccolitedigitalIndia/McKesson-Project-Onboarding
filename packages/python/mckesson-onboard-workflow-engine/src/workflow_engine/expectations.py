@@ -70,6 +70,8 @@ def _primitive_need(op: str, arg: Any) -> Need | None:
             return Need("status", arg.get("document", "document"))
         case "decision_is":
             return Need("decision", arg["kind"], tuple(arg["outcomes"]))
+        case "customer_type_in":
+            return Need("attribute", "customer_type", tuple(arg))
         case "step_done":
             return Need("step", arg)
         case "rule_satisfied":

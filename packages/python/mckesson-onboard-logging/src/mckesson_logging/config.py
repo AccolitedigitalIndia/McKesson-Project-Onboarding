@@ -81,6 +81,9 @@ def log_file_path() -> Path | None:
     return directory / LOG_FILE_NAME
 
 
+_EXTRA_FIELDS = frozenset({"case_uid", "action_id", "scheduled_event_id"})
+
+
 def _file_handler(shared_processors: list[Any]) -> logging.Handler | None:
     """JSON-lines file handler (always JSON, even when the terminal uses the console renderer).
 
@@ -122,6 +125,9 @@ def configure_logging(level: str | None = None) -> None:
         _add_trace_context,
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
+        # ids passed as `extra=` by a stdlib logger (the Temporal workflow logger): only these, so a
+        # library's own extras (uvicorn's color_message) do not appear
+        structlog.stdlib.ExtraAdder(allow=_EXTRA_FIELDS),
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         CallsiteParameterAdder(
             parameters=[

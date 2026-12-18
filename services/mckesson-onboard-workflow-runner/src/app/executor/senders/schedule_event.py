@@ -42,7 +42,7 @@ class ScheduleEventPayload(BaseModel):
     due_at: datetime
     data: dict[str, Any] = Field(default_factory=dict)
     # who asked for it: an SLA rule or an SLA clock (by name), or an action written by hand
-    source_kind: Literal["step_action", "sla_rule", "sla_clock"] = "step_action"
+    source_kind: Literal["step_action", "sla_rule", "sla_clock", "task_clock"] = "step_action"
     source_name: str | None = None
 
 
@@ -75,6 +75,21 @@ class ScheduleEventSender(ActionSender):
                 "sname": self.payload.source_name,
             },
         )
+        if self.payload.source_kind == "task_clock" and ctx.item.workflow_step_instance_uid:
+            # the task may be there already: give it its deadline (the task sender does the same
+            # when it is the later of the two)
+            await ctx.session.execute(
+                text(
+                    "UPDATE runtime.task SET due_at = :due WHERE onboarding_case_uid = :c "
+                    "AND workflow_step_instance_uid = :i AND clock_name = :n AND due_at IS NULL"
+                ),
+                {
+                    "due": self.payload.due_at,
+                    "c": ctx.item.onboarding_case_uid,
+                    "i": ctx.item.workflow_step_instance_uid,
+                    "n": self.payload.source_name,
+                },
+            )
         log.info(
             "event_scheduled",
             event_type=self.payload.event_type,
