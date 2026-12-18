@@ -11,6 +11,8 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from integration_core import AuditConfig, OAuthConfig, RetryPolicy, Timeouts, worst_case_seconds
+
 from app.callers import KNOWN_CALLERS
 from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
 
@@ -19,6 +21,42 @@ MIN_TOKEN_LENGTH = 24
 RUNNER_ENVIRONMENTS = ("local", "dev", "qa")
 DEFAULT_MAX_PAYLOAD_BYTES = 1_000_000
 DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
+
+
+NPI_DEFAULT_TIMEOUTS = Timeouts(connect=3.0, request=10.0, response=5.0, total=8.0)
+# The catalog timeout of npi.lookup (config.adapter_operation.default_timeout, a released seed). The
+# whole call, every attempt and wait, has to fit in it or the retries can never run.
+NPI_CATALOG_TIMEOUT_SECONDS = 30.0
+
+
+@dataclass(frozen=True)
+class NpiSettings:
+    """The NPI registry (NPPES): a public API, so no credentials. Mode ``live`` calls it for real,
+    whatever ``WORKER_ADAPTERS`` says; empty follows ``WORKER_ADAPTERS`` (the simulated lookup).
+    The URL and the API version are configuration because the registry can change either
+    (ADR-0011).
+    """
+
+    mode: str = ""
+    base_url: str = "https://npiregistry.cms.hhs.gov/api/"
+    api_version: str = "2.1"
+    # connect / request / response / whole attempt, from NPI_TIMEOUT_*, then INTEGRATION_TIMEOUT_*.
+    # The total is per attempt. All attempts (1 + max_retries) plus the retry waits (up to 5 s)
+    # must fit in the catalog timeout of npi.lookup (30 s): 3 * 8 + 5 = 29.
+    timeouts: Timeouts = NPI_DEFAULT_TIMEOUTS
+    # the standard limit per runner process; with several replicas the registry sees the sum
+    rate_per_second: float = 5.0
+    rate_burst: int = 10
+    max_retries: int = 2
+    # Whether the archive keeps request and response bodies of this lookup. Off: the registry's
+    # answers hold names, addresses, phone numbers and licence numbers of providers (public data,
+    # not PHI), and the archive keeps them for years. Turn on only after the classification and
+    # retention decision is recorded.
+    archive_bodies: bool = False
+
+    @property
+    def live(self) -> bool:
+        return self.mode == "live"
 
 
 @dataclass(frozen=True)
@@ -50,6 +88,9 @@ class Settings:
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
     rules_mode: str = "off"
+    npi: NpiSettings = field(default_factory=NpiSettings)
+    # What is archived of each call to an outside system (INTEGRATION_AUDIT_*). Off by default.
+    audit: AuditConfig = field(default_factory=AuditConfig)
     # Temporal (ADR-0010, spike): the worker that runs the workflows and activities, in this
     # process. Off by default: nothing runs on Temporal yet, and a worker needs a server.
     temporal_enabled: bool = False
@@ -84,14 +125,14 @@ class Settings:
         return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
 
 
-def _whole_number(name: str, default: str) -> int:
+def _whole_number(name: str, default: str, minimum: int = 1) -> int:
     raw = os.environ.get(name, default).strip()
     try:
         value = int(raw)
     except ValueError:
         raise RuntimeError(f"{name} must be a whole number") from None
-    if value < 1:
-        raise RuntimeError(f"{name} must be at least 1")
+    if value < minimum:
+        raise RuntimeError(f"{name} must be at least {minimum}")
     return value
 
 
@@ -118,6 +159,64 @@ def _seconds(name: str, default: float) -> float:
     if value <= 0:
         raise RuntimeError(f"{name} must be more than 0")
     return value
+
+
+def _timeouts(vendor: str, defaults: Timeouts) -> Timeouts:
+    env = dict(os.environ)
+    # NPI_TIMEOUT_READ_SECONDS was the name before the framework split request and response
+    legacy = env.get(f"{vendor}_TIMEOUT_READ_SECONDS")
+    if legacy is not None:
+        env.setdefault(f"{vendor}_TIMEOUT_RESPONSE_SECONDS", legacy)
+    try:
+        return Timeouts.from_env(vendor, env, defaults)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+
+
+def _audit_config() -> AuditConfig:
+    try:
+        return AuditConfig.from_env()
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+
+
+def _check_npi_budget(npi: NpiSettings, send_timeout: int) -> None:
+    """Refuse to start when one NPI call can outlast the time it is given: the catalog timeout and
+    the executor's send timeout. A framework-wide INTEGRATION_TIMEOUT_TOTAL_SECONDS can raise the
+    per-attempt ceiling past the budget without anyone noticing; this is where it is caught."""
+    worst = worst_case_seconds(npi.timeouts.total, RetryPolicy(max_retries=npi.max_retries))
+    if os.environ.get("NPI_OAUTH_TOKEN_URL", "").strip():
+        worst += npi.timeouts.total  # a token request in front of the call
+    budget = min(NPI_CATALOG_TIMEOUT_SECONDS, float(send_timeout))
+    if npi.live and worst > budget:
+        raise RuntimeError(
+            f"the NPI call can take {worst:g} s in the worst case (attempts x "
+            f"NPI_TIMEOUT_TOTAL_SECONDS + retry waits) but only {budget:g} s are allowed (the "
+            "npi.lookup catalog timeout and EXECUTOR_SEND_TIMEOUT_SECONDS): lower "
+            "NPI_TIMEOUT_TOTAL_SECONDS or NPI_MAX_RETRIES"
+        )
+
+
+def _npi_settings() -> NpiSettings:
+    defaults = NpiSettings()
+    url = os.environ.get("NPI_BASE_URL", defaults.base_url).strip()
+    local = os.environ.get("ENVIRONMENT", "").strip().lower() == "local"
+    if not (url.startswith("https://") or (local and url.startswith("http://"))):
+        raise RuntimeError("NPI_BASE_URL must be an https:// URL")
+    try:  # a partial or insecure NPI_OAUTH_* stops the start here, not on the first call
+        OAuthConfig.from_env("NPI")
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+    return NpiSettings(
+        mode=_choice("NPI_MODE", "", ("", "live")),
+        base_url=url,
+        api_version=os.environ.get("NPI_API_VERSION", defaults.api_version).strip(),
+        timeouts=_timeouts("NPI", NPI_DEFAULT_TIMEOUTS),
+        rate_per_second=_seconds("NPI_RATE_LIMIT_PER_SECOND", 5.0),
+        rate_burst=_whole_number("NPI_RATE_LIMIT_BURST", "10"),
+        max_retries=_whole_number("NPI_MAX_RETRIES", "2", minimum=0),
+        archive_bodies=_flag("NPI_ARCHIVE_BODIES", "false"),
+    )
 
 
 def _service_tokens(raw: str) -> dict[str, str]:
@@ -180,6 +279,8 @@ def get_settings() -> Settings:
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Runner must never run where real customers are"
         )
+    npi = _npi_settings()
+    _check_npi_budget(npi, send_timeout)
     # Temporal drives the cases (ADR-0010); the inbox consumer, the action executor and the
     # scheduler were removed in phase 10. WORKER_ENGINE=temporal (or the older
     # WORKER_TEMPORAL_ENABLED=true) starts the workflows; unset, the process only serves HTTP
@@ -211,6 +312,8 @@ def get_settings() -> Settings:
         executor_send_timeout_seconds=send_timeout,
         adapters_mode=_choice("WORKER_ADAPTERS", "off", ("off", "simulated", "manual")),
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        npi=npi,
+        audit=_audit_config(),
         temporal_enabled=on_temporal,
         temporal_address=_text("TEMPORAL_ADDRESS", "localhost:7233"),
         temporal_namespace=_text("TEMPORAL_NAMESPACE", "default"),

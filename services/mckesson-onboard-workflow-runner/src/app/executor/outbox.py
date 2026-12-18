@@ -49,13 +49,18 @@ from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.adapters.base import AdapterError
 from app.channels import INBOX_CHANNEL, OUTBOX_CHANNEL
-from app.executor.base import OutboxItem, PermanentFailure, SendContext
+from app.errors import ApiError
+from app.executor.base import OutboxItem, PermanentFailure, SendContext, VendorFailure
 from app.executor.factory import SenderFactory
+from app.executor.senders.adapter import answer_text
 from app.executor.services import ExecutorServices
-from app.repository.intake import SYSTEM
+from app.repository.intake import SYSTEM, IntakeRepository
 from app.repository.parameters import whole_number
 from app.repository.tasks import TaskRepository
+from app.runtime.intake import accept_event
+from app.schemas import EventIn, Subject
 
 log = get_logger(__name__)
 
@@ -180,9 +185,18 @@ async def _mark_done(session: AsyncSession, uid: uuid.UUID) -> None:
 
 
 async def _record_failure(
-    sessions: Sessions, item: OutboxItem, error_type: str, permanent: bool
+    sessions: Sessions,
+    item: OutboxItem,
+    error_type: str,
+    permanent: bool,
+    services: ExecutorServices | None = None,
+    vendor_failure: bool = False,
 ) -> str:
-    """Count the failed attempt in a new transaction. Returns ``failed`` or ``dead_letter``."""
+    """Count the failed attempt in a new transaction. Returns ``failed`` or ``dead_letter``.
+
+    ``vendor_failure``: the outside system could not do it (not a mistake in our own data or
+    configuration). When such a call is dead-lettered, the onboarding is told with an ``error``
+    answer, so its rules can raise the task for the team lead."""
     async with sessions() as session:
         attempts = item.retry_count + 1
         max_attempts = await whole_number(
@@ -217,8 +231,56 @@ async def _record_failure(
         if dead:
             await _tell_the_controller(session, item, error_type)
             await _raise_staff_task(session, item, error_type)
+            if vendor_failure and services is not None:
+                await _raise_failure_answer(session, item, services)
         await session.commit()
         return "dead_letter" if dead else "failed"
+
+
+async def _raise_failure_answer(
+    session: AsyncSession, item: OutboxItem, services: ExecutorServices
+) -> None:
+    """A lookup that failed for good answers ``error`` with its failure field set (``npi_failed``),
+    through the same door as a real answer. The workflow's rules take it from there: the case is not
+    stopped, and a task tells the team lead. An operation whose failure the workflow does not model
+    answers nothing. The answer is never allowed to stop the failure being recorded."""
+    if item.action_type != "call_adapter":
+        return
+    operation = str(item.payload.get("operation", ""))
+    modelled = services.adapters.failure_answer(operation)
+    if modelled is None:
+        return
+    event_type, failed_field = modelled
+    try:
+        async with session.begin_nested():  # a refused answer leaves nothing behind
+            await accept_event(
+                IntakeRepository(session),
+                EventIn(
+                    event_type=event_type,
+                    dedupe_key=f"adapter:{item.uid}:failed",
+                    subject=Subject(onboarding_id=item.onboarding_case_uid),
+                    status="error",
+                    values={failed_field: True},
+                ),
+                services.event_actions,
+                commit=False,
+                description=answer_text(operation, "error"),
+            )
+    except Exception as exc:  # the savepoint isolates it; the failure must still be recorded
+        log.warning(
+            "adapter_failure_not_answered",
+            operation=operation,
+            error_class=type(exc).__name__,
+            code=exc.code if isinstance(exc, ApiError) else None,
+            outbox_action_uid=str(item.uid),
+        )
+        return
+    log.info(
+        "adapter_failure_answered",
+        operation=operation,
+        outbox_action_uid=str(item.uid),
+        onboarding_case_uid=str(item.onboarding_case_uid),
+    )
 
 
 _ACTION_NAMES = {
@@ -433,7 +495,14 @@ async def execute_one(
             # a failure that names its problems (ValidationFailed: codes, never values) is kept
             # and shown with them; any other by the type of the exception
             error_type = getattr(exc, "label", None) or type(exc).__name__
-            outcome = await _record_failure(sessions, item, error_type, permanent)
+            outcome = await _record_failure(
+                sessions,
+                item,
+                error_type,
+                permanent,
+                services,
+                vendor_failure=isinstance(exc, AdapterError | VendorFailure),
+            )
             (log.error if outcome == "dead_letter" else log.warning)(
                 "action_send_failed",
                 outbox_action_uid=str(item.uid),

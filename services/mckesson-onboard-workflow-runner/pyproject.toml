@@ -21,6 +21,11 @@ mckesson-onboard-db = {path = "../../packages/python/mckesson-onboard-db", devel
 mckesson-onboard-workflow-engine = {path = "../../packages/python/mckesson-onboard-workflow-engine", develop = true}
 # The shared interceptor: every route declares who may call it (ADR-0007).
 mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
+# Calls to third-party systems: transport, errors, retry, rate limit, exchange records (ADR-0011).
+mckesson-onboard-3party-integration-core = {path = "../../packages/python/mckesson-onboard-3party-integration-core", develop = true}
+# The Blob sink for the exchange archive (ADR-0011 D8); used only when INTEGRATION_AUDIT_ENABLED is true.
+mckesson-onboard-3party-integration-storage = {path = "../../packages/python/blob-storage/mckesson-onboard-3party-integration-storage", develop = true}
+httpx = ">=0.28"
 # The scheduled jobs (MPL-1172): the activity run_scheduled_job calls onboard_jobs.runner.run_job.
 mckesson-onboard-jobs = {path = "../../packages/python/mckesson-onboard-jobs", develop = true}
 temporalio = ">=1.9"
@@ -30,7 +35,6 @@ ruff = ">=0.9"
 mypy = ">=1.14"
 pytest = ">=8.0"
 pytest-asyncio = ">=0.25"
-httpx = ">=0.28"
 
 [tool.pytest.ini_options]
 # mckesson_logging is not an installed package: the host puts packages/python/mckesson-onboard-logging/src on the path.

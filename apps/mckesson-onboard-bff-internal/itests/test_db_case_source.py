@@ -1,0 +1,205 @@
+"""`DbCaseSource` against a real database built by the migrations: the conditional-UPDATE assign,
+the staff it offers and the sales rep."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+
+import pytest
+import pytest_asyncio
+from app.cases.db_source import ASSIGNABLE_GROUP, SALES_REP_GROUP, DbCaseSource
+from app.cases.source import CaseActionRefusedError, CaseNotFoundError
+from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SES_TENANT_UID
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from structlog.testing import capture_logs
+
+PS = str(PROVIDER_SOLUTIONS_TENANT_UID)
+SES = str(SES_TENANT_UID)
+
+IDS = {
+    "customer_type": "00000000-0000-0000-0dbc-000000000001",
+    "workflow": "00000000-0000-0000-0dbc-000000000002",
+    "version": "00000000-0000-0000-0dbc-000000000003",
+    "practice": "00000000-0000-0000-0dbc-000000000004",
+    "live": "00000000-0000-0000-0dbc-0000000000c1",
+    "closed": "00000000-0000-0000-0dbc-0000000000c2",
+    "trashed": "00000000-0000-0000-0dbc-0000000000c3",
+    "system": "00000000-0000-0000-0dbc-0000000000c4",
+    "ses_case": "00000000-0000-0000-0dbc-0000000000c5",
+}
+_GROUPS = (ASSIGNABLE_GROUP, SALES_REP_GROUP, "onboarding.team_lead")
+
+_CONFIG = [
+    "INSERT INTO config.customer_type (uid, created_by, updated_by, customer_type_key, name) "
+    "VALUES (:customer_type, :s, :s, 'dbc_test', 'DbCaseSource test')",
+    "INSERT INTO config.workflow (uid, created_by, updated_by, workflow_key, name, config_scope) "
+    "VALUES (:workflow, :s, :s, 'dbc_test', 'DbCaseSource test', 'provider')",
+    "INSERT INTO config.workflow_version (uid, created_by, updated_by, workflow_uid, version_no) "
+    "VALUES (:version, :s, :s, :workflow, 1)",
+    "INSERT INTO onboard.tenant (uid, tenant_code, tenant_type, name) "
+    "VALUES (:practice, 'DBCTEST01', 'external', 'DB Test Practice')",
+]
+_CLEANUP = [
+    "DELETE FROM runtime.task WHERE onboarding_case_uid IN "
+    "(SELECT uid FROM runtime.onboarding_case WHERE opportunity_id LIKE 'dbc-%')",
+    "DELETE FROM runtime.onboarding_case WHERE opportunity_id LIKE 'dbc-%'",
+    "DELETE FROM config.workflow_version WHERE uid = :version",
+    "DELETE FROM config.workflow WHERE uid = :workflow",
+    "DELETE FROM config.customer_type WHERE uid = :customer_type",
+    "DELETE FROM onboard.tenant WHERE uid = :practice",
+]
+
+
+async def _user(engine: AsyncEngine, email: str, roles: list[tuple[str, str]]) -> str:
+    """An active internal user with (group, tenant) roles."""
+    async with engine.begin() as c:
+        uid = (
+            await c.execute(
+                text(
+                    'INSERT INTO onboard."user" (user_type, email, display_name, status) '
+                    "VALUES ('internal', :e, :e, 'active') RETURNING uid"
+                ),
+                {"e": email},
+            )
+        ).scalar_one()
+        for tenant in dict.fromkeys(t for _, t in roles):
+            await c.execute(
+                text("INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES (:u, :t)"),
+                {"u": uid, "t": tenant},
+            )
+        for group, tenant in roles:
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
+                    "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = :g"
+                ),
+                {"u": uid, "g": group, "t": tenant},
+            )
+    return str(uid)
+
+
+async def _case(
+    engine: AsyncEngine,
+    key: str,
+    *,
+    created_by: str,
+    status: str = "active",
+    owning: str = PS,
+    trashed: bool = False,
+) -> str:
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                "INSERT INTO runtime.onboarding_case (uid, created_by, updated_by, tenant_uid, "
+                "owning_tenant_uid, opportunity_id, customer_type_uid, workflow_version_uid, "
+                "status, trashed_at) VALUES (:uid, :by, :by, :practice, :owning, :opp, "
+                ":customer_type, :version, :status, "
+                "CASE WHEN :trashed THEN now() ELSE NULL END)"
+            ),
+            {
+                **IDS,
+                "uid": IDS[key],
+                "by": created_by,
+                "owning": owning,
+                "opp": f"dbc-{key}",
+                "status": status,
+                "trashed": trashed,
+            },
+        )
+    return IDS[key]
+
+
+@pytest_asyncio.fixture
+async def world(engine: AsyncEngine) -> AsyncIterator[dict[str, str]]:
+    """Groups, a practice, a team lead, a sales AE, specialists and cases."""
+    async with engine.begin() as c:
+        for group in _GROUPS:
+            await c.execute(
+                text(
+                    "INSERT INTO onboard.auth_group (group_name, role_type) "
+                    "VALUES (:g, 'internal') ON CONFLICT DO NOTHING"
+                ),
+                {"g": group},
+            )
+    people = {
+        "lead": await _user(engine, "lead@dbc.test", [("onboarding.team_lead", PS)]),
+        "rep": await _user(engine, "rep@dbc.test", [(SALES_REP_GROUP, PS)]),
+        # Alice: specialist in Provider Solutions, team lead in SES (the SES row sorts first).
+        "alice": await _user(
+            engine, "alice@dbc.test", [("onboarding.team_lead", SES), (ASSIGNABLE_GROUP, PS)]
+        ),
+        "ses_only": await _user(engine, "ses@dbc.test", [(ASSIGNABLE_GROUP, SES)]),
+    }
+    # The `engine` fixture removes every user (the system user too), so a test user writes the
+    # config rows; the team lead stands in for a creator who is not a Sales AE (a service user).
+    params = {**IDS, "s": people["lead"]}
+    async with engine.begin() as c:
+        for statement in _CONFIG:
+            await c.execute(text(statement), params)
+    await _case(engine, "live", created_by=people["rep"])
+    await _case(engine, "closed", created_by=people["rep"], status="complete")
+    await _case(engine, "trashed", created_by=people["rep"], trashed=True)
+    await _case(engine, "system", created_by=people["lead"])
+    await _case(engine, "ses_case", created_by=people["rep"], owning=SES)
+    yield people
+    async with engine.begin() as c:
+        for statement in _CLEANUP:
+            await c.execute(text(statement), params)
+
+
+async def test_assign_sets_the_owner(world: dict[str, str]) -> None:
+    source = DbCaseSource()
+    case = await source.assign_owner(IDS["live"], world["alice"], actor_id=world["lead"])
+    assert case.owner_id == world["alice"]
+    [stored] = [c for c in await source.cases() if c.id == IDS["live"]]
+    assert stored.owner_id == world["alice"]
+
+
+@pytest.mark.parametrize(
+    ("case_key", "owner_key", "reason"),
+    [
+        ("closed", "alice", "not_live"),
+        ("live", "rep", "unknown_assignee"),  # not a specialist
+        ("live", "ses_only", "unknown_assignee"),  # a specialist of another tenant
+        ("ses_case", "alice", "unknown_assignee"),  # only a team lead in SES
+    ],
+)
+async def test_assign_is_refused_and_logged(
+    world: dict[str, str], case_key: str, owner_key: str, reason: str
+) -> None:
+    with capture_logs() as logs, pytest.raises(CaseActionRefusedError) as refused:
+        await DbCaseSource().assign_owner(IDS[case_key], world[owner_key], actor_id=world["lead"])
+    assert refused.value.reason == reason
+    [line] = [e for e in logs if e["event"] == "case_assign_refused"]
+    assert line["reason"] == reason
+    assert "lookup_ms" in line
+
+
+@pytest.mark.parametrize("case_id", [IDS["trashed"], str(uuid.uuid4())])
+async def test_a_trashed_or_missing_case_is_not_found_and_logged(
+    world: dict[str, str], case_id: str
+) -> None:
+    with capture_logs() as logs, pytest.raises(CaseNotFoundError):
+        await DbCaseSource().assign_owner(case_id, world["alice"], actor_id=world["lead"])
+    assert [e["reason"] for e in logs if e["event"] == "case_assign_refused"] == ["not_found"]
+
+
+async def test_staff_are_offered_in_every_tenant_where_they_are_specialists(
+    world: dict[str, str],
+) -> None:
+    staff = {s.id: s for s in await DbCaseSource().staff()}
+    alice = staff[world["alice"]]
+    assert alice.assignable_in(PROVIDER_SOLUTIONS_TENANT_UID)
+    assert not alice.assignable_in(SES_TENANT_UID)
+    assert staff[world["ses_only"]].assignable_in(SES_TENANT_UID)
+
+
+async def test_the_rep_is_the_creator_only_when_a_sales_ae(world: dict[str, str]) -> None:
+    cases = {c.id: c for c in await DbCaseSource().cases()}
+    assert cases[IDS["live"]].sales_rep_id == world["rep"]
+    assert cases[IDS["system"]].sales_rep_id is None
+    # The rep is a Sales AE of Provider Solutions, not of SES, which owns this case.
+    assert cases[IDS["ses_case"]].sales_rep_id is None
+    assert IDS["trashed"] not in cases
