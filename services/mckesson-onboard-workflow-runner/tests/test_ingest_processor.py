@@ -14,7 +14,7 @@ from app.ingest import processor as processor_module
 from app.ingest.forwarder import Forwarder
 from app.ingest.health import Health
 from app.ingest.processor import RetryPolicy, process, run
-from testing.ingest_fakes import FakeSource
+from testing.ingest_fakes import FakeAuth, FakeSource
 from testing.ingest_helpers import DEDUPE_KEY, raw, start_message
 from testing.ingest_runner import Runner, error
 
@@ -26,12 +26,11 @@ FAST = RetryPolicy(
     max_server_error_attempts=4,
     escalate_every=2,
 )
-TOKEN = "k" * 24
 
 
 def forwarder(runner: Callable[[httpx.Request], httpx.Response]) -> Forwarder:
     client = httpx.AsyncClient(transport=httpx.MockTransport(runner), base_url="http://runner")
-    return Forwarder(client, TOKEN)
+    return Forwarder(client, FakeAuth())
 
 
 def health() -> Health:
@@ -73,7 +72,7 @@ async def test_a_start_message_is_posted_with_the_key_and_committed() -> None:
     source, runner = FakeSource([raw(start_message())]), Runner()
     h = await handle(source, runner)
     request = runner.requests[0]
-    assert request.url.path == "/events" and request.headers["x-service-token"] == TOKEN
+    assert request.url.path == "/events" and request.headers["authorization"] == "Bearer token-1"
     assert request.headers["x-request-id"].startswith("ingest-")
     body = json.loads(request.content)
     assert body["event_type"] == "salesforce.opportunity.secure_voc"
@@ -159,7 +158,6 @@ async def test_an_event_the_runner_refuses_is_dead_lettered_with_its_code() -> N
         httpx.ConnectError("down"),
         error(503),
         error(500, "unhandled"),
-        error(401, "unauthorized"),
         error(403, "service_not_allowed"),
         error(404),  # a wrong URL
         error(404, "route_missing"),
@@ -327,3 +325,13 @@ def test_a_second_event_type_needs_a_decision_on_how_long_it_may_arrive_early() 
     from app.ingest.mapper import supported_types
 
     assert supported_types() == {"salesforce.opportunity.secure_voc"}
+
+
+async def test_a_refused_token_is_retried_never_dead_lettered() -> None:
+    """A 401 is answered once with a new token (two calls in one attempt); if the runner still
+    refuses, the message waits and is tried again later."""
+    failure = error(401, "unauthorized")
+    source, runner = FakeSource([raw(start_message())]), Runner(failure, failure, failure, failure)
+    await handle(source, runner)
+    assert len(runner.requests) == 5 and len(source.idles) == 2
+    assert len(source.committed) == 1 and source.dead_lettered == []

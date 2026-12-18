@@ -573,6 +573,23 @@ msal-extensions = ">=1.2.0"
 typing-extensions = ">=4.0.0"
 
 [[package]]
+name = "azure-servicebus"
+version = "7.15.0"
+description = "Microsoft Azure Service Bus Client Library for Python"
+optional = false
+python-versions = ">=3.9"
+groups = ["main"]
+files = [
+    {file = "azure_servicebus-7.15.0-py3-none-any.whl", hash = "sha256:7d60ad0956d7d9a7b75a0dad0b9eea0d182564e48911c11af9cd47f65a1d6584"},
+    {file = "azure_servicebus-7.15.0.tar.gz", hash = "sha256:62c73f3d9efbaf0089a375adc5ef992ffe6d7d0b1218b8462265aa30ad352c3e"},
+]
+
+[package.dependencies]
+azure-core = ">=1.28.0"
+isodate = ">=0.6.0"
+typing-extensions = ">=4.6.0"
+
+[[package]]
 name = "azure-storage-blob"
 version = "12.31.1"
 description = "Microsoft Azure Blob Storage Client Library for Python"
@@ -4726,4 +4743,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "5a85abb4e11ac2fdc921e7007826c4d62aa83e04c23ec0c55e640056ba7fa164"
+content-hash = "f896d4ebc599b2b6db6082b4dddd520076b261b7324836858d811d49a81c7e4c"

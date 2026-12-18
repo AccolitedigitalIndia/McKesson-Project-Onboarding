@@ -15,6 +15,9 @@ TOKENS = (
 def _base_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
     monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
+    monkeypatch.setenv(
+        "WORKER_ADAPTERS", "manual"
+    )  # a deployed worker is never left with the mock invitation
     for name in (
         "WORKER_TEMPORAL_ENABLED",
         "TEMPORAL_ADDRESS",

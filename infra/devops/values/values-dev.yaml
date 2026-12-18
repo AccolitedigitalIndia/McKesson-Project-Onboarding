@@ -19,6 +19,9 @@ bffCustomer:
     OKTA_ARCHIVE_ENABLED: "false"
     OKTA_ARCHIVE_BLOB_TIER: Cold
     OKTA_ARCHIVE_MASK_PII: "true"
+    # A bounced invitation is passed on to the workflow runner (needs the `bff-customer` entry in its
+    # tokens). The app refuses to start outside local without WORKFLOW_RUNNER_URL and WORKFLOW_RUNNER_TOKEN.
+    WORKFLOW_RUNNER_URL: http://workflow-runner:8004
 
 ingress:
   name: onboarding
@@ -38,6 +41,7 @@ keyVault:
     - { objectName: dev-database-url, envName: DATABASE_URL }
     - { objectName: dev-anthropic-api-key, envName: ANTHROPIC_API_KEY }
     - { objectName: dev-acs-connection-string, envName: ACS_CONNECTION_STRING }
+    - { objectName: dev-customer-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
 
 migration:
   enabled: true

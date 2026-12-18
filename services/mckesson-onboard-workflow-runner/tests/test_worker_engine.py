@@ -9,6 +9,7 @@ from app.config import get_settings
 BASE = {
     "DATABASE_URL": "postgresql://x/y",
     "ENVIRONMENT": "dev",
+    "WORKER_ADAPTERS": "manual",  # a deployed worker is never left with the mock invitation
     "WORKFLOW_RUNNER_TOKENS": '{"bff-internal": "a-test-key-of-at-least-24-chars"}',
 }
 REMOVED = ("WORKER_CONSUMER_ENABLED", "WORKER_EXECUTOR_ENABLED", "WORKER_SCHEDULER_ENABLED")

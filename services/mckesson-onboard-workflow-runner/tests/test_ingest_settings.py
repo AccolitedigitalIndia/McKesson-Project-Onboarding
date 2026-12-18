@@ -14,7 +14,10 @@ from app.ingest.settings import get_settings, get_topics, runner_url
 GOOD = {
     "ENVIRONMENT": "local",
     "RUNNER_URL": "http://localhost:8004/",
-    "INGEST_RUNNER_TOKEN": "t" * 24,
+    "INGEST_RUNNER_OAUTH_TOKEN_URL": "https://idp.example/oauth2/token",
+    "INGEST_RUNNER_OAUTH_CLIENT_ID": "ingest",
+    "INGEST_RUNNER_OAUTH_CLIENT_SECRET": "s" * 24,
+    "INGEST_RUNNER_OAUTH_SCOPE": "runner.events",
     "KAFKA_BOOTSTRAP_SERVERS": "broker:9092",
     "INGEST_TOPIC": "salesforce.opportunity",
 }
@@ -43,7 +46,8 @@ def test_the_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    "missing", ["RUNNER_URL", "INGEST_RUNNER_TOKEN", "KAFKA_BOOTSTRAP_SERVERS", "INGEST_TOPIC"]
+    "missing",
+    ["RUNNER_URL", "INGEST_RUNNER_OAUTH_TOKEN_URL", "KAFKA_BOOTSTRAP_SERVERS", "INGEST_TOPIC"],
 )
 def test_it_refuses_to_start_without_what_it_needs(
     monkeypatch: pytest.MonkeyPatch, missing: str
@@ -54,10 +58,23 @@ def test_it_refuses_to_start_without_what_it_needs(
         get_settings()
 
 
-def test_a_short_key_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    env(monkeypatch, INGEST_RUNNER_TOKEN="short")
-    with pytest.raises(RuntimeError, match="at least 24"):
+def test_a_client_id_without_a_secret_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    env(monkeypatch)
+    monkeypatch.delenv("INGEST_RUNNER_OAUTH_CLIENT_SECRET")
+    with pytest.raises(RuntimeError, match="INGEST_RUNNER_OAUTH_CLIENT_SECRET"):
         get_settings()
+
+
+def test_the_token_url_must_be_https_and_the_secret_is_not_in_the_repr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env(monkeypatch, INGEST_RUNNER_OAUTH_TOKEN_URL="http://idp.example/token")
+    with pytest.raises(RuntimeError, match="https"):
+        get_settings()
+    env(monkeypatch)
+    settings = get_settings()
+    assert settings.oauth.scope == "runner.events"
+    assert "s" * 24 not in repr(settings)
 
 
 def test_clear_text_kafka_is_refused_outside_local(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -116,7 +133,9 @@ def test_the_process_says_what_is_wrong_and_exits_2_without_starting() -> None:
         "KAFKA_BOOTSTRAP_SERVERS": "broker:9092",
         "INGEST_TOPIC": "t",
         "RUNNER_URL": "http://workflow-runner:8004",
-        "INGEST_RUNNER_TOKEN": "x" * 24,
+        "INGEST_RUNNER_OAUTH_TOKEN_URL": "https://idp.example/oauth2/token",
+        "INGEST_RUNNER_OAUTH_CLIENT_ID": "ingest",
+        "INGEST_RUNNER_OAUTH_CLIENT_SECRET": "x" * 24,
     }
     done = subprocess.run(
         [sys.executable, "-m", "app.ingest"], env=env, capture_output=True, text=True, timeout=60
@@ -132,14 +151,34 @@ def test_the_liveness_window_must_outlast_a_request_to_the_runner(
 ) -> None:
     """A call that can take the whole timeout must fit in the window, or the pod is killed while it
     waits for the runner."""
-    env(monkeypatch, INGEST_REQUEST_TIMEOUT_SECONDS="60", INGEST_LIVENESS_SECONDS="62")
+    env(monkeypatch, INGEST_REQUEST_TIMEOUT_SECONDS="60", INGEST_LIVENESS_SECONDS="244")
     with pytest.raises(RuntimeError, match="INGEST_LIVENESS_SECONDS"):
         get_settings()
-    env(monkeypatch, INGEST_REQUEST_TIMEOUT_SECONDS="60", INGEST_LIVENESS_SECONDS="66")
-    assert get_settings().liveness_seconds == 66
+    env(monkeypatch, INGEST_REQUEST_TIMEOUT_SECONDS="60", INGEST_LIVENESS_SECONDS="246")
+    assert get_settings().liveness_seconds == 246
 
 
 def test_the_health_port_must_be_a_port(monkeypatch: pytest.MonkeyPatch) -> None:
     env(monkeypatch, INGEST_HEALTH_PORT="70000")
     with pytest.raises(RuntimeError, match="INGEST_HEALTH_PORT"):
+        get_settings()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("INGEST_REQUEST_TIMEOUT_SECONDS", "inf"),
+        ("INGEST_RETRY_BASE_SECONDS", "nan"),
+        ("INGEST_LIVENESS_SECONDS", "inf"),
+        ("INGEST_HEALTH_PORT", "8008.5"),
+        ("INGEST_MAX_CONFLICT_ATTEMPTS", "2.5"),
+        ("INGEST_ESCALATE_EVERY", "nan"),
+    ],
+)
+def test_a_value_that_is_not_finite_or_not_whole_is_a_configuration_error(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    """It must be the RuntimeError the entry point turns into exit 2, not an OverflowError."""
+    env(monkeypatch, **{name: value})
+    with pytest.raises(RuntimeError, match=name):
         get_settings()

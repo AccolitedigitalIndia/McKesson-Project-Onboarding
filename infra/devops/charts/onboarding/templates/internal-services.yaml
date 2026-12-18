@@ -13,8 +13,13 @@ They need Key Vault: an enabled service without keyVault.enabled fails the rende
 {{- fail (printf "services.%s.workloadIdentityClientId is still the placeholder: create the identity first" $name) }}
 {{- end }}
 {{- range $k, $v := $cfg }}
-{{- if contains "TODO" (toString $v) }}
+{{- if or (eq (toString $v) "TODO") (hasPrefix "TODO-" (toString $v)) (hasPrefix "TODO:" (toString $v)) }}
 {{- fail (printf "services.%s.config.%s still holds a TODO placeholder" $name $k) }}
+{{- end }}
+{{- end }}
+{{- range $svc.secrets }}
+{{- if or (eq (upper (toString .objectName)) "TODO") (hasPrefix "TODO-" (upper (toString .objectName))) }}
+{{- fail (printf "services.%s.secrets objectName %q is still a TODO placeholder" $name .objectName) }}
 {{- end }}
 {{- end }}
 ---

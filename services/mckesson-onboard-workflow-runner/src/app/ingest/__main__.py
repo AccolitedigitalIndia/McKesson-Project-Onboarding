@@ -17,13 +17,14 @@ import ssl
 import sys
 
 import httpx
+from integration_core import OAuthClientCredentials
 from mckesson_kafka import KafkaSource, MessageSource
 from mckesson_logging import configure_logging, get_logger
 
 from app.ingest.forwarder import Forwarder
 from app.ingest.health import Health, serve
 from app.ingest.processor import RetryPolicy, run
-from app.ingest.settings import IngestSettings, get_settings
+from app.ingest.settings import OAUTH_VENDOR, IngestSettings, get_settings
 
 configure_logging()
 log = get_logger(__name__)
@@ -56,13 +57,14 @@ async def main(settings: IngestSettings) -> None:
         escalate_every=settings.escalate_every,
     )
     try:
-        # redirects are never followed: the service key must not travel where a redirect points
+        # redirects are never followed: the access token must not travel where a redirect points
         async with httpx.AsyncClient(
             base_url=settings.runner_url,
             timeout=settings.request_timeout_seconds,
             follow_redirects=False,
         ) as client:
-            await run(source, Forwarder(client, settings.token), policy, health)
+            auth = OAuthClientCredentials(settings.oauth, client, adapter=OAUTH_VENDOR)
+            await run(source, Forwarder(client, auth), policy, health)
     finally:
         server.close()
         with contextlib.suppress(Exception):

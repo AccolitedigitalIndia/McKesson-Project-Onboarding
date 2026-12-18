@@ -66,3 +66,17 @@ async def test_it_answers_over_a_real_socket_and_goes_stale() -> None:
     finally:
         server.close()
         await server.wait_closed()
+
+
+async def test_a_request_line_far_too_long_is_closed_without_an_unhandled_error() -> None:
+    h = Health(60)
+    h.mark_started()
+    server = await serve(h, 0, "127.0.0.1")
+    port = server.sockets[0].getsockname()[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"GET /" + b"a" * 200_000)
+    await writer.drain()
+    assert await asyncio.wait_for(reader.read(), timeout=5) == b""
+    writer.close()
+    server.close()
+    await server.wait_closed()

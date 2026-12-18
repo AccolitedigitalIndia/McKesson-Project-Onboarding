@@ -72,8 +72,8 @@ async def serve(
             line = await asyncio.wait_for(reader.readline(), timeout=5)
             writer.write(answer(health, line.decode("latin-1", "replace")))
             await writer.drain()
-        except (TimeoutError, ConnectionError):
-            pass  # a probe that went away: nothing to report
+        except (TimeoutError, ConnectionError, ValueError, asyncio.LimitOverrunError):
+            pass  # a probe that went away, or a request line far too long: close, nothing to report
         finally:
             writer.close()
 

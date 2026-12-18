@@ -64,3 +64,21 @@ class FakeSource:
             self._dead_letter_errors -= 1
             raise SourceError("dead_letter", "KafkaTimeoutError")
         self.dead_lettered.append((message, reason))
+
+
+class FakeAuth:
+    """A ``RequestAuth`` that hands out numbered bearer tokens: a new one after ``invalidate``."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.issued = 1
+        self.invalidated = 0
+        self.error = error
+
+    async def headers(self) -> dict[str, str]:
+        if self.error is not None:
+            raise self.error
+        return {"Authorization": f"Bearer token-{self.issued}"}
+
+    async def invalidate(self) -> None:
+        self.invalidated += 1
+        self.issued += 1
