@@ -48,6 +48,7 @@ from app.repository.intake import IntakeRepository
 from app.repository.tasks import TaskRepository
 from app.runtime.intake import accept_event
 from app.schemas import EventIn, Subject
+from app.step1_overlay import BUDGET_MARGIN_SECONDS, LookupPlan, lookup_plan
 
 log = get_logger(__name__)
 
@@ -126,6 +127,33 @@ class CallAdapterSender(ActionSender):
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
         )
 
+    async def _plan(
+        self, ctx: SendContext, operation: AdapterOperation, policy: OperationPolicy
+    ) -> LookupPlan | None:
+        """How to call this lookup: the source's Step 1 setting (tries, time per try, wait between
+        tries), cut down to the send budget. None: the source is switched off. A source with no
+        setting (or no settings read at all) gets the catalog timeout (else the environment's) and two tries."""
+        source = operation.key.partition(".")[0]
+        setting = None
+        if ctx.services.step1 is not None:
+            lookups = (await ctx.services.step1.current()).lookups
+            setting = next((v for k, v in lookups.items() if k == source), None)
+        if setting is None:
+            limit = policy.timeout_seconds or ctx.services.adapters.lookup_timeout_seconds
+            return LookupPlan(LOOKUP_TRIES, limit, 0.0)
+        if not setting.enabled:
+            return None
+        plan = lookup_plan(setting, ctx.services.send_timeout_seconds)
+        if plan.clamped:
+            log.warning(
+                "lookup_setting_clamped",
+                source=source,
+                limit_seconds=ctx.services.send_timeout_seconds - BUDGET_MARGIN_SECONDS,
+                attempts=plan.attempts,
+                timeout_seconds=plan.timeout_seconds,
+            )
+        return plan
+
     async def _call_once(
         self,
         ctx: SendContext,
@@ -183,22 +211,17 @@ class CallAdapterSender(ActionSender):
         ctx: SendContext,
         operation: AdapterOperation,
         adapter_ctx: AdapterContext,
-        policy: OperationPolicy,
         began: float,
+        plan: LookupPlan,
     ) -> AdapterResult:
-        """A lookup, simulated or real (the flow's "timeout 60 s, one retry, no dead end").
-
-        Each try is cut off at the operation's catalog timeout, else ``lookup_timeout_seconds``. A
-        try that times out, or fails (the adapter could not answer, or the integration framework
-        gave up its own retries), counts as failed; it is tried twice, and a system that still
-        does not answer is not an error to retry for hours and not a dead letter: the answer is
-        the not-enriched marker and the case goes on to the Sales review. Both tries ask with the
-        same idempotency key. An operation that is not timed (it creates something) keeps
-        ``_call_once``: its failure is the executor's to retry."""
-        limit = policy.timeout_seconds or ctx.services.adapters.lookup_timeout_seconds
-        for attempt in range(1, LOOKUP_TRIES + 1):
+        """A lookup: each try is cut off at the plan's timeout (the source's setting, 60 s by
+        default: the flow's rule), it is tried ``plan.attempts`` times (two by default) with the
+        plan's wait between tries. A system that still does not answer is not an error to retry for
+        hours and not a dead letter: the answer is the not-enriched marker and the case goes on to
+        the Sales review. Every try asks with the same idempotency key."""
+        for attempt in range(1, plan.attempts + 1):
             try:
-                async with asyncio.timeout(limit):
+                async with asyncio.timeout(plan.timeout_seconds):
                     return await operation.call(adapter_ctx)
             except (TimeoutError, AdapterError, IntegrationError) as exc:
                 log.warning(
@@ -209,6 +232,8 @@ class CallAdapterSender(ActionSender):
                     onboarding_case_uid=str(ctx.item.onboarding_case_uid),
                     duration_ms=round((time.monotonic() - began) * 1000, 2),
                 )
+            if attempt < plan.attempts and plan.backoff_seconds > 0:
+                await ctx.services.sleep(plan.backoff_seconds)
         log.warning(
             "lookup_not_enriched",
             operation=operation.key,
@@ -232,32 +257,44 @@ class CallAdapterSender(ActionSender):
             ctx.item.idempotency_key,
             policy.idempotent,
         )
+        plan = await self._plan(ctx, operation, policy) if operation.timed else None
+        skipped = operation.timed and plan is None  # the source is switched off in the settings
         manual = ctx.services.adapters.manual and not ctx.services.adapters.is_live(operation.key)
-        if manual and operation.response_event is not None:
+        if manual and operation.response_event is not None and not skipped:
             human = operation.human_task(adapter_ctx)
             if human is not None:
                 await self._raise_human_task(ctx, operation, human)
                 return
         began = time.monotonic()
-        if operation.timed:
-            result = await self._call_timed(ctx, operation, adapter_ctx, policy, began)
+        if skipped:
+            # Step 1 settings: the source is off. Nothing is called; the case goes the not-enriched
+            # way to the Sales review, exactly as a system that never answered would.
+            log.info(
+                "lookup_source_skipped",
+                operation=operation.key,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            )
+            result = operation.not_enriched()
         else:
-            result = await self._call_once(ctx, operation, adapter_ctx, policy, began)
-        # the call got an answer. An "error" answer (the system could not look the subject up)
-        # becomes an event with status=error and the flow carries on: a degraded success, at
-        # WARNING (``answer`` says why). ``failure`` would mean it cannot go further.
-        answered_error = result.outcome == "error"
-        (log.warning if answered_error else log.info)(
-            "adapter_called",
-            category="integration",
-            outcome="success",
-            target_system=operation.key.split(".")[0],
-            retry_count=ctx.item.retry_count,
-            operation=operation.key,
-            answer=result.outcome,
-            onboarding_case_uid=str(ctx.item.onboarding_case_uid),
-            duration_ms=round((time.monotonic() - began) * 1000, 2),
-        )
+            if plan is not None:
+                result = await self._call_timed(ctx, operation, adapter_ctx, began, plan)
+            else:
+                result = await self._call_once(ctx, operation, adapter_ctx, policy, began)
+            # the call got an answer. An "error" answer (the system could not look the subject up)
+            # becomes an event with status=error and the flow carries on: a degraded success, at
+            # WARNING (``answer`` says why). ``failure`` would mean it cannot go further.
+            answered_error = result.outcome == "error"
+            (log.warning if answered_error else log.info)(
+                "adapter_called",
+                category="integration",
+                outcome="success",
+                target_system=operation.key.split(".")[0],
+                retry_count=ctx.item.retry_count,
+                operation=operation.key,
+                answer=result.outcome,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                duration_ms=round((time.monotonic() - began) * 1000, 2),
+            )
         if operation.response_event is None:
             return
         values = {operation.result_field: result.data} if operation.result_field else {}

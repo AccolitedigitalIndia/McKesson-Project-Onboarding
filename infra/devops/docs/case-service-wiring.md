@@ -71,7 +71,7 @@ kubectl -n bounteous-mack-onboard-dev rollout restart deployment/user-service
 | --- | --- | --- |
 | `dev-workflow-runner-user-service-token` | workflow-runner (`USER_SERVICE_TOKEN`) | the `workflow-runner` key of `dev-user-service-tokens` |
 | `dev-workflow-runner-case-service-token` | workflow-runner (`CASE_SERVICE_TOKEN`) | the `workflow-runner` key of `dev-case-service-tokens` |
-| `dev-case-service-tokens` | case-service (`CASE_SERVICE_TOKENS`) | JSON `{"workflow-runner": "<key>"}` |
+| `dev-case-service-tokens` | case-service (`CASE_SERVICE_TOKENS`) | JSON `{"workflow-runner": "<key>", "bff-internal": "<key>"}` (the second entry: see "The staff API's key") |
 | `dev-database-url` | case-service (`DATABASE_URL`) | the shared database URL (already there) |
 
 Rotation today needs both sides restarted together (one key per caller); a two-key overlap is not built.
@@ -94,6 +94,43 @@ refuses the all-zero placeholder once enabled, so a missing ID fails the render,
 
 After the deploy, `kubectl -n bounteous-mack-onboard-dev get pods` shows `case-service` Ready (`/ready` checks the
 database) and the runner Running. A runner pod stuck in `ContainerCreating` with `SecretNotFound` means step 2 is incomplete.
+
+## The staff API's key (Step 1 settings, MPL-1081 / MPL-1082)
+
+The Step 1 settings API lives in case-service, and the staff API (`bff-internal`) calls it for the settings screen
+(`/api/step1-settings`, `configurator.access`). That is a second caller, with its own key. `bff-internal` calls
+case-service only when `CASE_SERVICE_URL` and `CASE_SERVICE_TOKEN` are set (unset: 503 on those routes only, the rest of
+the staff API is unaffected), and case-service refuses an unknown caller name at start-up, so the order matters:
+
+1. Deploy the new case-service image **first**, with the secret JSON as it is (the image knows `bff-internal`; the
+   old image does not, and would crash-loop on the new entry).
+2. Create the `dev-staff-case-service-token` secret and add the `bff-internal` entry to `dev-case-service-tokens`
+   (the script below), then restart case-service.
+3. Release the staff API last. `values-staff-dev.yaml` mounts `dev-staff-case-service-token` unconditionally: until
+   that secret exists the bff-internal pod stays in `ContainerCreating` and the **whole** staff API is down, not only
+   the settings routes.
+
+```powershell
+$kv = 'kv-mckesson-dev01'
+function New-Key { [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) }
+$staffKey = New-Key
+az keyvault secret set --vault-name $kv -n dev-staff-case-service-token --value $staffKey -o none
+$cur = az keyvault secret show --vault-name $kv -n dev-case-service-tokens --query value -o tsv | ConvertFrom-Json
+$cur | Add-Member -NotePropertyName 'bff-internal' -NotePropertyValue $staffKey -Force   # keeps the workflow-runner entry
+$f = New-TemporaryFile
+[IO.File]::WriteAllText($f, ($cur | ConvertTo-Json -Compress))
+az keyvault secret set --vault-name $kv -n dev-case-service-tokens --file $f -o none; Remove-Item $f
+Remove-Variable staffKey, cur
+kubectl -n bounteous-mack-onboard-dev rollout restart deployment/case-service   # it reads the JSON at start
+```
+
+| Secret | Used by | Content |
+| --- | --- | --- |
+| `dev-staff-case-service-token` | bff-internal (`CASE_SERVICE_TOKEN`; `CASE_SERVICE_URL` is in `values-staff-dev.yaml`) | the `bff-internal` key of `dev-case-service-tokens` |
+
+`STEP1_MAX_LOOKUP_BUDGET_SECONDS` (case-service, default 135) is the longest a Step 1 lookup source may be set to take
+(tries x timeout + waits). Keep it 15 seconds below the runner's `EXECUTOR_SEND_TIMEOUT_SECONDS` (default 150). The
+freeze date is the database parameter `step1_settings_freeze_from` (seeded 2027-02-03 by the migration), not a value here.
 
 ## QA
 

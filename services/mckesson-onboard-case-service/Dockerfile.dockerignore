@@ -15,5 +15,6 @@
 !packages/python/mckesson-onboard-authz-core/README.md
 !packages/python/mckesson-onboard-authz-core/src/
 !packages/python/mckesson-onboard-logging/src/
+!packages/python/mckesson-onboard-shared-api/src/
 **/__pycache__/
 **/*.pyc

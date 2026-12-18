@@ -39,15 +39,17 @@ RUN poetry install --only main --no-root --no-ansi
 # authz_core imports mckesson_logging, which is put on the path (not installed): the check needs it.
 COPY packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 # Fail the build, not the container start, if the editable install of mckesson_db drifts.
-RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, session_core, authz_core"
+COPY packages/python/mckesson-onboard-shared-api/src /srv/packages/python/mckesson-onboard-shared-api/src
+RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/packages/python/mckesson-onboard-shared-api/src .venv/bin/python -c "import mckesson_db, session_core, authz_core, shared_api.step1_settings"
 
 
 FROM python:3.11-slim AS runtime
 
-# mckesson_logging (packages/python/mckesson-onboard-logging) is not installed as a package; it is put on the path.
+# mckesson_logging (packages/python/mckesson-onboard-logging) and shared_api (packages/python/mckesson-onboard-shared-api, the Step 1
+# settings models shared with the runner) are not installed as packages; they are put on the path.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src \
+    PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/packages/python/mckesson-onboard-shared-api/src \
     PATH="/srv/services/mckesson-onboard-case-service/.venv/bin:$PATH"
 
 RUN groupadd --system --gid 1001 onboard \
@@ -60,6 +62,7 @@ COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboar
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-session-core/src /srv/packages/python/mckesson-onboard-session-core/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-authz-core/src /srv/packages/python/mckesson-onboard-authz-core/src
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
+COPY --chown=onboard:onboard packages/python/mckesson-onboard-shared-api/src /srv/packages/python/mckesson-onboard-shared-api/src
 COPY --chown=onboard:onboard services/mckesson-onboard-case-service/src ./src
 
 USER onboard

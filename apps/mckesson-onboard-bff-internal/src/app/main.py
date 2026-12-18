@@ -15,6 +15,7 @@ from app.routes import (
     me,
     password_users,
     queue,
+    step1_settings,
     temporal_ui,
     wf_runner,
     workflow,
@@ -137,6 +138,7 @@ def create_app(
     app.include_router(queue.router)
     app.include_router(cases.router)
     app.include_router(workflow.router)
+    app.include_router(step1_settings.router)
     if wf_runner.enabled():  # a dev and demo tool: off unless WF_RUNNER_UI=true
         app.include_router(wf_runner.router)
     if temporal_ui.enabled():  # the Temporal web UI, read only: off unless TEMPORAL_UI_PROXY=true

@@ -113,7 +113,7 @@ def create_app(
     resolved = settings or get_settings()
     clients = service_clients or ServiceClients.from_settings(resolved)
     rules = default_rules(resolved.rules_mode)
-    handler = handler or partial(evaluate_onboarding, rules=rules)
+    handler = handler or partial(evaluate_onboarding, rules=rules, step1=clients.step1)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -196,6 +196,8 @@ def create_app(
             timers=timers,
             invitations=invitations,
             auto_approve_invitation=resolved.invitation_auto_approve,
+            step1=clients.step1,
+            send_timeout_seconds=resolved.executor_send_timeout_seconds,
         )
         set_live(services.adapters.live_operations)  # the page must not call these mocks
         temporal: asyncio.Task[None] | None = None

@@ -50,9 +50,21 @@ async def pg(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
     monkeypatch.setenv("OIDC_ISSUER", ISSUER)
     await dispose_engine()
     async with get_engine().begin() as conn:
+        await conn.execute(text("DELETE FROM config.step1_settings"))  # seeded by S1SET_0001
+        await conn.execute(
+            text(
+                "DELETE FROM config.config_parameter WHERE param_key = 'step1_settings_freeze_from'"
+            )
+        )
         await conn.execute(text('DELETE FROM onboard."user"'))
     yield
     async with get_engine().begin() as conn:
+        await conn.execute(text("DELETE FROM config.step1_settings"))  # seeded by S1SET_0001
+        await conn.execute(
+            text(
+                "DELETE FROM config.config_parameter WHERE param_key = 'step1_settings_freeze_from'"
+            )
+        )
         await conn.execute(text('DELETE FROM onboard."user"'))
     await dispose_engine()
 

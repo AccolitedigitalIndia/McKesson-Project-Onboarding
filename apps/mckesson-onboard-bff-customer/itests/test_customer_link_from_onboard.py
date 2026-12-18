@@ -52,6 +52,12 @@ async def tenant(pg: None) -> AsyncIterator[str]:  # noqa: F811
         ).scalar_one()
     yield str(uid)
     async with get_engine().begin() as conn:
+        await conn.execute(text("DELETE FROM config.step1_settings"))  # seeded by S1SET_0001
+        await conn.execute(
+            text(
+                "DELETE FROM config.config_parameter WHERE param_key = 'step1_settings_freeze_from'"
+            )
+        )
         await conn.execute(text('DELETE FROM onboard."user"'))
         await conn.execute(
             text("DELETE FROM onboard.tenant WHERE tenant_code = :t"), {"t": TENANT_CODE}

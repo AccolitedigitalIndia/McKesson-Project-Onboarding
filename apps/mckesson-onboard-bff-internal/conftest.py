@@ -124,6 +124,9 @@ def database() -> None:
 # migrated schema and stay.
 _CLEAN = (
     "DELETE FROM onboard.user_session",
+    # The Step 1 settings migration seeds a version and a date, both authored by the system user.
+    "DELETE FROM config.step1_settings",
+    "DELETE FROM config.config_parameter WHERE param_key = 'step1_settings_freeze_from'",
     "DELETE FROM onboard.user_group",
     "DELETE FROM onboard.auth_group_permission",
     "DELETE FROM onboard.auth_group",

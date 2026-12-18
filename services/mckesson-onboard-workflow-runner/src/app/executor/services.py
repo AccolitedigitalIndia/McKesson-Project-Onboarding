@@ -6,11 +6,14 @@ can give it a factory of its own.
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from app.adapters.factory import AdapterFactory
 from app.carriers import NullCarrier, TimerCarrier
 from app.invitation_client import InvitationClient
+from app.clients.step1_settings import Step1SettingsSource
 from app.runtime.actions import ActionFactory, default_factory
 
 
@@ -29,3 +32,11 @@ class ExecutorServices:
     # ``manual`` mode: the system answers the invitation itself instead of raising a task for a
     # person (``INVITATION_AUTO_APPROVE``, development and QA only).
     auto_approve_invitation: bool = False
+    # The Step 1 settings (lookup timeout, tries and wait per source; the notification mappings).
+    # None: no settings are read, the environment's lookup timeout and two tries apply.
+    step1: Step1SettingsSource | None = None
+    # What the executor allows one send (``EXECUTOR_SEND_TIMEOUT_SECONDS``): a lookup setting is cut
+    # down to fit it (``app.step1_overlay.lookup_plan``).
+    send_timeout_seconds: float = 150.0
+    # The wait between two tries of a lookup; a test replaces it.
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep

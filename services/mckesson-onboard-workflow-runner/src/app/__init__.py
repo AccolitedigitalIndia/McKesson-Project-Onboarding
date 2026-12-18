@@ -6,7 +6,7 @@ Runtime sys.path bootstrap for `mckesson_logging` (packages/python/mckesson-onbo
 ADR-0005). It is not an
 installed dependency (that project uses `package-mode = false`), so uvicorn at `pnpm dev` would not
 find it. Pytest gets it from `pythonpath` in pyproject.toml. In the Docker image the sources are
-copied to /srv/shared-logging-src and surfaced through PYTHONPATH, so this walk finds nothing and
+copied under /srv/packages and surfaced through PYTHONPATH, so this walk finds nothing and
 does nothing.
 """
 
@@ -31,9 +31,18 @@ def _in_workflow_sandbox() -> bool:
 
 if not _in_workflow_sandbox():
     _here = Path(__file__).resolve()
+    # packages that are put on the path, not installed: the logging module, and the models shared
+    # with case-service (the Step 1 settings)
+    _pending = {
+        Path("packages") / "python" / "mckesson-onboard-logging" / "src",
+        Path("packages") / "python" / "mckesson-onboard-shared-api" / "src",
+    }
     for _parent in _here.parents[: min(6, len(_here.parents))]:
-        _candidate = _parent / "packages" / "python" / "mckesson-onboard-logging" / "src"
-        if _candidate.is_dir():
-            if str(_candidate) not in sys.path:
-                sys.path.insert(0, str(_candidate))
+        for _rel in sorted(_pending):
+            _candidate = _parent / _rel
+            if _candidate.is_dir():
+                if str(_candidate) not in sys.path:
+                    sys.path.insert(0, str(_candidate))
+                _pending.discard(_rel)
+        if not _pending:
             break

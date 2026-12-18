@@ -23,8 +23,9 @@ pytest-asyncio = ">=0.25"
 httpx = ">=0.28"
 
 [tool.pytest.ini_options]
-# mckesson_logging is not an installed package: the host puts packages/python/mckesson-onboard-logging/src on the path.
-pythonpath = ["src", "../../packages/python/mckesson-onboard-logging/src"]
+# mckesson_logging and shared_api are not installed packages: the host puts packages/python/mckesson-onboard-logging/src and
+# packages/python/mckesson-onboard-shared-api/src on the path.
+pythonpath = ["src", "../../packages/python/mckesson-onboard-logging/src", "../../packages/python/mckesson-onboard-shared-api/src"]
 testpaths = ["tests", "itests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
@@ -44,7 +45,7 @@ known-first-party = ["app"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-mypy_path = "src:../../packages/python/mckesson-onboard-logging/src"
+mypy_path = "src:../../packages/python/mckesson-onboard-logging/src:../../packages/python/mckesson-onboard-shared-api/src"
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 

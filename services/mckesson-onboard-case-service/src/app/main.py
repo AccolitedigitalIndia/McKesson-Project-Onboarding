@@ -17,9 +17,11 @@ from sqlalchemy import text
 
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
+from app.deps import staff_permissions
 from app.errors import register_error_handlers
 from app.guard import build_interceptor
-from app.routes import cases
+from app.routes import cases, step1_settings
+from app.step1_settings_service import utc_now
 
 VERSION = "0.1.0"
 
@@ -54,6 +56,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.service_tokens = dict(resolved.service_tokens)
+    # The Step 1 settings routes: the longest a lookup may take when saved, the clock the freeze
+    # date is read against, and the permission lookup for the person a staff call is made for (the
+    # tests replace the last two).
+    app.state.max_lookup_budget_seconds = resolved.max_lookup_budget_seconds
+    app.state.clock = utc_now
+    app.state.permission_loader = staff_permissions
 
     register_error_handlers(app)
     # Every response carries x-request-id; a 403 gets the standard envelope with that reference
@@ -65,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.router.dependencies.append(Depends(build_interceptor(app, resolved)))
 
     app.include_router(cases.router)
+    app.include_router(step1_settings.router)
 
     @app.get("/ready")
     @public

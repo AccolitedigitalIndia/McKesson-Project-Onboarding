@@ -19,6 +19,7 @@ from typing import Any
 from mckesson_db.workflow_constants import ActionType
 from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 
 from app.executor.base import ActionSender, SendContext
 
@@ -41,13 +42,39 @@ class SendNoticeSender(ActionSender):
     payload_model = SendNoticePayload
     payload: SendNoticePayload
 
+    async def _template(self, ctx: SendContext) -> str:
+        """The template to send: the key the workflow names, or the one the Step 1 settings map it
+        to (MPL-1081/1082). A mapping to a template that no longer exists is ignored."""
+        key = self.payload.template
+        if ctx.services.step1 is None:
+            return key
+        mapped = (await ctx.services.step1.current()).notification_mappings.get(key)
+        if mapped is None or mapped == key:
+            return key
+        found = (
+            await ctx.session.execute(
+                text("SELECT 1 FROM config.notification_template WHERE template_key = :k LIMIT 1"),
+                {"k": mapped},
+            )
+        ).first()
+        if found is None:
+            log.warning(
+                "notice_mapping_ignored",
+                template=key,
+                mapped_to=mapped,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            )
+            return key
+        return mapped
+
     async def send(self, ctx: SendContext) -> None:
         # TODO(notice): replace this mock with rendering and sending through a real channel.
+        template = await self._template(ctx)
         log.info(
             "notice_sent",
             result=NOTICE_SENT,
             mock=True,
-            template=self.payload.template,
+            template=template,
             audience=self.payload.audience,
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
             tenant_uid=str(ctx.item.tenant_uid),

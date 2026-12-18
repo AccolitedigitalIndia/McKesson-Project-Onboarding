@@ -37,6 +37,19 @@ from the browser is never forwarded); `actor` on an approval is the signed-in pe
 mock document upload and event door are not exposed (the console is reached through `/wfr`). Permission pairings are proposed,
 pending product confirmation.
 
+## Step 1 settings (`/api/step1-settings`)
+
+A gated pass-through to the Step 1 settings API of `services/mckesson-onboard-case-service` (MPL-1081 /
+MPL-1082): read, replace (`PUT`) and change (`PATCH`) the settings document, its history, release or reject a
+held version, the rejection reasons, the core data fields, and the read-only workflow versions. Every route
+needs `configurator.access` (read from the database on every call); there is no catch-all, each route has
+its own method and path, and only `base_version_no`, `limit`, `offset` and `include` are forwarded as query
+parameters. Set `CASE_SERVICE_URL` and `CASE_SERVICE_TOKEN` (this service's own key: the `bff-internal` entry
+of the case service's `CASE_SERVICE_TOKENS`); unset means 503 on these routes only. The signed-in person's
+uid goes on as `X-Actor-Uid` (the case service checks the permission again and records them as the author);
+browser headers are never forwarded, and the case service's status and body pass through (a save after the
+freeze date is a 202 `held`).
+
 ### The Workflow Test Console proxy (`/wfr/**`)
 
 With `WF_RUNNER_UI=true` here and `WORKER_CONSOLE_API=true` on the worker, an administrator (`roles.manage`)

@@ -1,16 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
+import time
+import uuid
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
-from mckesson_logging import get_logger
+from mckesson_db.access import load_permission_codes
+from mckesson_db.constants import UserType
+from mckesson_logging import AccessDenied, get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.errors import ApiError
 from app.repository import CaseRepository
 from app.service import CaseService
+from app.step1_settings_repository import Step1SettingsRepository
+from app.step1_settings_service import Step1SettingsService
 
 log = get_logger(__name__)
 
@@ -48,3 +56,80 @@ def require_service_token(
     if caller is None:
         raise ApiError(401, "unauthorized", "A valid service token is required")
     return caller
+
+
+def get_step1_settings_service(
+    request: Request, session: Annotated[AsyncSession, Depends(get_session)]
+) -> Step1SettingsService:
+    return Step1SettingsService(
+        Step1SettingsRepository(session),
+        max_lookup_budget_seconds=request.app.state.max_lookup_budget_seconds,
+        now=request.app.state.clock,
+    )
+
+
+# ------------------------------------------------------------------------- who is acting
+ACTOR_HEADER = "X-Actor-Uid"
+PERMISSION_LOOKUP_TIMEOUT_SECONDS = 3.0
+
+PermissionLoader = Callable[[AsyncSession, uuid.UUID], Awaitable[frozenset[str]]]
+
+
+async def staff_permissions(session: AsyncSession, user_uid: uuid.UUID) -> frozenset[str]:
+    """What the person may do now, read from the database on this call (never from a token)."""
+    return await load_permission_codes(session, user_uid, UserType.INTERNAL)
+
+
+def needs_any(*codes: str) -> Callable[..., Awaitable[uuid.UUID]]:
+    """A route dependency: the call must be made for a person who holds one of ``codes``.
+
+    The staff BFF has checked the permission and sends the person's uid in ``X-Actor-Uid``; this
+    service believes it only because the call carries the ``bff-internal`` key (the route admits no
+    other service), and reads the permission from the database again on every call, so a role an
+    administrator removes stops working at once. No actor is a 400, a malformed one a 400, no
+    permission a 403, a store failure a 503 (never an allow). Returns the actor's uid: every write
+    is attributed to it.
+    """
+    if not codes:
+        raise ValueError("needs_any needs at least one permission code")
+
+    async def check(
+        request: Request,
+        session: Annotated[AsyncSession, Depends(get_session)],
+        x_actor_uid: Annotated[str | None, Header()] = None,
+    ) -> uuid.UUID:
+        route = getattr(request.scope.get("route"), "path_format", None) or "unmatched"
+        if x_actor_uid is None:
+            raise ApiError(400, "actor_required", f"{ACTOR_HEADER} is required")
+        try:
+            uid = uuid.UUID(x_actor_uid)
+        except ValueError:
+            raise ApiError(400, "actor_invalid", f"{ACTOR_HEADER} must be a user id") from None
+        loader: PermissionLoader = request.app.state.permission_loader
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(PERMISSION_LOOKUP_TIMEOUT_SECONDS):
+                granted = await loader(session, uid)
+        except Exception as exc:  # fail closed on anything, a timeout included
+            log.error(
+                "permission_lookup_failed",
+                reason="store_unavailable",
+                error=type(exc).__name__,
+                duration_ms=round((time.monotonic() - started) * 1000, 2),
+                user_id=str(uid),
+                route=route,
+            )
+            raise ApiError(503, "permission_lookup_failed", "Service unavailable") from exc
+        if not granted.intersection(codes):
+            log.warning(
+                "access_denied",
+                reason="missing_permission",
+                needs="any",
+                required=sorted(codes),
+                user_id=str(uid),
+                route=route,
+            )
+            raise AccessDenied(logged=True)
+        return uid
+
+    return check

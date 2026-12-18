@@ -545,6 +545,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | `LOOKUP_TIMEOUT_SECONDS` / `EXECUTOR_SEND_TIMEOUT_SECONDS` | default 60 / 150. One try of a lookup (LexisNexis, HIBCC, NPI) is cut off after the first; it is tried twice, and a lookup that still does not answer ends as `{"not_enriched": true}`: the case goes on to the Sales review, marked not enriched (flow v2.1, MPL-1061 AC12). The send timeout must be more than twice the lookup timeout (refused at start-up otherwise); the send timeout is also capped (see `EXECUTE_TIMEOUT_SECONDS` in `app/temporal/models.py`, 330 s: a send may take at most 150 s) |
 | `BOUNCE_RECONCILE_SECONDS` | default `300`; `0` switches it off. Every this many seconds (and once at start-up) the runner passes on invitation bounces that are on record but never reached their case. The customer BFF records a bounce on the contact (`onboard.user_addon_info.invitation_bounced_at` and the Okta event id) and then calls `POST /invitation-bounces` with a few quick tries; if the runner was down for that moment the call is lost and Okta never sends the bounce again. The reconciler reads the record, finds the cases that still wait on that contact's invitation (Step 2 started, the run not newer than the bounce) and gives each the event with the same key as the route (`<Okta event id>:<case>`), so a bounce that was passed on is counted once. A contact who was sent a new invitation since (the record is cleared) is skipped (`runtime/bounces.py`) |
 | `WORKER_TIMER_CARRIER` | `none` (default) or `servicebus`. What holds a scheduled event (`schedule_event`: the 48 and 72 hour timers of Step 2) until it is due. `none`: the row in `runtime.scheduled_event` is the only record and the Temporal workflow's timers deliver it (ADR-0010). `servicebus`: the sender also publishes one scheduled Azure Service Bus message per timer (`app/carriers/servicebus.py`; `message_id` is the dedupe key, body `{"event_type", "onboarding_id", "dedupe_key"}`, no names or emails), and the **timer-listener** service (`services/mckesson-onboard-timer-listener`) posts it to `POST /timer-events` when the message is due (that door delivers only a timer the runner recorded: 409 `timer_not_recorded` otherwise, and the listener tries again; the `timer-listener` key opens that route and no other). The queue should have duplicate detection on. With Temporal driving the runner the carrier is **optional and redundant**: its timers and the workflow's arrive as the same event with the same key, and the door counts it once. Needs `WORKER_SERVICEBUS_QUEUE` and `WORKER_SERVICEBUS_NAMESPACE` (the runner signs in with its managed identity); `WORKER_SERVICEBUS_CONNECTION_STRING` is accepted only with `ENVIRONMENT=local`. **Cut-over:** rows saved while the carrier was `none` were never published and nothing re-publishes them. Start once with `WORKER_TIMER_REPUBLISH_ON_START=true` (every row still `scheduled` is published; repeating is harmless: the key is the message id and the door counts it once), then switch it off again. A `due_at` without a timezone is refused. The Service Bus message of a cancelled timer is not cancelled (its sequence number is not kept): it still arrives and is answered `ignored` |
+| `STEP1_SETTINGS_CACHE_SECONDS` / `STEP1_SETTINGS_SOURCE` | default 10 / `service`. The Step 1 settings (below) are read from case-service and kept this long. `defaults`: no call is made, the built-in settings apply (local development and tests) |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
 **The attempt limit is a config parameter, not an environment variable.** `inbox_max_attempts` in
@@ -953,6 +954,29 @@ DELETE /configurator/steps/{id}/task-clocks/{name}     remove one
 - Rows: `runtime.scheduled_event` with `source_kind = 'task_clock'` and status `paused` while on hold;
   `runtime.task.clock_name`. Migration `TCLK_0001`. Tests: `tests/test_task_clocks.py`,
   `itests/test_temporal_task_clocks.py`.
+
+## The Step 1 settings (MPL-1081 / MPL-1082)
+
+case-service owns and serves the settings; the runner is only a client (`app/clients/step1_settings.py`:
+`GET /step1-settings/current`, kept in the process for `STEP1_SETTINGS_CACHE_SECONDS`, one refresh at a time).
+A saved change reaches the next evaluation or send within that time: no restart, no release. Asking never
+stops a case: on a failure the last good copy is served (`step1_settings_stale`), and with none the
+defaults (`step1_settings_unavailable`).
+
+Two things to know. The settings are read at each evaluation, so a changed required list also applies to
+an onboarding already running (its open "mandatory fields" task can appear or go away); they are not pinned
+at the case start. And after a restart with case-service down the defaults apply until it answers: alert on
+`step1_settings_unavailable`.
+
+| Setting | Where it applies |
+|---|---|
+| `required_fields` | `runtime/evaluation.py` applies `app/step1_overlay.py` after the cached snapshot is loaded: the fact `mandatory_fields_present`, and the lists of mandatory fields in the S01 task params (`missing`, `ask_values`), are replaced in a copy (the cached snapshot is never changed). A fact of another shape is logged (`step1_settings_overlay_failed`) and the published snapshot is served. The same overlay is used by `routes/milestones.py` |
+| `lookups.<source>` (replaces `LOOKUP_TIMEOUT_SECONDS` for a source that has a setting, and every source has one once case-service answers; the variable is only the fallback when no setting can be read) | `executor/senders/adapter.py`: `timeout_seconds` per try, `max_attempts` tries, `backoff_seconds` between them. A source that is off is not called: it is answered `not_enriched` and the case goes to the Sales review marked NOT ENRICHED (`lookup_source_skipped`). A setting is cut down at read time to fit `EXECUTOR_SEND_TIMEOUT_SECONDS - 5` (fewer tries first, then a shorter try; `lookup_setting_clamped`); case-service refuses such a setting at save time. A source with no setting keeps `LOOKUP_TIMEOUT_SECONDS` and two tries |
+| `notification_mappings` | `executor/senders/notice.py` sends the mapped template; one that no longer exists is ignored (`notice_mapping_ignored`) |
+| `release_check` | never read to skip a check: the workflow's facts always need the Sales release and a valid contact email. A copy with a flag off (a manual database edit) is logged (`release_check_setting_ignored`) and treated as on |
+| `lookups.dnb` | stored and shown only: there is no D&B adapter |
+
+Integration tests: `itests/test_step1_settings.py` (a real case-service, saved through its staff route).
 
 ## The Workflow Runner (development only)
 
