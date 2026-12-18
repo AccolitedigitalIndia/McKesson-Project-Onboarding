@@ -127,6 +127,15 @@ FROM config.event_definition d
 WHERE p.event_definition_uid = d.uid AND d.event_type = 'onboard.setup.restarted' AND p.position = 1
   AND p.updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'; -- a row someone edited since the seed is left alone
 
+-- Sales corrected the data (or asked for a rerun): v2_3 already seeded this row, so the INSERT below would skip it (ON CONFLICT DO NOTHING).
+-- Bring it up to date: also clear the email check and forget the release, so the release asks for the (corrected) email again.
+UPDATE config.event_prerequisite_action p
+SET params = '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%", "command_center.case.released", "adapters.contact_email.%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result", "contact_email_check"]}'::jsonb,
+    updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+FROM config.event_definition d
+WHERE p.event_definition_uid = d.uid AND d.event_type = 'command_center.customer_data.corrected' AND p.position = 2
+  AND p.updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'; -- a row someone edited since the seed is left alone
+
 INSERT INTO config.event_prerequisite_action
   (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, x.position, x.action_type, x.params::jsonb, true, 'approved', '__RELEASE_APPROVER__', now()
