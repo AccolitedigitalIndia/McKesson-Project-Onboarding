@@ -24,6 +24,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mckesson_logging.client_ip import client_ip
 from mckesson_logging.config import bind_request_context, clear_request_context, get_logger
 from mckesson_logging.errors import error_envelope
 from mckesson_logging.masking import mask_path
@@ -89,9 +90,15 @@ def bind_user_context(scope: Scope, **fields: object) -> None:
 class CorrelationMiddleware:
     """Bind request context, echo the correlation header, log requests, catch unhandled errors."""
 
-    def __init__(self, app: ASGIApp, quiet_paths: Iterable[str] = ("/health", "/healthz")) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        quiet_paths: Iterable[str] = ("/health", "/healthz"),
+        trusted_proxies: int | None = None,
+    ) -> None:
         self.app = app
         self._quiet_paths = frozenset(quiet_paths)
+        self._trusted_proxies = trusted_proxies  # None: TRUSTED_PROXY_COUNT, read per request
         # Resolved lazily-safe: structlog loggers are proxies, configure_logging() may run later.
         self._logger = get_logger(__name__)
 
@@ -108,6 +115,13 @@ class CorrelationMiddleware:
         }
         if trace_id:
             context["trace_id"] = trace_id
+        # The caller's address is on every line of the request, so a refusal (before sign-in it
+        # has no user to link to) says where it came from.
+        address = client_ip(
+            Headers(scope=scope), scope.get("client"), trusted_proxies=self._trusted_proxies
+        )
+        if address:
+            context["client_ip"] = address
         bind_request_context(**context)
         scope.setdefault("state", {})["request_id"] = request_id
         user_context: dict[str, object] = {}

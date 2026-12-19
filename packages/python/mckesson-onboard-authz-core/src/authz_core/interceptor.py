@@ -151,6 +151,9 @@ class Interceptor:
             )
             raise _forbidden()
         if not allowed:
+            # A signed-in user was refused: the line carries their id and, from the request
+            # context, the caller's address (`client_ip`).
+            # TODO(CM): also send this refusal to CM once that process is defined; the log stays.
             log.warning(
                 "access_denied",
                 reason="missing_permission",
@@ -166,6 +169,7 @@ class Interceptor:
 
     @staticmethod
     def _deny(reason: str, caller: Caller, path: str, method: str) -> NoReturn:
+        # TODO(CM): also send this refusal to CM once that process is defined; the log stays.
         log.warning(
             "access_denied",
             reason=reason,
