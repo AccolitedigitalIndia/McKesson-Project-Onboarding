@@ -29,6 +29,7 @@ SEED = Path(__file__).resolve().parents[1] / "itests" / "db" / "v2" / "100_workf
         "salesforce.complete_account",
         "docusign.send_prefilled_form",
         "docusign.send_declarations",
+        "docusign.check_signature",
     ],
 )
 def test_a_simulated_adapter_operation_is_a_mock(key: str) -> None:

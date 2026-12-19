@@ -51,6 +51,7 @@ _SYSTEMS = {
     "hibcc": "HIBCC",
     "npi": "NPI registry",
     "document_ai": "Document AI",
+    "docusign": "DocuSign",
     "value_sources": "Value check",
     "onboard": "Onboarding",
 }

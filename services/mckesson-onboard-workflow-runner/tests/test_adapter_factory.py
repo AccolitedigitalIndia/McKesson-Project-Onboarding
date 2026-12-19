@@ -101,6 +101,7 @@ def test_the_modes() -> None:
             "salesforce.complete_account",
             "docusign.send_prefilled_form",
             "docusign.send_declarations",
+            "docusign.check_signature",
             "value_sources.check_value",
             "intake.classify",
         }

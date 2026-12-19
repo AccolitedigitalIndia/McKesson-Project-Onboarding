@@ -33,6 +33,7 @@ FROM (VALUES
   ('value_sources', 'check_value', '{"type": "object", "properties": {"field_key": {"type": "string"}}, "additionalProperties": false}', true, '30 seconds'),
   ('document_ai', 'validate_document', '{"type": "object", "properties": {"document_type": {"type": "string"}, "version": {"type": "integer"}, "file_name": {"type": "string"}}, "additionalProperties": false}', true, '120 seconds'),
   ('docusign', 'send_prefilled_form', '{"type": "object", "properties": {}, "additionalProperties": false}', false, '60 seconds'),
+  ('docusign', 'check_signature', '{"type": "object", "properties": {"document_type": {"type": "string"}}, "additionalProperties": false, "required": ["document_type"]}', true, '60 seconds'),
   ('docusign', 'send_declarations', '{"type": "object", "properties": {"declaration": {"type": "string"}}, "additionalProperties": false}', false, '60 seconds'),
   ('intake', 'classify', '{"type": "object", "properties": {"document_set": {"type": "string"}}, "additionalProperties": false, "required": ["document_set"]}', true, '30 seconds')
 ) AS o(adapter_key, operation_key, param_schema, idempotent, default_timeout)

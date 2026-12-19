@@ -156,6 +156,8 @@ stub `create_account` is refused by the default app and runs in one built with i
 | `record_decision` | a decision about the onboarding as a new **version**; the same outcome again changes nothing. Needs an onboarding | `{"kind": "contact_approval", "outcome_from": "status"}`, or a fixed `"outcome"` instead | written |
 | `record_value_check` | the check of one value (S07): the event's status (`passed`, `failed`, `resolved`) becomes the validation status of the current value (`passed`, `discrepancy`, `resolved`); `data.field_key` names the field. A field with no value refuses the event (**409** `value_not_found`) | none | written |
 | `record_document` | a document of the onboarding: `{"mode": "uploaded"}` keeps a new version, `"checked"` sets the scan or the check of the current version, `"signed"` marks the current version signed (E09: `data.document_type` names the form; a form never uploaded is made, scan clean and check passed, because DocuSign is its source), `"received"` keeps a document from an outside system as a new version, scan clean and check passed (E14: the config row names `document_type`, here `manufacturer_response`; the event status is kept in the file name) | `{"mode": ...}` (`"received"` also `document_type`) | written |
+| `restart_step` | a new run of a step. Optional guards (default off): `only_status`, `only_document` (the event's `data.document_type`); `cancel_open_tasks` also cancels the step's open tasks | `{"step": "S09", "only_status": "failed"}` | no |
+| `complete_tasks` | closes the onboarding's open tasks of `step` with the exact `title` (status `done`, outcome `auto`, by `workflow engine`), when the guards (`only_status`, `only_document`) pass and every document in `require_passed` (current version check passed) / `require_signed` (current version signed) is in order | `{"step": "S09", "title": "...", "require_signed": ["w_9"]}` | no |
 | `create_account` | | | **planned**. A row for one is refused (**500** `action_not_implemented`), never skipped |
 
 - **All or nothing.** They run in the transaction that stores the event, so if one fails (bad values, no workflow, no
@@ -495,6 +497,7 @@ event's `dedupe_key` (`adapter:{row id}:response`) makes the answer count once.
 | `hibcc.lookup` | `legal_name`, `address` | `hibcc_result`, and the HIN as an identifier | `adapters.lookup.responded` |
 | `hibcc.request_hin` | `legal_name`, `address` | nothing: HIBCC answers later | none (`hibcc.hin.issued` arrives on its own) |
 | `npi.lookup` | `npi` | `npi_result` | `adapters.lookup.responded` |
+| `docusign.check_signature` | `document_type` | nothing: the status is the answer (`passed` or `failed`; simulated: `failed` when the type contains `invalid`) | `docusign.signature.checked` (`data.document_type`) |
 
 A lookup records its answer with a `found` flag. A subject the system does not know is `not_found` with
 `{"found": false}`, which is still a result, so step S02 can be done with it. A failure to reach the system is not an

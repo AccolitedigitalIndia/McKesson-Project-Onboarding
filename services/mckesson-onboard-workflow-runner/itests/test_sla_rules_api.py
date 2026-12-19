@@ -46,7 +46,7 @@ async def test_a_rule_is_put_on_a_step_validates_and_reads_back(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    version, step = await draft_step(client, "S04")
+    version, step = await draft_step(client, "S41")
     put = await client.put(f"/configurator/steps/{step}/sla-rules/late", json=rule_body())
     assert put.status_code == 200, put.text
     got = (await client.get(f"/configurator/steps/{step}/sla-rules")).json()
@@ -61,16 +61,16 @@ async def test_a_rule_is_put_on_a_step_validates_and_reads_back(
     registered = await rows(
         db,
         "SELECT event_type FROM config.event_definition "
-        "WHERE event_type LIKE 'workflow.timer.s04_late.%' ORDER BY event_type",
+        "WHERE event_type LIKE 'workflow.timer.s41_late.%' ORDER BY event_type",
     )
     assert registered == [
-        ("workflow.timer.s04_late.expiry_due",),
-        ("workflow.timer.s04_late.reminder_due",),
+        ("workflow.timer.s41_late.expiry_due",),
+        ("workflow.timer.s41_late.reminder_due",),
     ]
     # it is in the snapshot the controller will read
     snap = await client.get(f"/configurator/versions/{version}")
-    s04 = next(s for s in snap.json()["steps"] if s["code"] == "S04")
-    assert [a["params"].get("part") for a in s04["actions"] if a["params"].get("rule")] == [
+    s41 = next(s for s in snap.json()["steps"] if s["code"] == "S41")
+    assert [a["params"].get("part") for a in s41["actions"] if a["params"].get("rule")] == [
         "reminder_schedule",
         "reminder_response",
         "expiry_schedule",
@@ -81,7 +81,7 @@ async def test_a_rule_is_put_on_a_step_validates_and_reads_back(
 async def test_putting_a_rule_again_replaces_it_and_delete_removes_it(
     client: httpx.AsyncClient,  # noqa: F811
 ) -> None:
-    _, step = await draft_step(client, "S04")
+    _, step = await draft_step(client, "S41")
     url = f"/configurator/steps/{step}/sla-rules/late"
     assert (await client.put(url, json=rule_body())).status_code == 200
     only_expiry = rule_body(reminder=None)
@@ -97,7 +97,7 @@ async def test_a_rule_that_names_something_that_does_not_exist_is_refused(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    _, step = await draft_step(client, "S04")
+    _, step = await draft_step(client, "S41")
     url = f"/configurator/steps/{step}/sla-rules/late"
     wrong_role = rule_body(
         reminder={"after": "1 day", "respond": {**TASK, "role": "No Such Role!"}}
@@ -111,7 +111,7 @@ async def test_a_rule_that_names_something_that_does_not_exist_is_refused(
     assert (await client.get(f"/configurator/steps/{step}/sla-rules")).json() == {}
     assert (
         await one(
-            db, "SELECT count(*) FROM config.event_definition WHERE event_type LIKE '%s04_late%'"
+            db, "SELECT count(*) FROM config.event_definition WHERE event_type LIKE '%s41_late%'"
         )
         == 0
     )

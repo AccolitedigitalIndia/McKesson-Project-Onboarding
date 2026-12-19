@@ -272,6 +272,36 @@ class TaskRepository:
         )
         return int(result.rowcount)  # type: ignore[attr-defined]
 
+    async def complete_by_title(self, case_uid: uuid.UUID, step_code: str, title: str) -> int:
+        """The open tasks of the onboarding's step with this exact title, done by the engine
+        (outcome ``auto``). Only this onboarding's tasks. Returns how many were closed."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.task t SET status = 'done', outcome = 'auto', "
+                "completed_by = 'workflow engine', completed_at = now(), updated_by = :sys "
+                "FROM runtime.workflow_step_instance i, config.workflow_step s "
+                "WHERE i.uid = t.workflow_step_instance_uid AND s.uid = i.workflow_step_uid "
+                "AND t.onboarding_case_uid = :c AND s.code = :code AND t.title = :title "
+                "AND t.status IN ('open', 'in_progress')"
+            ),
+            {"sys": SYSTEM, "c": case_uid, "code": step_code, "title": title},
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
+    async def cancel_open_for_step(self, case_uid: uuid.UUID, step_code: str) -> int:
+        """The open tasks of the onboarding's step, cancelled. Returns how many."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.task t SET status = 'cancelled', cancelled_at = now(), "
+                "updated_by = :sys FROM runtime.workflow_step_instance i, config.workflow_step s "
+                "WHERE i.uid = t.workflow_step_instance_uid AND s.uid = i.workflow_step_uid "
+                "AND t.onboarding_case_uid = :c AND s.code = :code "
+                "AND t.status IN ('open', 'in_progress')"
+            ),
+            {"sys": SYSTEM, "c": case_uid, "code": step_code},
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
     async def complete(
         self, task_uid: uuid.UUID, outcome: str, actor: str, note: str | None
     ) -> None:
