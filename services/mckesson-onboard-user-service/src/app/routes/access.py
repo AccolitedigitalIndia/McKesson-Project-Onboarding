@@ -37,7 +37,7 @@ from app.access_schemas import (
 from app.access_service import AccessService
 from app.callers import BFF_INTERNAL
 from app.deps import get_access_service, get_actor_uid
-from app.errors import ApiError, map_integrity_error
+from app.errors import ApiError, RoleHasNoPermissionsError, map_integrity_error
 
 log = get_logger(__name__)
 
@@ -251,10 +251,24 @@ async def assign_role(
     body: UserGroupCreate, service: Service, actor: Actor, response: Response
 ) -> object:
     """Give a staff member a role. 409 ``already_assigned`` for a repeat; 422 for an external
-    user, a user who is not in the tenant, an unknown role, or a customer-contact role
-    (``role_not_for_staff``)."""
+    user, a user who is not in the tenant, an unknown role, a customer-contact role
+    (``role_not_for_staff``), or a role that carries no active permission
+    (``role_has_no_permissions``)."""
     try:
         row = await service.assign(body.user_uid, body.group_uid, body.tenant_uid, actor)
+    except RoleHasNoPermissionsError as exc:
+        log.warning(
+            "role_assignment_refused",
+            reason="role_has_no_permissions",
+            user_uid=body.user_uid,
+            group_uid=body.group_uid,
+            tenant_uid=body.tenant_uid,
+        )
+        raise ApiError(
+            422,
+            "role_has_no_permissions",
+            "The role carries no permission, so it cannot be given to staff",
+        ) from exc
     except IntegrityError as exc:
         error = map_integrity_error(exc)
         log.warning(

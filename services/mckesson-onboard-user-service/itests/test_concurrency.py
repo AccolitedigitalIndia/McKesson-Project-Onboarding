@@ -14,7 +14,7 @@ from mckesson_db.constants import UserStatus
 
 from app.db import build_engine, build_session_factory
 from app.repository import UserRepository
-from itests.test_roles_and_permissions import new_group, new_staff
+from itests.test_roles_and_permissions import new_staff, new_usable_group
 from testing.helpers import events, make_settings
 
 
@@ -62,7 +62,7 @@ async def test_two_simultaneous_status_changes_are_reported_once(
 async def test_two_simultaneous_revokes_are_one_204_one_404_and_one_log_line(
     client: httpx.AsyncClient, logs: list[dict[str, Any]]
 ) -> None:
-    user, group = await new_staff(client), await new_group(client)
+    user, group = await new_staff(client), await new_usable_group(client)
     assignment = (
         await client.post("/user-groups", json={"user_uid": user, "group_uid": group["uid"]})
     ).json()["uid"]

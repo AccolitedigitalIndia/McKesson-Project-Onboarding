@@ -17,6 +17,7 @@ from mckesson_db.constants import RoleType
 
 from app.access_repository import AccessRepository, PermissionSetResult, RevokedAssignment
 from app.access_service import AccessService
+from app.errors import RoleHasNoPermissionsError
 from testing.helpers import events
 
 UID = uuid.uuid4()
@@ -158,6 +159,18 @@ async def test_assigning_a_role_is_logged_with_ids_and_actor(
             "actor_uid": ACTOR,
         }
     ]
+
+
+async def test_a_refused_assignment_is_not_logged_as_assigned(
+    service: AccessService, repo: Any, logs: list[dict[str, Any]]
+) -> None:
+    """AC6: the repository refuses a role with no permission; nothing saved, nothing logged."""
+    repo.assign.side_effect = RoleHasNoPermissionsError()
+
+    with pytest.raises(RoleHasNoPermissionsError):
+        await service.assign(USER, GROUP, TENANT, ACTOR)
+
+    assert events(logs) == []
 
 
 async def test_revoking_logs_the_ids_the_repository_reports_it_deleted(

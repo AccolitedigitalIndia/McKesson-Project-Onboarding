@@ -17,6 +17,10 @@ class LastTenantError(Exception):
     """A user must keep at least one tenant."""
 
 
+class RoleHasNoPermissionsError(Exception):
+    """A role is given to staff only if it carries at least one active permission (AC6)."""
+
+
 class InactiveDaysRequiredError(Exception):
     """No ``days`` was given and no default window is configured (``INACTIVE_USER_DAYS``)."""
 

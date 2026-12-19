@@ -22,6 +22,8 @@ from mckesson_db.models import (
 from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.errors import RoleHasNoPermissionsError
+
 RowT = TypeVar("RowT", AuthGroup, AuthPermission)
 
 
@@ -278,7 +280,9 @@ class AccessRepository:
         actor: uuid.UUID | None,
     ) -> UserGroup:
         """Give a staff member a role in a tenant. The database rejects an external user, a tenant
-        the user does not belong to, an unknown role and a repeat."""
+        the user does not belong to, an unknown role and a repeat. A role that carries no active
+        permission is refused too (`RoleHasNoPermissionsError`), after those checks and before the
+        commit: the person would hold a role that grants nothing, and could not sign in."""
         row = UserGroup(
             user_uid=user_uid,
             group_uid=group_uid,
@@ -288,8 +292,22 @@ class AccessRepository:
         )
         self._session.add(row)
         await self._session.flush()
+        if not await self.group_holds_active_permission(group_uid):
+            await self._session.rollback()
+            raise RoleHasNoPermissionsError
         await self._session.commit()
         return row
+
+    async def group_holds_active_permission(self, group_uid: uuid.UUID) -> bool:
+        """True if the role is mapped to at least one active permission. An inactive permission
+        grants nothing, so it does not count."""
+        found = await self._session.scalar(
+            select(AuthGroupPermission.group_uid)
+            .join(AuthPermission, AuthPermission.uid == AuthGroupPermission.permission_uid)
+            .where(AuthGroupPermission.group_uid == group_uid, AuthPermission.is_active.is_(True))
+            .limit(1)
+        )
+        return found is not None
 
     async def get_assignment(self, uid: uuid.UUID) -> UserGroup | None:
         return await self._session.scalar(

@@ -174,6 +174,8 @@ export const ROLE_ADMIN = {
     not_staff: "Only staff can hold roles.",
     role_not_found: "That role no longer exists. Reload the page.",
     role_not_for_staff: "That role is for customer contacts and cannot be given to staff.",
+    role_has_no_permissions:
+      "That role has no permissions yet, so it cannot be given to staff. Add a permission to it first.",
   } as Record<string, string>,
   forbidden: "You are not allowed to manage roles.",
   unavailable: "The role service is not reachable just now. Try again in a moment.",

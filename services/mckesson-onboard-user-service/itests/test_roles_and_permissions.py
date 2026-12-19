@@ -34,6 +34,17 @@ async def new_group(client: httpx.AsyncClient, name: str | None = None) -> dict[
     return response.json()  # type: ignore[no-any-return]
 
 
+async def new_usable_group(client: httpx.AsyncClient, name: str | None = None) -> dict[str, object]:
+    """A role that carries one permission: the only kind that can be given to staff (AC6)."""
+    group = await new_group(client, name)
+    permission = await new_permission(client)
+    mapped = await client.post(
+        f"/auth-groups/{group['uid']}/permissions", json={"permission_uid": permission["uid"]}
+    )
+    assert mapped.status_code == 201, mapped.text
+    return group
+
+
 async def new_staff(client: httpx.AsyncClient, email: str = "staff@mckesson.com") -> str:
     response = await client.post("/users", json=internal(email))
     assert response.status_code == 201, response.text
@@ -183,7 +194,7 @@ async def test_deleting_a_group_removes_its_mappings(client: httpx.AsyncClient) 
 
 
 async def test_assign_list_and_revoke(client: httpx.AsyncClient) -> None:
-    user, group = await new_staff(client), await new_group(client)
+    user, group = await new_staff(client), await new_usable_group(client)
     created = await client.post("/user-groups", json={"user_uid": user, "group_uid": group["uid"]})
     assert created.status_code == 201
     body = created.json()
@@ -203,7 +214,7 @@ async def test_assign_list_and_revoke(client: httpx.AsyncClient) -> None:
 
 
 async def test_assign_rules(client: httpx.AsyncClient, new_tenant: NewTenant) -> None:
-    staff, group = await new_staff(client), await new_group(client)
+    staff, group = await new_staff(client), await new_usable_group(client)
     payload = {"user_uid": staff, "group_uid": group["uid"]}
     assert (await client.post("/user-groups", json=payload)).status_code == 201
     repeat = await client.post("/user-groups", json=payload)
@@ -229,8 +240,61 @@ async def test_assign_rules(client: httpx.AsyncClient, new_tenant: NewTenant) ->
     assert unknown_role.status_code == 422 and unknown_role.json()["code"] == "role_not_found"
 
 
+async def test_a_role_that_carries_no_permission_cannot_be_assigned(
+    client: httpx.AsyncClient, logs: list[dict[str, Any]]
+) -> None:
+    """AC6: a role is saved with a person only if it carries something to do."""
+    staff, group = await new_staff(client), await new_group(client)  # no permission mapped
+
+    refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+
+    assert refused.status_code == 422 and refused.json()["code"] == "role_has_no_permissions"
+    assert (await client.get("/user-groups", params={"user_uid": staff})).json()["total"] == 0
+    # the refusal is logged by id and reason, never by name or email
+    entry = next(e for e in logs if e["event"] == "role_assignment_refused")
+    assert entry["reason"] == "role_has_no_permissions"
+    assert str(entry["user_uid"]) == staff and str(entry["group_uid"]) == group["uid"]
+
+
+async def test_a_role_whose_only_permission_is_inactive_cannot_be_assigned(
+    client: httpx.AsyncClient,
+) -> None:
+    """An inactive permission grants nothing, so it does not make the role usable."""
+    staff, group, perm = (
+        await new_staff(client),
+        await new_group(client),
+        await new_permission(client),
+    )
+    await client.post(
+        f"/auth-groups/{group['uid']}/permissions", json={"permission_uid": perm["uid"]}
+    )
+    await client.patch(f"/auth-permissions/{perm['uid']}", json={"is_active": False})
+
+    refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+
+    assert refused.status_code == 422 and refused.json()["code"] == "role_has_no_permissions"
+
+
+async def test_the_same_role_is_assigned_once_it_carries_a_permission(
+    client: httpx.AsyncClient,
+) -> None:
+    staff, group, perm = (
+        await new_staff(client),
+        await new_group(client),
+        await new_permission(client),
+    )
+    payload = {"user_uid": staff, "group_uid": group["uid"]}
+    assert (await client.post("/user-groups", json=payload)).status_code == 422
+
+    await client.post(
+        f"/auth-groups/{group['uid']}/permissions", json={"permission_uid": perm["uid"]}
+    )
+
+    assert (await client.post("/user-groups", json=payload)).status_code == 201
+
+
 async def test_an_assigned_group_cannot_be_deleted(client: httpx.AsyncClient) -> None:
-    staff, group = await new_staff(client), await new_group(client)
+    staff, group = await new_staff(client), await new_usable_group(client)
     await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
     blocked = await client.delete(f"/auth-groups/{group['uid']}")
     assert blocked.status_code == 409 and blocked.json()["code"] == "in_use"
@@ -296,7 +360,7 @@ async def test_access_without_a_tenant_is_the_union_and_with_one_is_that_tenants
     staff = await new_staff(client)  # placed in Provider Solutions
     joined = await client.post(f"/users/{staff}/tenants", json={"tenant_uid": ses})
     assert joined.status_code == 200
-    in_ps, in_ses = await new_group(client), await new_group(client)
+    in_ps, in_ses = await new_usable_group(client), await new_usable_group(client)
     for group, tenant in ((in_ps, ps), (in_ses, ses)):
         response = await client.post(
             "/user-groups",
