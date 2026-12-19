@@ -7,19 +7,17 @@ choose one by giving their date of birth and the answers to their two security q
 Mounted only when `password_login.enabled()` is true, so everywhere else the URL does not exist. It
 answers like the Okta callback does once a sign-in succeeds: a session cookie, set the same way.
 Every refusal the browser can see is the same 401 with a support reference; the reason is only in
-the log. The one exception is a staff member with no role yet: after a correct password they are
-told the role is being set up (403 `role_pending`), as the Okta sign-in sends them to that page.
+the log. That includes a staff member with no role: they get no session and no hint why.
 """
 
 from __future__ import annotations
 
-from auth_core.session_login import REFUSED_NO_ROLE, LoginRefused
+from auth_core.session_login import LoginRefused
 from auth_core.session_login.cookies import set_session_cookie
 from auth_core.session_login.deps import BackendDep, SettingsDep, require_same_origin
 from auth_core.session_login.reference import new_reference
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
-from mckesson_db.constants import UserType
 from mckesson_logging import get_logger
 from pydantic import BaseModel, Field
 
@@ -86,9 +84,7 @@ def password_login_router(*, only_user_type: str) -> APIRouter | None:
             session_id = await backend.login_with_password(
                 body.email, body.password, only_user_type=only_user_type
             )
-        except LoginRefused as e:
-            if str(e) == REFUSED_NO_ROLE and only_user_type == UserType.INTERNAL.value:
-                return JSONResponse(status_code=403, content={"detail": "role_pending"})
+        except LoginRefused:
             reference = new_reference()
             log.warning("password_login_failed", reference=reference)
             return JSONResponse(

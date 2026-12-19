@@ -113,8 +113,9 @@ def create_app(
 
         log.warning("mock_signin_enabled", reason="SIGNIN_GATEWAY=mock (local only)")
         app.include_router(build_mock_federation_router())
-    # A sign-in refused for want of a role lands on the staff app's "role being set up" page.
-    app.include_router(build_auth_router(login_event="staff_login", role_pending_redirect=True))
+    # A staff member who holds no role is refused like any other failed sign-in (no session, the
+    # failure screen with a support reference): no special "role pending" page.
+    app.include_router(build_auth_router(login_event="staff_login"))
     # Dev and QA only (PASSWORD_LOGIN, ADR-0009): POST /auth/password/login for staff. The route
     # does not exist anywhere else, and the flag in another environment stops the boot here.
     password_login = password_login_router(only_user_type=UserType.INTERNAL.value)
