@@ -132,7 +132,7 @@ services:
     workloadIdentityClientId: aa2e350c-82a4-4589-be85-c04d473efa48 # id-user-service-dev
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL }
-      # One key per caller, JSON: {"bff-customer": <dev-user-service-token>, "invitation-service": <dev-invitation-user-service-token>}
+      # One key per caller, JSON: {"bff-customer": <dev-user-service-token>, "invitation-service": <dev-invitation-user-service-token>, "workflow-runner": <dev-workflow-runner-user-service-token>, "configurator-service": <dev-configurator-service-user-service-token>}
       - { objectName: dev-user-service-tokens, envName: USER_SERVICE_TOKENS }
   invitation-service:
     enabled: true

@@ -105,14 +105,17 @@ class AuthGroupPermission(StandardColumns, Base):
 class UserGroup(StandardColumns, Base):
     """A role (``auth_group``) one staff member holds in one tenant.
 
-    Staff only: the composite foreign key pins ``user_type`` to internal, and another pins the role
-    to an internal one (``role_type``), so a customer-contact role cannot be given to staff. The
+    The composite foreign keys pin ``user_type`` to the user's real type and ``role_type`` to the
+    role's real type, and ``user_type = role_type`` says a person holds only a role of their own
+    kind: staff hold internal roles, a customer contact may hold an external role (the external
+    teams of workflow v2.2). A customer-contact role cannot be given to staff. The
     (user, tenant) pair must be a ``user_tenant`` membership. Roles are assigned by an admin in the
     portal; nothing here comes from the sign-in token. A group that is still assigned cannot be
     deleted.
 
-    ``user_type`` and ``role_type`` are constants (always ``internal``) that only exist to be the
-    other half of those foreign keys: nothing should write them.
+    ``user_type`` and ``role_type`` only exist to be the other half of those foreign keys (the
+    default is ``internal``, which is what the staff assignment code relies on): an assignment of
+    an external user or role must set both to ``external``.
     """
 
     __tablename__ = "user_group"
@@ -137,8 +140,7 @@ class UserGroup(StandardColumns, Base):
 
     __table_args__ = (
         UniqueConstraint("user_uid", "group_uid", "tenant_uid", name="user_group_triple_uk"),
-        CheckConstraint("user_type = 'internal'", name="type"),
-        CheckConstraint("role_type = 'internal'", name="role_type"),
+        CheckConstraint("user_type = role_type", name="type_role_match"),
         retention_days_check(),
         ForeignKeyConstraint(
             ["user_uid", "user_type"],
@@ -158,7 +160,7 @@ class UserGroup(StandardColumns, Base):
         ForeignKeyConstraint(
             ["group_uid"], [f"{SCHEMA}.auth_group.uid"], name="user_group_group_fk"
         ),
-        # An internal role only: an external role (primary, secondary) cannot be given to staff.
+        # The role's own type: with the check above, staff get internal roles only.
         ForeignKeyConstraint(
             ["group_uid", "role_type"],
             [f"{SCHEMA}.auth_group.uid", f"{SCHEMA}.auth_group.role_type"],

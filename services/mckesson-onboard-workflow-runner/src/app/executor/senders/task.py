@@ -30,6 +30,7 @@ from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
+from app.config_client import current as current_catalog
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.repository.intake import IntakeRepository
@@ -37,7 +38,6 @@ from app.repository.staff import StaffRepository
 from app.repository.tasks import TaskRepository
 from app.runtime.intake import accept_event
 from app.schemas import EventIn, Subject
-from app.task_types import TaskTypeRepository
 
 log = get_logger(__name__)
 
@@ -103,8 +103,8 @@ class CreateTaskSender(ActionSender):
         # Step 2 tasks), so it is never lost.
         person = None
         if self.payload.assign_round_robin:
-            person = await StaffRepository(ctx.session).next_round_robin(
-                self.payload.assign_round_robin, ctx.item.onboarding_case_uid
+            person = await StaffRepository().next_round_robin(
+                ctx.session, self.payload.assign_round_robin, ctx.item.onboarding_case_uid
             )
             if person is None:
                 log.info(
@@ -135,9 +135,7 @@ class CreateTaskSender(ActionSender):
                 outbox_action_uid=ctx.item.uid,
                 clock_name=self.payload.clock,
                 task_type=(
-                    await TaskTypeRepository(ctx.session).resolve(
-                        self.payload.role, self.payload.title
-                    )
+                    await current_catalog().task_type_code(self.payload.role, self.payload.title)
                     if self.payload.user_type == "internal"
                     else None
                 ),
@@ -183,7 +181,7 @@ class CreateTaskSender(ActionSender):
         if current is not None:
             log.info("case_owner_already_set", onboarding_case_uid=str(case))
             return None
-        person = await StaffRepository(ctx.session).next_owner(role, case)
+        person = await StaffRepository().next_owner(ctx.session, role, case)
         if person is None:
             log.info(
                 "case_owner_left_to_a_person",
@@ -206,6 +204,7 @@ class CreateTaskSender(ActionSender):
                     ctx.services.event_actions,
                     commit=False,
                     description="The case owner was picked by round robin",
+                    caller_kind="system",
                 )
         except ApiError as exc:
             log.warning(

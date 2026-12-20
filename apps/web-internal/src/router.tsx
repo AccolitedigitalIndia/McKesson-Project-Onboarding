@@ -14,6 +14,7 @@ import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
 import { BasicAuthLogin } from "./components/app/BasicAuthLogin";
 import { StaffRoleGrid } from "./components/app/StaffRoleGrid";
 import { UserImport } from "./components/app/UserImport";
+import { ConsolePage } from "./components/console/ConsolePage";
 import { CaseViewAdminPage } from "./features/caseViews/CaseViewAdminPage";
 import { StaffStatusPage } from "./components/app/StaffStatusPage";
 import {
@@ -413,6 +414,21 @@ export const routeTree = rootRoute.addChildren([
     },
     pendingComponent: RoleResolutionScreen,
     component: AdminSettingsPage,
+  }),
+  // The Workflow Test Console (dev and QA). The route does not decide by role label: the access
+  // data holds labels, not the permissions (roles.manage, wf_runner.access) the BFF checks, so a
+  // label test here could lock out or admit the wrong person. Any signed-in, granted staff member
+  // opens the page, and the first call shows "not allowed" (403) or "not enabled" (404). The nav
+  // entry is hidden by label (canUseWfConsole): a convenience, never the control.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/admin/console",
+    async beforeLoad() {
+      const access = await accessOrSignIn(true);
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+    },
+    pendingComponent: RoleResolutionScreen,
+    component: ConsolePage,
   }),
   createRoute({
     getParentRoute: () => rootRoute,

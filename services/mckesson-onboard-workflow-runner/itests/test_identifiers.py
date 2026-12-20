@@ -271,7 +271,7 @@ async def test_an_unverified_number_is_shown_but_the_controller_does_not_trust_i
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
         loaded = await ViewRepository(session).state(uuid.UUID(case))
         everything = await TenantIdRepository(session).for_tenant(
-            (await ViewRepository(session).workflow(uuid.UUID(case))).tenant_uid  # type: ignore[union-attr]
+            (await ViewRepository(session).workflow_unscoped(uuid.UUID(case))).tenant_uid  # type: ignore[union-attr]
         )
     assert numbers(loaded.state.identifiers) == {}, "an unverified HIN is not a HIN yet"
     assert [(i.id_value, i.status) for i in everything if i.id_type == "hin"] == [

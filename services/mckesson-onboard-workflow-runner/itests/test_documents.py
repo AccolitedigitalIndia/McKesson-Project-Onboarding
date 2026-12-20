@@ -270,9 +270,14 @@ async def test_the_test_screen_shows_where_each_required_document_stands(
     await send(db)
     assert (await upload(client, case, "w_9", "w9.pdf")).status_code == 201
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
-        from app.testui.service import workflow_detail
+        from mckesson_db.access import TenantScope
 
-        detail = await workflow_detail(ViewRepository(session), uuid.UUID(case), MockRules())
+        from app.console.service import workflow_detail
+
+        everything = TenantScope(everything=True, tenant_uids=frozenset())
+        detail = await workflow_detail(
+            ViewRepository(session), uuid.UUID(case), MockRules(), scope=everything
+        )
     stages = {d.key: d.status for d in detail.required_documents}
     assert stages["w_9"] == "checking"
     assert set(stages) == set(await wanted(db, case))

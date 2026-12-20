@@ -319,11 +319,15 @@ def _run_revision(sync_conn: Connection, revision_file: Path) -> None:
 
 
 async def _release_v2(
-    engine: AsyncEngine, tmp_path: Path, *, replaces: int | None
+    engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, replaces: int | None
 ) -> list[tuple[object, ...]]:
-    alembic(
-        "upgrade", "DOCT_0002"
-    )  # the schema the local scripts need (the owner of a document type)
+    # The schema the local scripts need: the draft is the newest flow (it uses `complete_tasks`, which
+    # WFV22_0001 adds to the action check), so go to the last revision before the releases that
+    # follow WFR_0001. The flag is off meanwhile, so the later release revisions load nothing; the
+    # generated release below is the only one that does.
+    monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+    alembic("upgrade", "WFV22_0001")
+    monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
     migrations = tmp_path / "migrations"
     (migrations / "versions").mkdir(parents=True)
     _, revision_file = wr.generate(
@@ -345,7 +349,7 @@ async def test_a_release_in_a_new_sprint_keeps_the_old_snapshot_published(
 ) -> None:
     try:
         await _release_v1(engine, monkeypatch)
-        rows = await _release_v2(engine, tmp_path, replaces=None)
+        rows = await _release_v2(engine, tmp_path, monkeypatch, replaces=None)
         assert [(r[0], r[1]) for r in rows] == [(1, "published"), (2, "published")]
         async with engine.connect() as c:
             assert await scalar(c, CURRENT) == 2
@@ -360,7 +364,7 @@ async def test_a_fix_in_the_same_sprint_retires_the_old_snapshot_and_keeps_its_r
     try:
         await _release_v1(engine, monkeypatch)
         before = (await _versions(engine))[0]
-        rows = await _release_v2(engine, tmp_path, replaces=1)
+        rows = await _release_v2(engine, tmp_path, monkeypatch, replaces=1)
         assert [(r[0], r[1]) for r in rows] == [(1, "retired"), (2, "published")]
         assert rows[0][2:] == before[2:]  # the old snapshot is untouched: same hash, same approver
         async with engine.connect() as c:

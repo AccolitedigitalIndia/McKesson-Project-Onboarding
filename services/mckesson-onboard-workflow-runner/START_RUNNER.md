@@ -9,7 +9,7 @@ result, and stop to ask when a step says to. The runner is for **development and
 | | |
 |---|---|
 | Service | `services/mckesson-onboard-workflow-runner` (FastAPI, port **8004**, always the same port) |
-| Test screen | `http://localhost:8004/wf-runner#token=dev-token-0123456789-abcdefgh` (a local dev token, not a secret) |
+| Test console | in `web-internal`: `/internal/admin/console` (needs `bff-internal` with `WF_RUNNER_UI=true` and the runner's `WORKER_CONSOLE_API`; the runner itself serves no page). The runner answers on `http://localhost:8004`, the local dev token is `dev-token-0123456789-abcdefgh` (not a secret) |
 | Needs | Python 3.11+, [Poetry](https://python-poetry.org), PostgreSQL (a local database), `curl` |
 | Log | `logs/worker-dev.log` and `logs/worker-dev.err.log` in the repo root (git-ignored) |
 
@@ -69,6 +69,22 @@ poetry run python scripts/dev_db.py seed         # loads and publishes the workf
 - `seed` loads the Provider Solutions workflow from `itests/db` and publishes version 1. It says
   *"already seeded and published"* if it was done before. That is fine: go to step 3.
 
+## 2b. The two services the runner calls (start them first)
+
+The runner reads no `onboard.*` and no `config.*` table: it needs the **user-service** (port 8003) and the
+**configurator-service** (port 8010) running on the same database. Without them every case view, owner pick, permission
+check and event evaluation answers 503 (`identity_unavailable` / `config_unavailable`).
+
+```bash
+# from the repo root, two terminals (the keys are local development keys only; the runner's defaults in
+# dev-start match them: user-service needs a "workflow-runner" and a "configurator-service" entry in USER_SERVICE_TOKENS,
+# configurator-service a "workflow-runner" and a "bff-internal" entry in CONFIGURATOR_SERVICE_TOKENS)
+pnpm --filter @mckesson/user-service dev            # port 8003
+pnpm --filter @mckesson/configurator-service dev    # port 8010
+```
+
+Each reads its own `.env` (see its README for the variables); `DATABASE_URL` is the same database.
+
 ## 3. Start
 
 ```powershell
@@ -88,7 +104,7 @@ Check it yourself:
 
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8004/ready          # 200
-curl -s -H "X-Service-Token: dev-token-0123456789-abcdefgh" http://localhost:8004/test-ui/api/workflows   # [] or a list
+curl -s -H "X-Service-Token: dev-token-0123456789-abcdefgh" http://localhost:8004/cases   # [] or a list
 ```
 
 Then tell the user the page address, and that the **Read me** tab explains how to use it.

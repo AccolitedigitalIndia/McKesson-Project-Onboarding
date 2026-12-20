@@ -135,6 +135,7 @@ def default_adapters(mode: str, live: LiveAdapters | None = None) -> AdapterFact
             SimulatedRequestClient,
             UnlockAccount,
         )
+        from app.adapters.signatures import SignatureCheck, SimulatedSignatureClient
         from app.adapters.simulated import SimulatedLookupClient, SimulatedScoreClient
         from app.adapters.values import CheckValue, SimulatedValueClient
 
@@ -150,6 +151,7 @@ def default_adapters(mode: str, live: LiveAdapters | None = None) -> AdapterFact
             factory.register(operation, client)
         factory.register(ScoreAugmentation, SimulatedScoreClient())
         factory.register(DocumentCheck, SimulatedDocumentClient())
+        factory.register(SignatureCheck, SimulatedSignatureClient())
         factory.register(IntakeClassify, SimulatedClassifierClient())
         factory.register(CheckValue, SimulatedValueClient())
         for request in (
