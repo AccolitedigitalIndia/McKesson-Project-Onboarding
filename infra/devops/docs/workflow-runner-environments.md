@@ -169,6 +169,32 @@ Follow-up runbook, to be done by DevOps when the boundary should also hold in th
    `dev-database-url`.
 3. Only then revoke the runner's grants on `config` and `onboard` (nothing to revoke before step 1 and 2).
 
+## After the merge: verify v2.2 on dev
+
+Flow v2.2 is `onboarding_v2` **version 4**, released by the Alembic revision `WFR_0005` (single head, after `WFV22_0001`). The
+migrate Job loads it because `migration.applyWorkflowReleases` is true (chart default; false only in `values-prod.yaml`) and
+an active internal `portal.admin` exists. If none exists, the release records itself and loads nothing (log line
+`workflow_release_skipped reason=no_approver retry_from=<revision>`); create an administrator
+(`python -m session_login.import_cli`) and run `infra/devops/jobs/workflow-release-retry.yaml` with that `retry_from` value.
+
+1. The migrate Job log has no `workflow_release_skipped` line.
+2. Current version (configurator database, role with read on `config`):
+
+   ```sql
+   SELECT v.version_no, v.status, cv.version_no AS current_version_no
+   FROM config.workflow w
+   JOIN config.workflow_version v ON v.workflow_uid = w.uid
+   LEFT JOIN config.workflow_current_version c ON c.workflow_uid = w.uid
+   LEFT JOIN config.workflow_version cv ON cv.uid = c.workflow_version_uid
+   WHERE w.workflow_key = 'onboarding_v2'
+   ORDER BY v.version_no;
+   ```
+
+   Expected: version 4 `published` and current; versions 2 and 3 `retired`.
+3. In the Workflow Test Console (WFC): start a case, check that the steps listed are S01-S03, S31-S32, S41-S48, S05 and S06
+   (no S04 or S07), and that the first Credit, MDM and GPO team tasks reach the team leads. Cases started before the release keep
+   their own version.
+
 ## QA today
 
 QA has **no `EXTRA_RELEASES`** (`environments/qa.conf`) and no QA values files for the configurator-service, the
