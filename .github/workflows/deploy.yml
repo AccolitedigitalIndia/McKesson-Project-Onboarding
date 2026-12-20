@@ -34,6 +34,17 @@ on:
       seed_customers:
         type: boolean
         default: false
+      rollback_on_failure:
+        description: "When the deploy or its post-deploy check fails, helm rollback every release to the revision it had before this run."
+        type: boolean
+        default: false
+    outputs:
+      tag:
+        description: "The image tag this run deployed (empty when the run deployed nothing)."
+        value: ${{ jobs.deploy.outputs.tag }}
+      rolled_back:
+        description: "true when the releases were rolled back after a failure, failed when the rollback itself failed, empty otherwise."
+        value: ${{ jobs.deploy.outputs.rolled_back }}
   workflow_dispatch:
     inputs:
       environment:
@@ -51,6 +62,10 @@ on:
         default: true
       seed_customers:
         description: "Run the seed-customers Job after the deploy (upserts the fixture customers)."
+        type: boolean
+        default: false
+      rollback_on_failure:
+        description: "When the deploy or its post-deploy check fails, helm rollback every release to the revision it had before this run (database migrations are not undone)."
         type: boolean
         default: false
 
@@ -300,6 +315,9 @@ jobs:
       always() && needs.prepare.result == 'success' && needs.prepare.outputs.enabled == 'true' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.current.outputs.deploy == 'true' && needs.prepare.outputs.tag || '' }}
+      rolled_back: ${{ steps.rollback.outputs.rolled_back }}
     permissions:
       contents: read
       id-token: write
@@ -318,6 +336,7 @@ jobs:
       VALUES_FILE: ${{ needs.prepare.outputs.values_file }}
       IMAGES: ${{ needs.prepare.outputs.image_names }}
       SMOKE_INSECURE: ${{ needs.prepare.outputs.smoke_insecure }}
+      SNAPSHOT_FILE: /tmp/releases-before.txt # what `releases.sh snapshot` records and `rollback` goes back to
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -373,6 +392,11 @@ jobs:
           az aks get-credentials -g "$RESOURCE_GROUP" -n "$CLUSTER" --overwrite-existing --only-show-errors
           kubelogin convert-kubeconfig -l azurecli
           kubectl -n "$NAMESPACE" get deployments
+
+      # The revision of every release before this run changes anything: what the rollback (below) goes back to.
+      - name: Remember the installed releases
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" snapshot
 
       # Every release of the environment must render before anything changes: a values file that does not render
       # would otherwise fail after the main release (and its migration) had already gone out.
@@ -500,6 +524,13 @@ jobs:
             fi
           done
 
+      # What a green pipeline does not prove (the post-deploy-check skill, automated): every deployment rolled out, no pod
+      # crash-looping, every synced secret has every key, no service-to-service refusal in the logs, a skipped workflow
+      # release reported. Read-only; a failure here fails the run (and rolls back, where rollback_on_failure is set).
+      - name: Post-deploy check
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" post-check
+
       - name: Cluster state (on failure)
         if: failure()
         run: |
@@ -507,6 +538,17 @@ jobs:
           helm -n "$NAMESPACE" history "$RELEASE" --max 5 || true
           kubectl -n "$NAMESPACE" get pods -o wide || true
           kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp | tail -40 || true
+
+      # After the state above is printed. Puts every release back to the revision it had before this run (images and chart
+      # only: the database migrations of this run stay applied, so a migration must stay compatible with the previous
+      # release). The run stays failed. rolled_back: true, or failed if the rollback itself failed.
+      - name: Roll back to the previous releases
+        id: rollback
+        if: failure() && steps.current.outputs.deploy == 'true' && inputs.rollback_on_failure
+        run: |
+          echo "rolled_back=failed" >> "$GITHUB_OUTPUT"
+          bash infra/devops/scripts/releases.sh "$ENVIRONMENT" rollback
+          echo "rolled_back=true" >> "$GITHUB_OUTPUT"
 
       - name: Run summary
         if: always()
