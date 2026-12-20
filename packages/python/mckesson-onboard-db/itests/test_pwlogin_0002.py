@@ -195,7 +195,17 @@ async def test_upgrading_in_dev_creates_nobody(engine: AsyncEngine) -> None:
     try:
         alembic("upgrade", "head", environment="dev", seed=True)
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT count(*) FROM onboard.user_credential") == 0
+            # PWLOGIN_0004 (the role test users, mckesson_*@mck.com) runs after this revision and
+            # makes its own users: only PWLOGIN_0002's entries are counted here.
+            assert (
+                await scalar(
+                    c,
+                    "SELECT count(*) FROM onboard.user_credential c "
+                    'JOIN onboard."user" u ON u.uid = c.user_uid '
+                    "WHERE u.email NOT LIKE 'mckesson\\_%@mck.com'",
+                )
+                == 0
+            )
     finally:
         async with engine.begin() as c:
             await c.exec_driver_sql(_CLEAR_ADMIN_GRANTS)
