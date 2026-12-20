@@ -220,10 +220,16 @@ jobs:
               echo "webInternal.designDocs is true in $VALUES_FILE: design documents are allowed in dev and QA only" >&2
               exit 1
             fi
+            # The Test console menu entry: dev and QA only (the console API is switched off elsewhere).
+            wf_console=false
+            if [ "${{ needs.prepare.outputs.suffix }}" = DEV ] || [ "${{ needs.prepare.outputs.suffix }}" = QA ]; then
+              wf_console=true
+            fi
             {
               echo "args<<EOF"
               echo "APP=web-internal"
               echo "VITE_CUSTOMER_APP_URL=$customer_url"
+              echo "VITE_WF_CONSOLE=$wf_console"
               echo "INCLUDE_DESIGN_DOCS=$docs"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
