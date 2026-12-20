@@ -30,7 +30,11 @@ from typing import Any, Literal
 from urllib.parse import urlencode, urlparse
 
 import structlog
-from app.access import is_internal, require_customer_access, require_internal
+from app.access import (
+    is_internal,
+    require_customer_access,
+    require_super_tenant_staff,
+)
 from app.auth import CurrentUser
 from app.data import customer_repo
 from app.email.acs_client import AcsSendOutcome, send_invite_email
@@ -873,6 +877,7 @@ async def onboarding_status(
     # already required a permission). Everyone else (customers) keeps the user-scoped 404-not-403
     # ownership contract.
     if is_internal(user):
+        await require_super_tenant_staff(request, user)
         record = state_machine.get_by_submission_id_for_staff(submission_id)
     else:
         record = state_machine.get_by_submission_id(submission_id, user.user_id)
@@ -938,7 +943,7 @@ async def post_internal_action(
     """
     # A reviewer action is for McKesson staff only. Without this a customer, who owns their own
     # submission, passed the ownership check and could approve it themselves.
-    require_internal(user)
+    await require_super_tenant_staff(request, user)
     _require_action_permission(request, body.action_type)
     try:
         # `actor_user_id` always carries the *real* signed-in user (for the audit log entry).
