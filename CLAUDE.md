@@ -126,7 +126,7 @@ apps/
   mckesson-onboard-bff-customer/ -- FastAPI backend (onboarding, Okta IDX sign-in/activation/recovery, Okta event hook, legal, LLM tool loop, workflow engine in `workflows/`)
   mckesson-onboard-bff-internal/ -- FastAPI backend (internal experience; admin and `me` routes, staff access, health)
 services/
-  example-service/ -- Blueprint for internal-only services behind a BFF: FastAPI + Postgres + Alembic, CI-tested, not deployed (copy it; see services/example-service/README.md)
+  mckesson-onboard-timer-listener/ -- Internal service: receives the timer messages the workflow runner scheduled on Azure Service Bus and posts each, when due, to the runner's `POST /timer-events` (no database; Service Bus carrier only, not the Temporal path)
   mckesson-onboard-user-service/ -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
   mckesson-onboard-invitation-service/ -- Internal service: invites a user via user-service and Okta (no database of its own)
   mckesson-onboard-workflow-runner/ -- Internal service: runs the workflow controller for each onboarding on Temporal (one workflow per case) and sends the actions it decides on; touches the `runtime` schema only (identity from user-service, the workflow definition from configurator-service); its console APIs serve the Workflow Test Console (WFC) in web-internal
