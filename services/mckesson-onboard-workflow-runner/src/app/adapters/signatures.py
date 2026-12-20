@@ -5,6 +5,11 @@ answer is raised as ``docusign.signature.checked`` with the outcome as the statu
 ``failed``) and the document type as data. The event's actions record the signed mark for a passed
 check, and close the customer's signing task once every document is signed and passed.
 
+TODO(adapter): an ``error`` answer (only the human task below offers it; the simulated client never
+gives it) is not recorded as a check result: the event is refused (422 ``invalid_status``) and the
+document and the signing task stay as they were. The real client must map DocuSign's own failures to
+a retry, or to a task for the team lead.
+
 TODO(adapter): SIMULATED only (``SimulatedSignatureClient``): a document type that contains
 ``invalid`` fails, any other passes. The real DocuSign call (envelope status and the signer's
 certificate, by the envelope id kept as an external reference) is still to do.

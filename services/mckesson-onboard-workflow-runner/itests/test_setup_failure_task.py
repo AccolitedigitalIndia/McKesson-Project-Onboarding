@@ -228,3 +228,46 @@ async def test_an_error_that_is_not_an_outage_still_records_the_dead_letter(
         == 0
     )
     assert await raise_missing_staff_tasks(world.sessions) == 1
+
+
+async def test_a_row_whose_task_cannot_be_made_goes_to_the_back_and_does_not_starve_the_rest(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep takes ``limit`` rows, oldest first. A row that fails every time (a bug, bad data)
+    is stamped and goes to the back of the line, so the rows behind it are reached."""
+    rows = []
+    for _ in range(3):
+        _case, uid = await failing_setup_row(world)
+        await _delete_task(world, uid)
+        rows.append(uid)
+    real = TaskRepository.create
+
+    async def broken(self: TaskRepository, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("a bug, not an outage")
+
+    monkeypatch.setattr(TaskRepository, "create", broken)
+    assert await raise_missing_staff_tasks(world.sessions, limit=2) == 0  # the first two fail
+    monkeypatch.setattr(TaskRepository, "create", real)
+    assert await raise_missing_staff_tasks(world.sessions, limit=1) == 1
+    count = "SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{}'"
+    assert await scalar(world, count.format(rows[2])) == 1, "the third row was reached first"
+    assert await scalar(world, count.format(rows[0])) == 0
+    assert await raise_missing_staff_tasks(world.sessions, limit=5) == 2  # and the rest follow
+
+
+async def test_two_sweeps_at_once_make_one_task_for_a_row(world: World) -> None:
+    """A row another replica is working on (locked until its pass commits) is skipped, not worked a
+    second time: one task, never two."""
+    _case, uid = await failing_setup_row(world)
+    await _delete_task(world, uid)
+    async with world.engine.connect() as other:
+        await other.exec_driver_sql(
+            f"SELECT uid FROM runtime.outbox_action WHERE uid = '{uid}' FOR UPDATE"
+        )
+        assert await raise_missing_staff_tasks(world.sessions) == 0, "the locked row is skipped"
+        await other.rollback()  # the other replica's pass ends
+    assert await raise_missing_staff_tasks(world.sessions) == 1
+    assert (
+        await scalar(world, f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'")
+        == 1
+    )

@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SYSTEM_USER_UID
 from mckesson_logging import get_logger
@@ -51,6 +51,11 @@ INVITATION_STEP_CODE = "S02"
 # from a rule (the customer type, a queue) once another internal group takes cases (ADR-0008).
 OWNING_TENANT_UID = PROVIDER_SOLUTIONS_TENANT_UID
 OWNING_TENANT = str(OWNING_TENANT_UID)
+
+# Who posted an event: "system" (Salesforce, the executor's own re-run, a schedule), "super_tenant"
+# (a person who sees every tenant) or "scoped_person" (a signed-in person whose scope is LIMITED,
+# forwarded by a BFF). A typed value, so a misspelt kind cannot silently count as a system caller.
+CallerKind = Literal["system", "super_tenant", "scoped_person"]
 
 
 @dataclass(frozen=True)
@@ -393,7 +398,7 @@ class IntakeRepository:
         status: str,
         *,
         allow_link: bool,
-        caller_kind: str = "system",
+        caller_kind: CallerKind = "system",
         event_ref: str | None = None,
     ) -> tuple[uuid.UUID, bool]:
         """The external user for this email in the tenant, and whether this call created the user.

@@ -64,7 +64,9 @@ class CompleteTasks(ActionExecutor):
             if not (passed_ok and signed_ok):
                 reason = "documents_not_ready"
         if reason is not None:
-            log.info(
+            # DEBUG: every signature check of the step runs this, and most of them are not the one
+            # that completes the set (a wrong status, another document, documents still open)
+            log.debug(
                 "tasks_auto_complete_skipped",
                 step=self.params.step,
                 reason=reason,
