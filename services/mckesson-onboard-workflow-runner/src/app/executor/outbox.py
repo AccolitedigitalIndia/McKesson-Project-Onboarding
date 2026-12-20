@@ -89,6 +89,10 @@ REPLAY_SUCCEEDED_EVENT_TYPE = "executor.replay.succeeded"
 # the onboarding cannot go on, so staff get a task. TODO: an exception type for it, too.
 STAFF_ROLE, STAFF_USER_TYPE = "onboarding.specialist", "internal"
 SETUP_OPERATION_PREFIX = "onboard."
+# A row the sweep could not make a task for is left alone for this long by this process (so a row
+# that can never make one, such as a case that is gone, is tried and logged once an hour).
+SWEEP_BACKOFF_SECONDS = 3600.0
+_sweep_tried: dict[uuid.UUID, float] = {}  # outbox_action uid -> time.monotonic() of the last miss
 
 
 def worker_name() -> str:
@@ -349,7 +353,15 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
 
     The row locks are held across up to ``limit`` calls of ``_raise_staff_task``. That is safe
     because ``TaskRepository.create`` touches only the database (no outbound call, no clock
-    lookup for a staff task), so no connection or lock waits on another service."""
+    lookup for a staff task), so no connection or lock waits on another service.
+
+    Back-off: a row that made no task is not tried again by this process for
+    ``SWEEP_BACKOFF_SECONDS`` (kept in memory: a restart tries it once more), so a row that can
+    never make a task costs one attempt and one log line an hour, not one every pass."""
+    now_mono = time.monotonic()
+    for uid in [u for u, at in _sweep_tried.items() if now_mono - at >= SWEEP_BACKOFF_SECONDS]:
+        del _sweep_tried[uid]
+    skip = list(_sweep_tried)
     async with sessions() as session:
         rows = (
             await session.execute(
@@ -361,9 +373,10 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                     "AND action_type = 'call_adapter' AND payload->>'operation' LIKE :prefix "
                     "AND NOT EXISTS "
                     "(SELECT 1 FROM runtime.task t WHERE t.outbox_action_uid = o.uid) "
+                    "AND NOT (o.uid = ANY(CAST(:skip AS uuid[]))) "
                     "ORDER BY updated_at, uid LIMIT :n FOR UPDATE OF o SKIP LOCKED"
                 ),
-                {"prefix": f"{SETUP_OPERATION_PREFIX}%", "n": limit},
+                {"prefix": f"{SETUP_OPERATION_PREFIX}%", "n": limit, "skip": skip},
             )
         ).all()
         made = 0
@@ -401,6 +414,8 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                 )
                 not_made.append(item.uid)
         if not_made:
+            for uid in not_made:
+                _sweep_tried[uid] = time.monotonic()
             # to the back of the line (see the docstring); the rows are still locked by this pass
             await session.execute(
                 text(
