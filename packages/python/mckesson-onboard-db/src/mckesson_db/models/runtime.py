@@ -12,7 +12,16 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, Integer, Text, UniqueConstraint, func, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Integer,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -98,6 +107,24 @@ class Task(RuntimeStandardColumns, RuntimeBase):
     for_role: Mapped[str | None] = mapped_column(Text)
     for_user_type: Mapped[str | None] = mapped_column(Text)
     answers: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Added by later migrations (the foreign key of ``for_user_uid`` to ``onboard.user`` is in
+    # WFE_0010, not here, as for the other foreign keys of this table):
+    # the person the task is given to (round robin, or the department's team lead); NULL: the role
+    for_user_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # WFE_0010
+    task_type: Mapped[str | None] = mapped_column(Text)  # TASK_0001: config.task_type.code
+    unassigned_alert_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )  # TASK_0003: when the lead was last alerted
+    unassigned_alert_count: Mapped[int] = mapped_column(
+        Integer, server_default=text("0")
+    )  # TASK_0003
+    unassigned_since: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )  # TASK_0003: when the task was last put back in the lead's queue
+    lead_assigned: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false")
+    )  # TASK_0003: a team lead gave it to a person by hand
+    clock_name: Mapped[str | None] = mapped_column(Text)  # TCLK_0001: the task clock it runs on
 
     __table_args__ = (
         CheckConstraint(
