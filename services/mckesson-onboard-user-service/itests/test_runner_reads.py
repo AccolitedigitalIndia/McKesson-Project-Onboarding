@@ -271,3 +271,88 @@ async def test_a_customer_role_is_listed_per_tenant_only(
     assert refused.status_code == 422 and refused.json()["code"] == "tenant_uids_required"
     ok = await client.get("/role-members", params={"role": name, "tenant_uids": await new_tenant()})
     assert ok.status_code == 200 and ok.json()["items"] == []
+
+
+# --- display names, a contact's membership, the bounce list (what the runner reads of people) ---
+
+
+async def test_display_names_are_given_for_known_ids_only(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    tenant = await new_tenant()
+    contact = (await client.post("/users", json=external(tenant))).json()["uid"]
+    staff = await new_staff(client, f"n-{uuid.uuid4().hex[:6]}@mckesson.com")
+    unknown = str(uuid.uuid4())
+    got = await client.get("/users/display-names", params={"uids": f"{contact},{staff},{unknown}"})
+    assert got.status_code == 200, got.text
+    names = {i["uid"]: i["display_name"] for i in got.json()["items"]}
+    assert set(names) == {contact, staff}  # an id nobody has is left out
+    assert all(set(i) == {"uid", "display_name"} for i in got.json()["items"])  # nothing else
+    assert (await client.get("/users/display-names", params={"uids": "nope"})).status_code == 422
+    many = ",".join(str(uuid.uuid4()) for _ in range(101))
+    refused = await client.get("/users/display-names", params={"uids": many})
+    assert refused.status_code == 422  # too long a list (the query length check, then the count)
+
+
+async def test_a_contacts_membership_names_the_status_the_primary_flag_and_the_tenants(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    first, second = await new_tenant(), await new_tenant()
+    made = (await client.post("/users", json=external(first))).json()
+    contact = made["uid"]
+    joined = await client.post(f"/users/{contact}/tenants", json={"tenant_uid": second})
+    assert joined.status_code in {200, 201}, joined.text
+    got = await client.get(f"/users/{contact}/membership")
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["user_uid"] == contact and body["status"] == made["status"]
+    assert isinstance(body["is_primary"], bool)
+    assert set(body["tenant_uids"]) == {first, second}
+    assert "email" not in body and "display_name" not in body
+    # staff and an unknown id are one answer
+    staff = await new_staff(client, f"m-{uuid.uuid4().hex[:6]}@mckesson.com")
+    for who in (staff, str(uuid.uuid4())):
+        refused = await client.get(f"/users/{who}/membership")
+        assert refused.status_code == 404 and refused.json()["code"] == "not_found"
+
+
+async def _bounced(client: httpx.AsyncClient, tenant: str, email: str, event: str) -> str:
+    made = await client.post("/users", json={**external(tenant, email), "status": "invited"})
+    assert made.status_code == 201, made.text
+    contact = made.json()["uid"]
+    recorded = await client.post(
+        "/users/invitation-bounces",
+        json={"email": email, "okta_event_id": event, "occurred_at": "2026-11-30T14:26:04Z"},
+    )
+    assert recorded.status_code == 200, recorded.text
+    return str(contact)
+
+
+async def test_the_bounce_list_holds_ids_and_times_and_pages_by_a_keyset(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    tenant = await new_tenant()
+    a = await _bounced(client, tenant, f"a-{uuid.uuid4().hex[:6]}@acme.com", "evt-list-a")
+    b = await _bounced(client, tenant, f"b-{uuid.uuid4().hex[:6]}@acme.com", "evt-list-b")
+    everyone = await client.get("/users/invitation-bounces", params={"limit": 500})
+    assert everyone.status_code == 200, everyone.text
+    items = {i["user_uid"]: i for i in everyone.json()["items"]}
+    assert {a, b} <= set(items)
+    assert items[a]["okta_event_id"] == "evt-list-a" and tenant in items[a]["tenant_uids"]
+    assert set(items[a]) == {"user_uid", "okta_event_id", "bounced_at", "is_primary", "tenant_uids"}
+    # a page of one, then the next page after its last item: nothing is seen twice
+    seen: list[str] = []
+    after: dict[str, str] = {}
+    for _ in range(len(items) + 1):
+        page = (await client.get("/users/invitation-bounces", params={"limit": 1, **after})).json()
+        if not page["items"]:
+            break
+        last = page["items"][-1]
+        seen.append(last["user_uid"])
+        after = {"after_at": last["bounced_at"], "after_uid": last["user_uid"]}
+    assert len(seen) == len(set(seen)) and {a, b} <= set(seen)
+    # the two halves of the keyset come together
+    half = await client.get(
+        "/users/invitation-bounces", params={"after_at": "2026-01-01T00:00:00Z"}
+    )
+    assert half.status_code == 422 and half.json()["code"] == "after_incomplete"

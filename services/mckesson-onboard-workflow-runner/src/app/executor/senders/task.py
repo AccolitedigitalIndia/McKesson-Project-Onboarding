@@ -204,6 +204,7 @@ class CreateTaskSender(ActionSender):
                     ctx.services.event_actions,
                     commit=False,
                     description="The case owner was picked by round robin",
+                    caller_kind="system",
                 )
         except ApiError as exc:
             log.warning(

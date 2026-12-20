@@ -416,6 +416,7 @@ async def _raise_failure_answer(
                 services.event_actions,
                 commit=False,
                 description=answer_text(operation, "error"),
+                caller_kind="system",
             )
     except Exception as exc:  # the savepoint isolates it; the failure must still be recorded
         log.warning(

@@ -26,7 +26,9 @@ async def _holds(ctx: Context, owner: uuid.UUID, role: str) -> bool:
     if tenant is None:
         return False
     scope = TenantScope(everything=False, tenant_uids=frozenset({tenant}))
-    return await StaffRepository(ctx.repo.identity).holds(owner, role, scope)
+    # fresh: who may own a case is decided here, so a role just removed stops counting at once and a
+    # person just given it counts at once (the round robin picked from the live list)
+    return await StaffRepository(ctx.repo.identity).holds(owner, role, scope, fresh=True)
 
 
 class AssignOwner(ActionExecutor):

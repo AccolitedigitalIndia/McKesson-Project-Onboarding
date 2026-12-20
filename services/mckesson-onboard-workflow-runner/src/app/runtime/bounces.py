@@ -68,6 +68,7 @@ async def raise_bounce(
             factory,
             commit=False,
             description="Invitation email bounced",
+            caller_kind="system",
         )
         new += 0 if accepted.duplicate else 1
     return cases, new
