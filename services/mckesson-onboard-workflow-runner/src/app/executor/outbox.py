@@ -344,7 +344,12 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
     commits, so each row is worked by one replica and gets one task. A row whose task cannot be made
     (not an outage, a bug or bad data) is stamped ``updated_at = now()`` after the pass, and the
     rows are taken oldest first: it goes to the back of the line, so ``limit`` rows that fail for
-    good cannot starve the ones behind them."""
+    good cannot starve the ones behind them. The same goes for a row that makes no task without an
+    error (``_raise_staff_task`` returns False).
+
+    The row locks are held across up to ``limit`` calls of ``_raise_staff_task``. That is safe
+    because ``TaskRepository.create`` touches only the database (no outbound call, no clock
+    lookup for a staff task), so no connection or lock waits on another service."""
     async with sessions() as session:
         rows = (
             await session.execute(
@@ -380,8 +385,13 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
             )
             try:
                 async with session.begin_nested():
-                    await _raise_staff_task(session, item, str(row[9] or "unknown"))
-                made += 1
+                    raised = await _raise_staff_task(session, item, str(row[9] or "unknown"))
+                if raised:
+                    made += 1
+                else:
+                    # nothing was made (no such onboarding, not a setup row): same as a failure,
+                    # the row goes to the back of the line so it cannot starve the ones behind it
+                    not_made.append(item.uid)
             except Exception as exc:
                 (log.warning if is_outage(exc) else log.exception)(
                     "staff_task_not_raised",
@@ -514,16 +524,18 @@ def _is_setup(item: OutboxItem) -> bool:
     )
 
 
-async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type: str) -> None:
+async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type: str) -> bool:
     """A task for staff when an S01 action is dead-lettered: the onboarding sits at S01 until it
     is replayed, and nobody would otherwise see it. Created once for the row (a second dead letter
     after a replay finds it). It holds the operation, the error's type and the attempts: no
-    personal data. The caller keeps a failure here from stopping the failure being recorded."""
+    personal data. The caller keeps a failure here from stopping the failure being recorded.
+    Returns True when it made the task, False when it made none (not a setup row, the row has a
+    task already, or the onboarding is gone)."""
     if not _is_setup(item):
-        return
+        return False
     repo = TaskRepository(session)
     if await repo.for_outbox(item.uid) is not None:
-        return
+        return False
     operation = str(item.payload["operation"])
     title, what_to_do, completion_event = _STAFF_TASKS.get(operation, _STAFF_TASK_DEFAULT)
     try:
@@ -548,13 +560,14 @@ async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type:
             reason="onboarding_missing",
             outbox_action_uid=str(item.uid),
         )
-        return
+        return False
     log.info(
         "staff_task_raised",
         operation=operation,
         outbox_action_uid=str(item.uid),
         onboarding_case_uid=str(item.onboarding_case_uid),
     )
+    return True
 
 
 async def _generations(session: AsyncSession, item: OutboxItem, kind: str) -> int:
