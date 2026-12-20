@@ -4,7 +4,8 @@ Routes call this class, never the repository. Logging lives here, not in the rep
 structured event per successful write, with ids and field names (never values) and the
 ``duration_ms`` of the database call. Database rules surface as ``IntegrityError`` and are mapped
 to HTTP errors by the routes, because that mapping is HTTP-specific. Reads are covered by the
-per-request line the correlation middleware writes.
+per-request line the correlation middleware writes; the workflow runner's reads (``role_members``,
+``is_staff_of_tenant``) add one line with counts, never names.
 """
 
 from __future__ import annotations
@@ -221,10 +222,28 @@ class AccessService:
     async def role_members(
         self, role: str, tenant_uids: list[uuid.UUID] | None
     ) -> list[tuple[uuid.UUID, str]]:
-        return await self._repo.role_members(role, tenant_uids)
+        watch = Stopwatch()
+        rows = await self._repo.role_members(role, tenant_uids)
+        log.info(
+            "role_members_listed",
+            role=role,
+            tenant_count=None if tenant_uids is None else len(tenant_uids),
+            returned=len(rows),
+            duration_ms=watch.ms,
+        )
+        return rows
 
     async def is_staff_of_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
-        return await self._repo.is_staff_of_tenant(user_uid, tenant_uid)
+        watch = Stopwatch()
+        eligible = await self._repo.is_staff_of_tenant(user_uid, tenant_uid)
+        log.info(
+            "staff_check_done",
+            user_uid=user_uid,
+            tenant_uid=tenant_uid,
+            eligible=eligible,
+            duration_ms=watch.ms,
+        )
+        return eligible
 
     async def access(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID | None

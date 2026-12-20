@@ -144,6 +144,8 @@ async def _check(repo: CaseViewRepository, header: list[str], keys: list[str]) -
 async def save_draft(code: str, body: DraftIn, session: Session, person: Manager) -> TemplateOut:
     started = time.perf_counter()
     repo = _repo(session, person)
+    # the lock first, as publish does (the repository takes it again: same transaction)
+    await repo.lock(code)
     if await repo.get(code, "published") is None and await repo.get(code, "draft") is None:
         raise ApiError(404, "case_view_not_found", "No such case view")
     await _check(repo, body.header_fields, body.fields)

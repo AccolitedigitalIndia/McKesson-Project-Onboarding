@@ -106,14 +106,25 @@ class UserService:
         watch = Stopwatch()
         tenant, created = await self._repo.ensure_external_tenant(tenant_code, name, actor)
         if created:
-            log.info("tenant_created", tenant_uid=tenant.uid, duration_ms=watch.ms)
+            log.info(
+                "tenant_created",
+                tenant_uid=tenant.uid,
+                tenant_code=tenant_code,
+                duration_ms=watch.ms,
+            )
         return tenant, created
 
     async def get_tenant(self, uid: uuid.UUID) -> Tenant | None:
-        return await self._repo.get_tenant(uid)
+        watch = Stopwatch()
+        tenant = await self._repo.get_tenant(uid)
+        log.info("tenant_read", tenant_uid=uid, found=tenant is not None, duration_ms=watch.ms)
+        return tenant
 
     async def list_tenants(self, uids: list[uuid.UUID]) -> list[Tenant]:
-        return await self._repo.list_tenants(uids)
+        watch = Stopwatch()
+        tenants = await self._repo.list_tenants(uids)
+        log.info("tenants_listed", requested=len(uids), returned=len(tenants), duration_ms=watch.ms)
+        return tenants
 
     async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
         """``pending_approval`` -> ``invited`` (the first invitation is being sent). Idempotent."""
@@ -143,7 +154,12 @@ class UserService:
             tenant_code, create=create, actor=actor, name=name
         )
         if created:
-            log.info("tenant_created", tenant_uid=tenant_uid, duration_ms=watch.ms)
+            log.info(
+                "tenant_created",
+                tenant_uid=tenant_uid,
+                tenant_code=tenant_code,
+                duration_ms=watch.ms,
+            )
         return tenant_uid
 
     async def add_tenant(
@@ -183,13 +199,35 @@ class UserService:
     async def bounced_invitations(
         self, limit: int, after: tuple[datetime, uuid.UUID] | None
     ) -> list[BouncedInvitation]:
-        return await self._repo.bounced_invitations(limit, after)
+        watch = Stopwatch()
+        rows = await self._repo.bounced_invitations(limit, after)
+        log.info(
+            "invitation_bounces_listed",
+            returned=len(rows),
+            limit=limit,
+            continued=after is not None,
+            duration_ms=watch.ms,
+        )
+        return rows
 
     async def display_names(self, uids: list[uuid.UUID]) -> list[tuple[uuid.UUID, str]]:
-        return await self._repo.display_names(uids)
+        watch = Stopwatch()
+        rows = await self._repo.display_names(uids)
+        log.info(
+            "display_names_read", requested=len(uids), returned=len(rows), duration_ms=watch.ms
+        )
+        return rows
 
     async def contact_membership(self, uid: uuid.UUID) -> ContactMembership | None:
-        return await self._repo.contact_membership(uid)
+        watch = Stopwatch()
+        found = await self._repo.contact_membership(uid)
+        log.info(
+            "contact_membership_read",
+            user_uid=uid,
+            found=found is not None,
+            duration_ms=watch.ms,
+        )
+        return found
 
     async def record_invitation_bounce(
         self,

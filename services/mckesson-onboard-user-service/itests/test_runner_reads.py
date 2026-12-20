@@ -356,3 +356,9 @@ async def test_the_bounce_list_holds_ids_and_times_and_pages_by_a_keyset(
         "/users/invitation-bounces", params={"after_at": "2026-01-01T00:00:00Z"}
     )
     assert half.status_code == 422 and half.json()["code"] == "after_incomplete"
+    # a time without a zone is refused here (the column is timestamptz: the database would answer 500)
+    naive = await client.get(
+        "/users/invitation-bounces",
+        params={"after_at": "2026-01-01T00:00:00", "after_uid": str(uuid.uuid4())},
+    )
+    assert naive.status_code == 422 and naive.json()["code"] == "after_naive"

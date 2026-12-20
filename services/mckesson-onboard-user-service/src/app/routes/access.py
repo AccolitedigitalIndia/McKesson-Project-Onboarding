@@ -384,10 +384,13 @@ async def role_members(
         try:
             wanted = [uuid.UUID(part.strip()) for part in tenant_uids.split(",") if part.strip()]
         except ValueError:
+            log.warning("request_refused", route="role_members", reason="invalid_uids")
             raise ApiError(422, "invalid_uids", "tenant_uids must be a comma list of ids") from None
         if len(wanted) > MAX_TENANTS:
+            log.warning("request_refused", route="role_members", reason="too_many_uids")
             raise ApiError(422, "too_many_uids", f"at most {MAX_TENANTS} tenant ids")
     elif RoleType.EXTERNAL in await service.role_types(role):
+        log.warning("request_refused", route="role_members", reason="tenant_uids_required")
         raise ApiError(
             422,
             "tenant_uids_required",
