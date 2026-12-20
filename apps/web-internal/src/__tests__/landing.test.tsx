@@ -160,6 +160,7 @@ describe("dashboard routes", () => {
   it("the administrator has the Admin settings link in the account menu", async () => {
     expect(await accountMenuAfterOpening("/", ["portal.admin", "admin"])).toEqual([
       ADMIN_SETTINGS.title,
+      "Test console",
       SIGN_OUT,
     ]);
   });

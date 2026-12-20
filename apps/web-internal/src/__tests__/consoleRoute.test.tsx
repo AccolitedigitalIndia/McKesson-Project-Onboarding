@@ -263,10 +263,24 @@ describe("/internal/admin/console", () => {
 });
 
 describe("the top navigation", () => {
+  /** The entries of the account menu (they are in the page only once the menu is open). */
+  async function menuItems(): Promise<string[]> {
+    vi.spyOn(authProvider, "getUser").mockResolvedValue({
+      id: "u1",
+      name: "Staff Person",
+      email: "staff@mckesson.example",
+    } as Awaited<ReturnType<typeof authProvider.getUser>>);
+    await renderAt("/internal/dashboard");
+    await act(async () => {}); // the header's account resolves
+    const trigger = container.querySelector<HTMLElement>('[aria-haspopup="menu"]');
+    expect(trigger).not.toBeNull();
+    act(() => trigger?.click());
+    return [...container.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent ?? "");
+  }
+
   it("shows the Test console link only to staff who may open it", async () => {
     roles = ["admin"];
-    await renderAt("/internal/dashboard");
-    expect(container.textContent).toContain("Test console");
+    expect(await menuItems()).toContain("Test console");
 
     act(() => root.unmount());
     container.remove();
@@ -275,7 +289,6 @@ describe("the top navigation", () => {
     document.body.appendChild(container);
     root = createRoot(container);
     roles = ["onboarding.specialist"];
-    await renderAt("/internal/dashboard");
-    expect(container.textContent).not.toContain("Test console");
+    expect(await menuItems()).not.toContain("Test console");
   });
 });

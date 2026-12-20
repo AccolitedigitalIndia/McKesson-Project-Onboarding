@@ -143,6 +143,8 @@ describe("the configurator's calls", () => {
     await act(async () => {
       await hooks.draft.mutateAsync("onboarding_v2").catch(() => undefined);
     });
+    // the mutation's error state reaches the hook on the next tick
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
     expect(isRefused(hooks.draft.error)).toBe(true);
     expect(hooks.draft.error?.message).toBe("forbidden");
     expect(isRefused(new Error("x"))).toBe(false);
