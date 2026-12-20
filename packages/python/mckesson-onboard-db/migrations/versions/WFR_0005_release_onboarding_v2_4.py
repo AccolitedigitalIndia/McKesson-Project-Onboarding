@@ -131,9 +131,9 @@ def upgrade() -> None:
     bind = op.get_bind()
     # The workflow's row, the lock the Configurator takes before it numbers a new draft: nobody can add a version with this
     # number between the check below and the load. Held until the migration's transaction ends.
-    # A lock someone else holds fails the deploy after 30 s with an error, not a silent hang; the load itself then blocks
-    # drafting in the Configurator (409 draft_busy) only for its own few seconds.
-    bind.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
+    # migrations/env.py sets lock_timeout for the whole run (MIGRATION_LOCK_TIMEOUT_SECONDS, default 120): a lock someone
+    # else holds fails the deploy with an error and does not hang it. The load blocks drafting in the Configurator
+    # (409 draft_busy) only for its own few seconds.
     bind.execute(sa.text("SELECT w.uid FROM config.workflow w WHERE w.workflow_key = :k FOR UPDATE"), {"k": _WORKFLOW_KEY})
     existing = bind.execute(
         sa.text(

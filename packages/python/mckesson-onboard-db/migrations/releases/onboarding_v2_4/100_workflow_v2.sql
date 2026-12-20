@@ -230,8 +230,10 @@ FROM (VALUES
   ('docusign.signature.checked', 7, 'restart_step', '{"step": "S45", "only_status": "failed", "only_document": "gpo_enrollment_form", "cancel_open_tasks": true}'),
   ('docusign.signature.checked', 8, 'restart_step', '{"step": "S45", "only_status": "failed", "only_document": "declaration_merck", "cancel_open_tasks": true}'),
   ('docusign.signature.checked', 9, 'restart_step', '{"step": "S45", "only_status": "failed", "only_document": "declaration_pfizer", "cancel_open_tasks": true}'),
-  -- credit.retry also forgets credit.decline_overridden: a retry starts the Credit review again, and an earlier override must not carry over to it.
-  ('command_center.credit.retry', 1, 'restart_step', '{"step": "S41", "forget_events": ["command_center.credit.reviewed", "command_center.credit.declined", "command_center.credit.failed", "command_center.credit.decline_overridden", "command_center.credit.retry"], "cancel_open_tasks": true}'),
+  -- credit.retry does NOT forget credit.decline_overridden: the engine never re-opens a step that is saved as done, and an override
+  -- finishes S42 at once (credit_paper_done = cr_signed OR credit_overridden). Forgetting the override later would turn credit_paper_done
+  -- false with S42 still done, and S48 / cs_ready would wait for a signature no task asks for. The override is Sales' decision and sticks.
+  ('command_center.credit.retry', 1, 'restart_step', '{"step": "S41", "forget_events": ["command_center.credit.reviewed", "command_center.credit.declined", "command_center.credit.failed", "command_center.credit.retry"], "cancel_open_tasks": true}'),
   ('command_center.gpo_enrol.retry', 1, 'restart_step', '{"step": "S44", "forget_events": ["command_center.gpo_enrol.reviewed", "command_center.gpo_enrol.failed", "command_center.gpo_enrol.retry"], "cancel_open_tasks": true}'),
   ('command_center.gpo_decl.retry', 1, 'restart_step', '{"step": "S46", "forget_events": ["command_center.gpo_decl.passed", "command_center.gpo_decl.failed", "command_center.gpo_decl.retry"], "cancel_open_tasks": true}'),
   ('command_center.mdm.retry', 1, 'restart_step', '{"step": "S43", "forget_events": ["command_center.mdm.account_created", "command_center.mdm.failed", "command_center.mdm.retry"], "cancel_open_tasks": true}'),

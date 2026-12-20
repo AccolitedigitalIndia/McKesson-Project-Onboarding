@@ -355,9 +355,14 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
     because ``TaskRepository.create`` touches only the database (no outbound call, no clock
     lookup for a staff task), so no connection or lock waits on another service.
 
-    Back-off: a row that made no task is not tried again by this process for
-    ``SWEEP_BACKOFF_SECONDS`` (kept in memory: a restart tries it once more), so a row that can
-    never make a task costs one attempt and one log line an hour, not one every pass."""
+    Back-off: a row that made no task (``_raise_staff_task`` returned False, or a non-outage error)
+    is not tried again by this process for ``SWEEP_BACKOFF_SECONDS`` (kept in memory: a restart
+    tries it once more), so a row that can never make a task costs one attempt and one log line an
+    hour, not one every pass. The price: such a row that becomes makeable (say the case appears
+    later) waits up to that hour for its task. A row that failed because a service was down
+    (an outage) gets NO back-off: it only goes to the back of the line and is tried again on the
+    next pass, so the task is made as soon as the service is back. The back-off is recorded only
+    after the pass commits, so a failed commit hides nothing."""
     now_mono = time.monotonic()
     for uid in [u for u, at in _sweep_tried.items() if now_mono - at >= SWEEP_BACKOFF_SECONDS]:
         del _sweep_tried[uid]
@@ -380,7 +385,9 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
             )
         ).all()
         made = 0
-        not_made: list[uuid.UUID] = []
+        not_made: list[uuid.UUID] = []  # every row that made no task: to the back of the line
+        # of those, the ones to leave alone for an hour (not an outage)
+        backed_off: list[uuid.UUID] = []
         for row in rows:
             payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
             # ``retry_count`` already counts the failed attempts: the task adds one itself
@@ -405,6 +412,7 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                     # nothing was made (no such onboarding, not a setup row): same as a failure,
                     # the row goes to the back of the line so it cannot starve the ones behind it
                     not_made.append(item.uid)
+                    backed_off.append(item.uid)
             except Exception as exc:
                 (log.warning if is_outage(exc) else log.exception)(
                     "staff_task_not_raised",
@@ -413,9 +421,9 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                     outbox_action_uid=str(item.uid),
                 )
                 not_made.append(item.uid)
+                if not is_outage(exc):
+                    backed_off.append(item.uid)
         if not_made:
-            for uid in not_made:
-                _sweep_tried[uid] = time.monotonic()
             # to the back of the line (see the docstring); the rows are still locked by this pass
             await session.execute(
                 text(
@@ -425,6 +433,10 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                 {"sys": SYSTEM, "uids": not_made},
             )
         await session.commit()
+    # only once the pass is committed: a failed commit made nothing, so nothing is hidden
+    at = time.monotonic()
+    for uid in backed_off:
+        _sweep_tried[uid] = at
     if made:
         log.info("staff_tasks_swept", made=made)
     return made
