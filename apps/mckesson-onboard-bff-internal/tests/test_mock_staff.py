@@ -59,7 +59,7 @@ def test_the_mock_person_with_no_role_gets_the_failure_screen_and_no_session(
     response = client.get("/auth/login", params={"login_hint": "pending.role@mckesson.example"})
 
     assert response.status_code == 302
-    assert "ref=MCK-AUTH-" in response.headers["location"]
+    assert "ref=MCK-AUTH-R01-" in response.headers["location"]  # R01: no role
     assert "role-pending" not in response.headers["location"]
     assert "set-cookie" not in response.headers
 

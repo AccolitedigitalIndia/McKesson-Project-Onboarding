@@ -7,6 +7,7 @@ and every router built without the flag, keeps the generic failure screen with a
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from auth_core.session_login import (
 )
 from auth_core.session_login import auth_router as auth_router_module
 from auth_core.session_login.cookies import login_binding_cookie_name
+from auth_core.session_login.reference import NO_ROLE_TAG, new_reference
 from auth_core.session_login.sessions import PendingLogin, now
 from auth_core.session_login.settings import Settings
 from fastapi import FastAPI
@@ -129,3 +131,31 @@ def test_without_the_flag_no_role_keeps_the_failure_screen(monkeypatch: pytest.M
     assert response.headers["location"].startswith(
         "http://localhost:5173/login/error?who=staff&ref="
     )
+
+
+# --- The reference says why, in a code only support can read (no role is R01) -------------------
+
+
+def _ref(response: Any) -> str:
+    return str(response.headers["location"]).split("ref=", 1)[1]
+
+
+def test_a_no_role_refusal_carries_the_opaque_reason_code_in_its_reference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    response, _, _ = _callback(monkeypatch, "no_role", flag=False)
+    assert re.fullmatch(r"MCK-AUTH-R01-\d{5}", _ref(response))
+
+
+@pytest.mark.parametrize("reason", ["no_user", "not_active", "no_tenant", "invalid_access_token"])
+def test_any_other_refusal_keeps_the_plain_reference(
+    monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    response, _, _ = _callback(monkeypatch, reason, flag=False)
+    assert re.fullmatch(r"MCK-AUTH-\d{5}", _ref(response))
+
+
+def test_new_reference_adds_a_tag_only_when_given_one() -> None:
+    assert re.fullmatch(r"MCK-AUTH-\d{5}", new_reference())
+    assert re.fullmatch(r"MCK-AUTH-R01-\d{5}", new_reference(tag=NO_ROLE_TAG))
+    assert NO_ROLE_TAG == "R01"

@@ -15,6 +15,7 @@ import secrets
 from app.mock import users as mock_staff
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
+    NO_ROLE_TAG,
     LoginRefused,
     TokenSet,
     new_reference,
@@ -55,8 +56,9 @@ def build_mock_federation_router() -> APIRouter:
             log.warning("login_failed", reason="unknown_mock_staff", reference=reference)
             return RedirectResponse(_with_ref(settings.failure_url, reference), status_code=302)
         if person.is_staff and not person.roles:
-            # As the real staff sign-in: no role, no session, the failure screen with a reference.
-            reference = new_reference()
+            # As the real staff sign-in: no role, no session, the failure screen with a reference
+            # that carries the same opaque reason code.
+            reference = new_reference(NO_ROLE_TAG)
             log.warning(
                 "login_failed",
                 reason="no_role",

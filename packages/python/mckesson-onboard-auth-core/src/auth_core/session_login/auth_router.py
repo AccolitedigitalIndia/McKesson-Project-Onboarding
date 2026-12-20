@@ -38,7 +38,7 @@ from auth_core.session_login.oidc_client import (
     exchange_code,
     new_pkce_pair,
 )
-from auth_core.session_login.reference import new_reference
+from auth_core.session_login.reference import NO_ROLE_TAG, new_reference
 from auth_core.session_login.sessions import PendingLogin, SessionStore, now
 from auth_core.session_login.settings import Settings
 
@@ -66,13 +66,15 @@ _KNOWN_IDP_ERRORS = frozenset(
 _LOGIN_HINT = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,189}\.[^@\s]{1,63}$")
 
 
-def _failure_redirect(settings: Settings, reason: str, **log: object) -> RedirectResponse:
+def _failure_redirect(
+    settings: Settings, reason: str, *, tag: str | None = None, **log: object
+) -> RedirectResponse:
     """Send the browser to the sign-in failure screen with a support reference.
 
     The browser never sees the technical reason; it is logged against the
-    reference so support can find it.
+    reference so support can find it. `tag` is an opaque reason code inside the reference itself.
     """
-    reference = new_reference()
+    reference = new_reference(tag)
     logger.warning("login_failed", reason=reason, reference=reference, **log)
     sep = "&" if "?" in settings.failure_url else "?"
     return RedirectResponse(
@@ -202,7 +204,8 @@ def build_auth_router(
                 logger.info("login_role_pending")
                 return RedirectResponse(settings.pending_url, status_code=302)
             # The backend logged why; the browser only gets the failure screen and a reference.
-            return _failure_redirect(settings, "login_refused", refusal=str(e))
+            tag = NO_ROLE_TAG if str(e) == REFUSED_NO_ROLE else None
+            return _failure_redirect(settings, "login_refused", tag=tag, refusal=str(e))
 
         response = RedirectResponse(settings.post_login_url, status_code=302)
         set_session_cookie(response, settings, session_id, max_age=backend.cookie_max_age())
