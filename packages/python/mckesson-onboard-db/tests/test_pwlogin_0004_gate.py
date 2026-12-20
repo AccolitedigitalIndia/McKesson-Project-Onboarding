@@ -39,7 +39,12 @@ def test_it_provisions_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str
     module: Any = _load()
     seen: list[Any] = []
     module.op = type("Op", (), {"get_bind": staticmethod(lambda: "conn")})
-    module.provision = lambda bind, users, h: seen.append((bind, users, h)) or len(users)
+
+    def spy(bind: Any, users: Any, password_hash: str) -> int:
+        seen.append((bind, users, password_hash))
+        return len(users)
+
+    module.provision = spy
     module.upgrade()
     assert seen == [("conn", module.USERS, module.PASSWORD_HASH)]
 
