@@ -407,11 +407,11 @@ jobs:
             echo "done=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # A release that adds a secret to a service leaves the synced Kubernetes secret (<service>-env) without the new key:
-      # the Secrets Store CSI driver does not add keys to a secret that exists, and the old pod of the rolling update keeps
-      # it alive (the workflow runner crash-looped on a missing USER_SERVICE_TOKEN; the staff API ran without
-      # CONFIGURATOR_SERVICE_TOKEN). Delete a secret that lacks a key its releases will now sync, so the new pod's mount
-      # creates it complete. Before every Helm release; a running pod keeps the environment it loaded.
+      # The synced Kubernetes secrets (<service>-env) never get a new key or a changed value after their first mount: the
+      # Secrets Store CSI driver does not update one that exists (rotation is off) and the old pod of the rolling update
+      # keeps it alive (the workflow runner crash-looped on a missing USER_SERVICE_TOKEN; user-service kept an old token
+      # list). Every deploy rolls every pod, so delete the synced secrets the releases use before the Helm releases: the
+      # new pods create them again from Key Vault, complete and current. Running pods keep the environment they loaded.
       - name: Synced secrets with every key
         if: steps.current.outputs.deploy == 'true'
         run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" refresh-synced-secrets
