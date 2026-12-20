@@ -27,6 +27,8 @@ proves less than it seems: `helm --wait` passes on readiness, and readiness is o
 
 ## 1. The pipeline
 
+Since the QA pipeline, `releases.sh <env> post-check` runs sections 2 to 4 (rollouts, crash loops, synced-secret keys, `IdentityUnavailable`) and reports a skipped workflow release (5) inside `deploy.yml`; a red "Post-deploy check" step names what failed. Do the sections below by hand for what it does not cover (the release version in the database, Temporal detail) and for dev runs before this existed.
+
 1. `gh run list --branch dev --limit 3 --json databaseId,headSha,status,conclusion` (the run for the merge commit; the pipeline deploys only from `dev`).
 2. `gh run view <id>` for the jobs and the steps of `deploy to <env>`. A failed run: `gh run view <id> --log-failed` and read from the failing step.
 3. Steps that must pass, in order: Migrate the database, **Synced secrets with every key**, Helm release, Helm releases (extra), Temporal database/server/check, Smoke test, Rollout check.
