@@ -109,10 +109,29 @@ def test_every_staff_route_is_declared() -> None:
     expected[("/workflow/onboardings/{onboarding_id}/milestones", "GET")] = view
     expected[("/workflow/tasks/{task_id}/approve", "POST")] = act
     expected[("/workflow/outbox/{action_id}/retry", "POST")] = retry
+    expected[("/workflow/tasks/{task_id}/assign", "POST")] = ("all", ("task.reassign",))
+    expected[("/workflow/cases/{case_id}/view", "GET")] = view
+    manage = admin
+    expected[("/workflow/case-views", "GET")] = manage
+    expected[("/workflow/case-views/{code}", "GET")] = manage
+    expected[("/workflow/case-views/{code}/draft", "PUT")] = manage
+    expected[("/workflow/case-views/{code}/publish", "POST")] = manage
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
         expected[("/workflow/configurator/{path:path}", method)] = ("all", ("configurator.access",))
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
         expected[("/api/admin/access/{path:path}", method)] = admin
+    # The Command Center queue: its own cases for every role with a dashboard; assigning an owner
+    # is a reassignment (the role rules in app.routes.queue then decide which role may act).
+    view_queue = ("all", ("queue.view_own",))
+    expected[("/api/queue", "GET")] = view_queue
+    expected[("/api/notifications", "GET")] = view_queue
+    expected[("/api/notifications/read", "POST")] = view_queue
+    # "Start onboarding" needs its own code as well.
+    expected[("/api/cases/{case_id}/release", "POST")] = (
+        "all",
+        ("queue.view_own", "case.release"),
+    )
+    expected[("/api/cases/{case_id}/assign", "POST")] = ("all", ("task.reassign",))
     for path in ("/auth/login", "/auth/callback", "/auth/session", "/auth/me"):
         expected[(path, "GET")] = public
     expected[("/auth/logout", "POST")] = public

@@ -15,13 +15,22 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from datetime import datetime
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.errors import ApiError
-from app.identity import Contact, RoleMember, TenantInfo, UserExists
+from app.identity import (
+    BouncedContact,
+    Contact,
+    Membership,
+    PrimaryContact,
+    RoleMember,
+    TenantInfo,
+    UserExists,
+)
 
 SYSTEM = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
@@ -147,6 +156,95 @@ class FakeUserService:
         ).scalar_one()
         return bool(count)
 
+    async def display_names(self, uids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
+        self.calls.append("display_names")
+        wanted = list(dict.fromkeys(uids))
+        if not wanted:
+            return {}
+        rows = await self._conn.execute(
+            text('SELECT uid, display_name FROM onboard."user" WHERE uid = ANY(:u)'),
+            {"u": wanted},
+        )
+        return {r[0]: str(r[1]) for r in rows}
+
+    async def membership(self, user_uid: uuid.UUID) -> Membership | None:
+        self.calls.append("membership")
+        row = (
+            await self._conn.execute(
+                text(
+                    'SELECT u.status, coalesce(a.is_primary, false) FROM onboard."user" u '
+                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE u.uid = :u AND u.user_type = 'external'"
+                ),
+                {"u": user_uid},
+            )
+        ).first()
+        if row is None:
+            return None
+        tenants = await self._conn.execute(
+            text(
+                "SELECT tenant_uid FROM onboard.user_tenant WHERE user_uid = :u "
+                "ORDER BY created_at, tenant_uid"
+            ),
+            {"u": user_uid},
+        )
+        return Membership(user_uid, str(row[0]), bool(row[1]), tuple(t[0] for t in tenants))
+
+    async def bounced_contacts(
+        self, limit: int, after: tuple[datetime, uuid.UUID] | None = None
+    ) -> list[BouncedContact]:
+        self.calls.append("bounced_contacts")
+        keyset = "AND (a.invitation_bounced_at, a.user_uid) > (:at, :uid) " if after else ""
+        params: dict[str, object] = {"n": limit}
+        if after:
+            params.update(at=after[0], uid=after[1])
+        found = await self._conn.execute(
+            text(
+                "SELECT a.user_uid, a.invitation_bounce_event_id, a.invitation_bounced_at, "
+                "a.is_primary FROM onboard.user_addon_info a "
+                "JOIN onboard.\"user\" u ON u.uid = a.user_uid AND u.user_type = 'external' "
+                "WHERE a.invitation_bounced_at IS NOT NULL "
+                "AND a.invitation_bounce_event_id IS NOT NULL "
+                "AND (a.invitation_bounce_cleared_at IS NULL "
+                "OR a.invitation_bounce_cleared_at < a.invitation_bounced_at) "
+                f"{keyset}"
+                "ORDER BY a.invitation_bounced_at, a.user_uid LIMIT :n"
+            ),
+            params,
+        )
+        rows = found.all()
+        result = []
+        for r in rows:
+            tenants = await self._conn.execute(
+                text(
+                    "SELECT tenant_uid FROM onboard.user_tenant WHERE user_uid = :u "
+                    "ORDER BY created_at, tenant_uid"
+                ),
+                {"u": r[0]},
+            )
+            result.append(
+                BouncedContact(r[0], str(r[1]), r[2], bool(r[3]), tuple(t[0] for t in tenants))
+            )
+        return result
+
+    async def primary_contact(self, tenant_uid: uuid.UUID) -> PrimaryContact | None:
+        self.calls.append("primary_contact")
+        row = (
+            await self._conn.execute(
+                text(
+                    'SELECT u.email, u.status, u.display_name FROM onboard."user" u '
+                    "JOIN onboard.user_tenant ut ON ut.user_uid = u.uid AND ut.tenant_uid = :t "
+                    "JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE u.user_type = 'external' AND a.is_primary "
+                    "ORDER BY u.created_at, u.uid LIMIT 1"
+                ),
+                {"t": tenant_uid},
+            )
+        ).first()
+        if row is None:
+            return None
+        return PrimaryContact(str(row[0]), str(row[1]), str(row[2] or ""))
+
     async def tenants(self, uids: Iterable[uuid.UUID]) -> dict[uuid.UUID, TenantInfo]:
         self.calls.append("tenants")
         wanted = list(dict.fromkeys(uids))
@@ -214,6 +312,23 @@ class FakeUserService:
             )
         ).first()
         return found is not None
+
+    async def roles(self, user_uid: uuid.UUID) -> frozenset[str]:
+        """The ``groups`` of ``GET /users/{uid}/access``: the active roles the staff member holds in
+        the active internal tenants they belong to."""
+        self.calls.append("roles")
+        rows = await self._conn.execute(
+            text(
+                "SELECT DISTINCT g.group_name FROM onboard.auth_group g "
+                "JOIN onboard.user_group ug ON ug.group_uid = g.uid "
+                "WHERE ug.user_uid = :u AND g.is_active "
+                "AND ug.tenant_uid IN (SELECT t.uid FROM onboard.tenant t "
+                "JOIN onboard.user_tenant ut ON ut.tenant_uid = t.uid WHERE ut.user_uid = :u "
+                "AND t.tenant_type = 'internal' AND t.status = 'active')"
+            ),
+            {"u": user_uid},
+        )
+        return frozenset(str(r[0]) for r in rows)
 
     async def permission_codes(self, user_uid: uuid.UUID) -> frozenset[str]:
         """What the user-service's ``GET /users/{uid}/access`` gives: the active permissions of the

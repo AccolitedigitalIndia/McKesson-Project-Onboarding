@@ -1,18 +1,44 @@
-# TLS certificate for dev (mck.dev-bounteous.com)
+# TLS certificate for dev (mck.dev-bounteous.com and mck-customer.dev-bounteous.com)
 
-How the customer app's HTTPS certificate on the dev cluster is issued and renewed. Nothing here is
+How the HTTPS certificates on the dev cluster are issued and renewed. Nothing here is
 automated yet: a person runs it, and IT adds one DNS record each time.
+
+Dev has two hostnames on the same ingress IP (`4.187.181.218`), each with its own certificate and its own
+A record in Route 53. The ingress picks the app by hostname:
+
+| Hostname | App | TLS secret | TXT record IT adds |
+| --- | --- | --- | --- |
+| `mck.dev-bounteous.com` | staff (web-internal, bff-internal), and `/invitationService` | `onboarding-tls` | `_acme-challenge.mck` |
+| `mck-customer.dev-bounteous.com` | customer (web-customer, bff-customer) | `onboarding-customer-tls` | `_acme-challenge.mck-customer` |
+
+The steps below are written for `mck`. For `mck-customer`, use `-d mck-customer.dev-bounteous.com`, the record
+name `_acme-challenge.mck-customer`, the folder `archive\mck-customer.dev-bounteous.com` and the secret name
+`onboarding-customer-tls`. Both certificates expire on their own dates: note each one. If the ingress IP
+changes, IT must update both A records.
 
 ## How it is set up
 
-| Piece | Value |
-| --- | --- |
-| Hostname | `mck.dev-bounteous.com` (web and API on one host, see `values/values-customer-okta-dev.yaml`) |
-| DNS | Zone `dev-bounteous.com` in AWS Route 53, managed by Bounteous IT. A record `mck` points at `4.187.181.218` |
-| Ingress IP | `4.187.181.218`: AKS-managed, Static, on the `kubernetes` load balancer in the cluster's `MC_` resource group (service `app-routing-system/nginx`). Not the other IP in that group, `98.70.223.254`, which is outbound only |
-| Certificate | Let's Encrypt, 90 days, DNS-01 validation (a TXT record IT adds by hand) |
-| Current certificate | Issued 2 Dec 2026, **expires 2 Mar 2027**: renew from about 31 Dec 2026. Update this row at each renewal |
-| Where it lives | Kubernetes TLS Secret `onboarding-tls` in namespace `bounteous-mack-onboard-dev` (cluster `aks-mckesson-onboarding-dev`). Created by hand, not by Helm, so `helm upgrade` never touches it |
+| Piece | `mck.dev-bounteous.com` (staff) | `mck-customer.dev-bounteous.com` (customer) |
+| --- | --- | --- |
+| Served by | Release `onboarding-staff` (`values/values-staff-dev.yaml`, `internalIngress.host`), plus `/invitationService` | Release `onboarding` (`values/values-customer-okta-dev.yaml`, `ingress.singleHost`), web and API on one host |
+| DNS | A record `mck` → `4.187.181.218` | A record `mck-customer` → `4.187.181.218` |
+| TXT record for issuing | `_acme-challenge.mck` | `_acme-challenge.mck-customer` |
+| Current certificate | Issued 2 Dec 2026, **expires 2 Mar 2027**: renew from about 31 Dec 2026 | Issued 14 Dec 2026, **expires 14 Mar 2027**: renew from about 12 Feb 2027 |
+| Where it lives | Kubernetes TLS Secret `onboarding-tls` | Kubernetes TLS Secret `onboarding-customer-tls` |
+
+Both hosts share:
+
+- **DNS zone**: `dev-bounteous.com` in AWS Route 53, managed by Bounteous IT.
+- **Ingress IP**: `4.187.181.218`. AKS-managed, Static, on the `kubernetes` load balancer in the cluster's `MC_` resource group (service `app-routing-system/nginx`). Not the other IP in that group, `98.70.223.254`, which is outbound only.
+- **Certificate**: Let's Encrypt, 90 days, DNS-01 validation (a TXT record IT adds by hand).
+- **Secrets**: in namespace `bounteous-mack-onboard-dev` (cluster `aks-mckesson-onboarding-dev`). Created by hand, not by Helm, so `helm upgrade` never touches them.
+
+Update the "Current certificate" row at each renewal.
+
+**Order for a new host** (or a host moved to a new name): (1) IT adds the A record and the `_acme-challenge` TXT
+record; (2) issue the certificate and create its TLS secret (below); (3) the Okta changes (sign-in redirect URI and
+Trusted Origin for the host; for passkeys, an RP ID that is the host or a parent of it); (4) only then deploy. A
+deploy before (1) and (2) leaves the host unreachable or serving the ingress's default certificate.
 
 ## Renew (or issue) the certificate
 

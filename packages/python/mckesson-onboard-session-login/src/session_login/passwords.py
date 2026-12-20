@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 import secrets
 import unicodedata
-from datetime import UTC, date, datetime
 from functools import cache
 
 from argon2 import PasswordHasher
@@ -51,21 +50,9 @@ def verify_password(stored_hash: str, password: str) -> tuple[bool, bool]:
     return True, _hasher.check_needs_rehash(stored_hash)
 
 
-# --- first-time set-up: date of birth and security answers -------------------------------------
-# Hashed exactly like a password (argon2id) after being normalised, so that "  Rex " and "rex", or
-# the same date typed by a date picker, compare equal. The questions themselves are not secret.
-
-
-def normalise_dob(value: str) -> str:
-    """The date of birth as ``YYYY-MM-DD``. Raises ValueError for anything else (and for a date in
-    the future or before 1900, which nobody can have as a birth date)."""
-    try:
-        parsed = date.fromisoformat(value.strip())
-    except ValueError as e:
-        raise ValueError("not a date") from e
-    if parsed.year < 1900 or parsed > datetime.now(UTC).date():
-        raise ValueError("not a plausible date of birth")
-    return parsed.isoformat()
+# --- first-time set-up: the security answers ---------------------------------------------------
+# Hashed exactly like a password (argon2id) after being normalised, so that "  Rex " and "rex"
+# compare equal. The questions themselves are not secret.
 
 
 def normalise_answer(value: str) -> str:
@@ -78,7 +65,7 @@ def normalise_answer(value: str) -> str:
 
 
 def hash_secret(normalised: str) -> str:
-    """The argon2id hash of an already normalised date of birth or answer."""
+    """The argon2id hash of an already normalised answer."""
     return _hasher.hash(normalised)
 
 

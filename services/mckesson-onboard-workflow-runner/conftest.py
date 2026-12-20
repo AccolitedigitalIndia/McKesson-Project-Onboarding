@@ -22,7 +22,7 @@ MIGRATIONS = REPO_ROOT / "packages" / "python" / "mckesson-onboard-db"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    if os.environ.get("REQUIRE_INTEGRATION") and not _test_url():
+    if os.environ.get("REQUIRE_INTEGRATION") and not _test_url() and not _only_kafka(items):
         # CI sets REQUIRE_INTEGRATION: a missing database URL must fail the build, not skip.
         pytest.exit(
             "REQUIRE_INTEGRATION is set but neither WORKFLOW_TEST_DATABASE_URL nor "
@@ -33,8 +33,14 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if "itests/" in item.nodeid.replace("\\", "/"):
             item.add_marker(pytest.mark.integration)
-            if not _test_url():
+            # the Kafka test needs a broker (KAFKA_TEST_BOOTSTRAP), never the database
+            if not _test_url() and "test_ingest_kafka" not in item.nodeid:
                 item.add_marker(skip)
+
+
+def _only_kafka(items: list[pytest.Item]) -> bool:
+    """The Kafka job runs the one integration file that needs no database."""
+    return bool(items) and all("test_ingest_kafka" in item.nodeid for item in items)
 
 
 def _test_url() -> str | None:
@@ -81,3 +87,12 @@ def fresh_workflow_schema(database_url: str) -> str:
     _alembic(database_url, "downgrade", "MTIS_0001")
     _alembic(database_url, "upgrade", "head")
     return database_url
+
+
+@pytest.fixture(autouse=True)
+def _service_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``get_settings()`` needs the user-service and configurator-service addresses and keys."""
+    monkeypatch.setenv("USER_SERVICE_URL", "http://user-service:8003/")
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "u" * 24)
+    monkeypatch.setenv("CONFIGURATOR_SERVICE_URL", "http://configurator-service:8010/")
+    monkeypatch.setenv("CONFIGURATOR_SERVICE_TOKEN", "c" * 24)

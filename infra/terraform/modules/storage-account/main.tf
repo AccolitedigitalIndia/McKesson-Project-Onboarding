@@ -43,6 +43,33 @@ resource "azurerm_storage_container" "this" {
   }
 }
 
+# Retention: tier to cold, then delete. One policy per account, holding every rule.
+resource "azurerm_storage_management_policy" "this" {
+  count = length(var.lifecycle_rules) > 0 ? 1 : 0
+
+  storage_account_id = azurerm_storage_account.this.id
+
+  dynamic "rule" {
+    for_each = var.lifecycle_rules
+    content {
+      name    = rule.value.name
+      enabled = true
+      filters {
+        blob_types   = ["blockBlob"]
+        prefix_match = [rule.value.prefix]
+      }
+      actions {
+        base_blob {
+          tier_to_cool_after_days_since_modification_greater_than    = rule.value.cold_tier == "cool" ? rule.value.cold_after_days : null
+          tier_to_cold_after_days_since_modification_greater_than    = rule.value.cold_tier == "cold" ? rule.value.cold_after_days : null
+          tier_to_archive_after_days_since_modification_greater_than = rule.value.cold_tier == "archive" ? rule.value.cold_after_days : null
+          delete_after_days_since_modification_greater_than          = rule.value.delete_after_days > 0 ? rule.value.delete_after_days : null
+        }
+      }
+    }
+  }
+}
+
 # Blob read/write/delete logs. Storage logs are set on the blob service, not on the account.
 resource "azurerm_monitor_diagnostic_setting" "blob" {
   count = var.diagnostics_enabled ? 1 : 0

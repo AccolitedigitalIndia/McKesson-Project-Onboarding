@@ -8,7 +8,25 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from testing.helpers import alembic, column, scalar
 
 CUSTOMER = ("primary", "secondary")
+# The staff roles as ROLE_0002 and ROLE_0003 knew them; ROLE_0004 renamed sales.account_manager.
 STAFF = ("sales.account_manager", "customer_success.specialist", "technology.specialist")
+RENAMED = {"sales.account_manager": "bd.sales_ae"}
+# What a staff role holds at head: only what CCD_0002 (after ROLE_0003) gave Sales.
+TEAM_LEADS = (
+    "credit.team_lead",
+    "mdm.team_lead",
+    "gpo.team_lead",
+    "technology.team_lead",
+    "customer_success.team_lead",
+)  # TASK_0001 maps four permissions to each
+DEPARTMENT_SPECIALISTS = (
+    "credit.specialist",
+    "mdm.specialist",
+    "gpo.specialist",
+    "technology.specialist",
+    "customer_success.specialist",
+)  # TASK_0001 maps queue.view_own and signoff.business_unit to each
+AT_HEAD = {"bd.sales_ae": ["case.release"]}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -35,14 +53,17 @@ async def test_the_permission_is_renamed_not_duplicated(conn: AsyncConnection) -
 
 
 async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
-    """The three staff roles of ROLE_0002 hold nothing any more: only the customer roles do."""
+    """The three staff roles of ROLE_0002 hold nothing any more: only the customer roles do, and
+    Sales holds case.release, which CCD_0002 gave it after this migration."""
     others = await scalar(
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
-        "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:customer)",
-        customer=list(CUSTOMER),
+        "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:skip)",
+        skip=[*CUSTOMER, *AT_HEAD, *TEAM_LEADS, *DEPARTMENT_SPECIALISTS],
     )
     assert others == 0
+    for role, codes in AT_HEAD.items():
+        assert await column(conn, _CODES_OF_ROLE, g=role) == codes, role
 
 
 async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_takes_it_away(
@@ -60,14 +81,20 @@ async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_ta
             for role in CUSTOMER:
                 assert await column(c, _CODES_OF_ROLE, g=role) == []
             for role in STAFF:
-                assert set(await column(c, _CODES_OF_ROLE, g=role)) == ROLES[role], role
+                expected = ROLES[RENAMED.get(role, role)] - {"case.release"}  # CCD_0002's
+                assert set(await column(c, _CODES_OF_ROLE, g=role)) == expected, role
     finally:
         alembic("upgrade", "head")
     async with engine.connect() as c:
         for role in CUSTOMER:
             assert set(await column(c, _CODES_OF_ROLE, g=role)) == ROLES[role]
         for role in STAFF:
-            assert await column(c, _CODES_OF_ROLE, g=role) == [], role
+            now = RENAMED.get(role, role)
+            codes = await column(c, _CODES_OF_ROLE, g=now)
+            if now in DEPARTMENT_SPECIALISTS:  # TASK_0001
+                assert set(codes) == {"queue.view_own", "signoff.business_unit"}, now
+            else:
+                assert codes == AT_HEAD.get(now, []), now
 
 
 async def test_a_mapping_added_since_is_not_touched(engine: AsyncEngine) -> None:
@@ -86,12 +113,17 @@ async def test_a_mapping_added_since_is_not_touched(engine: AsyncEngine) -> None
         alembic("upgrade", "head")
     async with engine.begin() as c:
         try:
-            assert await column(c, _CODES_OF_ROLE, g="sales.account_manager") == ["roles.manage"]
-        finally:  # the database is shared: leave nothing behind
+            # Under its name at head (ROLE_0004), next to what CCD_0002 gave it.
+            assert sorted(map(str, await column(c, _CODES_OF_ROLE, g="bd.sales_ae"))) == [
+                "case.release",
+                "roles.manage",
+            ]
+        finally:  # the database is shared: remove only the mapping this test added
             await c.execute(
                 text(
                     "DELETE FROM onboard.auth_group_permission WHERE group_uid IN "
-                    "(SELECT uid FROM onboard.auth_group "
-                    "WHERE group_name = 'sales.account_manager')"
+                    "(SELECT uid FROM onboard.auth_group WHERE group_name = 'bd.sales_ae') "
+                    "AND permission_uid IN "
+                    "(SELECT uid FROM onboard.auth_permission WHERE code = 'roles.manage')"
                 )
             )

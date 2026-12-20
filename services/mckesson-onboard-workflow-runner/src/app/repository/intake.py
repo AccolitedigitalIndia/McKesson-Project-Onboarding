@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -43,6 +44,9 @@ def contact_link_refused(**fields: Any) -> ApiError:
     )
 
 
+# The step that invites the customer's primary contact and waits for the sign-in: the one place
+# that names it. A bounced invitation only matters to a case whose instance of this step is started.
+INVITATION_STEP_CODE = "S02"
 # TODO: phase 1 has one internal tenant that works every case, Provider Solutions. Take the owner
 # from a rule (the customer type, a queue) once another internal group takes cases (ADR-0008).
 OWNING_TENANT_UID = PROVIDER_SOLUTIONS_TENANT_UID
@@ -243,6 +247,89 @@ class IntakeRepository:
                 "updated_by = :sys WHERE uid = :i"
             ),
             {"c": case.uid, "t": case.tenant_uid, "i": inbox_uid, "sys": SYSTEM},
+        )
+
+    async def is_cancelled_timer(
+        self, dedupe_key: str, event_type: str, case_uid: uuid.UUID
+    ) -> bool:
+        """The key names a scheduled event of THIS onboarding that was cancelled (its step finished
+        or restarted). Such a timer still arrives (the runner does not cancel the Service Bus
+        message: that needs its sequence number kept on the row, which is not built); it is
+        answered and not stored, or it would count as an event of the new run. The case is part
+        of the question: another onboarding's cancelled timer, or an outside event that happens
+        to reuse its key and type, is not this."""
+        result = await self.session.execute(
+            text(
+                "SELECT 1 FROM runtime.scheduled_event "
+                "WHERE dedupe_key = :k AND event_type = :t AND onboarding_case_uid = :c "
+                "AND status = 'cancelled'"
+            ),
+            {"k": dedupe_key, "t": event_type, "c": case_uid},
+        )
+        return result.first() is not None
+
+    async def timer_is_recorded(
+        self, dedupe_key: str, event_type: str, case_uid: uuid.UUID
+    ) -> bool:
+        """A ``scheduled_event`` row with this key, event type and case exists, whatever its status
+        (a delivered or cancelled one is answered by ``accept_event``). A key nobody scheduled, or
+        one of another case or event type, is not a timer the runner can deliver."""
+        result = await self.session.execute(
+            text(
+                "SELECT 1 FROM runtime.scheduled_event WHERE dedupe_key = :k "
+                "AND event_type = :t AND onboarding_case_uid = :c"
+            ),
+            {"k": dedupe_key, "t": event_type, "c": case_uid},
+        )
+        return result.first() is not None
+
+    async def mark_scheduled_delivered(
+        self, dedupe_key: str, case_uid: uuid.UUID | None, event_type: str
+    ) -> bool:
+        """A scheduled event whose key arrived through the door (a Service Bus message carried
+        it) is delivered. Only a row still ``scheduled`` for this case and event type changes: a
+        cancelled one stays cancelled, a key with no row (an event nobody scheduled) or another
+        case's key changes nothing."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'delivered', delivered_at = now(), "
+                "updated_by = :sys WHERE dedupe_key = :k AND status = 'scheduled' "
+                "AND onboarding_case_uid = :c AND event_type = :t RETURNING uid"
+            ),
+            {"k": dedupe_key, "sys": SYSTEM, "c": case_uid, "t": event_type},
+        )
+        return result.first() is not None
+
+    async def cases_awaiting_invitation(
+        self, tenant_uids: Sequence[uuid.UUID], occurred_at: datetime | None = None
+    ) -> list[uuid.UUID]:
+        """The cases that wait on a primary contact's invitation: one of the tenants the contact
+        belongs to (the user-service says which, and that the person is the primary contact), where
+        the invitation step is started (so the customer has not signed in: that ends the step). A
+        held case counts (its events wait for the resume); a cancelled or finished one does not. A
+        bounce is about an address, so every such case is affected. Nothing records which
+        invitation went to which case: this is the inference. ``occurred_at``, when given, drops a
+        case whose current run of the step began after the bounce (a late hook for an address that
+        has been corrected since)."""
+        if not tenant_uids:
+            return []
+        found = await self.session.execute(
+            text(
+                "SELECT c.uid, i.workflow_step_uid FROM runtime.onboarding_case c "
+                "JOIN runtime.workflow_step_instance i ON i.onboarding_case_uid = c.uid "
+                "WHERE c.tenant_uid = ANY(CAST(:t AS uuid[])) "
+                "AND c.status IN ('active', 'on_hold') "
+                "AND i.status = 'started' "
+                "AND (CAST(:at AS timestamptz) IS NULL "
+                "OR i.started_at <= CAST(:at AS timestamptz)) "
+                "ORDER BY c.uid"
+            ),
+            {"t": list(tenant_uids), "at": occurred_at},
+        )
+        rows = found.all()
+        steps = await current_catalog().steps({r[1] for r in rows})
+        return sorted(
+            {r[0] for r in rows if r[1] in steps and steps[r[1]].code == INVITATION_STEP_CODE}
         )
 
     async def notify(self, inbox_uid: uuid.UUID) -> None:
@@ -494,8 +581,9 @@ class IntakeRepository:
         # The reminders and expiries the earlier run scheduled must not arrive during the new run.
         await self.session.execute(
             text(
-                "UPDATE runtime.scheduled_event SET status = 'cancelled', updated_by = :sys "
-                "WHERE workflow_step_instance_uid = :i AND status = 'scheduled'"
+                "UPDATE runtime.scheduled_event SET status = 'cancelled', "
+                "paused_remaining_seconds = NULL, updated_by = :sys "
+                "WHERE workflow_step_instance_uid = :i AND status IN ('scheduled', 'paused')"
             ),
             {"sys": SYSTEM, "i": instance[0]},
         )

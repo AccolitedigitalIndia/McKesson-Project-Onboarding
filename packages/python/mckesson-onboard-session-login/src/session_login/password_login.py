@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -37,7 +37,6 @@ from session_login.passwords import (
     check_password_rules,
     hash_password,
     normalise_answer,
-    normalise_dob,
     verify_dummy,
     verify_password,
     verify_secret,
@@ -232,7 +231,7 @@ def _uuid(value: object) -> uuid.UUID:
     return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
 
 
-# --- first-time password set-up (date of birth + two security answers) -------------------------
+# --- first-time password set-up (two security answers) -------------------------
 
 
 @dataclass(frozen=True)
@@ -282,7 +281,7 @@ class SetupResult:
 _FIND_SETUP = text(
     """
     SELECT u.uid, u.user_type, u.status,
-           c.password_hash, c.dob_hash, c.answer_1_hash, c.answer_2_hash,
+           c.password_hash, c.answer_1_hash, c.answer_2_hash,
            c.setup_failed_attempts, c.setup_locked_until, c.setup_last_failed_at
       FROM onboard."user" u
       JOIN onboard.user_credential c ON c.user_uid = u.uid
@@ -315,18 +314,17 @@ async def setup_password(
     *,
     email: str,
     only_user_type: str,
-    dob: str,
     answer_1: str,
     answer_2: str,
     password: str,
     now: datetime | None = None,
 ) -> SetupResult:
-    """Let a user who has no password yet choose one, if they know the date of birth and both
-    answers recorded for them. Raises `PasswordRefused` (rules only, before anything is looked up).
+    """Let a user who has no password yet choose one, if they know both answers recorded for
+    them. Raises `PasswordRefused` (rules only, before anything is looked up).
 
     Works once: a row that already has a password is refused, and the update itself is guarded by
     ``password_hash IS NULL``. Wrong details count against their own lockout (5 → 15 minutes) that
-    is separate from the sign-in lockout. All three secrets are always verified (no early exit) and
+    is separate from the sign-in lockout. Both answers are always verified (no early exit) and
     every refusal costs the same, so neither the time nor the answer says which one was wrong."""
     check_password_rules(password)
     moment = now or datetime.now(UTC)
@@ -334,20 +332,18 @@ async def setup_password(
         await db.execute(_FIND_SETUP, {"email": email.strip(), "user_type": only_user_type})
     ).all()
     if len(rows) != 1:
-        await asyncio.to_thread(_verify_all, None, None, None, None)
+        await asyncio.to_thread(_verify_all, None, None, None)
         return SetupResult(None, "no_credential" if not rows else "ambiguous")
     row = rows[0]
     if row.password_hash is not None:
-        await asyncio.to_thread(_verify_all, None, None, None, None)
+        await asyncio.to_thread(_verify_all, None, None, None)
         return SetupResult(None, "already_set")
     if row.setup_locked_until is not None and row.setup_locked_until > moment:
-        await asyncio.to_thread(_verify_all, None, None, None, None)
+        await asyncio.to_thread(_verify_all, None, None, None)
         return SetupResult(None, "locked")
 
-    given = _normalise_setup_input(dob, answer_1, answer_2)
-    ok = await asyncio.to_thread(
-        _verify_all, row.dob_hash, row.answer_1_hash, row.answer_2_hash, given
-    )
+    given = _normalise_setup_input(answer_1, answer_2)
+    ok = await asyncio.to_thread(_verify_all, row.answer_1_hash, row.answer_2_hash, given)
     if not ok:
         failed = _recent(row.setup_failed_attempts, row.setup_last_failed_at, moment) + 1
         lock = failed >= MAX_FAILED_ATTEMPTS
@@ -371,30 +367,25 @@ async def setup_password(
     return SetupResult(UserRef(uid=_uuid(row.uid), user_type=row.user_type, status=row.status))
 
 
-def _normalise_setup_input(dob: str, a1: str, a2: str) -> tuple[str | None, str | None, str | None]:
-    """The three values normalised; one that cannot be normalised becomes None (never matches)."""
+def _normalise_setup_input(a1: str, a2: str) -> tuple[str | None, str | None]:
+    """The two answers normalised; one that cannot be normalised becomes None (never matches)."""
 
-    def one(fn: Callable[[str], str], value: str) -> str | None:
+    def one(value: str) -> str | None:
         try:
-            return fn(value)
+            return normalise_answer(value)
         except ValueError:
             return None
 
-    return one(normalise_dob, dob), one(normalise_answer, a1), one(normalise_answer, a2)
+    return one(a1), one(a2)
 
 
 def _verify_all(
-    dob_hash: str | None,
     a1_hash: str | None,
     a2_hash: str | None,
-    given: tuple[str | None, str | None, str | None] | None,
+    given: tuple[str | None, str | None] | None,
 ) -> bool:
-    """Verify all three (never stopping at the first miss). With no stored hashes: three dummy
+    """Verify both answers (never stopping at the first miss). With no stored hashes: two dummy
     verifications, so a refused set-up takes as long as a real one."""
-    d, a, b = given if given is not None else (None, None, None)
-    results = (
-        verify_secret(dob_hash, d),
-        verify_secret(a1_hash, a),
-        verify_secret(a2_hash, b),
-    )
-    return all(results) and dob_hash is not None
+    a, b = given if given is not None else (None, None)
+    results = (verify_secret(a1_hash, a), verify_secret(a2_hash, b))
+    return all(results) and a1_hash is not None and a2_hash is not None

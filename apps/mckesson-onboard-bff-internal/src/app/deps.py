@@ -20,6 +20,7 @@ from mckesson_db.access import (
     load_staff_tenants,
     tenant_scope,
 )
+from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_CODE, PROVIDER_SOLUTIONS_TENANT_UID
 from mckesson_logging import get_logger
 from session_login.wiring import route_of, run_lookup
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +48,13 @@ async def _session_unless_mock(
         return
     async for session in get_session():
         yield session
+
+
+MOCK_STAFF_TENANT = TenantInfo(
+    uid=PROVIDER_SOLUTIONS_TENANT_UID,
+    code=PROVIDER_SOLUTIONS_TENANT_CODE,
+    name="Provider Solutions",
+)
 
 
 @dataclass(frozen=True)
@@ -105,6 +113,9 @@ async def current_staff(
             name=row.display_name,
             groups=mock.roles,
             permissions=tuple(sorted(mock_staff.permission_codes(mock))),
+            # The mock staff work in Provider Solutions, the tenant that owns the cases of
+            # phase 1 and holds new staff (ADR-0008). Without a tenant they would see nothing.
+            tenants=(MOCK_STAFF_TENANT,),
         )
     if db is None:  # never: only a mock staff member has no database session
         raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")

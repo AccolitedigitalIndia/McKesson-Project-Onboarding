@@ -42,6 +42,9 @@ webCustomer:
   replicas: 1
   containerPort: 8080 # nginx-unprivileged (infra/docker/web.Dockerfile)
   servicePort: 80
+  # Build time only (deploy.yml bakes it in as VITE_STAFF_APP_URL, read with yq): the staff app's URL, the only
+  # origin the customer sign-in hands staff over to. Empty = not baked in (no staff hand-off).
+  staffAppUrl: ""
   resources:
     requests: { cpu: 25m, memory: 32Mi }
     limits: { memory: 128Mi }
@@ -70,6 +73,11 @@ ingress:
     enabled: false
     rateLimitRps: 2 # requests per second per caller IP
     allowedSourceRanges: [] # optional CIDRs (e.g. a VPN's egress range); empty = any IP
+    # Optional: serve /invitationService on a host other than ingress.singleHost (empty = singleHost). Dev keeps it
+    # on the staff host when the customer app has a host of its own. tlsSecretName is that host's certificate
+    # (empty = ingress.tls.secretName).
+    host: ""
+    tlsSecretName: ""
 
 webInternal:
   enabled: false
@@ -86,6 +94,16 @@ webInternal:
 # Staff app ingress (templates/internal-ingress.yaml): its own hostname, like the customer app has its own.
 # /auth and /api go to bff-internal UNCHANGED (its routes already start with /api, unlike bff-customer's),
 # everything else to web-internal. Needs webInternal and services.bff-internal enabled.
+# Network policies (ingress only; the cluster enforces them). temporal: closes the self-hosted Temporal pods to everything
+# but themselves, the workflow runner (7233) and bff-internal (the web UI, 8080). Installed with the release that has the
+# workflow runner; `release` is the Temporal Helm release name (TEMPORAL_RELEASE in the environment's .conf).
+networkPolicies:
+  temporal:
+    enabled: false
+    release: temporal
+    runnerName: workflow-runner
+    uiClientName: bff-internal
+
 internalIngress:
   enabled: false
   name: onboarding-internal
@@ -96,6 +114,9 @@ internalIngress:
   # Also send /wfr (the Workflow Test Console's /wfr calls) to bff-internal. Only with the
   # runner on (bff-internal WF_RUNNER_UI=true and the worker's WORKER_CONSOLE_API=true): test environments only.
   wfRunner: false
+  # Also send /temporal (the Temporal web UI, read only) to bff-internal, which checks the staff session and the runner
+  # permission before it passes the request on. Only with bff-internal TEMPORAL_UI_PROXY=true.
+  temporalUi: false
   tls:
     enabled: false
     secretName: ""

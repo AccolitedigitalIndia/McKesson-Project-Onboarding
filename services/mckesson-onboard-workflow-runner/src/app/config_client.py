@@ -32,6 +32,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+from urllib.parse import quote
 
 import httpx
 from mckesson_logging import correlation_headers, get_logger
@@ -140,6 +141,49 @@ class SlaMilestoneInfo:
     clock_key: str
 
 
+@dataclass(frozen=True)
+class OperationPolicy:
+    """What the catalog says about an adapter operation: may it be repeated, and how long may it
+    take. An operation with no row is not repeatable and has no timeout of its own."""
+
+    idempotent: bool = False
+    timeout_seconds: float | None = None
+
+
+@dataclass(frozen=True)
+class CaseViewField:
+    key: str
+    label: str
+    data_type: str
+    showable: bool
+
+
+@dataclass(frozen=True)
+class CaseViewTemplate:
+    """The published template of a department case view (``config.case_view_template``)."""
+
+    code: str
+    version_no: int
+    name: str
+    department: str | None
+    header_fields: list[str]
+    fields: list[CaseViewField]
+
+
+@dataclass(frozen=True)
+class TaskTypeInfo:
+    """A task type (``config.task_type``): how long a department task may wait for an assignee."""
+
+    code: str
+    name: str
+    department: str
+    match_title: str | None
+    assign_within_minutes: int
+    repeat_every_minutes: int
+    business_hours_only: bool
+    enabled: bool
+
+
 class ConfigCatalog(Protocol):
     """Everything the runner knows of the workflow definition and the catalogues."""
 
@@ -198,6 +242,22 @@ class ConfigCatalog(Protocol):
     async def adapter_operation_uid(
         self, adapter_key: str, operation_key: str
     ) -> uuid.UUID | None: ...
+
+    async def adapter_operation_policy(self, operation_key: str) -> OperationPolicy: ...
+
+    async def task_types(self) -> list[TaskTypeInfo]: ...
+
+    async def case_view_templates(self, roles: Sequence[str]) -> list[CaseViewTemplate]:
+        """The published template of each role that has one, each once (by role)."""
+        ...
+
+    async def task_type_code(self, role: str, title: str) -> str | None:
+        """The type a new internal task of this role and title gets, or None."""
+        ...
+
+    async def calendar(self, key: str) -> dict[str, Any] | None:
+        """A business calendar (working periods and holidays) as the snapshot shapes it."""
+        ...
 
     async def notification_template_uid(self, key: str) -> uuid.UUID | None: ...
 
@@ -590,6 +650,69 @@ class ConfiguratorServiceClient:
             or []
         )
         return _uuid(rows[0]["uid"]) if rows else None
+
+    async def adapter_operation_policy(self, operation_key: str) -> OperationPolicy:
+        adapter, _, operation = operation_key.partition(".")
+        rows = (
+            await self._get(
+                "/adapter-operations", {"adapter_key": adapter, "operation_key": operation}
+            )
+            or []
+        )
+        if not rows:
+            return OperationPolicy()
+        seconds = rows[0].get("default_timeout_seconds")
+        return OperationPolicy(
+            idempotent=bool(rows[0]["idempotent"]),
+            timeout_seconds=float(seconds) if seconds is not None and float(seconds) > 0 else None,
+        )
+
+    async def task_types(self) -> list[TaskTypeInfo]:
+        rows = await self._get("/task-types") or []
+        return [
+            TaskTypeInfo(
+                str(r["code"]),
+                str(r["name"]),
+                str(r["department"]),
+                r.get("match_title"),
+                int(r["assign_within_minutes"]),
+                int(r["repeat_every_minutes"]),
+                bool(r["business_hours_only"]),
+                bool(r["enabled"]),
+            )
+            for r in rows
+        ]
+
+    async def case_view_templates(self, roles: Sequence[str]) -> list[CaseViewTemplate]:
+        if not roles:
+            return []
+        rows = (
+            await self._get("/case-view-templates", {"roles": ",".join(sorted(set(roles)))}) or []
+        )
+        return [
+            CaseViewTemplate(
+                str(r["code"]),
+                int(r["version_no"]),
+                str(r["name"]),
+                r.get("department"),
+                [str(h) for h in r["header_fields"]],
+                [
+                    CaseViewField(
+                        str(f["key"]), str(f["label"]), str(f["data_type"]), bool(f["showable"])
+                    )
+                    for f in r["fields"]
+                ],
+            )
+            for r in rows
+        ]
+
+    async def task_type_code(self, role: str, title: str) -> str | None:
+        found = await self._get("/task-types/resolve", {"role": role, "title": title}, keep=False)
+        return None if not found or found.get("code") is None else str(found["code"])
+
+    async def calendar(self, key: str) -> dict[str, Any] | None:
+        found = await self._get(f"/calendars/{quote(key, safe='')}")
+        return found if isinstance(found, dict) else None
 
     async def notification_template_uid(self, key: str) -> uuid.UUID | None:
         rows = await self._batch("/notification-templates", "keys", [key], "template_key")

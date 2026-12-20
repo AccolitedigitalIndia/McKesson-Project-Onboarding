@@ -62,6 +62,41 @@ export const STAFF_ROLES = {
   wfRunner: "system.wf_runner",
 } as const;
 
+// McKesson staff roles with a Command Center dashboard, plus the portal administrator. The value
+// is the role's name in the portal's own tables (onboard.auth_group.group_name, seeded by the
+// permission matrix: migrations 0011 and CCD_0001); an administrator assigns them, and GET /api/access
+// lists the ones a staff member holds in `roles`. Mirrors StaffRole in onboard-schemas
+// (shared_api/schemas.py). Show STAFF_ROLE_LABELS to people, never the key.
+// Listed in STAFF_ROLE_ORDER: the first one a person holds is the dashboard they land on.
+export const StaffRoleEnum = z.enum([
+  "onboarding.specialist",
+  "onboarding.team_lead",
+  "bd.sales_ae",
+  "credit.specialist",
+  "gpo.specialist",
+  "mdm.specialist",
+  "portal.admin",
+]);
+export type StaffRole = z.infer<typeof StaffRoleEnum>;
+
+export const STAFF_ROLE_ORDER: readonly StaffRole[] = StaffRoleEnum.options;
+
+export const STAFF_ROLE_LABELS: Record<StaffRole, string> = {
+  "onboarding.specialist": "Onboarding Specialist",
+  "onboarding.team_lead": "Onboarding Team Lead",
+  "bd.sales_ae": "Sales / Account Manager",
+  "credit.specialist": "Credit / Underwriting Specialist",
+  "gpo.specialist": "GPO Specialist",
+  "mdm.specialist": "MDM Specialist",
+  "portal.admin": "Portal administrator",
+};
+
+/** The staff roles this app knows among `roles` (an access answer's list), in STAFF_ROLE_ORDER.
+ * Anything else in the list (a role added later, the "admin" label) is left out. */
+export function staffRolesIn(roles: readonly string[]): StaffRole[] {
+  return STAFF_ROLE_ORDER.filter((role) => roles.includes(role));
+}
+
 // GET /api/admin/settings (placeholder until Admin settings is designed).
 export const AdminSettingsSchema = z.object({ note: z.string().optional() });
 export type AdminSettings = z.infer<typeof AdminSettingsSchema>;

@@ -15,20 +15,27 @@ import uuid
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from mckesson_db.departments import DEPARTMENTS, department_of
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.config_client import (
+    CaseViewField,
+    CaseViewTemplate,
     CustomerType,
     DataFieldInfo,
     EventDefinition,
     MilestoneInfo,
+    OperationPolicy,
     PrerequisiteAction,
     SlaMilestoneInfo,
     Snapshot,
     StepInfo,
+    TaskTypeInfo,
     VersionInfo,
 )
+
+SLA_DEPARTMENTS = tuple(d for d in DEPARTMENTS if d != "onboarding")
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -269,6 +276,100 @@ class FakeConfiguratorService:
             a=adapter_key,
             o=operation_key,
         )
+
+    async def adapter_operation_policy(self, operation_key: str) -> OperationPolicy:
+        adapter, _, operation = operation_key.partition(".")
+        rows = await self._rows(
+            "SELECT o.idempotent, EXTRACT(EPOCH FROM o.default_timeout) "
+            "FROM config.adapter_operation o JOIN config.adapter a ON a.uid = o.adapter_uid "
+            "WHERE a.adapter_key = :a AND o.operation_key = :o",
+            a=adapter,
+            o=operation,
+        )
+        if not rows:
+            return OperationPolicy()
+        seconds = float(rows[0][1]) if rows[0][1] is not None and float(rows[0][1]) > 0 else None
+        return OperationPolicy(idempotent=bool(rows[0][0]), timeout_seconds=seconds)
+
+    async def case_view_templates(self, roles: Sequence[str]) -> list[CaseViewTemplate]:
+        self.calls.append("case_view_templates")
+        codes = await self._rows(
+            "SELECT template_code FROM config.case_view_role "
+            "WHERE role = ANY(CAST(:r AS text[])) ORDER BY role",
+            r=sorted(roles),
+        )
+        found: list[CaseViewTemplate] = []
+        for code in dict.fromkeys(str(c[0]) for c in codes):
+            head = await self._rows(
+                "SELECT uid, version_no, name, department, header_fields "
+                "FROM config.case_view_template WHERE code = :c AND status = 'published'",
+                c=code,
+            )
+            if not head:
+                continue
+            fields = await self._rows(
+                "SELECT d.field_key, d.label, d.data_type, "
+                "(d.sensitivity IN ('public', 'internal') AND NOT d.is_pii) "
+                "FROM config.case_view_field f JOIN config.data_field d "
+                "ON d.uid = f.data_field_uid WHERE f.template_uid = :t ORDER BY f.position",
+                t=head[0][0],
+            )
+            header = head[0][4] if isinstance(head[0][4], list) else json.loads(head[0][4])
+            found.append(
+                CaseViewTemplate(
+                    code,
+                    int(head[0][1]),
+                    str(head[0][2]),
+                    head[0][3],
+                    list(header),
+                    [CaseViewField(str(f[0]), str(f[1]), str(f[2]), bool(f[3])) for f in fields],
+                )
+            )
+        return found
+
+    async def task_types(self) -> list[TaskTypeInfo]:
+        self.calls.append("task_types")
+        rows = await self._rows(
+            "SELECT code, name, department, match_title, assign_within_minutes, "
+            "repeat_every_minutes, business_hours_only, enabled FROM config.task_type "
+            "ORDER BY department, code"
+        )
+        return [TaskTypeInfo(*r) for r in rows]
+
+    async def task_type_code(self, role: str, title: str) -> str | None:
+        self.calls.append("task_type_code")
+        department = department_of(role)
+        if department not in SLA_DEPARTMENTS:
+            return None
+        rows = await self._rows(
+            "SELECT code FROM config.task_type WHERE enabled AND department = :d "
+            "AND (match_title IS NULL OR :t LIKE match_title) "
+            "ORDER BY length(coalesce(match_title, '')) DESC, code LIMIT 1",
+            d=department,
+            t=title,
+        )
+        return str(rows[0][0]) if rows else None
+
+    async def calendar(self, key: str) -> dict[str, Any] | None:
+        self.calls.append("calendar")
+        rows = await self._rows(
+            "SELECT jsonb_build_object('calendar', cal.calendar_key, "
+            "'time_zone', cal.time_zone, 'working_periods', "
+            "(SELECT coalesce(jsonb_agg(jsonb_build_object('weekday', wp.weekday, "
+            "'opens', wp.opens::text, 'closes', wp.closes::text) "
+            "ORDER BY wp.weekday, wp.opens), '[]'::jsonb) "
+            "FROM config.calendar_working_period wp WHERE wp.calendar_uid = cal.uid), "
+            "'holidays', (SELECT coalesce(jsonb_agg(jsonb_build_object('date', "
+            "h.holiday_date, 'opens', h.opens::text, 'closes', h.closes::text, "
+            "'name', h.name) ORDER BY h.holiday_date), '[]'::jsonb) "
+            "FROM config.calendar_holiday h WHERE h.calendar_uid = cal.uid)) "
+            "FROM config.calendar cal WHERE cal.calendar_key = :k",
+            k=key,
+        )
+        if not rows:
+            return None
+        raw = rows[0][0]
+        return raw if isinstance(raw, dict) else json.loads(raw)
 
     async def notification_template_uid(self, key: str) -> uuid.UUID | None:
         return await self._uid(

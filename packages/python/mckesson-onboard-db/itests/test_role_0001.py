@@ -30,10 +30,16 @@ INTERNAL = {
     "credit.specialist",
     "mdm.specialist",
     "gpo.specialist",
-    "sales.account_manager",
+    "bd.sales_ae",  # created as sales.account_manager, renamed by ROLE_0004
     "customer_success.specialist",
     "technology.specialist",
     "portal.admin",
+    # added by TASK_0001: a team lead for every department but onboarding (it already had one)
+    "credit.team_lead",
+    "mdm.team_lead",
+    "gpo.team_lead",
+    "technology.team_lead",
+    "customer_success.team_lead",
 }
 EXTERNAL = {
     "primary",
@@ -41,7 +47,7 @@ EXTERNAL = {
     "external.licensing_compliance",  # WFV22_0001
     "external.accounts_payable",  # WFV22_0001
 }
-REMOVED = ("credit.team_lead", "onboarding.reviewer", "onboarding.viewer")
+REMOVED = ("onboarding.reviewer", "onboarding.viewer")
 
 
 async def _types(conn: AsyncConnection) -> dict[str, str]:
@@ -66,7 +72,12 @@ async def test_the_roles_left_out_of_the_list_are_gone(conn: AsyncConnection) ->
         )
 
 
-_MAPPED_SINCE = "('primary', 'secondary')"  # ROLE_0003 (it takes back what ROLE_0002 mapped)
+# ROLE_0003 (it takes back what ROLE_0002 mapped) and CCD_0002 (case.release for Sales).
+_MAPPED_SINCE = (
+    "('primary', 'secondary', 'bd.sales_ae', 'credit.team_lead', 'mdm.team_lead', 'gpo.team_lead', "
+    "'technology.team_lead', 'customer_success.team_lead', 'credit.specialist', 'mdm.specialist', "
+    "'gpo.specialist', 'technology.specialist', 'customer_success.specialist')"
+)
 _OTHER_MAPPINGS = (
     "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
     f"ON g.uid = gp.group_uid WHERE g.group_name NOT IN {_MAPPED_SINCE}"
@@ -76,7 +87,8 @@ _OTHER_MAPPINGS = (
 async def test_no_other_role_holds_a_permission_but_the_permissions_remain(
     conn: AsyncConnection,
 ) -> None:
-    """ROLE_0001 emptied every role; only the customer roles hold anything since (ROLE_0003)."""
+    """ROLE_0001 emptied every role; only the customer roles (ROLE_0003) and Sales (CCD_0002) hold
+    anything since."""
     assert await scalar(conn, _OTHER_MAPPINGS) == 0
     assert await scalar(conn, "SELECT count(*) FROM onboard.auth_permission") != 0
 
@@ -195,7 +207,8 @@ async def test_upgrading_a_database_with_roles_in_use(engine: AsyncEngine) -> No
             }
             assert rows[held] == ("internal", False)
             assert rows["admin.made"] == ("internal", False)
-            assert "credit.team_lead" not in rows
+            # ROLE_0001 deleted it (unheld); TASK_0001 made it again, as a team lead role
+            assert rows["credit.team_lead"] == ("internal", True)
             assert rows["mdm.specialist"] == (
                 "internal",
                 False,
@@ -341,7 +354,7 @@ async def test_downgrading_keeps_a_new_role_that_someone_holds(engine: AsyncEngi
         await c.execute(
             text(
                 "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
-                "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'sales.account_manager'"
+                "SELECT :u, uid, :t FROM onboard.auth_group WHERE group_name = 'bd.sales_ae'"
             ),
             {"u": user, "t": INTERNAL_TENANT},
         )
@@ -353,7 +366,9 @@ async def test_downgrading_keeps_a_new_role_that_someone_holds(engine: AsyncEngi
                 "SELECT group_name FROM onboard.auth_group WHERE group_name IN "
                 "('sales.account_manager', 'customer_success.specialist', 'technology.specialist')",
             )
-        assert rows == ["sales.account_manager"]  # the held one stays; the unheld two are gone
+        # The held one stays (under its old name: ROLE_0004's downgrade renamed it back); the
+        # unheld two are gone.
+        assert rows == ["sales.account_manager"]
     finally:
         alembic("upgrade", "head")
         async with engine.begin() as c:

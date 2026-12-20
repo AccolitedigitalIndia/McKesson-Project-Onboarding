@@ -165,8 +165,54 @@ class DecisionWriter:
                 "note": note,
             },
         )
+        if change.status == "on_hold":
+            await self._pause_task_clocks(case_uid)
+        elif change.previous == "on_hold":
+            await self._resume_task_clocks(case_uid)
         if change.status == "cancelled":
             await self._end_open_work(case_uid)
+
+    async def _pause_task_clocks(self, case_uid: uuid.UUID) -> None:
+        """The case is on hold: its tasks' clocks stop and keep the time that was left (wall-clock
+        seconds, whatever calendar counted them). Nothing escalates while a case is held."""
+        paused = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'paused', "
+                "paused_remaining_seconds = greatest(0, extract(epoch FROM due_at - now())), "
+                "updated_by = :sys WHERE onboarding_case_uid = :c AND status = 'scheduled' "
+                "AND source_kind = 'task_clock' RETURNING uid"
+            ),
+            {"sys": SYSTEM, "c": case_uid},
+        )
+        count = len(paused.all())
+        if count:
+            log.info("task_clocks_paused", onboarding_case_uid=str(case_uid), clocks=count)
+
+    async def _resume_task_clocks(self, case_uid: uuid.UUID) -> None:
+        """The hold is over: each stopped clock runs again for the time it had left."""
+        resumed = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'scheduled', "
+                "due_at = now() + make_interval(secs => paused_remaining_seconds), "
+                "paused_remaining_seconds = NULL, updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND status = 'paused' RETURNING uid"
+            ),
+            {"sys": SYSTEM, "c": case_uid},
+        )
+        count = len(resumed.all())
+        if count:
+            await self.session.execute(
+                text(
+                    "UPDATE runtime.task t SET due_at = (SELECT min(e.due_at) FROM "
+                    "runtime.scheduled_event e WHERE e.workflow_step_instance_uid = "
+                    "t.workflow_step_instance_uid AND e.source_kind = 'task_clock' "
+                    "AND e.source_name = t.clock_name AND e.status = 'scheduled') "
+                    "WHERE t.onboarding_case_uid = :c AND t.clock_name IS NOT NULL "
+                    "AND t.status IN ('open', 'in_progress')"
+                ),
+                {"c": case_uid},
+            )
+            log.info("task_clocks_resumed", onboarding_case_uid=str(case_uid), clocks=count)
 
     async def _end_open_work(self, case_uid: uuid.UUID) -> None:
         """The case ended (cancelled): what was open is cancelled with it. Nothing is deleted, and
@@ -182,8 +228,10 @@ class DecisionWriter:
         )
         scheduled = await self.session.execute(
             text(
-                "UPDATE runtime.scheduled_event SET status = 'cancelled', updated_by = :sys "
-                "WHERE onboarding_case_uid = :c AND status = 'scheduled' RETURNING uid"
+                "UPDATE runtime.scheduled_event SET status = 'cancelled', "
+                "paused_remaining_seconds = NULL, updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND status IN ('scheduled', 'paused') "
+                "RETURNING uid"
             ),
             {"sys": SYSTEM, "c": case_uid},
         )
@@ -329,8 +377,9 @@ class DecisionWriter:
         self, case_uid: uuid.UUID, step_uid: uuid.UUID, run_no: int
     ) -> None:
         """The step is done: the reminders and expiries it scheduled (Step 2's 48 hour reminder
-        and 72 hour lock-out, once the customer signed in) are cancelled. They no longer arrive, so
-        there is no event to ignore and nothing left to show as scheduled. Only what the step's own
+        and 72 hour lock-out, once the customer signed in) are cancelled. The Service Bus message
+        is not taken back (its sequence number is not kept), so the event still arrives; the door
+        answers it and stores nothing (``is_cancelled_timer``). Only what the step's own
         actions scheduled: an SLA clock has its own stop, and an event already delivered stays
         delivered."""
         cancelled = await self.session.execute(

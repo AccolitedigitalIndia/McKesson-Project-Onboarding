@@ -185,6 +185,7 @@ class ScheduledSource(StrEnum):
     STEP_ACTION = "step_action"  # a schedule_event action written by hand on a step
     SLA_RULE = "sla_rule"  # an SLA rule of the Configurator (source_name: the rule)
     SLA_CLOCK = "sla_clock"  # an SLA clock that started (source_name: the clock)
+    TASK_CLOCK = "task_clock"  # the deadline of one task (source_name: the clock)
 
 
 class ScheduledStatus(StrEnum):
@@ -194,6 +195,7 @@ class ScheduledStatus(StrEnum):
     DELIVERED = "delivered"
     CANCELLED = "cancelled"  # a restarted step cancelled it before it was due
     FAILED = "failed"  # it could not be raised: set aside so the ones after it are delivered
+    PAUSED = "paused"  # the case is on hold: a task clock stopped, with the time left kept
 
 
 class OnboardingStatus(StrEnum):
@@ -213,6 +215,7 @@ class ValidationStatus(StrEnum):
     PASSED = "passed"
     DISCREPANCY = "discrepancy"
     RESOLVED = "resolved"
+    REJECTED = "rejected"
 
 
 class ScanStatus(StrEnum):

@@ -22,8 +22,10 @@ STAFF_ROUTES = [
     ("GET", "/tasks"),
     ("GET", "/staff?role=onboarding.specialist"),
     ("POST", f"/tasks/{uuid.uuid4()}/approve"),
+    ("POST", f"/tasks/{uuid.uuid4()}/assign"),
     ("POST", f"/outbox/{uuid.uuid4()}/retry"),
     ("GET", f"/onboardings/{uuid.uuid4()}/milestones"),
+    ("GET", f"/cases/{uuid.uuid4()}/view"),
     ("POST", "/documents/upload"),
 ]
 

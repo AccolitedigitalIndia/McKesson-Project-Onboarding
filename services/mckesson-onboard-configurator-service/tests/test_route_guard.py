@@ -70,7 +70,8 @@ def test_the_configurator_is_for_the_staff_bff_and_the_read_api_for_the_runner()
         declared = declaration_of(handler)
         if declared is None or declared.kind != "trusted_service":
             continue
-        kind = "configurator" if path.startswith("/configurator") else "catalog"
+        admin = path.startswith(("/configurator", "/case-views"))  # the staff BFF edits both
+        kind = "configurator" if admin else "catalog"
         callers[kind].add(",".join(declared.callers))
     assert callers == {"configurator": {"bff-internal"}, "catalog": {"workflow-runner"}}
 

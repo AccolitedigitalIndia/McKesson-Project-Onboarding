@@ -8,13 +8,15 @@ from collections.abc import AsyncIterator
 import pytest_asyncio
 from mckesson_db.permission_matrix import ACTIONS, ROLES
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from testing.helpers import alembic, column, scalar
+from testing.helpers import alembic, column, revision_before, scalar
 
 _ADDED_AFTER_0011 = {
-    "sales.account_manager",
+    "bd.sales_ae",
     "customer_success.specialist",
     "technology.specialist",
 }
+# CCD_0002's code: it does not exist at 0011.
+_CASE_ACTION_CODES = {"case.release"}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -42,7 +44,7 @@ _AT_0011 = {"access.send_invitation": "wizard.access"}
 async def test_every_permission_of_the_matrix_exists_and_is_active(
     at_0011: AsyncConnection,
 ) -> None:
-    for code in ACTIONS:
+    for code in set(ACTIONS) - _CASE_ACTION_CODES:
         name = _AT_0011.get(code, code)
         assert await scalar(
             at_0011, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=name
@@ -54,6 +56,7 @@ async def test_every_role_carries_what_the_matrix_says(at_0011: AsyncConnection)
         codes = {_AT_0011.get(c, c) for c in matrix_codes}
         if role in _ADDED_AFTER_0011:
             continue  # ROLE_0001 created these; they do not exist at 0011
+        codes = codes - _CASE_ACTION_CODES
         held = set(await column(at_0011, _CODES_OF_ROLE, g=role))
         # portal.admin also keeps what 0008 gave it, so it may hold more than the matrix adds.
         assert codes <= held, f"{role} is missing {sorted(codes - held)}"
@@ -118,5 +121,41 @@ async def test_running_the_seed_twice_changes_nothing(engine: AsyncEngine) -> No
         alembic("upgrade", "0011")
         async with engine.connect() as c:
             assert await scalar(c, "SELECT count(*) FROM onboard.auth_group_permission") == before
+    finally:
+        alembic("upgrade", "head")
+
+
+async def test_ccd_0002_adds_the_release_code_and_sales_may_release(
+    conn: AsyncConnection,
+) -> None:
+    """At head: the code exists and Sales holds case.release. There is no pick-up code: the
+    workflow assigns MDM work automatically."""
+    for code in _CASE_ACTION_CODES:
+        assert await scalar(
+            conn, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=code
+        ), code
+    assert "case.release" in set(await column(conn, _CODES_OF_ROLE, g="bd.sales_ae"))
+    assert not await scalar(
+        conn, "SELECT count(*) FROM onboard.auth_permission WHERE code = 'case.pickup_handoff'"
+    )
+
+
+async def test_downgrading_ccd_0002_removes_only_the_release_code(
+    engine: AsyncEngine,
+) -> None:
+    """Back to before CCD_0002: the code and its mapping go, and Sales holds nothing again
+    (ROLE_0003 took back what ROLE_0002 gave it)."""
+    alembic("downgrade", revision_before("CCD_0002"))
+    try:
+        async with engine.connect() as c:
+            assert (
+                await scalar(
+                    c,
+                    "SELECT count(*) FROM onboard.auth_permission WHERE code = 'case.release'",
+                )
+                == 0
+            )
+            # Below ROLE_0004 the role still has its old name.
+            assert await column(c, _CODES_OF_ROLE, g="sales.account_manager") == []
     finally:
         alembic("upgrade", "head")

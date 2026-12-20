@@ -285,7 +285,9 @@ class CatalogRepository:
         rows = await self._rows(
             "SELECT o.uid, o.adapter_uid, a.adapter_key, a.name AS adapter_name, "
             "a.owner_system, o.operation_key, o.param_schema, o.idempotent, "
-            "o.default_timeout, o.max_attempts, o.backoff_seconds "
+            "o.default_timeout, "
+            "EXTRACT(EPOCH FROM o.default_timeout)::float8 AS default_timeout_seconds, "
+            "o.max_attempts, o.backoff_seconds "
             "FROM config.adapter_operation o JOIN config.adapter a ON a.uid = o.adapter_uid"
             f"{clause} ORDER BY a.adapter_key, o.operation_key",
             **params,
@@ -293,6 +295,26 @@ class CatalogRepository:
         for r in rows:
             r["param_schema"] = _json(r["param_schema"])
         return rows
+
+    # ------------------------------------------------------------ calendars
+    async def calendar(self, key: str) -> dict[str, Any] | None:
+        """A business calendar (its working periods and holidays) in the shape of the workflow
+        snapshot's ``calendars``, or None."""
+        rows = await self._rows(
+            "SELECT jsonb_build_object('calendar', cal.calendar_key, "
+            "'time_zone', cal.time_zone, 'working_periods', "
+            "(SELECT coalesce(jsonb_agg(jsonb_build_object('weekday', wp.weekday, "
+            "'opens', wp.opens::text, 'closes', wp.closes::text) "
+            "ORDER BY wp.weekday, wp.opens), '[]'::jsonb) "
+            "FROM config.calendar_working_period wp WHERE wp.calendar_uid = cal.uid), "
+            "'holidays', (SELECT coalesce(jsonb_agg(jsonb_build_object('date', "
+            "h.holiday_date, 'opens', h.opens::text, 'closes', h.closes::text, "
+            "'name', h.name) ORDER BY h.holiday_date), '[]'::jsonb) "
+            "FROM config.calendar_holiday h WHERE h.calendar_uid = cal.uid)) AS calendar "
+            "FROM config.calendar cal WHERE cal.calendar_key = :k",
+            k=key,
+        )
+        return _json(rows[0]["calendar"]) if rows else None
 
     async def notification_templates(self, keys: Sequence[str] | None) -> list[dict[str, Any]]:
         clause = " WHERE template_key = ANY(:k)" if keys is not None else ""

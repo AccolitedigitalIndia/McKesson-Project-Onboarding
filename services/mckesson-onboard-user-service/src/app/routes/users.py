@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Annotated
 
 from authz_core import Caller, get_caller, trusted_service_for
@@ -18,6 +19,9 @@ from app.errors import (
     map_integrity_error,
 )
 from app.schemas import (
+    BouncedInvitationList,
+    ContactMembershipOut,
+    DisplayNameList,
     InactiveUserReport,
     InvitationBounceCreate,
     OktaDetailsUpdate,
@@ -148,6 +152,44 @@ async def record_invitation_bounce(
     return user
 
 
+@router.get("/invitation-bounces", response_model=BouncedInvitationList)
+@trusted_service_for(WORKFLOW_RUNNER)
+async def list_invitation_bounces(
+    service: Service,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    after_at: datetime | None = None,
+    after_uid: uuid.UUID | None = None,
+) -> object:
+    """The customer contacts whose invitation bounce is on record and not cleared, oldest first (the
+    workflow runner passes on a bounce its own call missed). Ids and times only, never an address.
+    ``after_at`` and ``after_uid`` come together: the last item of the page before."""
+    if (after_at is None) != (after_uid is None):
+        raise ApiError(422, "after_incomplete", "after_at and after_uid are sent together")
+    after = (after_at, after_uid) if after_at is not None and after_uid is not None else None
+    return {"items": await service.bounced_invitations(limit, after)}
+
+
+MAX_NAME_LOOKUP = 100
+
+
+@router.get("/display-names", response_model=DisplayNameList)
+@trusted_service_for(WORKFLOW_RUNNER)
+async def display_names(
+    service: Service, uids: Annotated[str, Query(min_length=1, max_length=MAX_NAME_LOOKUP * 37)]
+) -> object:
+    """The display name of each user in a comma list of ids (at most 100), nothing else about them:
+    the workflow runner shows who a task is given to. An id nobody has is left out."""
+    try:
+        wanted = [uuid.UUID(part.strip()) for part in uids.split(",") if part.strip()]
+    except ValueError:
+        raise ApiError(422, "invalid_uids", "uids must be a comma list of ids") from None
+    if len(wanted) > MAX_NAME_LOOKUP:
+        raise ApiError(422, "too_many_uids", f"at most {MAX_NAME_LOOKUP} ids")
+    return {
+        "items": [{"uid": u, "display_name": n} for u, n in await service.display_names(wanted)]
+    }
+
+
 @router.post("/okta-status-events", response_model=OktaStatusEventResult)
 @trusted_service_for(BFF_CUSTOMER)
 async def apply_okta_status_event(
@@ -216,6 +258,17 @@ async def list_inactive_users(
             "days_required",
             "Pass ?days=N, or set INACTIVE_USER_DAYS for a default window",
         ) from None
+
+
+@router.get("/{uid}/membership", response_model=ContactMembershipOut)
+@trusted_service_for(WORKFLOW_RUNNER)
+async def get_contact_membership(uid: uuid.UUID, service: Service) -> object:
+    """A customer contact's status, primary flag and tenants (the workflow runner finds the cases
+    that wait on their invitation). 404 `not_found` for an unknown uid and for a staff member."""
+    found = await service.contact_membership(uid)
+    if found is None:
+        raise not_found()
+    return found
 
 
 @router.get("/{uid}", response_model=UserOut)
@@ -294,6 +347,25 @@ async def update_okta_details(
         raise map_integrity_error(exc) from exc
     if user is None:
         raise ApiError(404, "not_found", "No external user with that uid")
+    return user
+
+
+@router.post("/{uid}/invite", response_model=UserOut)
+@trusted_service_for(INVITATION_SERVICE)
+async def mark_invited(uid: uuid.UUID, service: Service, actor: Actor) -> object:
+    """The invitation-service is about to send the first invitation: ``pending_approval`` ->
+    ``invited``.
+
+    The onboarding records its contact as ``pending_approval`` (no invitation yet). This is the only
+    way the invitation-service changes a status. Calling it for a user that is already ``invited``
+    is a 200 and writes nothing (a retry); an ``active`` or ``disabled`` user is a 409
+    ``not_pending_approval``; an unknown or internal user is a 404.
+    """
+    user = await service.mark_invited(uid, actor)
+    if user is None:
+        raise ApiError(404, "not_found", "No external user with that uid")
+    if user.status != UserStatus.INVITED:
+        raise ApiError(409, "not_pending_approval", "The user is not waiting for an invitation")
     return user
 
 

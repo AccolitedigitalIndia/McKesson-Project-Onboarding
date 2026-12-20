@@ -37,6 +37,7 @@ import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
 import httpx
@@ -90,6 +91,36 @@ class Contact:
     status: str = "active"  # ``disabled``: the person is left alone (CLAUDE.md)
 
 
+@dataclass(frozen=True)
+class Membership:
+    """Which customers a contact belongs to and whether they are the primary contact."""
+
+    user_uid: uuid.UUID
+    status: str
+    is_primary: bool
+    tenant_uids: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True)
+class BouncedContact:
+    """A contact whose invitation bounce is on record and not cleared: ids and times only."""
+
+    user_uid: uuid.UUID
+    okta_event_id: str
+    bounced_at: datetime
+    is_primary: bool
+    tenant_uids: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True)
+class PrimaryContact:
+    """The primary external user of a tenant: personal data, never logged."""
+
+    email: str
+    status: str
+    display_name: str
+
+
 class UserDirectory(Protocol):
     """What the runner asks of the user-service. ``UserServiceClient`` is the HTTP one; the tests
     bring their own (``testing.fake_user_service``)."""
@@ -120,6 +151,25 @@ class UserDirectory(Protocol):
 
     async def tenant_has_external_user(self, tenant_uid: uuid.UUID) -> bool: ...
 
+    async def primary_contact(self, tenant_uid: uuid.UUID) -> PrimaryContact | None:
+        """The tenant's primary external user (the first made, when there are several), or None."""
+        ...
+
+    async def display_names(self, uids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """The display name of each user (staff or contact) found; an unknown uid is left out."""
+        ...
+
+    async def membership(self, user_uid: uuid.UUID) -> Membership | None:
+        """A customer contact's tenants and primary flag, or None (unknown, or not a contact)."""
+        ...
+
+    async def bounced_contacts(
+        self, limit: int, after: tuple[datetime, uuid.UUID] | None = None
+    ) -> list[BouncedContact]:
+        """The contacts whose invitation bounce is on record and not cleared, oldest bounce first.
+        ``after`` is the (bounced at, user) of the last one of the page before."""
+        ...
+
     async def tenants(self, uids: Iterable[uuid.UUID]) -> dict[uuid.UUID, TenantInfo]:
         """The tenants with these uids, by uid. A uid no tenant has is not in the answer."""
         ...
@@ -137,6 +187,11 @@ class UserDirectory(Protocol):
 
     async def permission_codes(self, user_uid: uuid.UUID) -> frozenset[str]:
         """What the staff member may do now. Empty for a person the service does not know."""
+        ...
+
+    async def roles(self, user_uid: uuid.UUID) -> frozenset[str]:
+        """The active roles the staff member holds (added together over every internal tenant they
+        belong to). Empty for a person the service does not know."""
         ...
 
 
@@ -338,6 +393,74 @@ class UserServiceClient:
             raise self._refused(response, lookup=True)
         return bool(response.json().get("items"))
 
+    async def display_names(self, uids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
+        wanted = list(dict.fromkeys(uids))
+        found: dict[uuid.UUID, str] = {}
+        for start in range(0, len(wanted), BATCH):
+            chunk = wanted[start : start + BATCH]
+            response = await self._send(
+                "GET", "/users/display-names", params={"uids": ",".join(str(u) for u in chunk)}
+            )
+            if response.status_code != 200:
+                raise self._refused(response, lookup=True)
+            for item in response.json().get("items", []):
+                found[uuid.UUID(item["uid"])] = str(item["display_name"])
+        return found
+
+    async def membership(self, user_uid: uuid.UUID) -> Membership | None:
+        response = await self._send("GET", f"/users/{user_uid}/membership")
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise self._refused(response, lookup=True)
+        body = response.json()
+        return Membership(
+            uuid.UUID(body["user_uid"]),
+            str(body["status"]),
+            bool(body["is_primary"]),
+            tuple(uuid.UUID(t) for t in body.get("tenant_uids", [])),
+        )
+
+    async def bounced_contacts(
+        self, limit: int, after: tuple[datetime, uuid.UUID] | None = None
+    ) -> list[BouncedContact]:
+        params: dict[str, str] = {"limit": str(limit)}
+        if after is not None:
+            params.update(after_at=after[0].isoformat(), after_uid=str(after[1]))
+        response = await self._send("GET", "/users/invitation-bounces", params=params)
+        if response.status_code != 200:
+            raise self._refused(response, lookup=True)
+        return [
+            BouncedContact(
+                uuid.UUID(i["user_uid"]),
+                str(i["okta_event_id"]),
+                datetime.fromisoformat(i["bounced_at"]),
+                bool(i["is_primary"]),
+                tuple(uuid.UUID(t) for t in i.get("tenant_uids", [])),
+            )
+            for i in response.json().get("items", [])
+        ]
+
+    async def primary_contact(self, tenant_uid: uuid.UUID) -> PrimaryContact | None:
+        response = await self._send(
+            "GET",
+            "/users",
+            params={"tenant_uid": str(tenant_uid), "user_type": "external", "limit": 100},
+        )
+        if response.status_code != 200:
+            raise self._refused(response, lookup=True)
+        primaries = [
+            i
+            for i in response.json().get("items", [])
+            if (i.get("addon_info") or {}).get("is_primary")
+        ]
+        if not primaries:
+            return None
+        first = min(primaries, key=lambda i: (str(i["created_at"]), str(i["uid"])))
+        return PrimaryContact(
+            str(first["email"]), str(first["status"]), str(first.get("display_name") or "")
+        )
+
     async def tenants(self, uids: Iterable[uuid.UUID]) -> dict[uuid.UUID, TenantInfo]:
         wanted = list(dict.fromkeys(uids))
         found: dict[uuid.UUID, TenantInfo] = {}
@@ -394,13 +517,22 @@ class UserServiceClient:
             raise self._unavailable(response)
         return bool(response.json().get("eligible"))
 
-    async def permission_codes(self, user_uid: uuid.UUID) -> frozenset[str]:
+    async def _access(self, user_uid: uuid.UUID) -> dict[str, Any]:
         response = await self._send("GET", f"/users/{user_uid}/access")
         if response.status_code == 404:
-            return frozenset()  # a person the service does not know holds nothing
+            return {}  # a person the service does not know holds nothing
         if response.status_code != 200:
             raise self._unavailable(response)  # never an allow: the caller answers 503
-        return frozenset(str(code) for code in response.json().get("permissions", []))
+        body = response.json()
+        return body if isinstance(body, dict) else {}
+
+    async def permission_codes(self, user_uid: uuid.UUID) -> frozenset[str]:
+        return frozenset(
+            str(code) for code in (await self._access(user_uid)).get("permissions", [])
+        )
+
+    async def roles(self, user_uid: uuid.UUID) -> frozenset[str]:
+        return frozenset(str(group) for group in (await self._access(user_uid)).get("groups", []))
 
 
 # The most ids one call to the user-service carries. A uuid is 37 characters in the query string:

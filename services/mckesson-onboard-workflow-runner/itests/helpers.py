@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.adapters.factory import default_adapters
-from app.callers import BFF_INTERNAL, EVENT_SOURCE
+from app.callers import BFF_CUSTOMER, BFF_INTERNAL, EVENT_SOURCE, TIMER_LISTENER
 from app.config import Settings
 from app.config_client import use as use_catalog
 from app.db import get_session
@@ -79,6 +79,15 @@ def event(event_type: str, subject: dict[str, Any], **extra: Any) -> dict[str, A
 # the tests of the routes do not each name a scope; test_tenant_scope.py tests the scoping itself.
 TEST_TOKEN = "test-service-token-0123456789"  # the staff BFF's key, sent by build_client
 EVENT_TOKEN = "test-event-source-key-0123456789"  # the system callers' key
+TIMER_TOKEN = "test-timer-listener-key-0123456789"  # the timer-listener's key
+CUSTOMER_TOKEN = "test-bff-customer-key-0123456789"  # the customer BFF's key
+CALLER_KEYS = {
+    BFF_INTERNAL: TEST_TOKEN,
+    EVENT_SOURCE: EVENT_TOKEN,
+    TIMER_LISTENER: TIMER_TOKEN,
+    BFF_CUSTOMER: CUSTOMER_TOKEN,
+}
+SYSTEM_CALLERS = (EVENT_SOURCE, TIMER_LISTENER, BFF_CUSTOMER)  # no person: no actor header
 TEST_ACTOR = "00000000-0000-0000-0002-000000000001"  # the seeded dev user: the person the BFF names
 ALL_PERMISSIONS = frozenset(
     {*VIEW, *ACT, *RETRY, *RUNNER}
@@ -93,6 +102,7 @@ def build_client(
     caller: str = BFF_INTERNAL,
     permissions: frozenset[str] = ALL_PERMISSIONS,
     actor: str | None = TEST_ACTOR,
+    also_permitted: frozenset[str] = frozenset(),
     **settings: Any,
 ) -> httpx.AsyncClient:
     """A client of the app over ``db``. ``scope`` is sent as ``X-Tenant-Scope`` (None: no header,
@@ -101,7 +111,7 @@ def build_client(
     # The service refuses every call without its token, so a client sends one unless the test
     # chooses its own token (then it sends none by itself and the test sets the header).
     own_tokens = "service_tokens" in settings
-    settings.setdefault("service_tokens", {BFF_INTERNAL: TEST_TOKEN, EVENT_SOURCE: EVENT_TOKEN})
+    settings.setdefault("service_tokens", dict(CALLER_KEYS))
     app = create_app(
         Settings(database_url="postgresql://unused@localhost/none", **settings),
         action_factory=action_factory,
@@ -116,7 +126,7 @@ def build_client(
                 raise
 
     async def held(user_uid: uuid.UUID) -> frozenset[str]:
-        return permissions if str(user_uid) == TEST_ACTOR else frozenset()
+        return permissions if str(user_uid) in {TEST_ACTOR, *also_permitted} else frozenset()
 
     app.state.permission_loader = held  # the database lookup has its own test (test_permissions)
     app.dependency_overrides[get_session] = session
@@ -125,12 +135,8 @@ def build_client(
         base_url="http://test",
         headers={
             **({} if scope is None else {"X-Tenant-Scope": scope}),
-            **({} if actor is None or caller == EVENT_SOURCE else {"X-Actor-Uid": actor}),
-            **(
-                {}
-                if own_tokens
-                else {"X-Service-Token": EVENT_TOKEN if caller == EVENT_SOURCE else TEST_TOKEN}
-            ),
+            **({} if actor is None or caller in SYSTEM_CALLERS else {"X-Actor-Uid": actor}),
+            **({} if own_tokens else {"X-Service-Token": CALLER_KEYS[caller]}),
         },
     )
 

@@ -54,6 +54,8 @@ INVITATION_ROUTES = [
     ("GET", "/users"),
     ("POST", "/users"),
     ("PATCH", f"/users/{UID}/okta"),
+    # The first invitation of a contact the onboarding recorded as pending_approval.
+    ("POST", f"/users/{UID}/invite"),
     ("DELETE", f"/users/{UID}/invitation-bounce"),
     # An address that already has an account is given the tenant it is invited to (shared with
     # the admin service; removing a tenant stays the admin service's alone).
@@ -61,8 +63,8 @@ INVITATION_ROUTES = [
 ]
 BOUNCE_ROUTES = [("POST", "/users/invitation-bounces")]
 # The workflow runner makes the customer tenant and its contact, reads tenants by id, asks who
-# holds a role and whether someone is staff of a tenant, and reads a person's permissions: its own
-# routes, nothing else.
+# holds a role and whether someone is staff of a tenant, reads a person's permissions, and finds the
+# contacts whose invitation bounced and the tenants of one: its own routes, nothing else.
 RUNNER_ROUTES = [
     ("POST", "/tenants"),
     ("GET", "/tenants"),
@@ -73,6 +75,9 @@ RUNNER_ROUTES = [
     ("GET", f"/users/{UID}/access"),
     ("GET", f"/users/{UID}/staff-check"),
     ("GET", "/role-members"),
+    ("GET", "/users/invitation-bounces"),
+    ("GET", "/users/display-names"),
+    ("GET", f"/users/{UID}/membership"),
 ]
 # The destructive ones Sree listed: the admin service only.
 ADMIN_ONLY = [

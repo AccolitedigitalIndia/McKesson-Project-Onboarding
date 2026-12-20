@@ -29,9 +29,11 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.callers import WORKFLOW_RUNNER
+from app.case_views import CaseViewRepository
 from app.db import get_session
 from app.errors import ApiError
 from app.repository.catalog import BATCH_LIMIT, CatalogRepository
+from app.task_types import TaskTypeRepository
 
 router = APIRouter(tags=["catalog"])
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -286,6 +288,45 @@ async def adapter_operations(
     operation_key: str | None = None,
 ) -> Response:
     found = await CatalogRepository(session).adapter_operations(adapter_key, operation_key)
+    return reply(request, found)
+
+
+@router.get("/task-types")
+@trusted_service_for(WORKFLOW_RUNNER)
+async def task_types(request: Request, session: Session) -> Response:
+    """Every task type (the runner alerts the department lead from them)."""
+    return reply(request, [t.as_dict() for t in await TaskTypeRepository(session).all()])
+
+
+@router.get("/task-types/resolve")
+@trusted_service_for(WORKFLOW_RUNNER)
+async def resolve_task_type(
+    request: Request,
+    session: Session,
+    role: Annotated[str, Query(min_length=1, max_length=100)],
+    title: Annotated[str, Query(min_length=1, max_length=400)],
+) -> Response:
+    """The code of the task type a new internal task of this role and title gets (null: none)."""
+    return reply(request, {"code": await TaskTypeRepository(session).resolve(role, title)})
+
+
+@router.get("/case-view-templates")
+@trusted_service_for(WORKFLOW_RUNNER)
+async def case_view_templates(
+    request: Request, session: Session, roles: Annotated[str, Query(min_length=1, max_length=2000)]
+) -> Response:
+    """The published case view template of each role given that has one (each once): the runner
+    builds the view of a case from them."""
+    found = await CaseViewRepository(session).published_for_roles(_keys(roles) or [])
+    return reply(request, found)
+
+
+@router.get("/calendars/{key}")
+@trusted_service_for(WORKFLOW_RUNNER)
+async def calendar(key: str, request: Request, session: Session) -> Response:
+    found = await CatalogRepository(session).calendar(key[:MAX_KEY_LENGTH])
+    if found is None:
+        raise ApiError(404, "calendar_not_found", "No such calendar")
     return reply(request, found)
 
 

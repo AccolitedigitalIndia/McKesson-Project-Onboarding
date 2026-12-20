@@ -163,8 +163,10 @@ From the Input Form Field, Radio Button and Alerts pages, as plain custom proper
 - `--alert-*`: the four alert types, each a 10-step panel with a 100-step icon: info (blue-10,
   McKesson Blue icon), warning (orange-10, orange-100), error (red-10, red-100) and success
   (teal-10, teal-60).
-- `--overlay-bg`: the modal overlay, solid gray-40 behind every modal and the workspace-loading
-  card (Figma **UI - Sign In and Create Account**, session expiry warning 2399:4878).
+- `--scrim` (`--modal-scrim`, `--drawer-scrim`): what sits behind a modal or a drawer, Navy at
+  40%, so the page stays visible, dimmed (Figma **UI – Dashboard**, 2237:37291).
+- `--overlay-bg`: solid gray-40 behind the full-page workspace-loading card, which has no page
+  behind it (Figma **UI - Sign In and Create Account**).
 - `--modal-*`: the modal card (white, 608px, 32px corners, 48/64 padding, 24px between groups,
   Navy · 100 title, Navy · 80 text).
 

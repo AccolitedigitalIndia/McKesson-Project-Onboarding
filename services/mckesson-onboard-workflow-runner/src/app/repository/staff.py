@@ -14,6 +14,8 @@ import weakref
 from dataclasses import dataclass
 
 from mckesson_db.access import TenantScope
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.identity import UserDirectory
 from app.identity import current as current_identity
@@ -59,6 +61,93 @@ class StaffRepository:
         tenants = None if scope.everything else sorted(scope.tenant_uids)
         members = await self.directory.role_members(role, tenants)
         return [Staff(m.user_uid, m.display_name, role) for m in members]
+
+    async def next_round_robin(
+        self, session: AsyncSession, role: str, case_uid: uuid.UUID
+    ) -> Staff | None:
+        """The person of ``role`` who is next in turn for a task of this onboarding, or None when
+        nobody holds the role.
+
+        They are active internal users who hold the role and belong to the internal tenant that
+        works the case. The one given a task least recently goes first (someone never given one,
+        before anyone else); ties go to who holds fewer tasks, then by name. The turn is read under
+        a lock held until the transaction ends, so two tasks made at once go to two people.
+        """
+        # TODO: round robin is a first rule and may be replaced later (people who are away, open
+        # work, the case owner). Keep the choice in this one method; callers only ask who is next.
+        # Returning None is part of the contract: the task then goes to its fallback role.
+        return await self._pick(
+            session,
+            role,
+            case_uid,
+            lock=f"task_round_robin:{role}",
+            order=(
+                "(SELECT max(t.created_at) FROM runtime.task t "
+                "WHERE t.for_user_uid = u.uid) ASC NULLS FIRST, "
+                "(SELECT count(*) FROM runtime.task t WHERE t.for_user_uid = u.uid)"
+            ),
+        )
+
+    async def next_owner(
+        self, session: AsyncSession, role: str, case_uid: uuid.UUID
+    ) -> Staff | None:
+        """The person of ``role`` who should own this onboarding, or None when nobody holds the
+        role (then a person has to pick the owner).
+
+        The same people as ``next_round_robin``. The one who owns the fewest open cases goes first
+        (a case is open while it is active, on hold or postponed); ties go to who was given a case
+        longest ago, then by name. Each case given to someone counts at once, so the next case goes
+        to the next person: a round robin that stays fair as cases close. Read under a lock.
+        """
+        # TODO: the same note as ``next_round_robin``: this is the first rule for who owns a case
+        # and it may change (people who are away, weights, the customer's region). Keep it here.
+        owned = "FROM runtime.onboarding_case oc WHERE oc.owner_user_uid = u.uid"
+        return await self._pick(
+            session,
+            role,
+            case_uid,
+            lock=f"case_owner_round_robin:{role}",
+            order=(
+                f"(SELECT count(*) {owned} AND oc.status IN ('active', 'on_hold', 'postponed')), "
+                f"(SELECT max(oc.created_at) {owned}) ASC NULLS FIRST"
+            ),
+        )
+
+    async def _pick(
+        self, session: AsyncSession, role: str, case_uid: uuid.UUID, *, lock: str, order: str
+    ) -> Staff | None:
+        """The first person of ``role`` for the order given, under a lock held to the end of the
+        transaction. The people: active internal users who hold the role and belong to the internal
+        tenant that works the case; the user-service says who they are (``role_members``), the
+        order is read from the runner's own tables. The lock is taken before that call, so two
+        tasks made at once go to two people."""
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": lock}
+        )
+        tenant = (
+            await session.execute(
+                text("SELECT owning_tenant_uid FROM runtime.onboarding_case WHERE uid = :c"),
+                {"c": case_uid},
+            )
+        ).scalar_one_or_none()
+        if tenant is None:
+            return None
+        members = await self.directory.role_members(role, [tenant])
+        if not members:
+            return None
+        row = (
+            await session.execute(
+                text(
+                    "SELECT u.uid FROM unnest(CAST(:uids AS uuid[]), CAST(:names AS text[])) "
+                    f"AS u(uid, display_name) ORDER BY {order}, u.display_name, u.uid LIMIT 1"
+                ),
+                {"uids": [m.user_uid for m in members], "names": [m.display_name for m in members]},
+            )
+        ).first()
+        if row is None:
+            return None
+        chosen = next(m for m in members if m.user_uid == row[0])
+        return Staff(chosen.user_uid, chosen.display_name, role)
 
     async def holds(
         self,
@@ -125,3 +214,8 @@ class StaffRepository:
             kept.pop(next(iter(kept)))  # the oldest
         kept[key] = (time.monotonic() + HOLDS_SECONDS, found)
         return found
+
+    async def roles_of(self, user_uid: uuid.UUID) -> frozenset[str]:
+        """The active roles the user holds (a staff member's roles add together over every
+        internal tenant they belong to). Inactive roles count for nothing."""
+        return await self.directory.roles(user_uid)

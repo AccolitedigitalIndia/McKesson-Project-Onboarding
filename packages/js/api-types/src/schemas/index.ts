@@ -1,4 +1,20 @@
 export {
+  CaseViewDetailSchema,
+  CaseViewDraftInputSchema,
+  CaseViewErrorSchema,
+  CaseViewFieldSchema,
+  CaseViewSchema,
+  CaseViewSummarySchema,
+  CaseViewTemplateSchema,
+  type CaseView,
+  type CaseViewDetail,
+  type CaseViewDraftInput,
+  type CaseViewField,
+  type CaseViewSummary,
+  type CaseViewTemplate,
+} from "./caseView.js";
+
+export {
   AddressSchema,
   BusinessInfoSchema,
   ContactRoleEnum,
@@ -156,6 +172,8 @@ export {
 
 export {
   AdminSettingsSchema,
+  STAFF_ROLE_LABELS,
+  STAFF_ROLE_ORDER,
   STAFF_ROLES,
   WF_CONSOLE_ROLES,
   canUseWfConsole,
@@ -165,6 +183,8 @@ export {
   HandoffReadinessSchema,
   StaffAccessSchema,
   StaffAccessStatusEnum,
+  StaffRoleEnum,
+  staffRolesIn,
   TenantRefSchema,
   type AdminSettings,
   type FunctionStatus,
@@ -173,6 +193,7 @@ export {
   type HandoffReadiness,
   type StaffAccess,
   type StaffAccessStatus,
+  type StaffRole,
   type TenantRef,
 } from "./staff.js";
 
@@ -211,6 +232,7 @@ export {
   type LegalSection,
 } from "./legal.js";
 
+export * from "./queue.js";
 export {
   MIN_PASSWORD_LENGTH,
   PasswordImportRowStatusEnum,

@@ -16,11 +16,11 @@ import { StaffStatusPage } from "./StaffStatusPage";
 //
 // One page, three steps: the email, checked as it is typed (the button appears only for an address
 // that is a user here); then either the password (the address has one) or the first-time choice of
-// one (date of birth + the answers to the two security questions, then the new password twice).
+// one (the answers to the two security questions, then the new password twice).
 // Choosing a password signs the user straight in.
 type Step = "email" | "password" | "setup";
 // `fields` are the inputs the message refers to: they are marked invalid and tied to the message.
-type FieldId = "password" | "new-password" | "repeat-password" | "dob" | "answer1" | "answer2";
+type FieldId = "password" | "new-password" | "repeat-password" | "answer1" | "answer2";
 type Problem = { text: string; reference?: string; fields?: FieldId[] } | null;
 
 // Only an address shaped like an email is looked up, a moment after the typing stops.
@@ -37,7 +37,6 @@ export function BasicAuthLogin() {
   const [found, setFound] = useState<{ email: string; status: PasswordStatus } | null>(null);
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
-  const [dob, setDob] = useState("");
   const [answer1, setAnswer1] = useState("");
   const [answer2, setAnswer2] = useState("");
   const [questions, setQuestions] = useState<[string, string]>(["", ""]);
@@ -61,7 +60,6 @@ export function BasicAuthLogin() {
     if (!keepDetails) {
       setAnswer1("");
       setAnswer2("");
-      setDob("");
     }
   }
 
@@ -163,12 +161,7 @@ export function BasicAuthLogin() {
 
   async function onSetup() {
     if (busy) return;
-    // Said here, plainly, instead of a refusal from the server. (A date box gives an empty value
-    // until day, month and year are all complete.)
-    if (!dob) {
-      setError({ text: PASSWORD_LOGIN.dobMissing, fields: ["dob"] });
-      return;
-    }
+    // Said here, plainly, instead of a refusal from the server.
     if (!answer1.trim() || !answer2.trim()) {
       setError({ text: PASSWORD_LOGIN.answersMissing, fields: ["answer1", "answer2"] });
       return;
@@ -186,7 +179,6 @@ export function BasicAuthLogin() {
     try {
       const result = await setPasswordCall.mutateAsync({
         email: email.trim(),
-        dob,
         answer1,
         answer2,
         password,
@@ -299,17 +291,6 @@ export function BasicAuthLogin() {
           )}
           {step === "setup" && (
             <>
-              <TextField
-                id="dob"
-                label={PASSWORD_LOGIN.dobLabel}
-                type="date"
-                autoComplete="off"
-                autoFocus
-                required
-                value={dob}
-                onChange={(e) => setDob(e.target.value)}
-                {...fieldState("dob")}
-              />
               <TextField
                 id="answer1"
                 label={questions[0]}

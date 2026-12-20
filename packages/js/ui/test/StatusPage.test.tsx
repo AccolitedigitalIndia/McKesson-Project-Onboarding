@@ -56,7 +56,7 @@ describe("StatusPage", () => {
     expect(bell.className).toContain("size-11");
     bell.click();
     expect(opened).toEqual(["bell"]);
-    const right = bell.parentElement!;
+    const right = bell.parentElement!.parentElement!; // the bell sits in a wrapper for its panel
     expect(right.lastElementChild?.textContent).toContain("Dr. Patel");
   });
 

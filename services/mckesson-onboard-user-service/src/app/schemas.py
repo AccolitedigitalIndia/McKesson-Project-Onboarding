@@ -141,6 +141,41 @@ class OktaDetailsUpdate(BaseModel):
         return self
 
 
+class DisplayNameOut(BaseModel):
+    uid: uuid.UUID
+    display_name: str
+
+
+class DisplayNameList(BaseModel):
+    items: list[DisplayNameOut]
+
+
+class BouncedInvitationOut(BaseModel):
+    """A contact whose invitation bounce is on record and not cleared: what the workflow runner
+    needs to give the bounce to the cases that wait on it (ids and times, never an address)."""
+
+    user_uid: uuid.UUID
+    okta_event_id: str
+    bounced_at: datetime
+    is_primary: bool
+    tenant_uids: list[uuid.UUID]
+
+
+class BouncedInvitationList(BaseModel):
+    items: list[BouncedInvitationOut]
+
+
+class ContactMembershipOut(BaseModel):
+    """Which customers a contact belongs to and whether they are the primary contact: the one thing
+    the workflow runner asks about a person it knows only by id (to find the cases that wait on
+    their invitation)."""
+
+    user_uid: uuid.UUID
+    status: str
+    is_primary: bool
+    tenant_uids: list[uuid.UUID]
+
+
 class InvitationBounceCreate(BaseModel):
     """A bounced invitation email Okta reported (bff-customer's Okta event hook sends it).
 

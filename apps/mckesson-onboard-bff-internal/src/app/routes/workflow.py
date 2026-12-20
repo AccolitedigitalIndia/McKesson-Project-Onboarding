@@ -49,6 +49,7 @@ log = get_logger(__name__)
 SCOPE_HEADER = "X-Tenant-Scope"
 ACTOR_HEADER = "X-Actor-Uid"
 CONFIGURATOR_PERMISSION = "configurator.access"
+CASE_VIEW_PERMISSION = "roles.manage"  # the administrator
 # Who may read the task queues, and who may act on a task or an action (pending confirmation).
 VIEW_PERMISSIONS = ("queue.view_own", "queue.view_team", "case.view_cross_team")
 ACT_PERMISSIONS = (
@@ -248,6 +249,90 @@ async def approve_task(
         route="tasks.approve",
         content=json.dumps(body).encode(),
         content_type="application/json",
+    )
+
+
+@router.post("/tasks/{task_id}/assign")
+@requires("task.reassign")
+async def assign_task(
+    task_id: uuid.UUID, request: Request, staff: Staff, client: Client
+) -> Response:
+    """Assign a department task to a specialist, or put it back in the lead's queue. Only the
+    department's team lead may (the worker checks it); 404 for a task the person may not see."""
+    try:
+        body: Any = json.loads(await request.body() or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="The body must be JSON") from None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="The body must be a JSON object")
+    return await _call(
+        client,
+        staff,
+        "POST",
+        f"/tasks/{task_id}/assign",
+        route="tasks.assign",
+        content=json.dumps(body).encode(),
+        content_type="application/json",
+    )
+
+
+@router.get("/cases/{case_id}/view")
+@requires_any(*VIEW_PERMISSIONS)
+async def case_view(case_id: uuid.UUID, staff: Staff, client: Client) -> Response:
+    """The case as the person's role sees it (a department template, or the full case)."""
+    return await _call(client, staff, "GET", f"/cases/{case_id}/view", route="cases.view")
+
+
+@router.get("/case-views")
+@requires(CASE_VIEW_PERMISSION)
+async def case_views(staff: Staff, client: Client) -> Response:
+    """The department case view templates (administrator)."""
+    return await _call(
+        client, staff, "GET", "/case-views", route="case_views.list", configurator=True
+    )
+
+
+@router.get("/case-views/{code}")
+@requires(CASE_VIEW_PERMISSION)
+async def case_view_template(code: str, staff: Staff, client: Client) -> Response:
+    if not _SEGMENT.fullmatch(code):
+        raise HTTPException(status_code=404, detail="Not found")
+    return await _call(
+        client, staff, "GET", f"/case-views/{code}", route="case_views.get", configurator=True
+    )
+
+
+@router.put("/case-views/{code}/draft")
+@requires(CASE_VIEW_PERMISSION)
+async def save_case_view_draft(
+    code: str, request: Request, staff: Staff, client: Client
+) -> Response:
+    if not _SEGMENT.fullmatch(code):
+        raise HTTPException(status_code=404, detail="Not found")
+    return await _call(
+        client,
+        staff,
+        "PUT",
+        f"/case-views/{code}/draft",
+        route="case_views.save_draft",
+        configurator=True,
+        content=await request.body(),
+        content_type="application/json",
+    )
+
+
+@router.post("/case-views/{code}/publish")
+@requires(CASE_VIEW_PERMISSION)
+async def publish_case_view(code: str, staff: Staff, client: Client) -> Response:
+    if not _SEGMENT.fullmatch(code):
+        raise HTTPException(status_code=404, detail="Not found")
+    return await _call(
+        client,
+        staff,
+        "POST",
+        f"/case-views/{code}/publish",
+        route="case_views.publish",
+        configurator=True,
     )
 
 

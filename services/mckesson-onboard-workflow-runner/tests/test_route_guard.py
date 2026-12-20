@@ -102,6 +102,16 @@ def test_the_event_door_admits_the_bff_and_the_event_source_and_nothing_else() -
     assert admitted == {"/events": ("bff-internal", "event-source")}
 
 
+def test_the_bounce_route_admits_only_the_customer_bff() -> None:
+    app = app_with()
+    admitted = {
+        path: declaration_of(handler).callers  # type: ignore[union-attr]
+        for path, handler in endpoints(app)
+        if path == "/invitation-bounces"
+    }
+    assert admitted == {"/invitation-bounces": ("bff-customer",)}
+
+
 def test_every_trusted_route_names_its_callers() -> None:
     app = app_with(console_api_enabled=True)
     unnamed = [

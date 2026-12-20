@@ -14,6 +14,7 @@ from typing import Annotated
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Header, Query, Request
 from mckesson_db.access import TenantScope, tenant_scope
+from mckesson_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.simulated import has_a_hin
@@ -36,7 +37,10 @@ from app.errors import ApiError
 from app.permissions import RUNNER
 from app.repository.view import ViewRepository
 from app.runtime.scheduled import deliver_due
+from app.temporal.client import load_labels, wake_case
 from app.tenant_code import tenant_code_for
+
+log = get_logger(__name__)
 
 # The Runner raises any event and moves the clock: administrators and the wf_runner role only. The
 # workflow definition is not here: /configurator needs configurator.access.
@@ -87,9 +91,11 @@ async def workflow(
     onboarding_id: uuid.UUID, session: Session, request: Request, scope: Scope
 ) -> WorkflowDetail:
     """Where the onboarding stands (each step) and which events it is waiting for."""
-    return await service.workflow_detail(
+    detail = await service.workflow_detail(
         ViewRepository(session), onboarding_id, request.app.state.rules, scope=scope
     )
+    detail.temporal_url = request.app.state.temporal_run_url(str(onboarding_id))
+    return detail
 
 
 @api.post("/cases/{onboarding_id}/trash")
@@ -124,6 +130,19 @@ async def move_time(
     delivered = await deliver_due(
         request.app.state.session_factory, request.app.state.action_factory, case_uid=onboarding_id
     )
+    client = request.app.state.temporal_client
+    if client is not None and moved:
+        # the workflow keeps a timer for each event at its old time: have it look again now
+        try:
+            labels = await load_labels(request.app.state.session_factory, str(onboarding_id))
+            await wake_case(client, request.app.state.temporal_settings, str(onboarding_id), labels)
+        except Exception as exc:
+            # the move is committed: report it, the bridge's next pass wakes the case
+            log.warning(
+                "workflow_wake_failed",
+                case_uid=str(onboarding_id),
+                error_type=type(exc).__name__,
+            )
     return {"events_moved": moved, "events_delivered": delivered}
 
 

@@ -65,9 +65,9 @@ cannot be deployed by accident. Fill them in when each environment exists; the `
 
 ```bash
 cd infra/devops/charts/onboarding
-helm lint . -f ../../values/values-internal-dev.yaml --set global.registry=example.azurecr.io --set global.imageTag=abc1234
+helm lint . -f ../../values/values-internal-dev.yaml --set global.registry=example.azurecr.io --set-string global.imageTag=abc1234
 helm template onboarding . -n onboard -f ../../values/values-internal-dev.yaml \
-  --set global.registry=example.azurecr.io --set global.imageTag=abc1234
+  --set global.registry=example.azurecr.io --set-string global.imageTag=abc1234
 ```
 
 ## Before the first deploy to the existing dev cluster

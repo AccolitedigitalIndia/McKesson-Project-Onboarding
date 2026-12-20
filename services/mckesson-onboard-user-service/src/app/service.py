@@ -18,7 +18,13 @@ from mckesson_logging import get_logger
 
 from app.audit import Stopwatch, changed_fields
 from app.errors import InactiveDaysRequiredError
-from app.repository import BounceOutcome, OktaEventResult, UserRepository
+from app.repository import (
+    BouncedInvitation,
+    BounceOutcome,
+    ContactMembership,
+    OktaEventResult,
+    UserRepository,
+)
 from app.schemas import InactiveUserReport, InactiveUserReportItem, UserCreate, UserOut
 
 log = get_logger(__name__)
@@ -109,6 +115,20 @@ class UserService:
     async def list_tenants(self, uids: list[uuid.UUID]) -> list[Tenant]:
         return await self._repo.list_tenants(uids)
 
+    async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
+        """``pending_approval`` -> ``invited`` (the first invitation is being sent). Idempotent."""
+        watch = Stopwatch()
+        user, changed = await self._repo.mark_invited(uid, actor)
+        if changed:  # a repeat call, or a user that was not pending, writes nothing
+            log.info(
+                "user_status_changed",
+                user_uid=uid,
+                old_status=UserStatus.PENDING_APPROVAL,
+                new_status=UserStatus.INVITED,
+                duration_ms=watch.ms,
+            )
+        return user
+
     async def tenant_uid_for_code(
         self,
         tenant_code: str,
@@ -159,6 +179,17 @@ class UserService:
                     actor_uid=actor,
                 )
         return removed
+
+    async def bounced_invitations(
+        self, limit: int, after: tuple[datetime, uuid.UUID] | None
+    ) -> list[BouncedInvitation]:
+        return await self._repo.bounced_invitations(limit, after)
+
+    async def display_names(self, uids: list[uuid.UUID]) -> list[tuple[uuid.UUID, str]]:
+        return await self._repo.display_names(uids)
+
+    async def contact_membership(self, uid: uuid.UUID) -> ContactMembership | None:
+        return await self._repo.contact_membership(uid)
 
     async def record_invitation_bounce(
         self,

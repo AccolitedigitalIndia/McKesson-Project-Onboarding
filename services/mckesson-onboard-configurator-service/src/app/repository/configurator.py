@@ -13,11 +13,14 @@ No function here does I/O other than SQL. Nothing is committed: the route commit
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from workflow_engine import step2_settings as step2
+from workflow_engine import task_clocks as taskclocks
 
 from app import sla_rules as slarules
 from app.constants import SYSTEM
@@ -155,6 +158,9 @@ SELECT jsonb_build_object(
   'document_names', (
     SELECT coalesce(jsonb_object_agg(dt.type_key, dt.name), '{}'::jsonb)
     FROM config.document_type dt),
+  'document_owners', (
+    SELECT coalesce(jsonb_object_agg(dt.type_key, dt.owner_role), '{}'::jsonb)
+    FROM config.document_type dt WHERE dt.owner_role IS NOT NULL),
   'calendars', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(
       'calendar', cal.calendar_key, 'time_zone', cal.time_zone,
@@ -755,12 +761,20 @@ class ConfiguratorRepository:
         await self._log(table, uid, "update", before, changes)
         return True
 
-    async def _log(self, table: str, row_uid: uuid.UUID, action: str, old: Any, new: Any) -> None:
+    async def _log(
+        self,
+        table: str,
+        row_uid: uuid.UUID,
+        action: str,
+        old: Any,
+        new: Any,
+        reason: str | None = None,
+    ) -> None:
         await self.session.execute(
             text(
                 "INSERT INTO config.config_change_log (created_by, table_name, row_uid, action, "
-                "old_values, new_values, txn_id) VALUES (:sys, :t, :r, :a, CAST(:o AS jsonb), "
-                "CAST(:n AS jsonb), txid_current())"
+                "old_values, new_values, txn_id, reason) VALUES (:sys, :t, :r, :a, "
+                "CAST(:o AS jsonb), CAST(:n AS jsonb), txid_current(), :why)"
             ),
             {
                 "sys": self.author,
@@ -769,8 +783,174 @@ class ConfiguratorRepository:
                 "a": action,
                 "o": json.dumps(old, default=str),
                 "n": json.dumps(new, default=str),
+                "why": reason,
             },
         )
+
+    # ------------------------------------------------------------------ Step 2 settings
+    async def current_version(self, workflow_key: str) -> tuple[uuid.UUID, int] | None:
+        """(the current published version's uid, its number), or None."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT v.uid, v.version_no FROM config.workflow_current_version cv "
+                    "JOIN config.workflow w ON w.uid = cv.workflow_uid "
+                    "JOIN config.workflow_version v ON v.uid = cv.workflow_version_uid "
+                    "WHERE w.workflow_key = :k"
+                ),
+                {"k": workflow_key},
+            )
+        ).first()
+        return (row[0], int(row[1])) if row else None
+
+    async def step2_timers(self, version_uid: uuid.UUID) -> dict[str, tuple[uuid.UUID, str]]:
+        """name (reach_out, lock_out) -> (action uid, its ``after``) in one version of S02."""
+        rows = await self.session.execute(
+            text(
+                "SELECT a.uid, a.params->>'event', a.params->>'after' "
+                "FROM config.workflow_step_action a "
+                "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid "
+                "WHERE s.workflow_version_uid = :v AND s.code = :code "
+                "AND a.action_type = 'schedule_event' AND a.params->>'event' = ANY(:events)"
+            ),
+            {
+                "v": version_uid,
+                "code": step2.STEP_CODE,
+                "events": list(step2.TIMER_EVENTS.values()),
+            },
+        )
+        by_event = {str(event): (uid, str(after)) for uid, event, after in rows}
+        return {
+            name: by_event[event] for name, event in step2.TIMER_EVENTS.items() if event in by_event
+        }
+
+    async def action_version(self, action_uid: uuid.UUID) -> uuid.UUID | None:
+        """The workflow version an action belongs to, or None."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT s.workflow_version_uid FROM config.workflow_step_action a "
+                    "JOIN config.workflow_step s ON s.uid = a.workflow_step_uid WHERE a.uid = :u"
+                ),
+                {"u": action_uid},
+            )
+        ).first()
+        return row[0] if row else None
+
+    async def set_timer(self, action_uid: uuid.UUID, after: str) -> bool:
+        """Change the ``after`` of one timer action (a draft only: the database refuses the rest).
+        Its other params stay as they are. Logged like any edit."""
+        row = (
+            await self.session.execute(
+                text("SELECT params FROM config.workflow_step_action WHERE uid = :u"),
+                {"u": action_uid},
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            return False
+        params = dict(_loads(row))
+        if params.get("after") == after:
+            return True
+        params["after"] = after
+        return await self.update("workflow_step_action", action_uid, {"params": params})
+
+    async def parameter(self, key: str) -> dict[str, Any] | None:
+        """One setting of the Provider Solutions scope, or None if nobody saved it yet."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT uid, value_text, unit, updated_at FROM config.config_parameter "
+                    "WHERE param_key = :k AND config_scope = :s"
+                ),
+                {"k": key, "s": step2.PARAMETER_SCOPE},
+            )
+        ).first()
+        if row is None:
+            return None
+        return {"uid": row[0], "value": str(row[1]), "unit": row[2], "updated_at": row[3]}
+
+    async def set_parameter(
+        self, key: str, value: str, unit: str | None, reason: str | None
+    ) -> None:
+        """Save a setting. The change log keeps the old value (and the person and the reason)."""
+        old = await self.parameter(key)
+        if old is None:
+            uid = (
+                await self.session.execute(
+                    text(
+                        "INSERT INTO config.config_parameter (created_by, updated_by, param_key, "
+                        "config_scope, value_text, unit) VALUES (:sys, :sys, :k, :s, :v, :u) "
+                        "RETURNING uid"
+                    ),
+                    {
+                        "sys": self.author,
+                        "k": key,
+                        "s": step2.PARAMETER_SCOPE,
+                        "v": value,
+                        "u": unit,
+                    },
+                )
+            ).scalar_one()
+            await self._log("config_parameter", uid, "insert", None, {"value": value}, reason)
+            return
+        await self.session.execute(
+            text(
+                "UPDATE config.config_parameter SET value_text = :v, unit = :u, updated_by = :sys "
+                "WHERE uid = :uid"
+            ),
+            {"v": value, "u": unit, "sys": self.author, "uid": old["uid"]},
+        )
+        await self._log(
+            "config_parameter",
+            old["uid"],
+            "update",
+            {"value": old["value"]},
+            {"value": value},
+            reason,
+        )
+
+    async def step2_history(self, limit: int = 50) -> list[dict[str, Any]]:
+        """The newest changes to the Step 2 settings: the two parameters and the two timers."""
+        rows = await self.session.execute(
+            text(
+                "SELECT l.created_at, l.table_name, l.action, l.old_values, l.new_values, "
+                "l.reason, l.created_by, p.param_key FROM config.config_change_log l "
+                "LEFT JOIN config.config_parameter p "
+                "ON l.table_name = 'config_parameter' AND p.uid = l.row_uid "
+                "WHERE (l.table_name = 'config_parameter' AND p.param_key = ANY(:keys)) "
+                "OR (l.table_name = 'workflow_step_action' "
+                "AND l.new_values->'params'->>'event' = ANY(:events)) "
+                "ORDER BY l.created_at DESC, l.uid LIMIT :n"
+            ),
+            {
+                "keys": [step2.LINK_LIFETIME_KEY, step2.SENDER_KEY],
+                "events": list(step2.TIMER_EVENTS.values()),
+                "n": limit,
+            },
+        )
+        out: list[dict[str, Any]] = []
+        for at, table, action, old, new, reason, by, key in rows:
+            old, new = _loads(old) or {}, _loads(new) or {}
+            if table == "config_parameter":
+                setting = key
+                before, after = old.get("value"), new.get("value")
+            else:
+                event = (new.get("params") or {}).get("event")
+                setting = next((n for n, e in step2.TIMER_EVENTS.items() if e == event), event)
+                before = (old.get("params") or {}).get("after")
+                after = (new.get("params") or {}).get("after")
+            out.append(
+                {
+                    "at": at,
+                    "setting": setting,
+                    "action": action,
+                    "old": before,
+                    "new": after,
+                    "reason": reason,
+                    "by": by,
+                }
+            )
+        return out
 
     # ------------------------------------------------------------------ SLA rules
     async def step_context(self, step_uid: uuid.UUID, lock: bool = False) -> tuple[str, str] | None:
@@ -1004,6 +1184,184 @@ class ConfiguratorRepository:
                 "WHERE workflow_step_uid = :s AND params->>'rule' = :n"
             ),
             {"s": step_uid, "n": name},
+        )
+
+    # ------------------------------------------------------------------ task clocks
+    async def _task_action(self, step_uid: uuid.UUID, position: int) -> dict[str, Any] | None:
+        found = (
+            await self.session.execute(
+                text(
+                    "SELECT action_type, fires_when, params FROM config.workflow_step_action "
+                    "WHERE workflow_step_uid = :s AND position = :p"
+                ),
+                {"s": step_uid, "p": position},
+            )
+        ).first()
+        if found is None:
+            return None
+        return {"action_type": found[0], "fires_when": found[1], "params": _loads(found[2])}
+
+    async def task_clocks(self, step_uid: uuid.UUID) -> dict[str, dict[str, Any]]:
+        """The task clocks of a step by name, read back from the actions they made."""
+        rows = (
+            await self.session.execute(
+                text(
+                    "SELECT position, action_type, params FROM config.workflow_step_action "
+                    "WHERE workflow_step_uid = :s AND (params ? 'clock_root' OR params ? 'clock') "
+                    "ORDER BY position"
+                ),
+                {"s": step_uid},
+            )
+        ).all()
+        made: dict[str, list[dict[str, Any]]] = {}
+        on_task: dict[str, int] = {}
+        for position, kind, params in rows:
+            params = _loads(params)
+            if "clock_root" in params:
+                made.setdefault(params["clock_root"], []).append(
+                    {"action_type": kind, "params": params}
+                )
+            elif kind == "create_task":
+                on_task[params["clock"]] = position
+        return {
+            root: taskclocks.read_back(acts, on_task[root])
+            for root, acts in made.items()
+            if root in on_task
+        }
+
+    async def task_clock_problems(
+        self, step_uid: uuid.UUID, clock: taskclocks.TaskClock, name: str | None = None
+    ) -> list[str]:
+        """What the clock names that does not exist or cannot take a clock: the task action, a
+        calendar."""
+        problems: list[str] = []
+        task = await self._task_action(step_uid, clock.task_position)
+        if task is None or task["action_type"] != "create_task":
+            problems.append(f"action {clock.task_position} of the step is not a create_task action")
+        elif "clock_root" in task["params"]:
+            problems.append("a clock cannot be put on a task that a clock made")
+        elif task["fires_when"] == "on_event" and task["params"].get("when") is None:
+            problems.append("the task is on_event but has no 'when': a clock needs a start")
+        if name is not None:
+            # a chain's levels are <name>, <name>_l1 ...: no other clock may use one of those names
+            for other in await self.task_clocks(step_uid):
+                if other != name and (
+                    re.fullmatch(re.escape(name) + r"_l\d+", other)
+                    or re.fullmatch(re.escape(other) + r"_l\d+", name)
+                ):
+                    problems.append(f"the clock name {name!r} collides with the clock {other!r}")
+        calendars: set[str] = set()
+        node: Any = clock
+        while node is not None:
+            if node.calendar:
+                calendars.add(node.calendar)
+            nxt = node.escalation.clock
+            node = nxt
+        for key in sorted(calendars):
+            found = (
+                await self.session.execute(
+                    text("SELECT 1 FROM config.calendar WHERE calendar_key = :k"), {"k": key}
+                )
+            ).first()
+            if found is None:
+                problems.append(f"no calendar {key!r}")
+        return problems
+
+    async def put_task_clock(
+        self, step_uid: uuid.UUID, step_code: str, root: str, clock: taskclocks.TaskClock
+    ) -> None:
+        """Save the clock: the task gets its ``clock`` name, the escalation actions are added after
+        the step's others (the old ones of this clock are removed first), and the event types are
+        registered. The caller has checked ``task_clock_problems`` and that the version is a
+        draft."""
+        before = (await self.task_clocks(step_uid)).get(root)
+        await self._remove_clock_actions(step_uid, root)
+        task = await self._task_action(step_uid, clock.task_position)
+        assert task is not None  # checked by the caller
+        spec = taskclocks.expand(step_code, root, clock, task)
+        await self.session.execute(
+            text(
+                "UPDATE config.workflow_step_action SET params = params || CAST(:p AS jsonb), "
+                "updated_by = :sys WHERE workflow_step_uid = :s AND position = :pos"
+            ),
+            {
+                "p": json.dumps(spec["task_params"]),
+                "sys": self.author,
+                "s": step_uid,
+                "pos": clock.task_position,
+            },
+        )
+        position = (
+            await self.session.execute(
+                text(
+                    "SELECT coalesce(max(position), 0) FROM config.workflow_step_action "
+                    "WHERE workflow_step_uid = :s"
+                ),
+                {"s": step_uid},
+            )
+        ).scalar_one()
+        for action in spec["actions"]:
+            position += 1
+            await self.session.execute(
+                text(
+                    "INSERT INTO config.workflow_step_action (created_by, updated_by, "
+                    "workflow_step_uid, position, fires_when, action_type, params) "
+                    "VALUES (:sys, :sys, :s, :p, :fw, :at, CAST(:params AS jsonb))"
+                ),
+                {
+                    "sys": self.author,
+                    "s": step_uid,
+                    "p": position,
+                    "fw": action["fires_when"],
+                    "at": action["action_type"],
+                    "params": json.dumps(action["params"]),
+                },
+            )
+        for event_type, description in taskclocks.events(step_code, root, clock):
+            await self.session.execute(
+                text(
+                    "INSERT INTO config.event_definition (created_by, updated_by, event_type, "
+                    "source_system, topic, correlation_path, status_path, statuses, description) "
+                    "VALUES (:sys, :sys, :e, 'workflow', NULL, '$.onboarding_id', NULL, "
+                    "CAST(NULL AS text[]), :d) "
+                    "ON CONFLICT (event_type) DO UPDATE SET description = EXCLUDED.description, "
+                    "updated_by = EXCLUDED.updated_by"
+                ),
+                {"sys": self.author, "e": event_type, "d": description},
+            )
+        await self._log(
+            "workflow_step_action",
+            step_uid,
+            "update" if before else "insert",
+            {root: before},
+            {root: clock.model_dump()},
+        )
+
+    async def delete_task_clock(self, step_uid: uuid.UUID, root: str) -> bool:
+        """Remove the clock: its actions go and the task loses its ``clock``. False if the step has
+        no such clock. The event types stay registered (one may already be scheduled)."""
+        before = (await self.task_clocks(step_uid)).get(root)
+        if before is None:
+            return False
+        await self._remove_clock_actions(step_uid, root)
+        await self._log("workflow_step_action", step_uid, "delete", {root: before}, None)
+        return True
+
+    async def _remove_clock_actions(self, step_uid: uuid.UUID, root: str) -> None:
+        await self.session.execute(
+            text(
+                "DELETE FROM config.workflow_step_action "
+                "WHERE workflow_step_uid = :s AND params->>'clock_root' = :n"
+            ),
+            {"s": step_uid, "n": root},
+        )
+        await self.session.execute(
+            text(
+                "UPDATE config.workflow_step_action SET params = params - 'clock', "
+                "updated_by = :sys WHERE workflow_step_uid = :s AND params->>'clock' = :n "
+                "AND NOT (params ? 'clock_root')"
+            ),
+            {"s": step_uid, "n": root, "sys": self.author},
         )
 
     # ------------------------------------------------------------------ approve, publish

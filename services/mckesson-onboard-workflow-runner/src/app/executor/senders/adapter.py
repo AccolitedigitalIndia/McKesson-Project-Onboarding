@@ -21,9 +21,11 @@ Nothing here logs the inputs or the answer: they hold personal data (ADR-0005).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
+from integration_core import IntegrationError
 from mckesson_db.workflow_constants import ActionType
 from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,6 +37,8 @@ from app.adapters.base import (
     AdapterOperation,
     HumanTask,
 )
+from app.adapters.catalog import load_policy
+from app.adapters.failures import timeout_error, to_executor_error
 from app.errors import ApiError, is_outage
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.identity import current as current_identity
@@ -65,7 +69,7 @@ _OUTCOMES = {
 }
 
 
-def _answer_text(operation_key: str, outcome: str, note: str = "") -> str:
+def answer_text(operation_key: str, outcome: str, note: str = "") -> str:
     """What the inbox says about an answer: which system, which call, and what it said
     (``HIBCC lookup answered: not found``), and what it was about if the operation says
     (``Onboarding record start values answered: done (values: address, legal_name)``). The event
@@ -83,9 +87,6 @@ class CallAdapterPayload(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=dict)
 
 
-# TODO(adapter): the executor does not enforce the operation's ``default_timeout`` or look at its
-# ``idempotent`` flag (both are in config.adapter_operation). A real client must time out, and a
-# call that is not idempotent (an account request, an invitation) must not be retried blindly.
 class CallAdapterSender(ActionSender):
     action_type = ActionType.CALL_ADAPTER
     payload_model = CallAdapterPayload
@@ -126,20 +127,49 @@ class CallAdapterSender(ActionSender):
         if ctx.item.tenant_uid not in tenants:
             raise PermanentFailure("the tenant of the onboarding does not exist")
         tenant_code = tenants[ctx.item.tenant_uid].code
+        # what the catalog says: whether the call may be repeated and how long it may take
+        policy = await load_policy(operation.key)
         adapter_ctx = AdapterContext(
             ctx.item.tenant_uid,
             tenant_code,
             ctx.item.onboarding_case_uid,
             ctx.session,
             ctx.item.idempotency_key,
+            policy.idempotent,
         )
-        if ctx.services.adapters.manual and operation.response_event is not None:
+        manual = ctx.services.adapters.manual and not ctx.services.adapters.is_live(operation.key)
+        if manual and operation.response_event is not None:
             human = operation.human_task(adapter_ctx)
             if human is not None:
                 await self._raise_human_task(ctx, operation, human)
                 return
         began = time.monotonic()
-        result = await operation.call(adapter_ctx)
+        try:
+            # None (no catalog timeout): the caller's send timeout still ends the call, because
+            # outbox.send_one wraps every send in asyncio.timeout(send_timeout_seconds)
+            async with asyncio.timeout(policy.timeout_seconds):
+                result = await operation.call(adapter_ctx)
+        except IntegrationError as exc:
+            log.warning(
+                "adapter_call_failed",
+                operation=operation.key,
+                error_type=type(exc).__name__,
+                code=exc.code,
+                status_code=exc.status_code,
+                idempotent=policy.idempotent,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                duration_ms=round((time.monotonic() - began) * 1000, 2),
+            )
+            raise to_executor_error(exc, idempotent=policy.idempotent) from None
+        except TimeoutError:
+            log.warning(
+                "adapter_call_timed_out",
+                operation=operation.key,
+                timeout_seconds=policy.timeout_seconds,
+                idempotent=policy.idempotent,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            )
+            raise timeout_error(idempotent=policy.idempotent) from None
         log.info(
             "adapter_called",
             operation=operation.key,
@@ -165,7 +195,7 @@ class CallAdapterSender(ActionSender):
                 ctx.services.event_actions,
                 commit=False,
                 caller_kind="system",
-                description=_answer_text(operation.key, result.outcome, result.note),
+                description=answer_text(operation.key, result.outcome, result.note),
             )
         except ApiError as exc:
             if is_outage(exc):

@@ -232,7 +232,7 @@ describe("the dev/QA password page (/login/ba)", () => {
     await submitForm();
 
     expect(container.textContent).toContain(PASSWORD_LOGIN.failed);
-    expect(document.getElementById("dob")).toBeNull();
+    expect(document.getElementById("answer1")).toBeNull();
   });
 
   it("ignores a failure for an address that is no longer the one typed", async () => {
@@ -288,7 +288,7 @@ describe("the dev/QA password page (/login/ba)", () => {
 
     expect(container.textContent).toContain(PASSWORD_LOGIN.noAccount);
     expect(document.getElementById("password")).toBeNull();
-    expect(document.getElementById("dob")).toBeNull();
+    expect(document.getElementById("answer1")).toBeNull();
   });
 
   it("shows the button for a well-formed address and looks it up once the typing stops", async () => {
@@ -322,17 +322,16 @@ describe("the dev/QA password page (/login/ba)", () => {
       await renderAt("/login/ba");
       type("email", "a@example.com");
       await submitForm();
-      expect(document.getElementById("dob")).not.toBeNull();
+      expect(document.getElementById("answer1")).not.toBeNull();
     }
     function fillSetup(password = "a brand new password", repeat = password) {
-      type("dob", "1990-04-02");
       type("answer1", "Rex");
       type("answer2", "Lisbon");
       type("new-password", password);
       type("repeat-password", repeat);
     }
 
-    it("asks for the date of birth, the two questions and the new password twice", async () => {
+    it("asks for the two questions and the new password twice, and not for a date of birth", async () => {
       server((url) => (url === "/auth/password/status" ? json(200, NO_PASSWORD) : undefined));
       await toSetup();
 
@@ -340,9 +339,10 @@ describe("the dev/QA password page (/login/ba)", () => {
       expect(container.textContent).toContain("First pet?");
       expect(container.textContent).toContain("First city?");
       expect(document.getElementById("repeat-password")).not.toBeNull();
+      expect(document.getElementById("dob")).toBeNull();
     });
 
-    it("drops the date and the answers as soon as the password is set, before the sign-in ends", async () => {
+    it("drops the answers as soon as the password is set, before the sign-in ends", async () => {
       server((url) =>
         url === "/auth/password/status"
           ? json(200, NO_PASSWORD)
@@ -360,7 +360,7 @@ describe("the dev/QA password page (/login/ba)", () => {
       });
 
       expect(postedTo("/auth/password/login")).toHaveLength(1);
-      for (const id of ["dob", "answer1", "answer2", "new-password", "repeat-password"]) {
+      for (const id of ["answer1", "answer2", "new-password", "repeat-password"]) {
         expect((document.getElementById(id) as HTMLInputElement).value).toBe("");
       }
     });
@@ -379,7 +379,6 @@ describe("the dev/QA password page (/login/ba)", () => {
 
       expect(JSON.parse(String(postedTo("/auth/password/set-password")[0]?.body))).toEqual({
         email: "a@example.com",
-        dob: "1990-04-02",
         answer_1: "Rex",
         answer_2: "Lisbon",
         password: "a brand new password",
@@ -408,18 +407,13 @@ describe("the dev/QA password page (/login/ba)", () => {
       expect(postedTo("/auth/password/set-password")).toHaveLength(1);
     });
 
-    it("says what is missing, without calling the server, when the date or an answer is empty", async () => {
+    it("says what is missing, without calling the server, when an answer is empty", async () => {
       server((url) => (url === "/auth/password/status" ? json(200, NO_PASSWORD) : undefined));
       await toSetup();
       type("answer1", "Rex");
-      type("answer2", "Lisbon");
+      type("answer2", "  ");
       type("new-password", "a brand new password");
       type("repeat-password", "a brand new password");
-      await submitForm(); // no date: a half-typed date box gives an empty value
-      expect(container.textContent).toContain(PASSWORD_LOGIN.dobMissing);
-
-      type("dob", "1990-04-02");
-      type("answer2", "  ");
       await submitForm();
       expect(container.textContent).toContain(PASSWORD_LOGIN.answersMissing);
       expect(postedTo("/auth/password/set-password")).toHaveLength(0);

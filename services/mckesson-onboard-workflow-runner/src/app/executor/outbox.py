@@ -50,18 +50,21 @@ from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.adapters.base import AdapterError
 from app.channels import INBOX_CHANNEL, OUTBOX_CHANNEL
 from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
-from app.errors import OUTAGE_GIVE_UP_SECONDS, is_outage, next_outage_note, outage_delay
-from app.executor.base import OutboxItem, PermanentFailure, SendContext
+from app.errors import OUTAGE_GIVE_UP_SECONDS, ApiError, is_outage, next_outage_note, outage_delay
+from app.executor.base import OutboxItem, PermanentFailure, SendContext, VendorFailure
 from app.executor.factory import SenderFactory
+from app.executor.senders.adapter import answer_text
 from app.executor.services import ExecutorServices
 from app.identity import IdentityUnavailable
-from app.repository.intake import SYSTEM
+from app.repository.intake import SYSTEM, IntakeRepository
 from app.repository.parameters import whole_number
 from app.repository.tasks import TaskRepository
-from app.runtime.inbox_signal import InboxSignal
+from app.runtime.intake import accept_event
+from app.schemas import EventIn, Subject
 
 log = get_logger(__name__)
 
@@ -150,6 +153,39 @@ async def claim_next(
     )
 
 
+async def claim_one(
+    session: AsyncSession, uid: uuid.UUID, worker: str, claim_timeout_seconds: int
+) -> OutboxItem | None:
+    """Take this one row, for the Temporal ``execute_action`` activity, or None if it cannot be
+    taken (it is gone, already finished, or being sent by someone whose claim has not expired).
+
+    Unlike ``claim_next`` it does not look at ``next_attempt_at``: when Temporal runs the action it
+    decides when (its retry back-off), not the row. Commits nothing."""
+    row = (
+        await session.execute(
+            text(
+                "SELECT uid, tenant_uid, onboarding_case_uid, workflow_step_instance_uid, "
+                "action_type, payload, retry_count, idempotency_key FROM runtime.outbox_action "
+                "WHERE uid = :u AND (status IN ('pending', 'failed') OR (status = 'processing' "
+                "AND claimed_at < now() - make_interval(secs => :stale))) "
+                "FOR UPDATE SKIP LOCKED"
+            ),
+            {"u": uid, "stale": claim_timeout_seconds},
+        )
+    ).first()
+    if row is None:
+        return None
+    await session.execute(
+        text(
+            "UPDATE runtime.outbox_action SET status = 'processing', claimed_at = now(), "
+            "claimed_by = :w, updated_by = :sys WHERE uid = :u"
+        ),
+        {"w": worker, "sys": SYSTEM, "u": uid},
+    )
+    payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
+    return OutboxItem(row[0], row[1], row[2], row[3], row[4], payload, row[6], row[7])
+
+
 async def _mark_done(session: AsyncSession, uid: uuid.UUID) -> None:
     await session.execute(
         text(
@@ -187,7 +223,12 @@ async def _defer(
 
 
 async def _record_failure(
-    sessions: Sessions, item: OutboxItem, error_type: str, permanent: bool
+    sessions: Sessions,
+    item: OutboxItem,
+    error_type: str,
+    permanent: bool,
+    services: ExecutorServices | None = None,
+    vendor_failure: bool = False,
 ) -> str:
     """Count the failed attempt in a new transaction. Returns ``failed`` or ``dead_letter``.
 
@@ -197,7 +238,11 @@ async def _record_failure(
     error of those two steps: each runs in a savepoint and never rolls the recording back, or the
     row would stay ``processing`` until its claim goes stale and never reach ``dead_letter``. A
     staff task left out here is made later by ``raise_missing_staff_tasks`` (the executor's scan
-    runs it), since a row that reached ``dead_letter`` is never sent again by itself."""
+    runs it), since a row that reached ``dead_letter`` is never sent again by itself.
+
+    ``vendor_failure``: the outside system could not do it (not a mistake in our own data or
+    configuration). When such a call is dead-lettered, the onboarding is told with an ``error``
+    answer, so its rules can raise the task for the team lead."""
     async with sessions() as session:
         attempts = item.retry_count + 1
         # a failure is recorded even when the configurator-service is down: the defaults apply
@@ -237,6 +282,8 @@ async def _record_failure(
         )
         if dead:
             await _after_dead_letter(session, item, error_type)
+            if vendor_failure and services is not None:
+                await _raise_failure_answer(session, item, services)
         await session.commit()
         return "dead_letter" if dead else "failed"
 
@@ -267,6 +314,24 @@ async def _after_dead_letter(session: AsyncSession, item: OutboxItem, error_type
                     error=type(exc).__name__,
                     outbox_action_uid=str(item.uid),
                 )
+
+
+async def run_missing_staff_tasks(
+    sessions: Sessions, stop: asyncio.Event, every_seconds: float
+) -> None:
+    """The timer loop of the sweep below (Temporal runs the sends, nothing else calls it): one pass
+    every ``every_seconds`` until ``stop`` is set. A failed pass is logged and tried again."""
+    while not stop.is_set():
+        try:
+            made = await raise_missing_staff_tasks(sessions)
+            if made:
+                log.info("missing_staff_tasks_raised", count=made)
+        except Exception:
+            log.exception("missing_staff_tasks_sweep_failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=every_seconds)
+        except TimeoutError:
+            pass
 
 
 async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
@@ -321,6 +386,52 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
     if made:
         log.info("staff_tasks_swept", made=made)
     return made
+
+
+async def _raise_failure_answer(
+    session: AsyncSession, item: OutboxItem, services: ExecutorServices
+) -> None:
+    """A lookup that failed for good answers ``error`` with its failure field set (``npi_failed``),
+    through the same door as a real answer. The workflow's rules take it from there: the case is not
+    stopped, and a task tells the team lead. An operation whose failure the workflow does not model
+    answers nothing. The answer is never allowed to stop the failure being recorded."""
+    if item.action_type != "call_adapter":
+        return
+    operation = str(item.payload.get("operation", ""))
+    modelled = services.adapters.failure_answer(operation)
+    if modelled is None:
+        return
+    event_type, failed_field = modelled
+    try:
+        async with session.begin_nested():  # a refused answer leaves nothing behind
+            await accept_event(
+                IntakeRepository(session),
+                EventIn(
+                    event_type=event_type,
+                    dedupe_key=f"adapter:{item.uid}:failed",
+                    subject=Subject(onboarding_id=item.onboarding_case_uid),
+                    status="error",
+                    values={failed_field: True},
+                ),
+                services.event_actions,
+                commit=False,
+                description=answer_text(operation, "error"),
+            )
+    except Exception as exc:  # the savepoint isolates it; the failure must still be recorded
+        log.warning(
+            "adapter_failure_not_answered",
+            operation=operation,
+            error_class=type(exc).__name__,
+            code=exc.code if isinstance(exc, ApiError) else None,
+            outbox_action_uid=str(item.uid),
+        )
+        return
+    log.info(
+        "adapter_failure_answered",
+        operation=operation,
+        outbox_action_uid=str(item.uid),
+        onboarding_case_uid=str(item.onboarding_case_uid),
+    )
 
 
 _ACTION_NAMES = {
@@ -568,7 +679,12 @@ async def execute_one(
             # a failure after the give-up time keeps the note (the time of the first outage), so
             # the next outage counts too; any other failure ends the run (plain error type)
             outcome = await _record_failure(
-                sessions, item, note if is_outage(exc) else error_type, permanent
+                sessions,
+                item,
+                note if is_outage(exc) else error_type,
+                permanent,
+                services,
+                vendor_failure=isinstance(exc, AdapterError | VendorFailure),
             )
             (log.error if outcome == "dead_letter" else log.warning)(
                 "action_send_failed",
@@ -627,51 +743,3 @@ async def scan_outbox(
         else:
             result.dead += 1
     return result
-
-
-async def run_executor(
-    signal: InboxSignal,
-    sessions: Sessions,
-    factory: SenderFactory,
-    services: ExecutorServices | None = None,
-    *,
-    fallback_seconds: float,
-    claim_timeout_seconds: int = DEFAULT_CLAIM_TIMEOUT_SECONDS,
-    send_timeout_seconds: float = DEFAULT_SEND_TIMEOUT_SECONDS,
-    stop: asyncio.Event,
-) -> None:
-    """Scan, then wait for a signal (or the fallback timer), until ``stop`` is set.
-
-    The first scan runs at once, so rows queued while the service was down are found.
-    """
-    log.info("action_executor_started", fallback_seconds=fallback_seconds)
-    reason = "start"
-    while not stop.is_set():
-        began = time.monotonic()
-        try:
-            result = await scan_outbox(
-                sessions,
-                factory,
-                services,
-                claim_timeout_seconds=claim_timeout_seconds,
-                send_timeout_seconds=send_timeout_seconds,
-            )
-        except Exception:
-            # the scan itself (not one send) failed: the database is unreachable, most likely
-            log.exception("outbox_scan_failed")
-        else:
-            (log.info if result.uids else log.debug)(
-                "outbox_scanned",
-                reason=reason,
-                sent=result.sent,
-                retried=result.retried,
-                dead=result.dead,
-                duration_ms=round((time.monotonic() - began) * 1000, 2),
-            )
-        try:
-            await raise_missing_staff_tasks(sessions)
-        except Exception:
-            log.exception("staff_task_sweep_failed")
-        signalled = await signal.wait(fallback_seconds)
-        reason = "signal" if signalled else "timer"
-    log.info("action_executor_stopped")

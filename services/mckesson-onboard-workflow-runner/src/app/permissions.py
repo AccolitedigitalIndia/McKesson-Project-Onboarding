@@ -11,3 +11,5 @@ RETRY = ("task.reassign", "validation.override")
 # and for the system.wf_runner role. WFRUNNER_0001 creates that permission in dev and QA only.
 # The staff API lists the same two codes (RUNNER_PERMISSIONS, routes/wf_runner.py): keep equal.
 RUNNER = ("roles.manage", "wf_runner.access")
+# Edit and publish the department case views: the administrator's permission (as for the Runner).
+CASE_VIEW_MANAGE = ("roles.manage",)

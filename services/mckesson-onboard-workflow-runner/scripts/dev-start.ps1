@@ -15,19 +15,18 @@
     WORKFLOW_RUNNER_TOKENS       built from it: {"bff-internal": <it>, "event-source": a dev key}
     WORKER_CONSOLE_API           true   the console APIs (/cases, /inbox, ...) for web-internal
     ENVIRONMENT                  local  the Runner is refused in any other environment
-    WORKER_CONSUMER_ENABLED      true   the Postgres listener and the controller
-    WORKER_EXECUTOR_ENABLED      true   the action executor (sends the queued actions)
+    WORKER_ENGINE                temporal   the workflows (evaluation, sends, timers). Needs a Temporal server at
+                                            TEMPORAL_ADDRESS (localhost:7233): run `temporal server start-dev`
     WORKER_ADAPTERS              manual      each lookup and check raises a task for you to answer (simulated: answers itself; off: none)
     WORKER_RULES                 mock        a few rules answer from a mock, see README (off: none)
 
-  Use -NoConsumer to leave the controller off, -NoExecutor to leave the action executor off. The output goes to
+  Use -NoTemporal to serve only the HTTP side (no workflows run, nothing is evaluated or sent). The output goes to
   logs/worker-dev.log (git-ignored); the script waits until the worker answers /ready.
 #>
 [CmdletBinding()]
 param(
     [int]$Port = 8004,
-    [switch]$NoConsumer,
-    [switch]$NoExecutor,
+    [switch]$NoTemporal,
     [int]$WaitSeconds = 40
 )
 
@@ -58,19 +57,15 @@ if (-not $env:USER_SERVICE_URL) { $env:USER_SERVICE_URL = 'http://localhost:8003
 if (-not $env:USER_SERVICE_TOKEN) { $env:USER_SERVICE_TOKEN = 'dev-runner-user-service-0123456789' }
 if (-not $env:CONFIGURATOR_SERVICE_URL) { $env:CONFIGURATOR_SERVICE_URL = 'http://localhost:8010' }
 if (-not $env:CONFIGURATOR_SERVICE_TOKEN) { $env:CONFIGURATOR_SERVICE_TOKEN = 'dev-runner-configurator-0123456789' }
-if ($NoConsumer) {
-    $env:WORKER_CONSUMER_ENABLED = 'false'
-} elseif (-not $env:WORKER_CONSUMER_ENABLED) {
-    $env:WORKER_CONSUMER_ENABLED = 'true'
+if ($NoTemporal) {
+    Remove-Item Env:WORKER_ENGINE -ErrorAction SilentlyContinue
+    Remove-Item Env:WORKER_TEMPORAL_ENABLED -ErrorAction SilentlyContinue
+} elseif (-not $env:WORKER_ENGINE) {
+    $env:WORKER_ENGINE = 'temporal'
 }
 
 if (-not $env:WORKER_ADAPTERS) { $env:WORKER_ADAPTERS = 'manual' }
 if (-not $env:WORKER_RULES) { $env:WORKER_RULES = 'mock' }
-if ($NoExecutor) {
-    $env:WORKER_EXECUTOR_ENABLED = 'false'
-} elseif (-not $env:WORKER_EXECUTOR_ENABLED) {
-    $env:WORKER_EXECUTOR_ENABLED = 'true'
-}
 
 $logs = Join-Path $repo 'logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
@@ -98,8 +93,7 @@ if (-not $ready) {
 }
 
 Write-Host "workflow-runner is running on port $Port (database: $((($env:DATABASE_URL -split '/')[-1]) -replace '\?.*',''))"
-Write-Host "  consumer : $env:WORKER_CONSUMER_ENABLED"
-Write-Host "  executor : $env:WORKER_EXECUTOR_ENABLED (adapters: $env:WORKER_ADAPTERS, rules: $env:WORKER_RULES)"
+Write-Host "  engine   : $(if ($env:WORKER_ENGINE) { $env:WORKER_ENGINE } else { 'none (HTTP only)' }) (adapters: $env:WORKER_ADAPTERS, rules: $env:WORKER_RULES)"
 Write-Host "  console  : web-internal /internal/admin/console (needs bff-internal with WF_RUNNER_UI=true; the runner serves no page)"
 Write-Host "  api      : http://localhost:$Port (X-Service-Token: $env:WORKFLOW_RUNNER_TOKEN)"
 Write-Host "  log      : $out"

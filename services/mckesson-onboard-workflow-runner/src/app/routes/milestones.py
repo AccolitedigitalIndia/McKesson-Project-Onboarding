@@ -32,11 +32,12 @@ from workflow_engine.steps import derive_steps
 from app.callers import BFF_INTERNAL
 from app.config_client import current as current_catalog
 from app.db import get_session
-from app.deps import needs_any, required_scope
+from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
 from app.permissions import VIEW
 from app.repository.intake import IntakeRepository
 from app.repository.view import ViewRepository
+from app.visibility import build_viewer, case_visible
 
 log = get_logger(__name__)
 router = APIRouter(tags=["milestones"])
@@ -72,14 +73,22 @@ class HandoffReadiness(BaseModel):
 )
 @trusted_service_for(BFF_INTERNAL)
 async def handoff_readiness(
-    onboarding_id: uuid.UUID, session: Session, scope: Scope
+    onboarding_id: uuid.UUID,
+    session: Session,
+    scope: Scope,
+    person: Annotated[Actor | None, Depends(needs_any(*VIEW))],
 ) -> HandoffReadiness:
     started = time.perf_counter()
     owner = await IntakeRepository(session).case_owner(onboarding_id)
-    if owner is None or not scope.allows(owner):
+    viewer = await build_viewer(session, person, scope)
+    if (
+        owner is None
+        or not scope.allows(owner)
+        or not await case_visible(session, onboarding_id, viewer)
+    ):
         if owner is not None:
             log.warning(
-                "access_denied", reason="case_out_of_scope", onboarding_id=str(onboarding_id)
+                "access_denied", reason="case_not_visible", onboarding_id=str(onboarding_id)
             )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     view = ViewRepository(session)

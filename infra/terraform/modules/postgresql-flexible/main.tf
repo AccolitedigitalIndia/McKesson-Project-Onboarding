@@ -57,6 +57,16 @@ resource "azurerm_postgresql_flexible_server" "this" {
   }
 }
 
+# The extensions the server allows (parameter azure.extensions). A database can only run CREATE EXTENSION for one of
+# these. Not set (null) leaves the parameter alone.
+resource "azurerm_postgresql_flexible_server_configuration" "extensions" {
+  count = var.allowed_extensions == null ? 0 : 1
+
+  name      = "azure.extensions"
+  server_id = azurerm_postgresql_flexible_server.this.id
+  value     = join(",", var.allowed_extensions)
+}
+
 resource "azurerm_postgresql_flexible_server_database" "this" {
   for_each = var.databases
 
