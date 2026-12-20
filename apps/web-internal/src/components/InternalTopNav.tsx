@@ -2,10 +2,11 @@ import { STAFF_ROLE_LABELS, type StaffRole } from "@mckesson/api-types";
 import { AppHeader } from "@mckesson/ui";
 import { useNavigate } from "@tanstack/react-router";
 import { authProvider } from "../auth";
-import { ADMIN_SETTINGS, SIGN_OUT } from "../content/staffCopy";
+import { ADMIN_SETTINGS, SIGN_OUT, TEST_CONSOLE } from "../content/staffCopy";
 import { useHeaderNotifications } from "../features/notifications/useHeaderNotifications";
 import { useAccountSummary } from "../hooks/useAccountSummary";
 import { canUseWfConsole, hasRole, STAFF_ROLES, useAccess } from "../lib/access";
+import { wfConsoleEnabled } from "../lib/consoleFlag";
 
 // The staff app's signed-in header: the design system's AppHeader on Blue · 10 (Figma
 // "UI – Dashboard" Nav, 2326:59112): the logo, the notifications bell and the account. The
@@ -20,8 +21,8 @@ export function InternalTopNav({ role }: { role?: StaffRole } = {}) {
   const notifications = useHeaderNotifications(role ?? null);
   const access = useAccess();
   const isAdmin = access !== undefined && hasRole(access, STAFF_ROLES.admin);
-  // The Workflow Test Console (dev and QA): only for staff who may use it; the server re-checks.
-  const showConsole = access !== undefined && canUseWfConsole(access);
+  // The Workflow Test Console (dev and QA builds, VITE_WF_CONSOLE=true): only for staff who may use it; the server re-checks.
+  const showConsole = wfConsoleEnabled() && access !== undefined && canUseWfConsole(access);
   return (
     <AppHeader
       tone="tinted"
@@ -42,7 +43,7 @@ export function InternalTopNav({ role }: { role?: StaffRole } = {}) {
               ...(showConsole
                 ? [
                     {
-                      label: "Test console",
+                      label: TEST_CONSOLE,
                       onSelect: () => void navigate({ to: "/internal/admin/console" }),
                     },
                   ]

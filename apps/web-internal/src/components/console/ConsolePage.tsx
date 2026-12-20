@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAccess } from "../../lib/useAccess";
 import {
+  ConsoleError,
   ConsoleSubjectContext,
   isNotEnabled,
   isRefused,
@@ -18,9 +19,14 @@ import { StartTab } from "./StartTab";
 import { WorkflowsTab } from "./WorkflowsTab";
 import { Card, ConsoleButton, Muted, errorText } from "./consoleParts";
 
+/** The reference of the error envelope, for support to find the log line by. */
+const referenceOf = (error: unknown): string | undefined =>
+  error instanceof ConsoleError ? error.reference : undefined;
+
 /** Where the console is off (the BFF or the runner answers 404), or refused: say so plainly. */
 function Unavailable({ error }: { error: unknown }) {
   const refused = isRefused(error);
+  const reference = referenceOf(error);
   return (
     <Card title="Workflow Test Console">
       <div role="alert">
@@ -38,6 +44,9 @@ function Unavailable({ error }: { error: unknown }) {
         ) : (
           <Muted>{`The runner could not be reached: ${errorText(error)}`}</Muted>
         )}
+        {reference !== undefined && !isNotEnabled(error) && !isUnauthorized(error) ? (
+          <Muted>{`Reference: ${reference}`}</Muted>
+        ) : null}
       </div>
     </Card>
   );
@@ -91,6 +100,9 @@ function ConsoleScreen() {
             {probe.isError ? (
               <div role="alert" className="mb-4 flex flex-wrap items-center gap-3">
                 <Muted>{`The runner could not be reached: ${errorText(probe.error)}`}</Muted>
+                {referenceOf(probe.error) !== undefined ? (
+                  <Muted>{`Reference: ${referenceOf(probe.error)}`}</Muted>
+                ) : null}
                 <ConsoleButton onClick={() => void probe.refetch()}>Try again</ConsoleButton>
               </div>
             ) : null}

@@ -150,7 +150,7 @@ export function buildStartEvent(startEventType: string | null, form: StartForm):
   const npi = form.npi.trim();
   if (!npi) {
     throw new StartFormError(
-      "The organization NPI is required: step S02 looks the organization up by it and cannot finish without it.",
+      "The organization NPI is required: step S01 looks the organization up by it and cannot finish without it.",
     );
   }
   const code = form.customerCode.trim();
@@ -167,7 +167,7 @@ export function buildStartEvent(startEventType: string | null, form: StartForm):
     contact: { email: form.contactEmail.trim() },
     values,
     accounts: startAccounts(form.customerName, form.sites),
-    identifiers: { npi }, // kept unverified until S02 looks it up
+    identifiers: { npi }, // kept unverified until S01 looks it up
   };
 }
 
