@@ -74,8 +74,13 @@ class OnboardingCase(RuntimeStandardColumns, RuntimeBase):
 class Task(RuntimeStandardColumns, RuntimeBase):
     """One piece of work the workflow asks a person (or a simulated system) to do on a case.
 
-    ``for_role`` / ``for_user_type`` say who may take it; ``assigned_to`` is the person who has it
+    ``for_role`` / ``for_user_type`` say who may take it; ``for_user_uid`` is the person who has it
     (NULL: nobody yet). ``outcome`` and the completion fields are set when it is done.
+
+    Two assignee columns exist: ``for_user_uid`` (WFE_0010) is the one the workflow runner reads and
+    writes, and the one to use; ``assigned_to`` (WFE_0001, with its ``task_assigned`` index and the
+    ``task_assigned_ck`` check) is legacy: nothing writes it, so every task looks unassigned there.
+    Do not query it. Dropping it is a separate migration (review DB-2).
     """
 
     __tablename__ = "task"
