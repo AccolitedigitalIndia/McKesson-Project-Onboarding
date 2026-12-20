@@ -41,10 +41,11 @@ Grep for `Traceback|IdentityUnavailable|ConfigUnavailable|RuntimeError|ERROR`.
 ## 3. Synced secrets (the usual silent failure)
 
 The Secrets Store CSI driver creates `<service>-env` when a pod first mounts it and never updates it afterwards (no rotation), and the old pod of a rolling
-update keeps it alive. So a **new key** or a **changed value** in Key Vault does not reach the pod. Check the key names of each `<service>-env`
-(`kubectl get secret X -o json | grep -oE '"[A-Z_0-9]+": "'`) against the chart's `values-*.yaml` `secrets:` lists. The pipeline step deletes a secret that
-lacks a **key**; it does **not** see a changed **value**: after changing a value in Key Vault, delete that service's `<service>-env` secret and restart its
-deployment (ask first).
+update keeps it alive. So a new key or a changed value in Key Vault does not reach a pod by itself. The pipeline step *Synced secrets with every key*
+(`releases.sh <env> refresh-synced-secrets`) deletes every synced secret the releases use before the Helm releases, so the new pods recreate them from Key
+Vault's current keys and values. Check that the step ran and what it deleted (`::notice::deleting secret ...`). Then check the key names of each
+`<service>-env` (`kubectl get secret X -o json | grep -oE '"[A-Z_0-9]+": "'`) against the `secrets:` lists in `values-*.yaml`. If the step is missing
+(older pipeline) or a value changed between deploys, delete that service's `<service>-env` secret and restart its deployment (ask first).
 
 ## 4. Service-to-service keys
 
