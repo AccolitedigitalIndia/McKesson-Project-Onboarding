@@ -7,6 +7,10 @@
 #   releases.sh <env> services         JSON array of the services every release enables (what images are needed)
 #   releases.sh <env> deploy-extra     helm upgrade --install every EXTRA release, all at once (needs REGISTRY, TAG,
 #                                      NAMESPACE, a kubeconfig); the main release is deployed by deploy.yml itself
+#   releases.sh <env> refresh-synced-secrets
+#                                      delete a synced Kubernetes env secret that lacks a key the releases will now provide
+#                                      (REFRESH_DRY_RUN=true only prints). Run BEFORE the helm upgrades. Needs NAMESPACE, a
+#                                      kubeconfig, yq and jq. Why: see the mode below
 #   releases.sh <env> temporal-deploy  install or upgrade the Temporal server (TEMPORAL_* in the .conf; nothing when
 #                                      TEMPORAL_VALUES is empty). Needs NAMESPACE and a kubeconfig
 #   releases.sh <env> temporal-check   the Temporal pods are ready, the Temporal namespace exists, and the runner
@@ -19,7 +23,7 @@
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-  echo "usage: $0 <env> render|services|deploy-extra|temporal-deploy|temporal-check" >&2
+  echo "usage: $0 <env> render|services|deploy-extra|refresh-synced-secrets|temporal-deploy|temporal-check" >&2
   exit 2
 fi
 env=$1 mode=$2
@@ -147,6 +151,50 @@ case "$mode" in
     exit "$failed"
     ;;
 
+  refresh-synced-secrets)
+    # The Secrets Store CSI driver creates a synced Kubernetes secret (the <service>-env secrets, `envFrom` of the pods)
+    # when a pod mounts it and does NOT add keys to one that already exists, and while the old pod of a rolling update
+    # runs it keeps that secret alive. A release that adds a secret to a service therefore starts its new pod without the
+    # variable (the workflow runner crash-looped on "USER_SERVICE_TOKEN is required"; the staff API ran without
+    # CONFIGURATOR_SERVICE_TOKEN and answered 503). So, before the releases, compare the keys each release's
+    # SecretProviderClass will sync with the keys the cluster secret has, and delete a secret that lacks one: the new pod's
+    # mount then creates it again, complete. A running pod keeps the environment it already loaded. Nothing is deleted
+    # when no key is missing, or when the secret does not exist yet (first install).
+    : "${NAMESPACE:?}"
+    expected=$(mktemp)
+    trap 'rm -f "$expected"' EXIT
+    while read -r name files; do
+      # shellcheck disable=SC2086
+      mapfile -t flags < <(file_flags $files)
+      helm template "$name" "$chart" -n "$NAMESPACE" "${flags[@]}" \
+        --set global.registry=example.azurecr.io --set-string global.imageTag=0000000 </dev/null |
+        yq eval-all -N 'select(.kind == "SecretProviderClass") | .spec.secretObjects[] | .secretName as $s | .data[] | $s + " " + .key' - \
+          >>"$expected"
+    done < <(releases)
+    sort -u "$expected" -o "$expected"
+    status=0
+    for secret in $(cut -d' ' -f1 "$expected" | sort -u); do
+      if ! json=$(kubectl -n "$NAMESPACE" get secret "$secret" -o json 2>/dev/null); then
+        echo "ok: secret $secret does not exist yet (the first pod that mounts it creates it)"
+        continue
+      fi
+      have=$(jq -r '(.data // {}) | keys[]' <<<"$json")
+      missing=""
+      while read -r key; do
+        grep -qx -- "$key" <<<"$have" || missing="$missing $key"
+      done < <(grep "^$secret " "$expected" | cut -d' ' -f2)
+      if [ -z "$missing" ]; then
+        echo "ok: secret $secret has every key its releases sync"
+      elif [ "${REFRESH_DRY_RUN:-false}" = true ]; then
+        echo "::warning::secret $secret lacks:$missing (dry run: not deleted)"
+      else
+        echo "::notice::secret $secret lacks:$missing: deleting it, the next pod that mounts it creates it complete"
+        kubectl -n "$NAMESPACE" delete secret "$secret" --wait=true || status=1
+      fi
+    done
+    exit $status
+    ;;
+
   temporal-deploy)
     : "${NAMESPACE:?}"
     if [ -z "${TEMPORAL_VALUES:-}" ]; then
@@ -231,7 +279,7 @@ case "$mode" in
     ;;
 
   *)
-    echo "usage: $0 <env> render|services|deploy-extra|temporal-deploy|temporal-check" >&2
+    echo "usage: $0 <env> render|services|deploy-extra|refresh-synced-secrets|temporal-deploy|temporal-check" >&2
     exit 2
     ;;
 esac

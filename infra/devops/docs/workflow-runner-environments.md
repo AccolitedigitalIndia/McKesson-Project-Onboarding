@@ -231,6 +231,8 @@ type, and two external roles (`external.licensing_compliance`, `external.account
 **If `WFR_0001`-`WFR_0004` were also skipped for `no_approver` on the same database,** each needs its own retry; `WFR_0005`'s
 retry loads only version 4 (its release folder is self-contained).
 
+**A new secret on an existing service does not reach its pod by itself.** The Secrets Store CSI driver creates the synced Kubernetes secret (`<service>-env`) when a pod first mounts it and never adds keys to one that exists, and the old pod of a rolling update keeps it alive. The first deploy of this flow therefore crash-looped the runner (`USER_SERVICE_TOKEN is required`) and left the staff API without `CONFIGURATOR_SERVICE_TOKEN`. The pipeline step *Synced secrets with every key* (`releases.sh <env> refresh-synced-secrets`) now deletes a synced secret that lacks a key the releases will sync, before the Helm releases, so the new pod creates it complete. By hand: `kubectl -n <namespace> delete secret <service>-env`, then restart the deployment.
+
 **If `WFR_0005` logs `workflow_release_skipped reason=draft_not_ours`,** someone already holds a draft numbered 4 in the Configurator. Delete or renumber that draft, then run the retry Job exactly as for `no_approver`, with `RETRY_FROM=WFV22_0001` (the revision `WFR_0005` follows; see the usage lines at the top of `infra/devops/jobs/workflow-release-retry.yaml`). The release never loads into a person's draft.
 
 ## QA today
