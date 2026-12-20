@@ -160,5 +160,6 @@ class CreateUser(ActionExecutor):
             self.params.is_primary,
             UserStatus.PENDING_APPROVAL.value,
             allow_link=not ctx.scoped_person,
+            caller_kind=ctx.caller_kind,
             event_ref=ctx.event.dedupe_key,
         )

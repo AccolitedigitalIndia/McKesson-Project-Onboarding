@@ -221,9 +221,13 @@ async def test_the_same_event_again_finds_the_tenant_and_the_user_it_made() -> N
     intake = repo(directory)
     tenant, created = await intake.create_tenant("OPP_1", "Patel")
     assert created is True
-    first = await intake.create_user(tenant, EMAIL, "Amit", True, "pending_approval")
+    first = await intake.create_user(
+        tenant, EMAIL, "Amit", True, "pending_approval", allow_link=True
+    )
     again_tenant = await intake.create_tenant("OPP_1", "Patel")
-    again_user = await intake.create_user(tenant, EMAIL.upper(), "Amit", True, "pending_approval")
+    again_user = await intake.create_user(
+        tenant, EMAIL.upper(), "Amit", True, "pending_approval", allow_link=True
+    )
     assert again_tenant == (tenant, False)
     assert first[1] is True
     assert again_user == (first[0], False)
@@ -235,8 +239,8 @@ async def test_a_person_who_is_already_a_user_is_added_to_the_new_tenant_not_mad
     intake = repo(directory)
     one, _ = await intake.create_tenant("OPP_1", "A")
     two, _ = await intake.create_tenant("OPP_2", "B")
-    first = await intake.create_user(one, EMAIL, "Amit", True, "pending_approval")
-    second = await intake.create_user(two, EMAIL, "Amit", True, "pending_approval")
+    first = await intake.create_user(one, EMAIL, "Amit", True, "pending_approval", allow_link=True)
+    second = await intake.create_user(two, EMAIL, "Amit", True, "pending_approval", allow_link=True)
     assert second == (first[0], False)
     assert directory.users[EMAIL][1] == {one, two}
 
@@ -245,7 +249,9 @@ async def test_a_user_made_by_a_call_that_got_there_first_is_used() -> None:
     directory = MemoryDirectory()
     directory.race = True
     tenant, _ = await repo(directory).create_tenant("OPP_1", "A")
-    uid, created = await repo(directory).create_user(tenant, EMAIL, "x", True, "pending_approval")
+    uid, created = await repo(directory).create_user(
+        tenant, EMAIL, "x", True, "pending_approval", allow_link=True
+    )
     assert created is False
     assert uid == directory.users[EMAIL][0]
     assert tenant in directory.users[EMAIL][1]
@@ -380,7 +386,7 @@ async def test_a_disabled_person_is_not_added_to_a_new_customer() -> None:
     two, _ = await intake.create_tenant("OPP_2", "B")
     await directory.create_external_user(one, EMAIL, "Amit", True, "active")
     with pytest.raises(ApiError) as caught:
-        await intake.create_user(two, EMAIL, "Amit", True, "pending_approval")
+        await intake.create_user(two, EMAIL, "Amit", True, "pending_approval", allow_link=True)
     assert caught.value.status_code == 422 and caught.value.code == "contact_disabled"
     assert directory.users[EMAIL][1] == {one}, "the disabled account was left as it was"
 
@@ -390,7 +396,9 @@ async def test_a_disabled_person_who_already_belongs_to_the_tenant_is_not_touche
     intake = repo(directory)
     one, _ = await intake.create_tenant("OPP_1", "A")
     uid = await directory.create_external_user(one, EMAIL, "Amit", True, "active")
-    assert await intake.create_user(one, EMAIL, "Amit", True, "pending_approval") == (uid, False)
+    assert await intake.create_user(
+        one, EMAIL, "Amit", True, "pending_approval", allow_link=True
+    ) == (uid, False)
 
 
 async def test_the_refusal_log_names_the_route_and_the_status_not_the_ids(

@@ -153,6 +153,7 @@ let listAnswer: () => Response;
 let patchAnswer: (url: string) => Response;
 let validation: { valid: boolean; problems: string[] };
 let draftStatus: string;
+let draftAnswer: (() => Response) | undefined;
 
 const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
@@ -164,6 +165,7 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
   if (url === `${CFG}/versions/v-pub` && method === "GET") {
     return json(200, version("v-pub", "published"));
   }
+  if (url === `${CFG}/workflows/onboarding_v2/draft` && draftAnswer) return draftAnswer();
   if (url === `${CFG}/workflows/onboarding_v2/draft`) {
     return json(200, { version_id: "v-draft", version_no: 2, created: true });
   }
@@ -189,6 +191,7 @@ beforeEach(() => {
   patchAnswer = () => json(200, { id: "x", changed: ["name"] });
   validation = { valid: true, problems: [] };
   draftStatus = "draft";
+  draftAnswer = undefined;
   vi.stubGlobal("fetch", fetchFake);
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -419,6 +422,14 @@ describe("the Configurator Engine tab", () => {
 
     expect(sent("POST", "/workflows/onboarding_v2/draft")).toHaveLength(1);
     expect(container.textContent).toContain("Draft v2 created from the newest version.");
+  });
+
+  it("says a draft already in review blocks a new one", async () => {
+    draftAnswer = () => json(409, { detail: { code: "draft_in_review", message: "x" } });
+    await render();
+    await press(button("Create / open draft"));
+
+    expect(container.textContent).toContain("already has a version in review");
   });
 
   it("validates and approves a draft", async () => {

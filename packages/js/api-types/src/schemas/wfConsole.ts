@@ -345,6 +345,9 @@ export const CfgDraftSchema = z.object({
   version_id: z.string(),
   version_no: z.number().int(),
   created: z.boolean(),
+  // The service says which state the version is in; a draft is the only one that can be edited
+  // (a version in review answers 409 `draft_in_review` instead of coming back here).
+  status: z.enum(["draft", "in_review", "approved"]).optional(),
 });
 export type CfgDraft = z.infer<typeof CfgDraftSchema>;
 export const CfgValidationSchema = z.object({

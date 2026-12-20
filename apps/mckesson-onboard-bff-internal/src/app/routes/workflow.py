@@ -62,8 +62,14 @@ RETRY_PERMISSIONS = ("task.reassign", "validation.override")
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 _TASK_QUERY = {"onboarding_id", "status"}
 # ETag and Cache-Control let a caller revalidate (the configurator-service answers them); the
-# rest of the upstream headers stay behind.
+# rest of the upstream headers stay behind. No console route sends or gets them today (only the
+# catalog routes the runner reads do): this is kept so a future console route can revalidate.
 _FORWARDED_RESPONSE_HEADERS = ("content-type", "etag", "cache-control")
+# An upstream that is down or overloaded: the answer keeps its status and says so (the code
+# `upstream_unavailable`) and passes Retry-After on.
+_UNAVAILABLE_STATUSES = frozenset({502, 503, 504})
+UPSTREAM_UNAVAILABLE = "upstream_unavailable"
+_ERROR_CODE = re.compile(r"[a-z0-9_.-]{1,64}")
 
 router = APIRouter(prefix="/workflow", tags=["workflow"])
 
@@ -90,6 +96,15 @@ async def get_worker_client() -> AsyncIterator[httpx.AsyncClient]:
 
 
 Client = Annotated[httpx.AsyncClient, Depends(get_worker_client)]
+
+
+def _upstream_error_code(upstream: httpx.Response) -> str | None:
+    """The ``error.code`` of an upstream JSON error answer: the code only, never its message."""
+    try:
+        code = upstream.json()["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return code if isinstance(code, str) and _ERROR_CODE.fullmatch(code) else None
 
 
 async def _call(
@@ -166,12 +181,19 @@ async def _call(
         route=route,
         method=method,
         status=upstream.status_code,
+        upstream_error_code=_upstream_error_code(upstream) if upstream.status_code >= 400 else None,
         duration_ms=round((time.perf_counter() - started) * 1000),
     )
     if upstream.status_code >= 500:
         # The upstream's own text (an exception message, a hint about its internals) stays here.
         reference = correlation_headers().get(REQUEST_ID_HEADER, "")
-        return JSONResponse(error_envelope(reference), status_code=upstream.status_code)
+        envelope = error_envelope(reference)
+        out_headers: dict[str, str] = {}
+        if upstream.status_code in _UNAVAILABLE_STATUSES:
+            envelope["error"]["code"] = UPSTREAM_UNAVAILABLE
+            if (retry_after := upstream.headers.get("retry-after")) is not None:
+                out_headers["retry-after"] = retry_after
+        return JSONResponse(envelope, status_code=upstream.status_code, headers=out_headers)
     out = Response(content=upstream.content, status_code=upstream.status_code)
     for name in _FORWARDED_RESPONSE_HEADERS:
         if (value := upstream.headers.get(name)) is not None:

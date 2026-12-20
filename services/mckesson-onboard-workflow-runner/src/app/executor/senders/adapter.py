@@ -164,6 +164,7 @@ class CallAdapterSender(ActionSender):
                 ),
                 ctx.services.event_actions,
                 commit=False,
+                caller_kind="system",
                 description=_answer_text(operation.key, result.outcome, result.note),
             )
         except ApiError as exc:

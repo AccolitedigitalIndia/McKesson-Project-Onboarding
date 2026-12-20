@@ -54,9 +54,20 @@ _ALLOWED: dict[str, frozenset[str]] = {
     "onboardings": _READ,  # handoff readiness: GET /onboardings/{id}/milestones
     "staff": _READ,  # who holds a role, for the task owner picker: GET /staff?role=
 }
+# Below `cases` only these second-level routes exist: GET /cases, GET /cases/{id}, and POST on
+# /cases/{id}/trash, /restore and /move-time. Anything else under `cases` stops here.
+_CASE_ACTIONS = frozenset({"trash", "restore", "move-time"})
 _BASE = "/wfr"
 
 router = APIRouter(tags=["wf-runner"], include_in_schema=False)
+
+
+def _case_route_exists(method: str, segments: list[str]) -> bool:
+    if len(segments) == 1:
+        return method == "GET"  # the list
+    if len(segments) == 2:
+        return method == "GET"  # one case
+    return len(segments) == 3 and method == "POST" and segments[2] in _CASE_ACTIONS
 
 
 def enabled() -> bool:
@@ -76,6 +87,8 @@ async def api(path: str, request: Request, staff: Staff, client: Client) -> Resp
             detail="Method not allowed",
             headers={"Allow": ", ".join(sorted(allowed))},
         )
+    if segments[0] == "cases" and not _case_route_exists(request.method, segments):
+        raise HTTPException(status_code=404, detail="Not found")
     configurator = segments[0] == "configurator"
     if configurator and not staff.has(CONFIGURATOR_PERMISSION):
         # The configurator-service asks for it again; checking it here as well means the gate this

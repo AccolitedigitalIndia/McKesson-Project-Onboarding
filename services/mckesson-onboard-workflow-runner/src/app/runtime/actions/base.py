@@ -43,10 +43,14 @@ class Context:
     values_recorded: int = 0
     identifiers_recorded: int = 0
     accounts_created: int = 0
-    # a signed-in person whose scope is LIMITED posted the event (a BFF forwarded it): such a caller
-    # may not link an existing contact to a tenant. False for a system event (Salesforce), for a
-    # member of the super tenant (they see every tenant anyway) and for the executor's own re-run.
-    scoped_person: bool = False
+    # who posted the event: "system" (Salesforce, the executor's own re-run, a schedule),
+    # "super_tenant" (a person who sees every tenant) or "scoped_person" (a signed-in person whose
+    # scope is LIMITED, forwarded by a BFF): only the last may not link a contact to a tenant.
+    caller_kind: str = "system"
+
+    @property
+    def scoped_person(self) -> bool:
+        return self.caller_kind == "scoped_person"
 
     @property
     def case(self) -> CaseRef | None:

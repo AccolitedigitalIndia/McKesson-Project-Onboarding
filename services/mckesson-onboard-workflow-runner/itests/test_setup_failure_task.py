@@ -10,13 +10,14 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+import structlog.testing
 
 from app.adapters.factory import default_adapters
 from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
 from app.config_client import use as use_catalog
 from app.executor.factory import default_factory
-from app.executor.outbox import scan_outbox
+from app.executor.outbox import raise_missing_staff_tasks, scan_outbox
 from app.executor.services import ExecutorServices
 from app.identity import UserDirectory
 from app.identity import current as current_identity
@@ -182,3 +183,48 @@ async def test_a_dead_letter_is_recorded_even_when_the_configurator_is_down(
         f"WHERE dedupe_key LIKE 'executor:{uid}:dead_letter:%' AND event_definition_uid IS NULL",
     )
     assert event == 1
+
+
+async def _delete_task(world: World, uid: uuid.UUID) -> None:
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(f"DELETE FROM runtime.task WHERE outbox_action_uid = '{uid}'")
+
+
+async def test_the_sweep_makes_the_missing_task_of_a_dead_lettered_setup_row(world: World) -> None:
+    """A row that dead-lettered while a dependency was down has no task and is never sent again by
+    itself: the executor's sweep makes it, once."""
+    case, uid = await failing_setup_row(world)
+    await _delete_task(world, uid)
+    assert await raise_missing_staff_tasks(world.sessions) == 1
+    count = f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'"
+    assert await scalar(world, count) == 1
+    assert await raise_missing_staff_tasks(world.sessions) == 0  # repeat-safe
+    assert await scalar(world, count) == 1
+    context = await scalar(
+        world, f"SELECT context::text FROM runtime.task WHERE outbox_action_uid = '{uid}'"
+    )
+    assert "Attempts" in context and "onboard.create_user" in context
+
+
+async def test_an_error_that_is_not_an_outage_still_records_the_dead_letter(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Any error of the staff-task step (not only an outage) is logged and left out: the row reaches
+    ``dead_letter`` and the sweep makes the task later."""
+    real = TaskRepository.create
+
+    async def broken(self: TaskRepository, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("a bug, not an outage")
+
+    monkeypatch.setattr(TaskRepository, "create", broken)
+    with structlog.testing.capture_logs() as logs:
+        _case, uid = await failing_setup_row(world)
+    monkeypatch.setattr(TaskRepository, "create", real)
+    assert (await row(world, uid))["status"] == "dead_letter"
+    broken = [e for e in logs if e["event"] == "staff_task_not_raised" and e["reason"] == "error"]
+    assert broken and broken[0]["log_level"] == "error"
+    assert (
+        await scalar(world, f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'")
+        == 0
+    )
+    assert await raise_missing_staff_tasks(world.sessions) == 1

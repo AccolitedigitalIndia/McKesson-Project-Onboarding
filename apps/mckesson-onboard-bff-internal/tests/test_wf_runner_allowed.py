@@ -7,7 +7,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from app.routes.wf_runner import _ALLOWED
+import pytest
+from app.routes.wf_runner import _ALLOWED, _case_route_exists
 
 API_TS = Path(__file__).resolve().parents[3] / "packages" / "js" / "api-types" / "src" / "api.ts"
 ENTRY = re.compile(r"^\s*(\w+):\s*`\$\{WF_CONSOLE_BASE\}/([^`]*)`", re.MULTILINE)
@@ -35,3 +36,23 @@ def test_configurator_paths_go_through_the_configurator_prefix() -> None:
     assert cfg
     assert all(p.startswith("configurator/") for p in cfg.values())
     assert "configurator" in _ALLOWED
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "exists"),
+    [
+        ("GET", "cases", True),
+        ("GET", "cases/abc", True),
+        ("POST", "cases/abc/trash", True),
+        ("POST", "cases/abc/restore", True),
+        ("POST", "cases/abc/move-time", True),
+        ("POST", "cases", False),  # nothing creates a case here
+        ("POST", "cases/abc", False),
+        ("POST", "cases/anything", False),
+        ("POST", "cases/abc/anything", False),
+        ("GET", "cases/abc/trash", False),
+        ("POST", "cases/abc/trash/extra", False),
+    ],
+)
+def test_below_cases_only_the_real_routes_pass(method: str, path: str, exists: bool) -> None:
+    assert _case_route_exists(method, path.split("/")) is exists

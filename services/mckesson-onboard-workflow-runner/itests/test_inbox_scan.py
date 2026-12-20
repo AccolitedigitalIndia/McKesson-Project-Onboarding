@@ -801,3 +801,19 @@ async def test_a_failure_that_cannot_be_recorded_does_not_stop_the_scan(
 
     result = await scan_inbox(world.sessions, handler)
     assert (result.cases, result.failed) == (1, [bad])
+
+
+async def test_a_scan_hands_on_an_event_that_has_no_definition_link(world: World) -> None:
+    """A dead letter raised while the configurator-service was down is in the inbox without its
+    ``event_definition_uid`` (the controller finds it by its type): the scan must not skip it."""
+    case = await world.case()
+    uid = await world.event(case)
+    assert (
+        await one(
+            world,
+            f"SELECT event_definition_uid IS NULL FROM runtime.event_inbox WHERE uid = '{uid}'",
+        )
+    )[0]
+    recorder = Recorder()
+    result = await scan_inbox(world.sessions, recorder)
+    assert result.cases == 1 and [e.inbox_uid for _, evs in recorder.calls for e in evs] == [uid]

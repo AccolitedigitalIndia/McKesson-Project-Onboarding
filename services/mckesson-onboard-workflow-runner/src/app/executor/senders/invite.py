@@ -125,6 +125,7 @@ class InviteUserSender(ActionSender):
                 ),
                 ctx.services.event_actions,
                 commit=False,
+                caller_kind="system",
                 description=description,
             )
         except ApiError as exc:

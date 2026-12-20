@@ -5,5 +5,5 @@ import { ACCESS_QUERY_KEY, loadAccess } from "./access";
  *  the console page and its session hook share the key, so it is one request). Route guards are
  *  not components: they call `loadAccess` directly. */
 export function useAccess() {
-  return useQuery({ queryKey: ACCESS_QUERY_KEY, queryFn: () => loadAccess() });
+  return useQuery({ queryKey: ACCESS_QUERY_KEY, queryFn: () => loadAccess(), staleTime: 30_000 });
 }

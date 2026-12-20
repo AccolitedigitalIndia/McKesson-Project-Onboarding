@@ -55,7 +55,7 @@ A separate `generic-code-reviewer`, read-only (no `az`/`kubectl` that changes st
 
 ## Fix-and-review loop (`--loop`)
 
-Repeat until a review round reports no Blockers and no Should-fix (only nits):
+Repeat until a review round reports no Blockers and no Should-fix (only nits). The first report is produced before any fix. The rule "verify a claim before acting on it" applies to the fix step too: read the code for each finding before changing anything:
 
 1. **Fix in parallel with disjoint ownership.** One fork/agent per area (for example runner, user-service + configurator + BFF, web + api-types, infra + docs). Give each the exact findings, the files it owns and the files it must not touch (other forks edit those at the same time), and tell it: no commit/push/branch switch, never touch files that belong to the user, no secrets or cloud changes, unique throwaway database names per fork, one final check run, and a short final report (what changed per finding, test counts, what was not fixed and why).
 2. **Cross-fork contracts.** When one fork changes a server rule (status codes, required parameters, allowed values) the client fork must follow: say it in both prompts, and in the next review round have the generic reviewer check client against server again.

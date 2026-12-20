@@ -87,7 +87,7 @@ async def test_if_none_match_is_not_invented() -> None:
 
 
 @pytest.mark.parametrize("configurator", [True, False])
-@pytest.mark.parametrize("status", [500, 502, 503])
+@pytest.mark.parametrize("status", [500, 501, 502, 503, 504])
 async def test_an_upstream_5xx_keeps_its_status_but_not_its_text(
     configurator: bool, status: int
 ) -> None:
@@ -104,8 +104,37 @@ async def test_an_upstream_5xx_keeps_its_status_but_not_its_text(
     assert out.status_code == status
     body = json.loads(bytes(out.body))
     assert secret not in bytes(out.body).decode()
-    assert body["error"]["code"] == "internal_error"
+    # an upstream that is down or overloaded says so; any other 5xx stays the generic error
+    assert body["error"]["code"] == (
+        "upstream_unavailable" if status in (502, 503, 504) else "internal_error"
+    )
     assert body["error"]["reference"] == "req-123"
+
+
+async def test_retry_after_of_an_unavailable_upstream_is_passed_on() -> None:
+    seen: list[httpx.Request] = []
+    answer = httpx.Response(503, headers={"Retry-After": "30"}, json={"error": {"code": "x"}})
+    async with _client(seen, answer) as client:
+        out = await _call(client, _staff(), "GET", "/x", route="t")
+    assert out.status_code == 503 and out.headers["retry-after"] == "30"
+    plain = httpx.Response(500, headers={"Retry-After": "30"}, json={})
+    async with _client(seen, plain) as client:
+        out = await _call(client, _staff(), "GET", "/x", route="t")
+    assert "retry-after" not in out.headers  # only for an unavailable upstream
+
+
+async def test_the_upstream_error_code_is_logged_but_never_its_message(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret = "Traceback: password authentication failed"
+    answer = httpx.Response(503, json={"error": {"code": "config_unavailable", "message": secret}})
+    seen: list[httpx.Request] = []
+    with caplog.at_level("INFO"):
+        async with _client(seen, answer) as client:
+            await _call(client, _staff(), "GET", "/x", route="t")
+    text = " ".join(r.getMessage() + str(getattr(r, "__dict__", "")) for r in caplog.records)
+    assert "config_unavailable" in text
+    assert secret not in text
 
 
 async def test_a_4xx_keeps_its_body_for_the_screen() -> None:

@@ -1,7 +1,7 @@
 # The configurator-service (services/mckesson-onboard-configurator-service) on the Bounteous dev cluster, namespace
 # bounteous-mack-onboard-dev. Non-secret values only. It owns the `config` schema; workflow-runner and bff-internal call it.
 #
-# NOT LIVE YET: this release is the first entry of EXTRA_RELEASES (environments/dev.conf) but nothing deploys until these
+# NOT LIVE YET: this release is an entry of EXTRA_RELEASES (environments/dev.conf) but nothing deploys until these
 # changes reach `dev` (deploy.yml deploys only pushes to refs/heads/dev). The identity and its vault role exist. Done in dev
 # (2026-12-20, by hand; Terraform: workloads.tfvars already lists the app, so the identity, its federated credential and
 # its vault role belong in the planned dev Terraform import; dev has no state yet):

@@ -10,13 +10,18 @@ contact is made for every kind of caller. Uses the fixtures of
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 import structlog.testing
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.callers import EVENT_SOURCE
 from app.errors import ApiError
+from app.identity import Contact
 from app.repository.intake import IntakeRepository
+from app.routes.events import _refuse_existing_contact
+from app.schemas import EventIn
 from app.tenant_code import tenant_code_for
 from itests.helpers import EMAIL, build_client, post, start_event
 from testing.fake_user_service import FakeUserService
@@ -115,7 +120,64 @@ async def test_the_second_line_refuses_a_link_for_a_scoped_person_that_reaches_t
         repo = IntakeRepository(session, identity=directory)
         with pytest.raises(ApiError) as refused:
             await repo.create_user(
-                other_tenant, EMAIL, "Dr", True, "pending_approval", allow_link=False
+                other_tenant,
+                EMAIL,
+                "Dr",
+                True,
+                "pending_approval",
+                allow_link=False,
+                caller_kind="scoped_person",
             )
     assert refused.value.code == "contact_exists_elsewhere"
     assert (await db.exec_driver_sql(TENANTS_OF_CONTACT.format(email=EMAIL))).scalar_one() == 1
+
+
+class ContactWithoutTenant:
+    """A user-service whose contact has no tenant (an earlier try of the same event made the user
+    and was rolled back before the tenant link)."""
+
+    def __init__(self) -> None:
+        self.uid = uuid.uuid4()
+        self.linked: list[tuple[uuid.UUID, uuid.UUID]] = []
+
+    async def find_external_user(self, email: str) -> Contact:
+        return Contact(self.uid, (), "pending_approval")
+
+    async def add_user_to_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> None:
+        self.linked.append((user_uid, tenant_uid))
+
+
+async def test_a_contact_with_no_tenant_is_not_a_link_so_a_retry_succeeds(
+    db: AsyncConnection,
+) -> None:
+    directory = ContactWithoutTenant()
+    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
+        repo = IntakeRepository(session, identity=directory)  # type: ignore[arg-type]
+        tenant = uuid.uuid4()
+        got = await repo.create_user(
+            tenant,
+            EMAIL,
+            "Dr",
+            True,
+            "pending_approval",
+            allow_link=False,
+            caller_kind="scoped_person",
+        )
+    assert got == (directory.uid, False)
+    assert directory.linked == [(directory.uid, tenant)]
+
+
+async def test_the_route_check_lets_the_contact_of_the_events_own_tenant_through(
+    db: AsyncConnection,
+) -> None:
+    """The retry of a start event whose earlier try made the tenant (and its marker) and the
+    contact: the contact is in the event's own tenant, so there is no link to refuse. Another
+    opportunity (another tenant) is refused."""
+    await _first_customer(db)
+    directory = FakeUserService(db)
+    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
+        repo = IntakeRepository(session, identity=directory)
+        await _refuse_existing_contact(repo, EventIn.model_validate(start_event("006-link-a")))
+        with pytest.raises(ApiError) as refused:
+            await _refuse_existing_contact(repo, EventIn.model_validate(start_event("006-link-b")))
+    assert refused.value.code == "contact_exists_elsewhere"

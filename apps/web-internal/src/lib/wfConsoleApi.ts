@@ -38,10 +38,20 @@ export class ConsoleError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The error code of the answer (`error.code`), when it had one: `draft_in_review` ... */
+    readonly code?: string,
   ) {
     super(message);
   }
 }
+
+/** 409 `draft_in_review`: the workflow has a version in review (or approved, waiting to be
+ *  published): there is no draft to open until that one is published or sent back. */
+export const isDraftInReview = (error: unknown): boolean =>
+  error instanceof ConsoleError && error.status === 409 && error.code === "draft_in_review";
+
+export const DRAFT_IN_REVIEW_TEXT =
+  "This workflow already has a version in review; finish or reject it first.";
 
 /** 404: the console is not switched on in this environment (the BFF or the worker says no). */
 export const isNotEnabled = (error: unknown): boolean =>
@@ -82,19 +92,35 @@ function detailText(detail: unknown): string | null {
   return parts.length > 0 ? parts.join("; ") : null;
 }
 
-async function messageOf(response: Response): Promise<string> {
+async function errorOf(response: Response): Promise<{ message: string; code?: string }> {
   try {
     const body: unknown = await response.json();
     if (body && typeof body === "object") {
-      const { error, detail } = body as { error?: { message?: unknown }; detail?: unknown };
-      if (typeof error?.message === "string") return error.message;
-      const text = detailText(detail);
-      if (text !== null) return text;
+      const { error, detail } = body as {
+        error?: { message?: unknown; code?: unknown };
+        detail?: unknown;
+      };
+      const code = typeof error?.code === "string" ? error.code : undefined;
+      if (typeof error?.message === "string") return { message: error.message, code };
+      // The configurator-service puts its code in `detail.code` (an object detail).
+      const detailCode =
+        detail && typeof detail === "object" && !Array.isArray(detail)
+          ? (detail as { code?: unknown }).code
+          : undefined;
+      const detailMessage =
+        detail && typeof detail === "object" && !Array.isArray(detail)
+          ? (detail as { message?: unknown }).message
+          : undefined;
+      const text = detailText(detail) ?? (typeof detailMessage === "string" ? detailMessage : null);
+      const found = code ?? (typeof detailCode === "string" ? detailCode : undefined);
+      if (text !== null) return { message: text, code: found };
+      if (found !== undefined)
+        return { message: response.statusText || `HTTP ${response.status}`, code: found };
     }
   } catch {
     // No JSON body: the status text says what happened.
   }
-  return response.statusText || `HTTP ${response.status}`;
+  return { message: response.statusText || `HTTP ${response.status}` };
 }
 
 async function send<T>(
@@ -109,7 +135,10 @@ async function send<T>(
       ? {}
       : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(init.body) }),
   });
-  if (!response.ok) throw new ConsoleError(response.status, await messageOf(response));
+  if (!response.ok) {
+    const { message, code } = await errorOf(response);
+    throw new ConsoleError(response.status, message, code);
+  }
   return schema.parse(await response.json());
 }
 

@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { ConsoleError } from "../../lib/wfConsoleApi";
+import { ConsoleError, DRAFT_IN_REVIEW_TEXT, isDraftInReview } from "../../lib/wfConsoleApi";
 import { errorText, inputClass } from "./consoleParts";
 
 // Small pieces the Configurator Engine tab's editors share.
 
 /** What a failed save says next to its button: the HTTP status and the engine's message. */
 export function failureText(error: unknown): string {
+  if (isDraftInReview(error)) return DRAFT_IN_REVIEW_TEXT;
   return error instanceof ConsoleError ? `HTTP ${error.status} ${error.message}` : errorText(error);
 }
 

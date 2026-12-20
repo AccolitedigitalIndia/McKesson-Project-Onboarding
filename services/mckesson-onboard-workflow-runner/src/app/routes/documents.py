@@ -106,6 +106,7 @@ async def upload(
         ),
         factory,
         commit=False,
+        caller_kind="scoped_person",
         description=f"{uploader} uploaded {body.document_type} (a mock upload)",
     )
     completed = await TaskRepository(session).complete_document_requests(
@@ -124,6 +125,7 @@ async def upload(
         ),
         factory,
         commit=False,
+        caller_kind="system",
         description=f"Virus scan of {body.document_type}: {scan} (simulated)",
     )
     version = next(

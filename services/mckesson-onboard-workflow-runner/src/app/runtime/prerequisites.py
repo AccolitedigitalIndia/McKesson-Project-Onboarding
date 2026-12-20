@@ -54,7 +54,7 @@ async def run_prerequisites(
     event: EventIn,
     factory: ActionFactory,
     *,
-    scoped_person: bool = False,
+    caller_kind: str,
 ) -> Context:
     """Run the event type's actions in order. Returns what they found or made.
 
@@ -68,7 +68,7 @@ async def run_prerequisites(
         )
         for row in rows
     ]
-    ctx = Context(repo=repo, event=event, definition=definition, scoped_person=scoped_person)
+    ctx = Context(repo=repo, event=event, definition=definition, caller_kind=caller_kind)
     existing = await _existing_onboarding(repo, event)
     if existing is not None:
         ctx.case_uid, ctx.tenant_uid = existing.uid, existing.tenant_uid

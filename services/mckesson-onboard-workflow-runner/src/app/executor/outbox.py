@@ -193,9 +193,11 @@ async def _record_failure(
 
     The new state is always written. What a dead letter ALSO does (the event for the controller and
     the staff task) needs the configurator-service or the user-service, and either may be down:
-    that is logged and left out (the event goes in without its definition; the staff task is
-    raised by the next dead letter of the row), never allowed to roll the recording back, or the
-    row would stay ``processing`` until its claim goes stale and never reach ``dead_letter``."""
+    that is logged and left out (the event goes in without its definition), and so is any other
+    error of those two steps: each runs in a savepoint and never rolls the recording back, or the
+    row would stay ``processing`` until its claim goes stale and never reach ``dead_letter``. A
+    staff task left out here is made later by ``raise_missing_staff_tasks`` (the executor's scan
+    runs it), since a row that reached ``dead_letter`` is never sent again by itself."""
     async with sessions() as session:
         attempts = item.retry_count + 1
         # a failure is recorded even when the configurator-service is down: the defaults apply
@@ -234,19 +236,91 @@ async def _record_failure(
             },
         )
         if dead:
-            await _tell_the_controller(session, item, error_type)
-            try:
-                async with session.begin_nested():  # a savepoint: a failure leaves no half task
-                    await _raise_staff_task(session, item, error_type)
-            except (ConfigUnavailable, IdentityUnavailable) as exc:
+            await _after_dead_letter(session, item, error_type)
+        await session.commit()
+        return "dead_letter" if dead else "failed"
+
+
+async def _after_dead_letter(session: AsyncSession, item: OutboxItem, error_type: str) -> None:
+    """The controller's event and the staff task of a dead letter, each in a savepoint (a failure
+    leaves no half work). An outage of a dependency is a warning, any other error is logged with
+    its traceback (ERROR); neither stops the recording of the dead letter."""
+    for name, step in (
+        ("controller_event", _tell_the_controller),
+        ("staff_task", _raise_staff_task),
+    ):
+        try:
+            async with session.begin_nested():
+                await step(session, item, error_type)
+        except Exception as exc:
+            if isinstance(exc, ConfigUnavailable | IdentityUnavailable) or is_outage(exc):
                 log.warning(
-                    "staff_task_not_raised",
+                    f"{name}_not_raised",
                     reason="dependency_unavailable",
                     error=type(exc).__name__,
                     outbox_action_uid=str(item.uid),
                 )
+            else:
+                log.exception(
+                    f"{name}_not_raised",
+                    reason="error",
+                    error=type(exc).__name__,
+                    outbox_action_uid=str(item.uid),
+                )
+
+
+async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
+    """Make the staff task of every dead-lettered setup row that has none (the user-service or the
+    configurator-service was down when the row dead-lettered, or the step failed). Returns how many
+    were made. Repeat-safe: a row with a task is not selected, and ``_raise_staff_task`` itself
+    makes none for a row that has one."""
+    async with sessions() as session:
+        rows = (
+            await session.execute(
+                text(
+                    "SELECT uid, tenant_uid, onboarding_case_uid, workflow_step_instance_uid, "
+                    "action_type, payload, retry_count, idempotency_key, "
+                    "extract(epoch FROM now() - created_at), last_error "
+                    "FROM runtime.outbox_action o WHERE status = 'dead_letter' "
+                    "AND action_type = 'call_adapter' AND payload->>'operation' LIKE :prefix "
+                    "AND NOT EXISTS "
+                    "(SELECT 1 FROM runtime.task t WHERE t.outbox_action_uid = o.uid) "
+                    "ORDER BY updated_at, uid LIMIT :n"
+                ),
+                {"prefix": f"{SETUP_OPERATION_PREFIX}%", "n": limit},
+            )
+        ).all()
+        made = 0
+        for row in rows:
+            payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
+            # ``retry_count`` already counts the failed attempts: the task adds one itself
+            item = OutboxItem(
+                row[0],
+                row[1],
+                row[2],
+                row[3],
+                row[4],
+                payload,
+                max(int(row[6]) - 1, 0),
+                row[7],
+                float(row[8]),
+                row[9],
+            )
+            try:
+                async with session.begin_nested():
+                    await _raise_staff_task(session, item, str(row[9] or "unknown"))
+                made += 1
+            except Exception as exc:
+                (log.warning if is_outage(exc) else log.exception)(
+                    "staff_task_not_raised",
+                    reason="dependency_unavailable" if is_outage(exc) else "error",
+                    error=type(exc).__name__,
+                    outbox_action_uid=str(item.uid),
+                )
         await session.commit()
-        return "dead_letter" if dead else "failed"
+    if made:
+        log.info("staff_tasks_swept", made=made)
+    return made
 
 
 _ACTION_NAMES = {
@@ -594,6 +668,10 @@ async def run_executor(
                 dead=result.dead,
                 duration_ms=round((time.monotonic() - began) * 1000, 2),
             )
+        try:
+            await raise_missing_staff_tasks(sessions)
+        except Exception:
+            log.exception("staff_task_sweep_failed")
         signalled = await signal.wait(fallback_seconds)
         reason = "signal" if signalled else "timer"
     log.info("action_executor_stopped")

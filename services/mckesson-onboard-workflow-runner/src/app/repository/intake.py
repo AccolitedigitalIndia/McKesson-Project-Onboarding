@@ -27,6 +27,22 @@ from app.identity import current as current_identity
 log = get_logger(__name__)
 
 SYSTEM = str(SYSTEM_USER_UID)
+
+
+def contact_link_refused(**fields: Any) -> ApiError:
+    """The one refusal of a person's event that would add an existing contact to a customer (409
+    ``contact_exists_elsewhere``), logged as ``contact_link_refused`` with ids only. The message
+    names neither the contact nor any other tenant. It does tell the caller that the address has an
+    account: a deliberate exception to ADR-0008 (like ``salesforce_id_check``), because the Start
+    tab of limited-scope staff cannot work without that answer."""
+    log.warning("contact_link_refused", **fields)
+    return ApiError(
+        409,
+        "contact_exists_elsewhere",
+        "This contact already has an account: only a system event may add it to a customer",
+    )
+
+
 # TODO: phase 1 has one internal tenant that works every case, Provider Solutions. Take the owner
 # from a rule (the customer type, a queue) once another internal group takes cases (ADR-0008).
 OWNING_TENANT_UID = PROVIDER_SOLUTIONS_TENANT_UID
@@ -289,7 +305,8 @@ class IntakeRepository:
         is_primary: bool,
         status: str,
         *,
-        allow_link: bool = True,
+        allow_link: bool,
+        caller_kind: str = "system",
         event_ref: str | None = None,
     ) -> tuple[uuid.UUID, bool]:
         """The external user for this email in the tenant, and whether this call created the user.
@@ -301,9 +318,11 @@ class IntakeRepository:
         event that comes again finds what an earlier try made.
 
         Linking an existing contact to a tenant is a power only a system event or a member of the
-        super tenant has (``allow_link``): with it False the contact is refused (409
-        ``contact_exists_elsewhere``, no email and no other tenant in the message) before anything
-        is written. Each link is logged (``tenant_member_linked``: ids only).
+        super tenant has (``allow_link``): with it False a contact that has tenants, none of them
+        this one, is refused (409 ``contact_exists_elsewhere``, no email and no other tenant in the
+        message) before anything is written. A contact with no tenant yet (an earlier try of this
+        very event made it) is not a link, nor is a contact already in this tenant. Each link is
+        logged (``tenant_member_linked``: ids only, with the ``caller_kind``).
         """
         directory = self.identity
         contact = await directory.find_external_user(email)
@@ -321,18 +340,9 @@ class IntakeRepository:
                 if contact is None:  # cannot be: the user-service said it exists
                     raise IdentityUnavailable("the contact is neither found nor created") from None
         if tenant_uid not in contact.tenant_uids:
-            if not allow_link:
-                log.warning(
-                    "contact_link_refused",
-                    reason="scoped_person",
-                    tenant_uid=str(tenant_uid),
-                    user_uid=str(contact.uid),
-                )
-                raise ApiError(
-                    409,
-                    "contact_exists_elsewhere",
-                    "This contact already has an account: only a system event may add it to a "
-                    "customer",
+            if not allow_link and contact.tenant_uids:
+                raise contact_link_refused(
+                    reason="scoped_person", tenant_uid=str(tenant_uid), user_uid=str(contact.uid)
                 )
             if contact.status == "disabled":
                 # CLAUDE.md: a disabled user is left alone. Never given one more tenant.
@@ -351,7 +361,7 @@ class IntakeRepository:
                 "tenant_member_linked",
                 user_uid=str(contact.uid),
                 tenant_uid=str(tenant_uid),
-                caller_kind="system",
+                caller_kind=caller_kind,
                 event_ref=event_ref,
             )
         return contact.uid, False

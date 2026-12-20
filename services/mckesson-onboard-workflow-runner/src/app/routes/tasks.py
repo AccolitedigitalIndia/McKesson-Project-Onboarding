@@ -344,6 +344,7 @@ async def approve_task(
                 values=values,
             ),
             factory,
+            caller_kind="scoped_person",
         )
         event = EventAccepted(
             inbox_uid=accepted.inbox_uid,

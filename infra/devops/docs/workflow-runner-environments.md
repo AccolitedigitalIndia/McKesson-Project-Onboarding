@@ -47,11 +47,13 @@ secret values, so secrets are listed here by name.
 
 ## The chain
 
+The proxy gate is `roles.manage` or `wf_runner.access`; `/wfr/configurator` also needs `configurator.access`.
+
 ```
 Admin ── browser ──> staff host ──> web-internal (the portal)
                           │
                           └─ /wfr ──> bff-internal ──> workflow-runner  (the console APIs, the controller and the
-                               (checks roles.manage;    │            executor; manual adapters, mock rules)
+                               (checks the gate         │            executor; manual adapters, mock rules)
                                 adds the person's        │               │  reads `runtime` only; asks
                                 tenants)                 │               ├─> user-service (tenants, users, roles, permissions: `onboard`)
                                                          │               └─> configurator-service (workflow definition and catalogues: `config`)
@@ -141,7 +143,7 @@ configurator-service and user-service are up (and, in dev, until the two caller 
 | New worker settings `USER_SERVICE_URL`, `USER_SERVICE_TOKEN`, `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` | `values-workflow-dev.yaml` |
 | New bff-internal settings `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` | `values-staff-dev.yaml` |
 | Ingress path `/wf-runner` -> `/wfr` (redeploy the ingress) | chart `internal-ingress.yaml` |
-| `onboarding-configurator=values-configurator-dev.yaml` is the first entry of `EXTRA_RELEASES` in `environments/dev.conf` (the extras deploy in parallel, so the position is only a convention) | `environments/dev.conf` |
+| `onboarding-configurator=values-configurator-dev.yaml` is an entry of `EXTRA_RELEASES` in `environments/dev.conf` (the extras deploy in parallel, so the position is only a convention) | `environments/dev.conf` |
 
 ## Database boundary (follow-up, not a deploy step)
 

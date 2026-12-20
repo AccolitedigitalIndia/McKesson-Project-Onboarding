@@ -269,15 +269,15 @@ async def assign_role(
         )
         raise
     except IntegrityError as exc:
-        error = map_integrity_error(exc)
+        mapped = map_integrity_error(exc)
         log.warning(
             "role_assignment_refused",
-            reason=error.code,
+            reason=mapped.code,
             user_uid=body.user_uid,
             group_uid=body.group_uid,
             tenant_uid=body.tenant_uid,
         )
-        raise error from exc
+        raise mapped from exc
     response.headers["Location"] = f"/user-groups/{row.uid}"
     return row
 
@@ -373,7 +373,7 @@ async def role_members(
     """The active users who hold a role (``group_name``), by display name: the staff to pick from
     for a task, and who may do a team's work. A user of the role's own type only (an internal role:
     staff; an external role: a customer contact). With ``tenant_uids`` (a comma list) only those who
-    belong to one of these tenants.
+    hold the role in one of these tenants.
 
     Without ``tenant_uids`` every holder is listed, which is allowed for an INTERNAL role only (the
     staff to pick from: staff are not tenant data). An EXTERNAL role (a customer contact) must come

@@ -246,7 +246,7 @@ async def run(
     rows: list[ConfiguredAction], factory: ActionFactory, existing: CaseRef | None = None
 ) -> Context:
     repo = cast(IntakeRepository, FakeRepo(rows, existing))
-    return await run_prerequisites(repo, DEFINITION, event(), factory)
+    return await run_prerequisites(repo, DEFINITION, event(), factory, caller_kind="system")
 
 
 class Order(ActionExecutor):

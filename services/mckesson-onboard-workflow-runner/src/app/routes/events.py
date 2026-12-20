@@ -16,7 +16,8 @@ from app.db import get_session
 from app.deps import event_scope, needs_any
 from app.errors import ApiError
 from app.permissions import RUNNER
-from app.repository.intake import OWNING_TENANT_UID, IntakeRepository
+from app.repository.identifiers import TenantIdRepository
+from app.repository.intake import OWNING_TENANT_UID, IntakeRepository, contact_link_refused
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import Accepted, accept_event
 from app.schemas import EventAccepted, EventIn
@@ -46,16 +47,27 @@ async def _refuse_existing_contact(repo: IntakeRepository, body: EventIn) -> Non
     has an account to another tenant (the super tenant sees every tenant anyway; the Workflow Test
     Console starts the same hero customer again and again). Refused here,
     BEFORE ``create_tenant`` has made a tenant in the user-service (a rollback does not undo that).
-    409 ``contact_exists_elsewhere``; the message names neither the contact nor any other tenant."""
+    409 ``contact_exists_elsewhere``; the message names neither the contact nor any other tenant.
+
+    Only a contact that WOULD be linked is refused: one that has tenants, none of them the event's
+    tenant (the one the Salesforce Account marker names; no marker yet means a tenant not made yet,
+    so every tenant of the contact is another). A contact with no tenant, or one already in the
+    event's tenant, passes: that is the retry of an event whose earlier try made the contact."""
     if body.contact is None:
         return
-    if await repo.identity.find_external_user(body.contact.email) is None:
-        return  # a new contact: made in the event's tenant, which a person's event may do
-    log.warning("access_denied", reason="contact_link_by_scoped_person", event_type=body.event_type)
-    raise ApiError(
-        409,
-        "contact_exists_elsewhere",
-        "This contact already has an account: only a system event may add it to a customer",
+    contact = await repo.identity.find_external_user(body.contact.email)
+    if contact is None or not contact.tenant_uids:
+        return  # a new contact (made in the event's tenant, which a person's event may do)
+    account = body.tenant.salesforce_account_id if body.tenant is not None else None
+    tenant_uid = (
+        await TenantIdRepository(repo.session).tenant_of("salesforce_account", account)
+        if account is not None
+        else None
+    )
+    if tenant_uid is not None and tenant_uid in contact.tenant_uids:
+        return
+    raise contact_link_refused(
+        reason="scoped_person", event_type=body.event_type, user_uid=str(contact.uid)
     )
 
 
@@ -167,7 +179,9 @@ async def post_event(
         body,
         factory,
         commit=scope is None,
-        scoped_person=scope is not None and not scope.everything,
+        caller_kind=(
+            "system" if scope is None else "super_tenant" if scope.everything else "scoped_person"
+        ),
     )
     if scope is not None:
         await _check_resolved_tenant(repo, accepted, body, scope)
