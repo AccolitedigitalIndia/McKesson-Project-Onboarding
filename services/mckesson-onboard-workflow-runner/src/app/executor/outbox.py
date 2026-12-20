@@ -338,7 +338,13 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
     """Make the staff task of every dead-lettered setup row that has none (the user-service or the
     configurator-service was down when the row dead-lettered, or the step failed). Returns how many
     were made. Repeat-safe: a row with a task is not selected, and ``_raise_staff_task`` itself
-    makes none for a row that has one."""
+    makes none for a row that has one.
+
+    Two replicas may run it at once: the rows are locked (``FOR UPDATE SKIP LOCKED``) until the pass
+    commits, so each row is worked by one replica and gets one task. A row whose task cannot be made
+    (not an outage, a bug or bad data) is stamped ``updated_at = now()`` after the pass, and the
+    rows are taken oldest first: it goes to the back of the line, so ``limit`` rows that fail for
+    good cannot starve the ones behind them."""
     async with sessions() as session:
         rows = (
             await session.execute(
@@ -350,12 +356,13 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                     "AND action_type = 'call_adapter' AND payload->>'operation' LIKE :prefix "
                     "AND NOT EXISTS "
                     "(SELECT 1 FROM runtime.task t WHERE t.outbox_action_uid = o.uid) "
-                    "ORDER BY updated_at, uid LIMIT :n"
+                    "ORDER BY updated_at, uid LIMIT :n FOR UPDATE OF o SKIP LOCKED"
                 ),
                 {"prefix": f"{SETUP_OPERATION_PREFIX}%", "n": limit},
             )
         ).all()
         made = 0
+        not_made: list[uuid.UUID] = []
         for row in rows:
             payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
             # ``retry_count`` already counts the failed attempts: the task adds one itself
@@ -382,6 +389,16 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                     error=type(exc).__name__,
                     outbox_action_uid=str(item.uid),
                 )
+                not_made.append(item.uid)
+        if not_made:
+            # to the back of the line (see the docstring); the rows are still locked by this pass
+            await session.execute(
+                text(
+                    "UPDATE runtime.outbox_action SET updated_at = now(), updated_by = :sys "
+                    "WHERE uid = ANY(CAST(:uids AS uuid[]))"
+                ),
+                {"sys": SYSTEM, "uids": not_made},
+            )
         await session.commit()
     if made:
         log.info("staff_tasks_swept", made=made)

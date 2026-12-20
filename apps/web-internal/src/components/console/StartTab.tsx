@@ -302,7 +302,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
           <input
             value={form.npi}
             maxLength={20}
-            title="Required: step S02 looks the organization up by its NPI and cannot finish without it."
+            title="Required: step S01 looks the organization up by its NPI and cannot finish without it."
             onChange={(event) => patch({ npi: event.target.value })}
             className={inputClass}
           />

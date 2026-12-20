@@ -18,6 +18,7 @@ from app.errors import (
     LastTenantError,
     map_integrity_error,
 )
+from app.refusals import log_refused
 from app.schemas import (
     BouncedInvitationList,
     ContactMembershipOut,
@@ -60,6 +61,7 @@ RUNNER_START_STATUS = UserStatus.PENDING_APPROVAL
 
 
 def runner_refused(code: str, message: str) -> ApiError:
+    log_refused("runner_limit", code)
     return ApiError(422, code, message)
 
 
@@ -164,7 +166,16 @@ async def list_invitation_bounces(
     workflow runner passes on a bounce its own call missed). Ids and times only, never an address.
     ``after_at`` and ``after_uid`` come together: the last item of the page before."""
     if (after_at is None) != (after_uid is None):
+        log_refused("invitation_bounces", "after_incomplete")
         raise ApiError(422, "after_incomplete", "after_at and after_uid are sent together")
+    if after_at is not None and after_at.tzinfo is None:
+        # compared with a timestamptz column: refuse a time without a zone here, not as a 500
+        log_refused("invitation_bounces", "after_naive")
+        raise ApiError(
+            422,
+            "after_naive",
+            "after_at needs a time zone (for example 2026-01-01T00:00:00Z)",
+        )
     after = (after_at, after_uid) if after_at is not None and after_uid is not None else None
     return {"items": await service.bounced_invitations(limit, after)}
 
@@ -182,8 +193,10 @@ async def display_names(
     try:
         wanted = [uuid.UUID(part.strip()) for part in uids.split(",") if part.strip()]
     except ValueError:
+        log_refused("display_names", "invalid_uids")
         raise ApiError(422, "invalid_uids", "uids must be a comma list of ids") from None
     if len(wanted) > MAX_NAME_LOOKUP:
+        log_refused("display_names", "too_many_uids")
         raise ApiError(422, "too_many_uids", f"at most {MAX_NAME_LOOKUP} ids")
     return {
         "items": [{"uid": u, "display_name": n} for u, n in await service.display_names(wanted)]

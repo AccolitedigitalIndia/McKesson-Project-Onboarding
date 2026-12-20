@@ -33,7 +33,7 @@ from typing import Any
 from mckesson_logging import get_logger
 
 from app.errors import ApiError
-from app.repository.intake import Definition, IntakeRepository
+from app.repository.intake import CallerKind, Definition, IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.prerequisites import run_prerequisites
 from app.schemas import EventIn
@@ -74,7 +74,7 @@ async def accept_event(
     *,
     commit: bool = True,
     description: str | None = None,
-    caller_kind: str,
+    caller_kind: CallerKind,
 ) -> Accepted:
     began = time.monotonic()
     definition = await repo.definition(event.event_type)

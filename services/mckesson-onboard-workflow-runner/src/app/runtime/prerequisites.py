@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from mckesson_logging import get_logger
 
-from app.repository.intake import CaseRef, Definition, IntakeRepository
+from app.repository.intake import CallerKind, CaseRef, Definition, IntakeRepository
 from app.runtime.actions import ActionExecutor, ActionFactory, Context
 from app.schemas import EventIn
 
@@ -54,7 +54,7 @@ async def run_prerequisites(
     event: EventIn,
     factory: ActionFactory,
     *,
-    caller_kind: str,
+    caller_kind: CallerKind,
 ) -> Context:
     """Run the event type's actions in order. Returns what they found or made.
 

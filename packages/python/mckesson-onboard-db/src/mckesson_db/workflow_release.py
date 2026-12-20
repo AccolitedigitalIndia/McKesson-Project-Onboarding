@@ -360,7 +360,12 @@ Applied only when ``APPLY_WORKFLOW_RELEASES`` is true (the migrate Job sets it);
 flag. Skipped when the version is already published or retired, and when no active internal user holds the
 ``portal.admin`` role (the approver): it then logs an error (``workflow_release_skipped ... reason=no_approver``)
 and records itself, so create the first administrator and use the retry Job (``infra/devops/jobs/workflow-release-retry.yaml``)
-to load it. The downgrade does nothing: a published version cannot be withdrawn.
+to load it (a retry re-runs only this revision: an earlier release skipped for the same reason needs its own retry).
+A draft with this version number made by a person is never loaded into: ``reason=draft_not_ours``. To go on,
+delete that draft, or renumber it (the Configurator makes the next draft the next number), then run the retry Job. The
+check runs under the workflow's row lock (``FOR UPDATE``, the lock the Configurator takes before it numbers a draft), so a
+draft cannot appear between the check and the load. A version row with no ``created_by`` is not ours either.
+The downgrade does nothing: a published version cannot be withdrawn.
 
 Revision ID: {revision}
 Revises: {down_revision}
@@ -458,13 +463,28 @@ def upgrade() -> None:
         log.warning("workflow_release_skipped release=%s reason=APPLY_WORKFLOW_RELEASES_not_true", _RELEASE)
         return
     bind = op.get_bind()
-    state = bind.execute(
+    # The workflow's row, the lock the Configurator takes before it numbers a new draft: nobody can add a version with this
+    # number between the check below and the load. Held until the migration's transaction ends.
+    bind.execute(sa.text("SELECT w.uid FROM config.workflow w WHERE w.workflow_key = :k FOR UPDATE"), {{"k": _WORKFLOW_KEY}})
+    existing = bind.execute(
         sa.text(
-            "SELECT v.status FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid "
+            "SELECT v.status, v.created_by FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid "
             "WHERE w.workflow_key = :k AND v.version_no = :n"
         ),
         {{"k": _WORKFLOW_KEY, "n": _VERSION_NO}},
-    ).scalar_one_or_none()
+    ).first()
+    state = existing[0] if existing is not None else None
+    if existing is not None and state == "draft" and str(existing[1]) != _SYSTEM_USER:
+        # A person (the Configurator) already made a draft with this number: loading the release into it would
+        # overwrite their work and publish it. The revision records itself; nothing is loaded.
+        log.error(
+            "workflow_release_skipped release=%s reason=draft_not_ours workflow=%s version=%s "
+            "remedy=delete_or_renumber_the_draft_then_run_the_retry_job",
+            _RELEASE,
+            _WORKFLOW_KEY,
+            _VERSION_NO,
+        )
+        return
     if state in ("published", "retired"):
         log.warning(
             "workflow_release_skipped release=%s reason=already_%s workflow=%s version=%s",

@@ -22,7 +22,7 @@ from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 
 from app.errors import ApiError
-from app.repository.intake import CaseRef, Definition, IntakeRepository
+from app.repository.intake import CallerKind, CaseRef, Definition, IntakeRepository
 from app.schemas import EventIn
 
 log = get_logger(__name__)
@@ -46,7 +46,7 @@ class Context:
     # who posted the event: "system" (Salesforce, the executor's own re-run, a schedule),
     # "super_tenant" (a person who sees every tenant) or "scoped_person" (a signed-in person whose
     # scope is LIMITED, forwarded by a BFF): only the last may not link a contact to a tenant.
-    caller_kind: str = "system"
+    caller_kind: CallerKind = "system"
 
     @property
     def scoped_person(self) -> bool:

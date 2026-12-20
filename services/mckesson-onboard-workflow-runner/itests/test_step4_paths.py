@@ -1,0 +1,356 @@
+"""Step 4 of flow v2.2: the paths around the happy one (a Credit decline that Sales overrides, the
+signing packets that are sent once, who gets a signing task, the handoff milestones).
+
+Uses the helpers of ``test_workflow_v2`` and ``test_step5_6_first_order``, and runs everything in
+one rolled-back transaction with the controller, the executor and the simulated adapters.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import httpx
+import pytest
+from mckesson_db.access import tenant_scope
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.visibility import Viewer, scope_condition, task_condition
+from itests.helpers import client, db, event, post, settle, step_status  # noqa: F401  (fixtures)
+from itests.test_step5_6_first_order import (
+    TEST_ORDER,
+    finish_the_rest_of_step_4,
+    send,
+    unlock,
+)
+from itests.test_workflow_v2 import (  # noqa: F401  (fixtures)
+    AP_ROLE,
+    CREDIT_REVIEW,
+    CREDIT_SIGN,
+    GPO_SIGN,
+    LIC_ROLE,
+    answer,
+    both_teams_approved,
+    case_status,
+    credit_reviewed,
+    doc_state,
+    hibcc_has_a_hin,
+    open_tasks,
+    outbox_calls,
+    rows,
+    run_no,
+    titled,
+    upload,
+)
+
+DECLINED = "Credit declined: Sales is told and decides"
+
+
+async def signing_roles(db: AsyncConnection, case: str, title: str) -> list[str]:  # noqa: F811
+    """The roles of the open tasks with this title (``open_tasks`` keeps one row for each title)."""
+    found = await rows(
+        db,
+        "SELECT for_role FROM runtime.task "
+        f"WHERE onboarding_case_uid = '{case}' AND title = '{title}' "
+        "AND status IN ('open', 'in_progress') ORDER BY for_role",
+    )
+    return [str(r[0]) for r in found]
+
+
+async def to_gpo_signed(client: httpx.AsyncClient, db: AsyncConnection, case: str) -> None:  # noqa: F811
+    """The SAP number is in, GPO reviewed and the customer signed the three GPO documents."""
+    await send(
+        client,
+        db,
+        case,
+        "salesforce.account.number_returned",
+        {"onboarding_id": case},
+        values={"sap_account_number": "SAP-1"},
+    )
+    assert (await answer(client, db, case, "GPO enrollment review", "reviewed")).status_code == 200
+    await settle(db, case)
+    for doc in ("gpo_enrollment_form", "declaration_merck", "declaration_pfizer"):
+        await upload(client, db, case, doc)
+
+
+# ---------------------------------------------------------------- a decline that Sales overrides
+async def test_a_credit_decline_that_sales_overrides_lets_the_case_complete(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await both_teams_approved(client, db, "f4-override-1")
+    assert (await answer(client, db, case, CREDIT_REVIEW, "declined")).status_code == 200
+    await settle(db, case)
+    assert titled(await open_tasks(db, case), DECLINED)
+    assert (await answer(client, db, case, DECLINED, "continue")).status_code == 200
+    await settle(db, case)
+
+    status = await step_status(db, case)
+    assert status["S41"] == "done"
+    assert status["S42"] == "done", "there is no Credit packet to sign after an override"
+    tasks = await open_tasks(db, case)
+    assert CREDIT_SIGN not in tasks
+    assert not titled(tasks, "Credit approved"), "an override is not an approval: no notice"
+    assert "docusign.send_prefilled_form" not in await outbox_calls(db, case)
+    assert "S48" not in status, "Customer Center still waits for the GPO packet"
+
+    await to_gpo_signed(client, db, case)
+    assert titled(await open_tasks(db, case), "Request Customer Center"), (
+        "the held access starts although no Credit packet was ever signed"
+    )
+    await send(client, db, case, "salesforce.pricing.approved", {"onboarding_id": case})
+    assert (await answer(client, db, case, "MDM: review and create", "created")).status_code == 200
+    await settle(db, case)
+    assert (await step_status(db, case))["S05"] == "started"
+    await unlock(client, db, case)
+    assert (await answer(client, db, case, TEST_ORDER, "done")).status_code == 200
+    await settle(db, case)
+    await send(client, db, case, "customer.first_order_placed", {"onboarding_id": case})
+    await send(client, db, case, "workflow.timer.s06_support.due", {"onboarding_id": case})
+    assert (await answer(client, db, case, "Hand-over", "ack")).status_code == 200
+    await settle(db, case)
+    await finish_the_rest_of_step_4(client, db, case)
+    assert await case_status(db, case) == "complete"
+
+
+# ---------------------------------------------------------------- the packets are sent once
+def invalid(*bad: str) -> Any:
+    async def check(self: Any, document_type: str) -> bool:
+        return document_type not in bad
+
+    return check
+
+
+async def test_a_failed_signature_check_does_not_send_the_signing_packets_again(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = await credit_reviewed(client, db, "f4-resend-1")
+    assert (await outbox_calls(db, case)).count("docusign.send_prefilled_form") == 1
+    with monkeypatch.context() as m:
+        m.setattr("app.adapters.signatures.SimulatedSignatureClient.check", invalid("ach_form"))
+        await upload(client, db, case, "credit_application")
+        await upload(client, db, case, "ach_form")
+    assert await run_no(db, case, "S42") == 2, "the step restarted to check the signature again"
+    assert (await outbox_calls(db, case)).count("docusign.send_prefilled_form") == 1
+    await upload(client, db, case, "ach_form")
+    assert (await step_status(db, case))["S42"] == "done"
+
+    await to_gpo_signed_with_one_failure(client, db, case, monkeypatch)
+    calls = await outbox_calls(db, case)
+    assert calls.count("docusign.send_prefilled_form") == 2, "one Credit packet, one GPO packet"
+    assert calls.count("docusign.send_declarations") == 1
+    assert await run_no(db, case, "S45") == 2
+    assert (await step_status(db, case))["S45"] == "done"
+
+
+async def to_gpo_signed_with_one_failure(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    case: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await send(
+        client,
+        db,
+        case,
+        "salesforce.account.number_returned",
+        {"onboarding_id": case},
+        values={"sap_account_number": "SAP-1"},
+    )
+    assert (await answer(client, db, case, "GPO enrollment review", "reviewed")).status_code == 200
+    await settle(db, case)
+    with monkeypatch.context() as m:
+        m.setattr(
+            "app.adapters.signatures.SimulatedSignatureClient.check", invalid("declaration_pfizer")
+        )
+        for doc in ("gpo_enrollment_form", "declaration_merck", "declaration_pfizer"):
+            await upload(client, db, case, doc)
+    await upload(client, db, case, "declaration_pfizer")  # signed again: DocuSign confirms
+
+
+# ---------------------------------------------------------------- who gets a signing task
+async def test_the_primary_user_who_answers_for_the_teams_gets_the_signing_tasks(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await credit_reviewed(client, db, "f4-sign-1")
+    assert await signing_roles(db, case, CREDIT_SIGN) == ["primary"]
+    await to_gpo_signed_up_to_the_task(client, db, case)
+    assert await signing_roles(db, case, GPO_SIGN) == ["primary"]
+
+
+async def to_gpo_signed_up_to_the_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    case: str,
+) -> None:
+    for doc in ("credit_application", "ach_form"):
+        await upload(client, db, case, doc)
+    await send(
+        client,
+        db,
+        case,
+        "salesforce.account.number_returned",
+        {"onboarding_id": case},
+        values={"sap_account_number": "SAP-1"},
+    )
+    assert (await answer(client, db, case, "GPO enrollment review", "reviewed")).status_code == 200
+    await settle(db, case)
+
+
+async def test_a_named_member_gets_the_signing_task_of_their_team_and_the_primary_user_none(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await credit_reviewed(client, db, "f4-sign-2", member=True)
+    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE]
+    await to_gpo_signed_up_to_the_task(client, db, case)
+    assert await signing_roles(db, case, GPO_SIGN) == [LIC_ROLE]
+
+
+async def titles_seen(db: AsyncConnection, case: str, viewer: Viewer) -> set[str]:  # noqa: F811
+    """The open tasks of the case the viewer may list, by the same rules the task routes use."""
+    scope_sql, scope_params = scope_condition(viewer)
+    task_sql, task_params = task_condition(viewer)
+    found = await db.execute(
+        text(
+            "SELECT t.title FROM runtime.task t "
+            "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
+            f"WHERE c.uid = :case AND t.status IN ('open', 'in_progress') AND {scope_sql} "
+            f"AND {task_sql}"
+        ),
+        {"case": uuid.UUID(case), **scope_params, **task_params},
+    )
+    return {str(r[0]) for r in found}
+
+
+async def test_the_signing_task_is_one_a_primary_user_can_list_and_other_roles_cannot(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """Through the task visibility rules, not around them (the other tests answer as the dev
+    client, which sees everything)."""
+    case = await credit_reviewed(client, db, "f4-sign-3")
+    owning = (
+        await rows(
+            db, f"SELECT owning_tenant_uid FROM runtime.onboarding_case WHERE uid = '{case}'"
+        )
+    )[0][0]
+    scope = tenant_scope([uuid.UUID(str(owning))])
+
+    def person(*roles: str) -> Viewer:
+        return Viewer(uid=uuid.uuid4(), roles=frozenset(roles), scope=scope)
+
+    assert CREDIT_SIGN in await titles_seen(db, case, person("primary"))
+    assert CREDIT_SIGN not in await titles_seen(db, case, person("secondary"))
+    assert CREDIT_SIGN not in await titles_seen(db, case, person("credit.specialist"))
+    assert CREDIT_SIGN not in await titles_seen(db, case, person("external.accounts_payable"))
+
+
+# ---------------------------------------------------------------- the handoff milestones
+async def milestones(client: httpx.AsyncClient, case: str) -> dict[str, dict[str, bool]]:  # noqa: F811
+    response = await client.get(f"/onboardings/{case}/milestones")
+    assert response.status_code == 200, response.text
+    return {
+        fn["key"]: {m["key"]: m["done"] for m in fn["milestones"]}
+        for fn in response.json()["functions"]
+    }
+
+
+async def test_the_handoff_milestones_follow_the_facts_of_the_case(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await both_teams_approved(client, db, "f4-milestones-1")
+    found = await milestones(client, case)
+    credit = found["credit"]
+    assert credit["intake_complete"] and credit["credit_documents_received"]
+    assert credit["ready_for_credit_review"]
+    assert not credit["credit_review_in_progress"] and not credit["credit_decision_complete"]
+
+    assert (await answer(client, db, case, CREDIT_REVIEW, "reviewed")).status_code == 200
+    await settle(db, case)
+    credit = (await milestones(client, case))["credit"]
+    assert credit["credit_review_in_progress"] and not credit["credit_decision_complete"]
+    for doc in ("credit_application", "ach_form"):
+        await upload(client, db, case, doc)
+    assert (await milestones(client, case))["credit"]["credit_decision_complete"]
+
+    await send(
+        client,
+        db,
+        case,
+        "salesforce.account.number_returned",
+        {"onboarding_id": case},
+        values={"sap_account_number": "SAP-1"},
+    )
+    assert (await answer(client, db, case, "GPO enrollment review", "reviewed")).status_code == 200
+    await settle(db, case)
+    for doc in ("gpo_enrollment_form", "declaration_merck", "declaration_pfizer"):
+        await upload(client, db, case, doc)
+    await send(client, db, case, "salesforce.pricing.approved", {"onboarding_id": case})
+    found = await milestones(client, case)
+    assert found["gpo_enrollment"]["gpo_enrollment_complete"]
+    assert not found["gpo_enrollment"]["manufacturer_responses_received"]
+    assert found["mdm_account_setup"]["pricing_complete"]
+    assert not found["mdm_account_setup"]["ordering_block_removed"]
+
+    assert (await answer(client, db, case, "Manufacturer declaration review", "pass")).status_code
+    await settle(db, case)
+    assert (await answer(client, db, case, "MDM: review and create", "created")).status_code == 200
+    await settle(db, case)
+    await unlock(client, db, case)
+    found = await milestones(client, case)
+    assert all(found["gpo_enrollment"].values())
+    assert all(found["mdm_account_setup"].values())
+
+
+async def test_an_overridden_decline_completes_the_credit_decision_milestone(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    case = await both_teams_approved(client, db, "f4-milestones-2")
+    assert (await answer(client, db, case, CREDIT_REVIEW, "declined")).status_code == 200
+    await settle(db, case)
+    credit = (await milestones(client, case))["credit"]
+    assert credit["credit_review_in_progress"] and not credit["credit_decision_complete"]
+    assert (await answer(client, db, case, DECLINED, "continue")).status_code == 200
+    await settle(db, case)
+    assert (await milestones(client, case))["credit"]["credit_decision_complete"]
+
+
+# ---------------------------------------------------------------- a check DocuSign cannot answer
+async def test_a_signature_check_answered_with_error_is_refused_and_changes_nothing(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """``error`` is an answer the person's human task offers (the simulated client never gives it).
+    Nothing records it as a check result: the event is refused (422 ``invalid_status``), the
+    document stays as it was and the signing task stays open. TODO(adapter): the real DocuSign
+    client must map its own failures to a retry or a task for the team lead."""
+    case = await credit_reviewed(client, db, "f4-error-1")
+    await upload(client, db, case, "credit_application")
+    body = event(
+        "docusign.signature.checked",
+        {"onboarding_id": case},
+        status="error",
+        data={"document_type": "credit_application"},
+    )
+    response = await post(client, body)
+    assert response.status_code == 422, response.text
+    assert "invalid_status" in response.text
+    await settle(db, case)
+    assert await doc_state(db, case, "credit_application") == ("passed", True)
+    assert (await step_status(db, case))["S42"] == "started"
+    assert CREDIT_SIGN in await open_tasks(db, case)

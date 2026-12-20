@@ -881,10 +881,12 @@ async def approve_team(client, db, case, team) -> None:  # type: ignore[no-untyp
     await settle(db, case)
 
 
-async def both_teams_approved(client, db, opp) -> str:  # type: ignore[no-untyped-def]  # noqa: ANN001, F811
+async def both_teams_approved(client, db, opp, *, member: bool = False) -> str:  # type: ignore[no-untyped-def]  # noqa: ANN001, F811
+    """Both external teams approved. ``member``: the primary user names a member of each team to
+    answer (otherwise the primary user answers for both teams)."""
     case = await signed_in(client, db, opp)
-    await intake_to_approval(client, db, case, LIC, LIC_DOC, member=False)
-    await intake_to_approval(client, db, case, AP, AP_DOC, member=False)
+    await intake_to_approval(client, db, case, LIC, LIC_DOC, member=member)
+    await intake_to_approval(client, db, case, AP, AP_DOC, member=member)
     await approve_team(client, db, case, LIC)
     await approve_team(client, db, case, AP)
     return case
@@ -1029,8 +1031,8 @@ async def test_contacts_the_customer_adds_go_to_sales_for_approval(
 
 
 # ---- Step 4 (flow v2.2): the functions and the signing
-async def credit_reviewed(client, db, opp) -> str:  # type: ignore[no-untyped-def]  # noqa: ANN001, F811
-    case = await both_teams_approved(client, db, opp)
+async def credit_reviewed(client, db, opp, *, member: bool = False) -> str:  # type: ignore[no-untyped-def]  # noqa: ANN001, F811
+    case = await both_teams_approved(client, db, opp, member=member)
     assert (await answer(client, db, case, CREDIT_REVIEW, "reviewed")).status_code == 200
     await settle(db, case)
     return case
@@ -1045,7 +1047,7 @@ async def test_credit_signing_is_one_task_for_the_team_and_waits_for_every_docum
     status = await step_status(db, case)
     assert status["S42"] == "started" and status["S41"] == "started"
     tasks = await open_tasks(db, case)
-    assert tasks[CREDIT_SIGN] == AP_ROLE  # one task, the Accounts payable team
+    assert tasks[CREDIT_SIGN] == "primary"  # one task: the primary user answers for the team
     assert "docusign.send_prefilled_form" in await outbox_calls(db, case)
     await upload(client, db, case, "credit_application")
     assert await doc_state(db, case, "credit_application") == ("passed", True)
@@ -1101,7 +1103,7 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_
     assert (await answer(client, db, case, "GPO enrollment review", "reviewed")).status_code == 200
     await settle(db, case)
     tasks = await open_tasks(db, case)
-    assert tasks[GPO_SIGN] == LIC_ROLE
+    assert tasks[GPO_SIGN] == "primary"  # the primary user answers for the team
     calls = await outbox_calls(db, case)
     assert "docusign.send_prefilled_form" in calls and "docusign.send_declarations" in calls
     assert not titled(tasks, "Request Customer Center")  # the GPO packet is not signed yet

@@ -76,6 +76,19 @@ describe("the console's calls", () => {
     expect((error as ConsoleError).status).toBe(503);
   });
 
+  it("carry the reference of the error envelope", async () => {
+    const { error } = await ask(
+      false,
+      () =>
+        new Response(
+          JSON.stringify({ error: { code: "access_denied", message: "No", reference: "REF-1" } }),
+          { status: 403 },
+        ),
+    );
+    expect((error as ConsoleError).reference).toBe("REF-1");
+    expect((error as ConsoleError).code).toBe("access_denied");
+  });
+
   it("carry a plain detail text", async () => {
     const detail = await ask(
       false,

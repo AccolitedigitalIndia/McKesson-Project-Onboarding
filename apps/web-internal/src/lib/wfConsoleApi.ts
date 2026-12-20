@@ -40,6 +40,8 @@ export class ConsoleError extends Error {
     message: string,
     /** The error code of the answer (`error.code`), when it had one: `draft_in_review` ... */
     readonly code?: string,
+    /** The reference of the error envelope (`error.reference`): the number support finds the log line by. */
+    readonly reference?: string,
   ) {
     super(message);
   }
@@ -92,16 +94,19 @@ function detailText(detail: unknown): string | null {
   return parts.length > 0 ? parts.join("; ") : null;
 }
 
-async function errorOf(response: Response): Promise<{ message: string; code?: string }> {
+async function errorOf(
+  response: Response,
+): Promise<{ message: string; code?: string; reference?: string }> {
   try {
     const body: unknown = await response.json();
     if (body && typeof body === "object") {
       const { error, detail } = body as {
-        error?: { message?: unknown; code?: unknown };
+        error?: { message?: unknown; code?: unknown; reference?: unknown };
         detail?: unknown;
       };
       const code = typeof error?.code === "string" ? error.code : undefined;
-      if (typeof error?.message === "string") return { message: error.message, code };
+      const reference = typeof error?.reference === "string" ? error.reference : undefined;
+      if (typeof error?.message === "string") return { message: error.message, code, reference };
       // The configurator-service puts its code in `detail.code` (an object detail).
       const detailCode =
         detail && typeof detail === "object" && !Array.isArray(detail)
@@ -113,9 +118,9 @@ async function errorOf(response: Response): Promise<{ message: string; code?: st
           : undefined;
       const text = detailText(detail) ?? (typeof detailMessage === "string" ? detailMessage : null);
       const found = code ?? (typeof detailCode === "string" ? detailCode : undefined);
-      if (text !== null) return { message: text, code: found };
+      if (text !== null) return { message: text, code: found, reference };
       if (found !== undefined)
-        return { message: response.statusText || `HTTP ${response.status}`, code: found };
+        return { message: response.statusText || `HTTP ${response.status}`, code: found, reference };
     }
   } catch {
     // No JSON body: the status text says what happened.
@@ -136,8 +141,8 @@ async function send<T>(
       : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(init.body) }),
   });
   if (!response.ok) {
-    const { message, code } = await errorOf(response);
-    throw new ConsoleError(response.status, message, code);
+    const { message, code, reference } = await errorOf(response);
+    throw new ConsoleError(response.status, message, code, reference);
   }
   return schema.parse(await response.json());
 }

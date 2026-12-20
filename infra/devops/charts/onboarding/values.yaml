@@ -176,8 +176,9 @@ services:
       SERVICE_NAME: configurator-service
       USER_SERVICE_URL: http://user-service:8003
     # - { objectName: dev-database-url, envName: DATABASE_URL }
-    # The five secrets of this feature: dev-database-url (shared), dev-configurator-service-tokens, dev-configurator-service-user-service-token
-    # (this release) and dev-workflow-runner-configurator-token, dev-staff-configurator-token (read by the runner and staff releases, not this one).
+    # The five new secrets of this feature (dev-database-url is shared and already existed): dev-configurator-service-tokens,
+    # dev-configurator-service-user-service-token (this release) and dev-workflow-runner-configurator-token,
+    # dev-staff-configurator-token, dev-workflow-runner-user-service-token (read by the runner and staff releases, not this one).
     # - { objectName: dev-configurator-service-tokens, envName: CONFIGURATOR_SERVICE_TOKENS } # JSON: {"bff-internal": <key>, "workflow-runner": <key>}, each 24+ characters
     # - { objectName: dev-configurator-service-user-service-token, envName: USER_SERVICE_TOKEN } # its key at user-service ("configurator-service" entry of USER_SERVICE_TOKENS)
     secrets: []

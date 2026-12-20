@@ -7,14 +7,18 @@ from typing import Annotated
 
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
+from mckesson_logging import get_logger
 
 from app.callers import WORKFLOW_RUNNER
 from app.deps import get_actor_uid, get_user_service
 from app.errors import ApiError
+from app.refusals import log_refused
 from app.schemas import TenantCreate, TenantList, TenantOut
 from app.service import UserService
 
 MAX_BATCH = 200
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/tenants", tags=["tenants"])
 
@@ -65,8 +69,10 @@ async def list_tenants(
         parts = [part.strip() for part in uids.split(",")]
         wanted = list(dict.fromkeys(uuid.UUID(part) for part in parts if part))
     except ValueError:
+        log_refused("list_tenants", "invalid_uids")
         raise ApiError(422, "invalid_uids", "uids must be a comma list of tenant ids") from None
     if len(wanted) > MAX_BATCH:
+        log_refused("list_tenants", "too_many_uids")
         raise ApiError(422, "too_many_uids", f"at most {MAX_BATCH} tenant ids in one call")
     return {"items": [_out(t) for t in await service.list_tenants(wanted)]}
 

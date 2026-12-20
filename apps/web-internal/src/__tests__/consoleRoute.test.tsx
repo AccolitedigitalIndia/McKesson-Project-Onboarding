@@ -37,7 +37,7 @@ const fetchMock = vi.fn(async (url: string) => {
   if (url.startsWith("/wfr/")) {
     return consoleStatus === 200
       ? json(200, url.includes("/cases") || url.includes("/workflows") ? [] : {})
-      : json(consoleStatus, { error: { message: "Not found" } });
+      : json(consoleStatus, { error: { message: "Not found", reference: "REF-4711" } });
   }
   return json(404, {});
 });
@@ -63,6 +63,7 @@ afterEach(() => {
   fetchMock.mockClear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 async function renderAt(path: string) {
@@ -243,6 +244,15 @@ describe("/internal/admin/console", () => {
     consoleStatus = 403;
     await renderAt("/internal/admin/console");
     expect(container.textContent).toContain("may not use the Workflow Test Console");
+    // the reference of the error envelope, for support to find the log line
+    expect(container.textContent).toContain("Reference: REF-4711");
+  });
+
+  it("shows the reference of a 5xx answer too", async () => {
+    consoleStatus = 500;
+    await renderAt("/internal/admin/console");
+    expect(container.textContent).toContain("could not be reached");
+    expect(container.textContent).toContain("Reference: REF-4711");
   });
 
   it("opens the Action Register and the Configurator Engine as real tabs", async () => {
@@ -278,7 +288,13 @@ describe("the top navigation", () => {
     return [...container.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent ?? "");
   }
 
+  it("hides the Test console link in a build that does not switch the console on", async () => {
+    roles = ["admin"];
+    expect(await menuItems()).not.toContain("Test console");
+  });
+
   it("shows the Test console link only to staff who may open it", async () => {
+    vi.stubEnv("VITE_WF_CONSOLE", "true");
     roles = ["admin"];
     expect(await menuItems()).toContain("Test console");
 
