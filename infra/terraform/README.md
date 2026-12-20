@@ -142,12 +142,13 @@ Terraform is not installed on the author's machine; replace `<sub>` with the sub
 existing role assignment, read from `az role assignment list --assignee <principalId> --scope <vault id>`):
 
 ```bash
-RG=rg-mckesson-onboarding-account-dev
+RG=rg-mckesson-onboarding-account-dev   # the identity's resource group
+VAULT_RG=<confirm: the resource group of kv-mckesson-dev01; it may not be $RG>
 ID=/subscriptions/<sub>/resourceGroups/$RG/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-configurator-service-dev
 terraform import 'module.workload_identity["configurator-service"].azurerm_user_assigned_identity.this' "$ID"
 terraform import 'module.workload_identity["configurator-service"].azurerm_federated_identity_credential.this' "$ID/federatedIdentityCredentials/aks-dev"
 terraform import 'module.workload_identity["configurator-service"].azurerm_role_assignment.this["key-vault"]' \
-  /subscriptions/<sub>/resourceGroups/$RG/providers/Microsoft.KeyVault/vaults/kv-mckesson-dev01/providers/Microsoft.Authorization/roleAssignments/<guid>
+  /subscriptions/<sub>/resourceGroups/$VAULT_RG/providers/Microsoft.KeyVault/vaults/kv-mckesson-dev01/providers/Microsoft.Authorization/roleAssignments/<guid>
 ```
 
 Then `plan`: the credential shows a replace (name `aks-dev` -> `<namespace>-configurator-service`), which is expected.

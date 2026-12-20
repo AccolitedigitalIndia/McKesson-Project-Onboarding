@@ -84,6 +84,7 @@ function ConsoleScreen() {
   const blocked =
     probe.isError &&
     (isNotEnabled(probe.error) || isUnauthorized(probe.error) || isRefused(probe.error));
+  const probeReference = probe.isError ? referenceOf(probe.error) : undefined;
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -100,9 +101,7 @@ function ConsoleScreen() {
             {probe.isError ? (
               <div role="alert" className="mb-4 flex flex-wrap items-center gap-3">
                 <Muted>{`The runner could not be reached: ${errorText(probe.error)}`}</Muted>
-                {referenceOf(probe.error) !== undefined ? (
-                  <Muted>{`Reference: ${referenceOf(probe.error)}`}</Muted>
-                ) : null}
+                {probeReference !== undefined ? <Muted>{`Reference: ${probeReference}`}</Muted> : null}
                 <ConsoleButton onClick={() => void probe.refetch()}>Try again</ConsoleButton>
               </div>
             ) : null}

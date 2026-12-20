@@ -10,7 +10,7 @@ secret values, so secrets are listed here by name.
 
 > **DEPLOY PLAN: BEFORE THE PUSH, THE PUSH, AFTER THE PUSH (copy this box into the PR description).**
 > **Nothing deploys until these changes reach `dev`.** The pipeline (`.github/workflows/deploy.yml`) deploys only pushes to
-> `ALLOWED_REF` (`refs/heads/dev`, `environments/dev.conf`), and PR 108 targets `dev` (merging it is the push).
+> `ALLOWED_REF` (`refs/heads/dev`, `environments/dev.conf`), and this change set targets `dev` (merging it is the push).
 >
 > **Before the push** (all DONE by hand on 2026-12-20; nothing here needs a deploy):
 > 1. Identity `id-configurator-service-dev` with its federated credential `aks-dev`. Dev has no Terraform state yet, so
@@ -95,10 +95,10 @@ Three services own three schemas: **workflow-runner** `runtime`, **user-service*
 | --- | --- | --- | --- |
 | Identities (one per app) | `id-bff-internal-dev` (by hand, earlier); `id-workflow-runner-dev`, `id-onboard-rules-dev`, `id-onboard-mcp-dev` (by hand, 2026-12-13); `id-configurator-service-dev` (by hand, 2026-12-20, credential `aks-dev`, role `Key Vault Secrets User`) | **built by Terraform** | `infra/terraform/envs/<env>/workloads.tfvars`: one entry per app gives the identity, its federated credential and Key Vault read access |
 | Console APIs allowed | `ENVIRONMENT=dev` | `ENVIRONMENT=qa` | worker `RUNNER_ENVIRONMENTS` in `app/config.py` (`local`, `dev`, `qa`; anything else refuses to start with `WORKER_CONSOLE_API=true`) |
-| Worker switches | `values-workflow-dev.yaml` | a QA copy of it (not written yet) | `WORKER_CONSOLE_API` true; `WORKER_ENGINE=temporal` (overlay `values-workflow-temporal-dev.yaml`); `WORKER_ADAPTERS=manual`; `WORKER_RULES=mock` |
-| Staff API switches | `values-staff-dev.yaml` | a QA copy (not written yet) | `WF_RUNNER_UI=true`, `WORKFLOW_RUNNER_URL`, `WORKFLOW_RUNNER_TOKEN`, `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` |
-| Configurator-service | `values-configurator-dev.yaml` (own release `onboarding-configurator`, listed in `EXTRA_RELEASES` of `dev.conf`; live once the push reaches `dev`) | a QA copy (not written yet) | the section at the end of this page; image in `environments/images.json` |
-| Ingress route | `internalIngress.wfRunner: true` (`/wfr`); `/workflow` (task assign, case views) is always routed to bff-internal | not applicable until QA has a staff values file (see "QA today" below) | chart `templates/internal-ingress.yaml` |
+| Worker switches | `values-workflow-dev.yaml` | none: QA has no workflow runner (no release for it in `qa.conf`) | `WORKER_CONSOLE_API` true; `WORKER_ENGINE=temporal` (overlay `values-workflow-temporal-dev.yaml`); `WORKER_ADAPTERS=manual`; `WORKER_RULES=mock` |
+| Staff API switches | `values-staff-dev.yaml` | `values-staff-qa.yaml` exists (release `onboarding-staff`, already in `EXTRA_RELEASES` of `qa.conf`) but sets none of `WF_RUNNER_UI`, `WORKFLOW_RUNNER_URL/TOKEN`, `CONFIGURATOR_SERVICE_URL/TOKEN` | `WF_RUNNER_UI=true`, `WORKFLOW_RUNNER_URL`, `WORKFLOW_RUNNER_TOKEN`, `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` |
+| Configurator-service | `values-configurator-dev.yaml` (own release `onboarding-configurator`, listed in `EXTRA_RELEASES` of `dev.conf`; live once the push reaches `dev`) | none: no QA values file and no QA release yet | the section at the end of this page; image in `environments/images.json` |
+| Ingress route | `internalIngress.wfRunner: true` (`/wfr`); `/workflow` (task assign, case views) is always routed to bff-internal | QA's staff ingress routes `/workflow` to bff-internal too, but not `/wfr` (no runner in QA; see "QA today" below) | chart `templates/internal-ingress.yaml` |
 | Workflow definitions | not loaded yet | not loaded | `infra/devops/jobs/workflow-seed.yaml` (writes to the database) |
 | An Admin user | **required before the push** (the SQL is in the box at the top): without an active internal `portal.admin`, `WFR_0005` loads nothing and the deploy stays green | not checked | a pre-provisioned staff user with the `portal.admin` role |
 | Staff host: DNS, TLS, Okta | `mck.dev-bounteous.com` (the customer app is parked there, `ingress.customerRoutes: false`) | not decided | outside Terraform and this repo (IT, certificate, Okta admin) |
@@ -138,7 +138,8 @@ anything now). The environment variables `WORKFLOW_WORKER_URL`, `WORKFLOW_WORKER
    `workflow-runner`, `onboard-rules` and `onboard-mcp`. Anyone who applies needs Owner on QA's resource group.
 2. Create the secrets above in QA's vault.
 3. Write the QA values files from the dev ones (identity client IDs from `terraform output
-   workload_identity_client_ids`, QA's hostnames) and list them in `EXTRA_RELEASES` in `environments/qa.conf`.
+   workload_identity_client_ids`, QA's hostnames) and **add** them to `EXTRA_RELEASES` in `environments/qa.conf` (the line already
+   lists `onboarding-staff` and `onboarding-rules`: keep those two).
 4. Run the workflow seed job, create the Admin user, and register the staff host (DNS, certificate, Okta).
 
 Changes made by hand in Azure for this work, and their Terraform:
@@ -172,7 +173,7 @@ configurator-service and user-service are up (and, in dev, until the two caller 
 | What | Where |
 | --- | --- |
 | Identity `id-configurator-service-<env>`, federated to ServiceAccount `configurator-service`, `Key Vault Secrets User` (the Terraform entry above creates it in QA; by hand or Terraform in dev) | Azure / `workloads.tfvars` |
-| The five new secrets of this feature (the table above: `<env>-configurator-service-tokens`, `<env>-configurator-service-user-service-token`, `<env>-workflow-runner-configurator-token`, `<env>-staff-configurator-token`, `<env>-workflow-runner-user-service-token`; `<env>-database-url` is shared), and the entries of `<env>-user-service-tokens` with the `"workflow-runner"` and `"configurator-service"` entries of `<env>-user-service-tokens` (dev: re-add only after the new user-service image is out; see the box at the top) | Key Vault |
+| The five new secrets of this feature (the table above: `<env>-configurator-service-tokens`, `<env>-configurator-service-user-service-token`, `<env>-workflow-runner-configurator-token`, `<env>-staff-configurator-token`, `<env>-workflow-runner-user-service-token`; `<env>-database-url` is shared), plus the `"workflow-runner"` and `"configurator-service"` entries of `<env>-user-service-tokens` (dev: re-add only after the new user-service image is out; see the box at the top) | Key Vault |
 | Env var `WORKER_TEST_UI` -> `WORKER_CONSOLE_API` on the worker (a deployment still setting the old name to `true` refuses to start) | `values-workflow-dev.yaml` |
 | New worker settings `USER_SERVICE_URL`, `USER_SERVICE_TOKEN`, `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` | `values-workflow-dev.yaml` |
 | New bff-internal settings `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` | `values-staff-dev.yaml` |
@@ -232,10 +233,22 @@ retry loads only version 4 (its release folder is self-contained).
 
 ## QA today
 
-QA has **no `EXTRA_RELEASES`** (`environments/qa.conf`) and no QA values files for the configurator-service, the
-workflow-runner or the staff app, so **QA deploys neither the runner nor the configurator-service yet** (a known gap: the QA staff values file is not written, so on QA `/workflow/configurator/**`, `/workflow/case-views*` and `/wfr/configurator/**` answer 503 "not configured", and `USER_SERVICE_TOKENS` there needs the `workflow-runner` and `configurator-service` entries too). Terraform
-(`envs/qa/workloads.tfvars`) creates their identities only. To deploy them in QA, follow "Doing it in QA" above and add the
-QA values files and the `EXTRA_RELEASES` line.
+QA **does** have `EXTRA_RELEASES` (`environments/qa.conf`): `onboarding-staff` (bff-internal and web-internal, values
+`values-customer-okta-qa.yaml`, `values-staff-qa.yaml`, `values-customer-parts-off.yaml`) and `onboarding-rules`
+(`values-rules-qa.yaml`). **Do not add these again.** What QA does **not** have is a release for the configurator-service or the
+workflow-runner, and `values-staff-qa.yaml` sets none of `WF_RUNNER_UI`, `WORKFLOW_RUNNER_URL/TOKEN` or
+`CONFIGURATOR_SERVICE_URL/TOKEN`. So on QA `/workflow/configurator/**`, `/workflow/case-views*` and `/wfr/configurator/**`
+answer 503 "The workflow service is not configured" (and `/wfr` is not routed at all), and a start event cannot reach a runner. Terraform
+(`envs/qa/workloads.tfvars`) creates their identities only. To deploy them in QA, follow "Doing it in QA" above: write
+`values-configurator-qa.yaml` and `values-workflow-qa.yaml`, **add** them as new entries to the existing `EXTRA_RELEASES` line
+(do not replace the two entries that are there), set the variables above in `values-staff-qa.yaml`, and add the `workflow-runner` and
+`configurator-service` entries to `qa-user-service-tokens`.
+
+**State-changing requests on the staff host (`/workflow`, `/wfr`, `/api`).** These routes are authenticated by the session cookie, which
+the browser sends on its own. The protection against a request forged from another site is the `SameSite=Lax` session cookie plus the
+Origin check bff-internal runs for every non-public route (`require_same_origin` in `auth_core/session_login/deps.py`, called from
+`app/authz_wiring.py`): a POST, PUT, PATCH or DELETE whose `Origin` header is not the staff app's origin is refused with 403
+`origin_not_allowed`, before any database read. A caller that sends no `Origin` (a script, not a browser) is refused the same way.
 
 TODO (not a guard today): add a `guards.yaml` check that `internalIngress.wfRunner` and `WF_RUNNER_UI` are set together;
 nothing stops one without the other in a new environment.
