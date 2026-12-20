@@ -231,6 +231,8 @@ type, and two external roles (`external.licensing_compliance`, `external.account
 **If `WFR_0001`-`WFR_0004` were also skipped for `no_approver` on the same database,** each needs its own retry; `WFR_0005`'s
 retry loads only version 4 (its release folder is self-contained).
 
+**If `WFR_0005` logs `workflow_release_skipped reason=draft_not_ours`,** someone already holds a draft numbered 4 in the Configurator. Delete or renumber that draft, then run the retry Job. The release never loads into a person's draft.
+
 ## QA today
 
 QA **does** have `EXTRA_RELEASES` (`environments/qa.conf`): `onboarding-staff` (bff-internal and web-internal, values
