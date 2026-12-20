@@ -143,7 +143,7 @@ existing role assignment, read from `az role assignment list --assignee <princip
 
 ```bash
 RG=rg-mckesson-onboarding-account-dev   # the identity's resource group
-VAULT_RG=<confirm: the resource group of kv-mckesson-dev01; it may not be $RG>
+VAULT_RG=$(az keyvault show -n kv-mckesson-dev01 --query resourceGroup -o tsv)   # may not be $RG: read it, do not assume
 ID=/subscriptions/<sub>/resourceGroups/$RG/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-configurator-service-dev
 terraform import 'module.workload_identity["configurator-service"].azurerm_user_assigned_identity.this' "$ID"
 terraform import 'module.workload_identity["configurator-service"].azurerm_federated_identity_credential.this' "$ID/federatedIdentityCredentials/aks-dev"

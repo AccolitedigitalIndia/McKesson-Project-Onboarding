@@ -49,11 +49,13 @@ DECLINED = "Credit declined: Sales is told and decides"
 
 async def signing_roles(db: AsyncConnection, case: str, title: str) -> list[str]:  # noqa: F811
     """The roles of the open tasks with this title (``open_tasks`` keeps one row for each title)."""
-    found = await rows(
-        db,
-        "SELECT for_role FROM runtime.task "
-        f"WHERE onboarding_case_uid = '{case}' AND title = '{title}' "
-        "AND status IN ('open', 'in_progress') ORDER BY for_role",
+    found = await db.execute(
+        text(
+            "SELECT for_role FROM runtime.task "
+            "WHERE onboarding_case_uid = :case AND title = :title "
+            "AND status IN ('open', 'in_progress') ORDER BY for_role"
+        ),
+        {"case": uuid.UUID(case), "title": title},
     )
     return [str(r[0]) for r in found]
 
@@ -113,6 +115,53 @@ async def test_a_credit_decline_that_sales_overrides_lets_the_case_complete(
     await settle(db, case)
     await finish_the_rest_of_step_4(client, db, case)
     assert await case_status(db, case) == "complete"
+
+
+async def test_a_late_credit_review_answer_after_an_override_does_not_block_the_case(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """The override wins. If Command Center still sends ``credit.reviewed`` afterwards, S42
+    (already done) stays done, no Credit packet is sent, and Customer Center access is still
+    requested once GPO is signed (``credit_paper_done`` does not wait for a signature that nobody
+    can give)."""
+    case = await both_teams_approved(client, db, "f4-override-late-1")
+    assert (await answer(client, db, case, CREDIT_REVIEW, "declined")).status_code == 200
+    await settle(db, case)
+    assert (await answer(client, db, case, DECLINED, "continue")).status_code == 200
+    await settle(db, case)
+    assert (await step_status(db, case))["S42"] == "done"
+
+    await send(client, db, case, "command_center.credit.reviewed", {"onboarding_id": case})
+    assert (await step_status(db, case))["S42"] == "done"
+    assert CREDIT_SIGN not in await open_tasks(db, case)
+    assert "docusign.send_prefilled_form" not in await outbox_calls(db, case)
+
+    await to_gpo_signed(client, db, case)
+    assert titled(await open_tasks(db, case), "Request Customer Center")
+
+
+async def test_a_review_answer_and_an_override_seen_in_one_pass_queue_no_signing_work(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """``credit.reviewed`` and the override reach the controller together, before S42 ever starts:
+    S42 is done at once (``credit_paper_done``), so its actions (packet, customer tasks) must not
+    fire on the ``credit_reviewed`` fact."""
+    case = await both_teams_approved(client, db, "f4-override-same-pass-1")
+    assert (await answer(client, db, case, CREDIT_REVIEW, "declined")).status_code == 200
+    await settle(db, case)
+    assert (  # no settle between the two: both are pending in the same pass
+        await post(client, event("command_center.credit.reviewed", {"onboarding_id": case}))
+    ).status_code == 202
+    assert (await answer(client, db, case, DECLINED, "continue")).status_code == 200
+    await settle(db, case)
+
+    assert (await step_status(db, case))["S42"] == "done"
+    assert CREDIT_SIGN not in await open_tasks(db, case)
+    assert "docusign.send_prefilled_form" not in await outbox_calls(db, case)
 
 
 # ---------------------------------------------------------------- the packets are sent once
@@ -240,10 +289,11 @@ async def test_the_signing_task_is_one_a_primary_user_can_list_and_other_roles_c
     client, which sees everything)."""
     case = await credit_reviewed(client, db, "f4-sign-3")
     owning = (
-        await rows(
-            db, f"SELECT owning_tenant_uid FROM runtime.onboarding_case WHERE uid = '{case}'"
+        await db.execute(
+            text("SELECT owning_tenant_uid FROM runtime.onboarding_case WHERE uid = :case"),
+            {"case": uuid.UUID(case)},
         )
-    )[0][0]
+    ).scalar_one()
     scope = tenant_scope([uuid.UUID(str(owning))])
 
     def person(*roles: str) -> Viewer:
@@ -253,6 +303,35 @@ async def test_the_signing_task_is_one_a_primary_user_can_list_and_other_roles_c
     assert CREDIT_SIGN not in await titles_seen(db, case, person("secondary"))
     assert CREDIT_SIGN not in await titles_seen(db, case, person("credit.specialist"))
     assert CREDIT_SIGN not in await titles_seen(db, case, person("external.accounts_payable"))
+
+
+async def test_a_user_of_another_tenant_or_of_none_does_not_see_the_signing_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """ADR-0008: the primary role alone is not enough. The viewer must also be in the case's
+    tenant: a primary user of tenant B, and one who belongs to no tenant, see no task of it."""
+    case = await credit_reviewed(client, db, "f4-sign-4")
+    owning = (
+        await db.execute(
+            text("SELECT owning_tenant_uid FROM runtime.onboarding_case WHERE uid = :case"),
+            {"case": uuid.UUID(case)},
+        )
+    ).scalar_one()
+    inside = Viewer(
+        uid=uuid.uuid4(),
+        roles=frozenset({"primary"}),
+        scope=tenant_scope([uuid.UUID(str(owning))]),
+    )
+    other_tenant = Viewer(
+        uid=uuid.uuid4(), roles=frozenset({"primary"}), scope=tenant_scope([uuid.uuid4()])
+    )
+    no_tenant = Viewer(uid=uuid.uuid4(), roles=frozenset({"primary"}), scope=tenant_scope([]))
+
+    assert CREDIT_SIGN in await titles_seen(db, case, inside)
+    assert await titles_seen(db, case, other_tenant) == set()
+    assert await titles_seen(db, case, no_tenant) == set()
 
 
 # ---------------------------------------------------------------- the handoff milestones
@@ -335,10 +414,11 @@ async def test_a_signature_check_answered_with_error_is_refused_and_changes_noth
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    """``error`` is an answer the person's human task offers (the simulated client never gives it).
-    Nothing records it as a check result: the event is refused (422 ``invalid_status``), the
-    document stays as it was and the signing task stays open. TODO(adapter): the real DocuSign
-    client must map its own failures to a retry or a task for the team lead."""
+    """``error`` is not a status of ``docusign.signature.checked`` (the simulated client never gives
+    it, and no task offers it): the event is refused (422 ``invalid_status``), the document stays
+    as it was and the signing task stays open. TODO(adapter): the real DocuSign client must map
+    its own failures to a retry or a task for the team lead; until then this pins that ``error``
+    is not accepted."""
     case = await credit_reviewed(client, db, "f4-error-1")
     await upload(client, db, case, "credit_application")
     body = event(
@@ -350,6 +430,7 @@ async def test_a_signature_check_answered_with_error_is_refused_and_changes_noth
     response = await post(client, body)
     assert response.status_code == 422, response.text
     assert "invalid_status" in response.text
+    assert "status must be one of: passed, failed" in response.text
     await settle(db, case)
     assert await doc_state(db, case, "credit_application") == ("passed", True)
     assert (await step_status(db, case))["S42"] == "started"

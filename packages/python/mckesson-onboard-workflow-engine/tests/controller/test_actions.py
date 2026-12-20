@@ -462,3 +462,35 @@ def test_once_sends_a_call_once_for_the_case_and_not_again_for_each_run_of_the_s
     assert key(1, once=True) == key(2, once=True), "a restart does not send it again"
     assert key(1, once=False) != key(2, once=False), "without once, each run sends"
     assert key(1, once=True) != key(1, once=False)
+
+
+def test_once_keeps_one_key_when_the_case_data_and_the_run_change_after_the_first_send() -> None:
+    """The product decision for the signing packets (S42, S45): pre-filled once for the case,
+    whatever changes after (a corrected field, a re-review, a restart)."""
+    call = action(
+        "call_adapter",
+        1,
+        {
+            "inputs": {"legal_name": {"field": "legal_name"}},
+            "when": {"event_seen": "e.start"},
+            "once": True,
+        },
+        adapter_operation="x.y",
+    )
+    call["fires_when"] = "on_event"
+    snapshot = parse_snapshot(snapshot_with(call))
+
+    def key(state: OnboardingState, run_no: int) -> str:
+        ctx = EvalContext(snapshot, state, NoRules())
+        (planned,) = plan_actions(snapshot.step("S02"), ctx, run_no=run_no, fires_when="on_event")
+        return planned.idempotency_key
+
+    corrected = OnboardingState(
+        values={**STATE.values, "legal_name": "Patel Eye Associates"},
+        attributes=STATE.attributes,
+        events_seen=STATE.events_seen,
+    )
+    first = key(STATE, 1)
+    assert ":once:" in first
+    assert key(corrected, 1) == first, "a corrected input does not queue a second send"
+    assert key(corrected, 4) == first, "nor does a later run of the step"
