@@ -160,6 +160,11 @@ def remove(
     """Delete the listed staff users this revision made: only those whose credential is still the
     seeded hash. A user that existed before, or whose password someone changed, is left alone
     (membership, role and credential go with a deleted user)."""
+    if bind.execute(sa.text("SELECT to_regclass('onboard.user_credential')")).scalar() is None:
+        # PWLOGIN_0001 makes the table in dev and QA only: a database that went up under another
+        # environment has no table and none of this revision's users, so there is nothing to remove.
+        _log.warning("role_test_users_remove_skipped: no user_credential table")
+        return
     bind.execute(
         sa.text(
             "DELETE FROM onboard.\"user\" u WHERE u.user_type = 'internal' "
