@@ -30,7 +30,7 @@ to load it (a retry re-runs only this revision: an earlier release skipped for t
 A draft with this version number made by a person is never loaded into: ``reason=draft_not_ours``. To go on,
 delete that draft, or renumber it (the Configurator makes the next draft the next number), then run the retry Job. The
 check runs under the workflow's row lock (``FOR UPDATE``, the lock the Configurator takes before it numbers a draft), so a
-draft cannot appear between the check and the load. A version row with no ``created_by`` is not ours either.
+draft cannot appear between the check and the load.
 The downgrade does nothing: a published version cannot be withdrawn.
 
 Revision ID: WFR_0005
@@ -131,6 +131,9 @@ def upgrade() -> None:
     bind = op.get_bind()
     # The workflow's row, the lock the Configurator takes before it numbers a new draft: nobody can add a version with this
     # number between the check below and the load. Held until the migration's transaction ends.
+    # A lock someone else holds fails the deploy after 30 s with an error, not a silent hang; the load itself then blocks
+    # drafting in the Configurator (409 draft_busy) only for its own few seconds.
+    bind.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
     bind.execute(sa.text("SELECT w.uid FROM config.workflow w WHERE w.workflow_key = :k FOR UPDATE"), {"k": _WORKFLOW_KEY})
     existing = bind.execute(
         sa.text(

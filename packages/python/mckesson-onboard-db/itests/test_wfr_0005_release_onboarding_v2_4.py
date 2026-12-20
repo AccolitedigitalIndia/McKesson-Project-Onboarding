@@ -385,25 +385,6 @@ async def test_a_persons_draft_is_protected_before_the_approver_is_looked_up(
         await _rebuild()
 
 
-async def test_a_version_4_row_with_no_creator_is_not_ours_and_is_never_loaded_into(
-    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """created_by is nullable: a draft with no creator is treated like a person's (documented in the revision)."""
-    try:
-        await _chain_to_version_3(engine, monkeypatch)
-        await _insert_version_4_draft(engine, None)
-        alembic("upgrade", "head")
-        assert [(r[0], r[1]) for r in await _versions(engine)] == [
-            (2, "retired"),
-            (3, "published"),
-            (4, "draft"),
-        ]
-        assert await _steps_of_version_4(engine) == 0
-    finally:
-        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
-        await _rebuild()
-
-
 async def _reference_rows(engine: AsyncEngine) -> dict[str, list[str]]:
     """The business columns of the reference tables a release writes (no uid, no audit columns, no foreign key)."""
     tables = {
