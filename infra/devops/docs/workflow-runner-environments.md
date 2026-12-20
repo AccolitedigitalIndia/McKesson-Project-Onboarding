@@ -231,7 +231,7 @@ type, and two external roles (`external.licensing_compliance`, `external.account
 **If `WFR_0001`-`WFR_0004` were also skipped for `no_approver` on the same database,** each needs its own retry; `WFR_0005`'s
 retry loads only version 4 (its release folder is self-contained).
 
-**If `WFR_0005` logs `workflow_release_skipped reason=draft_not_ours`,** someone already holds a draft numbered 4 in the Configurator. Delete or renumber that draft, then run the retry Job. The release never loads into a person's draft.
+**If `WFR_0005` logs `workflow_release_skipped reason=draft_not_ours`,** someone already holds a draft numbered 4 in the Configurator. Delete or renumber that draft, then run the retry Job exactly as for `no_approver`, with `RETRY_FROM=WFV22_0001` (the revision `WFR_0005` follows; see the usage lines at the top of `infra/devops/jobs/workflow-release-retry.yaml`). The release never loads into a person's draft.
 
 ## QA today
 
@@ -239,8 +239,8 @@ QA **does** have `EXTRA_RELEASES` (`environments/qa.conf`): `onboarding-staff` (
 `values-customer-okta-qa.yaml`, `values-staff-qa.yaml`, `values-customer-parts-off.yaml`) and `onboarding-rules`
 (`values-rules-qa.yaml`). **Do not add these again.** What QA does **not** have is a release for the configurator-service or the
 workflow-runner, and `values-staff-qa.yaml` sets none of `WF_RUNNER_UI`, `WORKFLOW_RUNNER_URL/TOKEN` or
-`CONFIGURATOR_SERVICE_URL/TOKEN`. So on QA `/workflow/configurator/**`, `/workflow/case-views*` and `/wfr/configurator/**`
-answer 503 "The workflow service is not configured" (and `/wfr` is not routed at all), and a start event cannot reach a runner. Terraform
+`CONFIGURATOR_SERVICE_URL/TOKEN`. So on QA `/workflow/configurator/**` and `/workflow/case-views*`
+answer 503 "The workflow service is not configured", `/wfr/**` is not routed at all (a request there falls through to the web app), and a start event cannot reach a runner. Terraform
 (`envs/qa/workloads.tfvars`) creates their identities only. To deploy them in QA, follow "Doing it in QA" above: write
 `values-configurator-qa.yaml` and `values-workflow-qa.yaml`, **add** them as new entries to the existing `EXTRA_RELEASES` line
 (do not replace the two entries that are there), set the variables above in `values-staff-qa.yaml`, and add the `workflow-runner` and
@@ -250,7 +250,7 @@ answer 503 "The workflow service is not configured" (and `/wfr` is not routed at
 the browser sends on its own. The protection against a request forged from another site is the `SameSite=Lax` session cookie plus the
 Origin check bff-internal runs for every non-public route (`require_same_origin` in `auth_core/session_login/deps.py`, called from
 `app/authz_wiring.py`): a POST, PUT, PATCH or DELETE whose `Origin` header is not the staff app's origin is refused with 403
-`origin_not_allowed`, before any database read. A caller that sends no `Origin` (a script, not a browser) is refused the same way.
+`origin_not_allowed`, before the permission and user-row reads and before the route runs (a request with no valid session gets 401 first, because the session is looked up before the check). A caller that sends no `Origin` (a script, not a browser) is refused the same way.
 
 TODO (not a guard today): add a `guards.yaml` check that `internalIngress.wfRunner` and `WF_RUNNER_UI` are set together;
 nothing stops one without the other in a new environment.
