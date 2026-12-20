@@ -27,7 +27,7 @@ def _load() -> Any:
 
 def test_the_chain() -> None:
     module = _load()
-    assert module.revision == "WFV22_0001" and module.down_revision == "TASK_0004"
+    assert module.revision == "WFV22_0001" and module.down_revision == "PWLOGIN_0004"
 
 
 def test_the_action_check_keeps_every_earlier_value_and_adds_complete_tasks() -> None:
