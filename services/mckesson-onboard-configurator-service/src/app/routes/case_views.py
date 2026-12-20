@@ -139,14 +139,24 @@ async def _check(repo: CaseViewRepository, header: list[str], keys: list[str]) -
         )
 
 
+async def _exists(repo: CaseViewRepository, code: str) -> bool:
+    if await repo.get(code, "published") is not None:
+        return True
+    return await repo.get(code, "draft") is not None
+
+
 @router.put("/case-views/{code}/draft", response_model=TemplateOut)
 @trusted_service_for(BFF_INTERNAL)
 async def save_draft(code: str, body: DraftIn, session: Session, person: Manager) -> TemplateOut:
     started = time.perf_counter()
     repo = _repo(session, person)
-    # the lock first, as publish does (the repository takes it again: same transaction)
+    # An unknown code is refused before any lock is taken (the lock is keyed on the client's
+    # code); then the lock, as publish does (the repository takes it again: same transaction),
+    # and the check again under the lock.
+    if not await _exists(repo, code):
+        raise ApiError(404, "case_view_not_found", "No such case view")
     await repo.lock(code)
-    if await repo.get(code, "published") is None and await repo.get(code, "draft") is None:
+    if not await _exists(repo, code):
         raise ApiError(404, "case_view_not_found", "No such case view")
     await _check(repo, body.header_fields, body.fields)
     draft = await repo.save_draft(code, body.name, body.header_fields, body.fields)

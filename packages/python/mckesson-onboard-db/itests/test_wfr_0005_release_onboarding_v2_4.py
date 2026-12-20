@@ -294,6 +294,116 @@ async def test_a_draft_made_by_a_person_with_the_same_number_is_never_loaded_int
         await _rebuild()
 
 
+async def _insert_version_4_draft(engine: AsyncEngine, created_by: str | None) -> None:
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                "INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no, status) "
+                "SELECT :a, :a, w.uid, 4, 'draft' FROM config.workflow w WHERE w.workflow_key = 'onboarding_v2'"
+            ),
+            {"a": created_by},
+        )
+
+
+async def _steps_of_version_4(engine: AsyncEngine) -> int:
+    async with engine.connect() as c:
+        return int(
+            await scalar(
+                c,
+                "SELECT count(*) FROM config.workflow_step s JOIN config.workflow_version v "
+                "ON v.uid = s.workflow_version_uid WHERE v.version_no = 4",
+            )
+        )
+
+
+async def test_a_draft_the_system_made_earlier_is_loaded_and_published(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry over a draft the release itself began (created by the system user) must still load: only a
+    person's draft is protected."""
+    try:
+        await _chain_to_version_3(engine, monkeypatch)
+        await _insert_version_4_draft(engine, _SYSTEM)
+        alembic("upgrade", "head")
+        assert [(r[0], r[1]) for r in await _versions(engine)] == [
+            (2, "retired"),
+            (3, "retired"),
+            (4, "published"),
+        ]
+        assert await _steps_of_version_4(engine) > 0
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+async def test_once_the_persons_draft_is_removed_the_retry_loads_version_4(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The remedy in the log line: delete (or renumber) the draft, then run the retry Job
+    (`alembic stamp WFV22_0001`, `alembic upgrade head`)."""
+    try:
+        await _chain_to_version_3(engine, monkeypatch)
+        await _insert_version_4_draft(engine, ADMIN)
+        alembic("upgrade", "head")  # skipped: draft_not_ours
+        assert await _steps_of_version_4(engine) == 0
+        async with engine.begin() as c:
+            await c.execute(text("DELETE FROM config.workflow_version WHERE version_no = 4"))
+        alembic("stamp", _PREVIOUS)
+        alembic("upgrade", "head")
+        assert [(r[0], r[1]) for r in await _versions(engine)] == [
+            (2, "retired"),
+            (3, "retired"),
+            (4, "published"),
+        ]
+        assert await _steps_of_version_4(engine) > 0
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+async def test_a_persons_draft_is_protected_before_the_approver_is_looked_up(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flag is set, a person's draft 4 exists and no administrator is active any more: the revision
+    records itself and the draft is untouched (draft_not_ours is checked first)."""
+    try:
+        await _chain_to_version_3(engine, monkeypatch)
+        await _insert_version_4_draft(engine, ADMIN)
+        async with engine.begin() as c:
+            await c.execute(
+                text("UPDATE onboard.\"user\" SET status = 'disabled' WHERE uid = :u"), {"u": ADMIN}
+            )
+        alembic("upgrade", "head")
+        assert [(r[0], r[1]) for r in await _versions(engine)] == [
+            (2, "retired"),
+            (3, "published"),
+            (4, "draft"),
+        ]
+        assert await _steps_of_version_4(engine) == 0
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
+async def test_a_version_4_row_with_no_creator_is_not_ours_and_is_never_loaded_into(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """created_by is nullable: a draft with no creator is treated like a person's (documented in the revision)."""
+    try:
+        await _chain_to_version_3(engine, monkeypatch)
+        await _insert_version_4_draft(engine, None)
+        alembic("upgrade", "head")
+        assert [(r[0], r[1]) for r in await _versions(engine)] == [
+            (2, "retired"),
+            (3, "published"),
+            (4, "draft"),
+        ]
+        assert await _steps_of_version_4(engine) == 0
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()
+
+
 async def _reference_rows(engine: AsyncEngine) -> dict[str, list[str]]:
     """The business columns of the reference tables a release writes (no uid, no audit columns, no foreign key)."""
     tables = {

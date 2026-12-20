@@ -236,7 +236,7 @@ class AccessService:
     async def is_staff_of_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
         watch = Stopwatch()
         eligible = await self._repo.is_staff_of_tenant(user_uid, tenant_uid)
-        log.info(
+        log.debug(
             "staff_check_done",
             user_uid=user_uid,
             tenant_uid=tenant_uid,

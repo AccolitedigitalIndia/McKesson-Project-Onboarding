@@ -117,7 +117,7 @@ class UserService:
     async def get_tenant(self, uid: uuid.UUID) -> Tenant | None:
         watch = Stopwatch()
         tenant = await self._repo.get_tenant(uid)
-        log.info("tenant_read", tenant_uid=uid, found=tenant is not None, duration_ms=watch.ms)
+        log.debug("tenant_read", tenant_uid=uid, found=tenant is not None, duration_ms=watch.ms)
         return tenant
 
     async def list_tenants(self, uids: list[uuid.UUID]) -> list[Tenant]:

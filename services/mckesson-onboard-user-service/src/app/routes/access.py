@@ -41,6 +41,7 @@ from app.access_service import AccessService
 from app.callers import BFF_INTERNAL, CONFIGURATOR_SERVICE, WORKFLOW_RUNNER
 from app.deps import get_access_service, get_actor_uid
 from app.errors import ApiError, map_integrity_error
+from app.refusals import log_refused
 
 log = get_logger(__name__)
 
@@ -384,13 +385,13 @@ async def role_members(
         try:
             wanted = [uuid.UUID(part.strip()) for part in tenant_uids.split(",") if part.strip()]
         except ValueError:
-            log.warning("request_refused", route="role_members", reason="invalid_uids")
+            log_refused("role_members", "invalid_uids")
             raise ApiError(422, "invalid_uids", "tenant_uids must be a comma list of ids") from None
         if len(wanted) > MAX_TENANTS:
-            log.warning("request_refused", route="role_members", reason="too_many_uids")
+            log_refused("role_members", "too_many_uids")
             raise ApiError(422, "too_many_uids", f"at most {MAX_TENANTS} tenant ids")
     elif RoleType.EXTERNAL in await service.role_types(role):
-        log.warning("request_refused", route="role_members", reason="tenant_uids_required")
+        log_refused("role_members", "tenant_uids_required")
         raise ApiError(
             422,
             "tenant_uids_required",
