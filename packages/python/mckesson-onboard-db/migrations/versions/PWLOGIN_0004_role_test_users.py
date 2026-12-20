@@ -22,8 +22,8 @@ holds nothing gets no session (``ROLE_0001``/``ROLE_0002``), so such a user is c
 get past sign-in until a mapping exists.
 
 Re-running is safe: a user that already exists (same email, staff) is left exactly as it is, so a
-password someone changed is never replaced. The downgrade deletes exactly these users (their
-credential, membership and role go with them).
+password someone changed is never replaced. The downgrade deletes only these users and only while their
+password is still the seeded one (their credential, membership and role go with them).
 
 Revision ID: PWLOGIN_0004
 Revises: TASK_0004
@@ -154,13 +154,19 @@ def _provision_one(
     return True
 
 
-def remove(bind: sa.engine.Connection, users: Sequence[tuple[str, str, str, str]]) -> None:
-    """Delete exactly the listed staff users (membership, role and credential go with them)."""
+def remove(
+    bind: sa.engine.Connection, users: Sequence[tuple[str, str, str, str]], password_hash: str
+) -> None:
+    """Delete the listed staff users this revision made: only those whose credential is still the
+    seeded hash. A user that existed before, or whose password someone changed, is left alone
+    (membership, role and credential go with a deleted user)."""
     bind.execute(
         sa.text(
-            "DELETE FROM onboard.\"user\" WHERE user_type = 'internal' AND lower(email) = ANY(:emails)"
+            "DELETE FROM onboard.\"user\" u WHERE u.user_type = 'internal' "
+            "AND lower(u.email) = ANY(:emails) AND EXISTS (SELECT 1 FROM onboard.user_credential c "
+            "WHERE c.user_uid = u.uid AND c.password_hash = :h)"
         ),
-        {"emails": [u[0].lower() for u in users]},
+        {"emails": [u[0].lower() for u in users], "h": password_hash},
     )
 
 
@@ -179,4 +185,4 @@ def downgrade() -> None:
     if not runs_here():
         _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0004 downgrade does nothing here")
         return
-    remove(op.get_bind(), USERS)
+    remove(op.get_bind(), USERS, PASSWORD_HASH)
