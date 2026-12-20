@@ -137,6 +137,21 @@ module names it `<namespace>-<service_account>` (`bounteous-mack-onboard-dev-con
 shows a replace of the credential: expected, harmless (same issuer and subject), apply it once the import is done. The
 other hand-made dev identities (for example `id-workflow-runner-dev`) have the same `aks-dev` naming.
 
+Import commands for `id-configurator-service-dev`, run in `layers/30-cluster` after `init` with dev's backend (not run yet;
+Terraform is not installed on the author's machine; replace `<sub>` with the subscription id and `<guid>` with the id of the
+existing role assignment, read from `az role assignment list --assignee <principalId> --scope <vault id>`):
+
+```bash
+RG=rg-mckesson-onboarding-account-dev
+ID=/subscriptions/<sub>/resourceGroups/$RG/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-configurator-service-dev
+terraform import 'module.workload_identity["configurator-service"].azurerm_user_assigned_identity.this' "$ID"
+terraform import 'module.workload_identity["configurator-service"].azurerm_federated_identity_credential.this' "$ID/federatedIdentityCredentials/aks-dev"
+terraform import 'module.workload_identity["configurator-service"].azurerm_role_assignment.this["key-vault"]' \
+  /subscriptions/<sub>/resourceGroups/$RG/providers/Microsoft.KeyVault/vaults/kv-mckesson-dev01/providers/Microsoft.Authorization/roleAssignments/<guid>
+```
+
+Then `plan`: the credential shows a replace (name `aks-dev` -> `<namespace>-configurator-service`), which is expected.
+
 The first dev plan of each layer should list every resource as **"will be imported"**, with **tag updates
 only** (the code adds `ManagedBy`/`Repo`, writes `TicketID` and drops "Phase2"). Anything else means the code
 does not yet match Azure:

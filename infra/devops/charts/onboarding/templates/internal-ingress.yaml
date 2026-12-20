@@ -6,6 +6,7 @@ Staff app: one hostname for web-internal and bff-internal (same-origin, so the s
               way the customer ingress does for bff-customer)
 The admin proxy to user-service (roles, who holds them, the staff list) is /api/admin/access/*, so it is carried by
 the /api path. bff-internal's /me/* routes are outside /api and are not exposed here (nor by the Vite dev proxy).
+  /workflow/* -> bff-internal, path unchanged (task assign, case views, handoff readiness)
   /*       -> web-internal
 */}}
 {{- $host := required "internalIngress.host is required" .Values.internalIngress.host }}
@@ -38,6 +39,14 @@ spec:
                 name: bff-internal
                 port: { number: {{ $bff.port }} }
           - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: bff-internal
+                port: { number: {{ $bff.port }} }
+          # The staff workflow routes (task assign, case views, handoff readiness) are bff-internal's /workflow router,
+          # always mounted. web-internal calls them same-origin, so without this path they would get the SPA's index.html.
+          - path: /workflow
             pathType: Prefix
             backend:
               service:

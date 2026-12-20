@@ -83,7 +83,8 @@ services:
       TEMPORAL_UI_PROXY: "true"
       TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
       WORKFLOW_RUNNER_URL: http://workflow-runner:8004
-      # The Configurator (the workflow definition: /wfr/configurator and /workflow/configurator) is the configurator-service's.
+      # The Configurator (the workflow definition: /wfr/configurator and /workflow/configurator) is the configurator-service's. Both paths reach
+      # bff-internal through internalIngress (/wfr needs wfRunner; /workflow is always routed, also for the case views and task assign).
       CONFIGURATOR_SERVICE_URL: http://configurator-service:8010
       # The staff queue reads cases from the database (runtime.onboarding_case), the same one the workflow runner
       # writes to (dev-database-url). Unset, ENVIRONMENT=dev falls back to the made-up mock cases
