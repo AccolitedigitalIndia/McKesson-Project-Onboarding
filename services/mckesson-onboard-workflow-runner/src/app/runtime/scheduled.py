@@ -25,9 +25,11 @@ from datetime import datetime
 
 from mckesson_logging import get_logger
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.carriers import ScheduledTimer, TimerCarrier
+from app.errors import is_outage
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.inbox import Sessions
@@ -96,9 +98,25 @@ async def deliver_due(
         log.info("scheduled_event_delivered", event_type=event_type, onboarding_case_uid=str(case))
 
 
+def is_transient(exc: BaseException) -> bool:
+    """True for a failure that a later try can cure: an outage of the user-service or the
+    configurator-service, a database connection that dropped or timed out, or a network timeout.
+    Anything else (a refused event, bad data, a bug) is permanent for this event."""
+    return (
+        is_outage(exc)
+        or isinstance(exc, (OperationalError, InterfaceError, TimeoutError, ConnectionError))
+        or (isinstance(exc, DBAPIError) and exc.connection_invalidated)
+    )
+
+
 async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID) -> float:
     """Raise one scheduled event if it is due (for a timer that Temporal kept). Returns the seconds
-    still to wait: 0 when it was delivered now, or is gone (delivered, cancelled, failed)."""
+    still to wait: 0 when it was delivered now, or is gone (delivered, cancelled, failed).
+
+    A transient failure (``is_transient``) is raised again, so the Temporal activity retries it and
+    the event stays ``scheduled``: a database blip or an outage must not lose an SLA or escalation
+    timer. If the retries run out, the case's workflow logs it, looks at the case again and starts
+    a new timer for the row that is still open. Only a permanent failure sets the event aside."""
     async with sessions() as session:
         row = (
             await session.execute(
@@ -126,8 +144,17 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
             )
             await session.commit()
         except Exception as exc:
-            # as ``deliver_due`` does: set the one event aside (an alert shows it), never retry it
             await session.rollback()
+            if is_transient(exc):
+                log.warning(
+                    "scheduled_event_delivery_retry",
+                    scheduled_event_uid=str(uid),
+                    event_type=event_type,
+                    onboarding_case_uid=str(case),
+                    error_type=type(exc).__name__,
+                )
+                raise  # the event stays ``scheduled``; the activity's retry policy tries again
+            # as ``deliver_due`` does: set the one event aside (an alert shows it)
             log.error(
                 "scheduled_event_failed",
                 scheduled_event_uid=str(uid),
