@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from mckesson_db.constants import (
     OktaStatusEventOutcome,
@@ -309,7 +309,10 @@ class UserRepository:
         rows = (await self._session.execute(stmt)).all()
         sites = await self._tenant_uids([r[0] for r in rows])
         return [
-            BouncedInvitation(r[0], str(r[1]), r[2], bool(r[3]), sites.get(r[0], [])) for r in rows
+            BouncedInvitation(
+                r[0], str(r[1]), cast(datetime, r[2]), bool(r[3]), sites.get(r[0], [])
+            )
+            for r in rows
         ]
 
     async def display_names(self, uids: list[uuid.UUID]) -> list[tuple[uuid.UUID, str]]:
