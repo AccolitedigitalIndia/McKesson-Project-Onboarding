@@ -246,3 +246,19 @@ permissions it gets. Put the identity's client ID (a `30-cluster` output) into t
 
 A new layer is only worth it for something with a different lifecycle, permissions or blast radius (e.g. a
 future `40-edge` for Front Door, WAF and real DNS).
+
+## QA deploy credential, made by hand on 2026-12-20 (import it before the next `30-cluster` apply for QA)
+
+The QA deploy moved to the `qa-release` branch (`.github/workflows/qa-pipeline.yml`). The credential
+`github-heads-qa-release` on `id-github-deploy-qa` was created with `az identity federated-credential create` (same name,
+issuer, audience and subject the module gives it); `envs/qa/cluster.tfvars` already says `refs = ["refs/heads/qa-release"]`.
+Terraform was not available on the machine that did it (HashiCorp's download is blocked there). So the next QA apply would
+try to create a credential that exists. Import it first, in `layers/30-cluster` after `init` with QA's backend:
+
+```bash
+ID=/subscriptions/<sub>/resourceGroups/rg-mckesson-onboarding-account-qa/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-github-deploy-qa
+terraform import 'module.github_deploy.azurerm_federated_identity_credential.this["refs/heads/qa-release"]' "$ID/federatedIdentityCredentials/github-heads-qa-release"
+```
+
+The plan then also shows `github-heads-dev` destroyed (it is removed by hand after the first green QA deploy, or by that apply).
+
