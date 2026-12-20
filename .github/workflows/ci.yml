@@ -45,7 +45,7 @@ jobs:
           - { check: typecheck (session-core), run: "pnpm typecheck:session", projects: "packages/python/mckesson-onboard-session-core" }
           - { check: typecheck (authz-core), run: "pnpm typecheck:authz", projects: "packages/python/mckesson-onboard-authz-core" }
           - { check: typecheck (session-login), run: "pnpm typecheck:login", projects: "packages/python/mckesson-onboard-session-login" }
-          - { check: typecheck (workflow), run: "pnpm typecheck:wf", projects: "packages/python/mckesson-onboard-workflow-engine,services/mckesson-onboard-workflow-runner" }
+          - { check: typecheck (workflow), run: "pnpm typecheck:wf", projects: "packages/python/mckesson-onboard-workflow-engine,services/mckesson-onboard-workflow-runner,services/mckesson-onboard-configurator-service" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -72,6 +72,7 @@ jobs:
           - { module: invitation-service, run: "pnpm turbo run test --filter=@mckesson/invitation-service", projects: "services/mckesson-onboard-invitation-service" }
           - { module: user-service, run: "pnpm turbo run test --filter=@mckesson/user-service", projects: "services/mckesson-onboard-user-service" }
           - { module: workflow-runner, run: "pnpm turbo run test --filter=@mckesson/workflow-runner", projects: "services/mckesson-onboard-workflow-runner" }
+          - { module: configurator-service, run: "pnpm turbo run test --filter=@mckesson/configurator-service", projects: "services/mckesson-onboard-configurator-service" }
           - { module: rules, run: "pnpm turbo run test --filter=@mckesson/onboard-rules", projects: "services/mckesson-onboard-rules" }
           - { module: mcp, run: "pnpm turbo run test --filter=@mckesson/onboard-mcp && pnpm test:mcp", projects: "services/mckesson-onboard-mcp" }
           - { module: python libraries, run: "pnpm db:test && pnpm test:session && pnpm test:authz && pnpm test:login && pnpm test:wf", projects: "packages/python/mckesson-onboard-db,packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-session-login,packages/python/mckesson-onboard-workflow-engine" }
@@ -187,6 +188,7 @@ jobs:
           - { suite: bff-internal, run: pnpm turbo run test:int --filter=@mckesson/bff-internal, projects: "apps/mckesson-onboard-bff-internal,packages/python/mckesson-onboard-db" }
           - { suite: user-service, run: pnpm turbo run test:int --filter=@mckesson/user-service, projects: "services/mckesson-onboard-user-service,packages/python/mckesson-onboard-db" }
           - { suite: invitation-service, run: pnpm turbo run test:int --filter=@mckesson/invitation-service, projects: "services/mckesson-onboard-invitation-service,packages/python/mckesson-onboard-db" }
+          - { suite: configurator-service, run: pnpm turbo run test:int --filter=@mckesson/configurator-service, projects: "services/mckesson-onboard-configurator-service,packages/python/mckesson-onboard-db" }
           - { suite: workflow-runner, run: pnpm turbo run test:int --filter=@mckesson/workflow-runner, projects: "services/mckesson-onboard-workflow-runner,packages/python/mckesson-onboard-db" }
           - { suite: session-core, run: pnpm test:session:int, projects: "packages/python/mckesson-onboard-session-core,packages/python/mckesson-onboard-db" }
           - { suite: authz-core, run: pnpm test:authz:int, projects: "packages/python/mckesson-onboard-authz-core,packages/python/mckesson-onboard-db" }

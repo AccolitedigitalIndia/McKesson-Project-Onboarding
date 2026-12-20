@@ -4,3 +4,17 @@ Internal-only backends that sit **behind** a BFF (`apps/mckesson-onboard-bff-cus
 
 `example-service/` is the **blueprint** for these services: a working FastAPI + PostgreSQL (SQLAlchemy 2.x async) + Alembic service with a DB-aware `/health`, a sample CRUD resource, a Python 3.11 Docker image, a docker-compose stack and real-Postgres integration tests. It is linted, type-checked and tested in CI (`bitbucket-pipelines.yml`) but not deployed. To start a new service, follow "Create a new service from this blueprint" in [`example-service/README.md`](example-service/README.md).
 See `user-service/` and `invitation-service/` for the current layout.
+
+## Ports and schema owners (local)
+
+| Service | Port | Owns |
+| --- | --- | --- |
+| `mckesson-onboard-user-service` | 8003 | schema `onboard` (tenants, users, roles, permissions) |
+| `mckesson-onboard-workflow-runner` | 8004 | schema `runtime` (cases, events, tasks, outbox); its console APIs serve WFC |
+| `mckesson-onboard-mcp` | 8005 | none (calls the rule service) |
+| `mckesson-onboard-rules` | 8006 | rules (`config.rule`, `config.rule_version`) |
+| `mckesson-onboard-invitation-service` | 8007 | none |
+| `mckesson-onboard-configurator-service` | 8010 | schema `config` (workflow definitions and catalogues), except the rules |
+
+The workflow runner touches only `runtime`: identity comes from the user-service and the workflow definition from the
+configurator-service.

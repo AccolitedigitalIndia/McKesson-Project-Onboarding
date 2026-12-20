@@ -14,10 +14,16 @@ workflow definition. The worker has no sign-in of its own, so this is where the 
   sent is replaced). ``actor`` on an approval is set to the same uid.
 * Only the routes below are reachable: the configurator pass-through checks every path segment,
   and the worker's mock document upload and its dev test page are not exposed.
+* The workflow definition (``/configurator/**``) is not the worker's: it is served by the
+  configurator-service (``mckesson-onboard-configurator-service``), which owns the ``config``
+  schema and asks the user-service for ``configurator.access`` again on every call.
 
 ``WORKFLOW_RUNNER_URL`` is the worker's base URL (for example ``http://workflow-runner:8004``).
 ``WORKFLOW_RUNNER_TOKEN`` is this service's own key to the worker (the ``bff-internal`` entry of the
 worker's ``WORKFLOW_RUNNER_TOKENS``), sent as ``X-Service-Token``.
+``CONFIGURATOR_SERVICE_URL`` is the configurator-service's base URL (for example
+``http://configurator-service:8010``) and ``CONFIGURATOR_SERVICE_TOKEN`` this service's own key to
+it (the ``bff-internal`` entry of its ``CONFIGURATOR_SERVICE_TOKENS``).
 Nothing here logs a body: only ids, the route name, the status and the duration.
 """
 
@@ -67,6 +73,14 @@ def worker_token() -> str | None:
     return (os.getenv("WORKFLOW_RUNNER_TOKEN") or "").strip() or None
 
 
+def configurator_url() -> str | None:
+    return (os.getenv("CONFIGURATOR_SERVICE_URL") or "").strip().rstrip("/") or None
+
+
+def configurator_token() -> str | None:
+    return (os.getenv("CONFIGURATOR_SERVICE_TOKEN") or "").strip() or None
+
+
 async def get_worker_client() -> AsyncIterator[httpx.AsyncClient]:
     async with httpx.AsyncClient(timeout=15.0) as client:
         yield client
@@ -85,20 +99,33 @@ async def _call(
     params: dict[str, str] | None = None,
     content: bytes | None = None,
     content_type: str | None = None,
+    configurator: bool = False,
 ) -> Response:
-    base, token = worker_url(), worker_token()
+    """Call the worker, or (``configurator=True``) the configurator-service, for this person."""
+    if configurator:
+        base, token = configurator_url(), configurator_token()
+        target = "configurator_service"
+    else:
+        base, token = worker_url(), worker_token()
+        target = "workflow_runner"
     if base is None or token is None:
-        log.error(
-            "workflow_runner_not_configured", url_set=base is not None, token_set=token is not None
-        )
+        log.error(f"{target}_not_configured", url_set=base is not None, token_set=token is not None)
         raise HTTPException(status_code=503, detail="The workflow service is not configured")
+    if not getattr(staff, "user_uid", None):
+        # Never call a service without saying who acts: the callee would run as the system user (or
+        # refuse). A signed-in staff member always has a user id: this is a bug, not a user error,
+        # so it is not caught here: the middleware logs it and answers the standard 500 envelope.
+        log.error(f"{target}_actor_missing", route=route)
+        raise RuntimeError("The acting person could not be determined")
     headers = {
         "x-service-token": token,
-        SCOPE_HEADER: ",".join(sorted(str(uid) for uid in staff.tenant_uids)),
-        # Who is acting: the worker reads this person's permissions from the database and records
+        # Who is acting: the callee reads this person's permissions from the database and records
         # them as the actor. It believes it only because the call carries this service's key.
         ACTOR_HEADER: str(staff.user_uid),
     }
+    if not configurator:
+        # Which cases: the worker filters by the person's tenants (the definition is shared).
+        headers[SCOPE_HEADER] = ",".join(sorted(str(uid) for uid in staff.tenant_uids))
     if content_type:
         headers["content-type"] = content_type
     started = time.perf_counter()
@@ -108,7 +135,7 @@ async def _call(
         )
     except httpx.HTTPError as exc:
         log.error(
-            "workflow_runner_call_failed",
+            f"{target}_call_failed",
             route=route,
             method=method,
             error_type=type(exc).__name__,
@@ -118,7 +145,7 @@ async def _call(
             status_code=502, detail="The workflow service is not reachable"
         ) from None
     log.info(
-        "workflow_runner_called",
+        f"{target}_called",
         route=route,
         method=method,
         status=upstream.status_code,
@@ -191,9 +218,9 @@ async def retry_action(action_id: uuid.UUID, staff: Staff, client: Client) -> Re
 @router.api_route("/configurator/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 @requires(CONFIGURATOR_PERMISSION)
 async def configurator(path: str, request: Request, staff: Staff, client: Client) -> Response:
-    """The workflow definition (draft, edit, validate, approve, publish). It is shared by every
-    tenant, so the permission is the gate. Every path segment is plain, so ``..`` or a query
-    cannot reach another route of the worker."""
+    """The workflow definition (draft, edit, validate, approve, publish), served by the
+    configurator-service. It is shared by every tenant, so the permission is the gate. Every path
+    segment is plain, so ``..`` or a query cannot reach another route."""
     segments = path.split("/")
     if not all(_SEGMENT.fullmatch(s) for s in segments):
         raise HTTPException(status_code=404, detail="Not found")
@@ -205,4 +232,5 @@ async def configurator(path: str, request: Request, staff: Staff, client: Client
         route="configurator",
         content=await request.body(),
         content_type=request.headers.get("content-type"),
+        configurator=True,
     )

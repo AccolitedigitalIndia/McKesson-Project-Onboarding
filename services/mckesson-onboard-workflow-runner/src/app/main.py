@@ -31,6 +31,9 @@ from app import __version__
 from app.adapters.factory import AdapterFactory, default_adapters
 from app.channels import OUTBOX_CHANNEL
 from app.config import Settings, get_settings
+from app.config_client import ConfigCatalog, ConfiguratorServiceClient
+from app.config_client import use as use_catalog
+from app.console import routes as console_routes
 from app.db import build_engine, build_session_factory
 from app.deps import staff_permissions
 from app.errors import register_error_handlers
@@ -39,8 +42,9 @@ from app.executor.factory import default_factory as default_senders
 from app.executor.outbox import run_executor
 from app.executor.services import ExecutorServices
 from app.guard import build_interceptor
+from app.identity import UserDirectory, UserServiceClient
+from app.identity import use as use_identity
 from app.routes import (
-    configurator,
     documents,
     events,
     health,
@@ -55,7 +59,6 @@ from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler, run_consumer
 from app.runtime.inbox_signal import InboxSignal
 from app.runtime.scheduled import run_scheduler
-from app.testui import routes as testui_routes
 
 configure_logging()
 log = get_logger(__name__)
@@ -69,6 +72,8 @@ def create_app(
     action_factory: ActionFactory | None = None,
     sender_factory: SenderFactory | None = None,
     adapter_factory: AdapterFactory | None = None,
+    identity: UserDirectory | None = None,
+    catalog: ConfigCatalog | None = None,
 ) -> FastAPI:
     """The app. ``handler`` is the evaluation the consumer runs for each onboarding; the default is
     ``evaluate_onboarding`` (first version: it derives the step states and marks the events
@@ -76,6 +81,12 @@ def create_app(
     every action that is written. ``sender_factory`` builds the senders of the action executor
     (``WORKER_EXECUTOR_ENABLED``); the default has every sender that is written. ``adapter_factory``
     has the operations a ``call_adapter`` action can call; the default follows ``WORKER_ADAPTERS``.
+    ``identity`` is everything the runner knows of people and tenants (the customer tenant and its
+    contact, tenant names, who holds a role, a person's permissions); the default is the HTTP client
+    of the user-service (``USER_SERVICE_URL``, ``USER_SERVICE_TOKEN``): the runner never reads or
+    writes onboard.*. ``catalog`` is the workflow definition and the catalogues; the default is the
+    HTTP client of the configurator-service (``CONFIGURATOR_SERVICE_URL``,
+    ``CONFIGURATOR_SERVICE_TOKEN``): the runner never reads or writes ``config.*``
     """
     resolved = settings or get_settings()
     rules = default_rules(resolved.rules_mode)
@@ -86,6 +97,26 @@ def create_app(
         engine = build_engine(resolved)
         sessions = build_session_factory(engine)
         app.state.session_factory = sessions
+        users: UserServiceClient | None = None
+        if identity is not None:
+            use_identity(identity)
+        elif resolved.user_service_url:
+            users = UserServiceClient.from_config(
+                base_url=resolved.user_service_url,
+                service_token=resolved.user_service_token,
+                timeout_seconds=resolved.user_service_timeout_seconds,
+            )
+            use_identity(users)
+        configurator: ConfiguratorServiceClient | None = None
+        if catalog is not None:
+            use_catalog(catalog)
+        elif resolved.configurator_service_url:
+            configurator = ConfiguratorServiceClient.from_config(
+                base_url=resolved.configurator_service_url,
+                service_token=resolved.configurator_service_token,
+                timeout_seconds=resolved.configurator_service_timeout_seconds,
+            )
+            use_catalog(configurator)
         signal: InboxSignal | None = None
         stop = asyncio.Event()
         consumer: asyncio.Task[None] | None = None
@@ -181,6 +212,16 @@ def create_app(
                         await consumer
             if signal is not None:
                 await signal.close()
+            # the module-level clients are reset whoever made them (an injected one too), so an app
+            # that stops leaves no stale client for the next one in the same process
+            if users is not None or identity is not None:
+                use_identity(None)
+            if users is not None:
+                await users.aclose()
+            if configurator is not None or catalog is not None:
+                use_catalog(None)
+            if configurator is not None:
+                await configurator.aclose()
             await engine.dispose()
             log.info("worker_stopped")
 
@@ -195,7 +236,7 @@ def create_app(
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.service_tokens = dict(resolved.service_tokens)
-    app.state.test_ui_enabled = resolved.test_ui_enabled
+    app.state.console_api_enabled = resolved.console_api_enabled
     app.state.permission_loader = staff_permissions  # tests replace it
     app.state.max_payload_bytes = resolved.max_payload_bytes
     app.state.action_factory = action_factory or default_factory()
@@ -213,12 +254,10 @@ def create_app(
     app.include_router(outbox.router)
     app.include_router(milestones.router)
     app.include_router(documents.router)
-    app.include_router(configurator.router)
     app.include_router(health.router)
-    if resolved.test_ui_enabled:
-        app.include_router(testui_routes.page)
-        app.include_router(testui_routes.api)
-        log.warning("test_ui_enabled")  # development only: never where real customers are
+    if resolved.console_api_enabled:
+        app.include_router(console_routes.api)
+        log.warning("console_api_enabled")  # development only: never where real customers are
     # Refuse to start with a route the interceptor cannot cover (undeclared, a mounted app...).
     assert_routes_declared(app, docs_ok=docs)
     return app

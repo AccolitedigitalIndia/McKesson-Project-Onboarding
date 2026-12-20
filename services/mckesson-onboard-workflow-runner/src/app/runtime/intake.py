@@ -114,6 +114,8 @@ async def accept_event(
         await repo.session.commit()  # a caller that passes commit=False saves it with its own work
 
     if ctx.created:
+        # tenant_created / user_created say what THIS try made in the user-service. A retry of an
+        # event whose earlier try failed after those calls reports False: they were made by then.
         log.info(
             "onboarding_started",
             onboarding_case_uid=str(ctx.case_uid),

@@ -1,4 +1,4 @@
-"""Which actions involve a mock, for the Workflow Runner to highlight."""
+"""Which actions involve a mock, for the Workflow Test Console to highlight."""
 
 from __future__ import annotations
 

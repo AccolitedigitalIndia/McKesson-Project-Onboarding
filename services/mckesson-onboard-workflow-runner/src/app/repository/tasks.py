@@ -20,6 +20,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from workflow_engine.documents import ROLE_REQUEST, USER_TYPE_REQUEST
 
+from app.config_client import StepInfo
+from app.config_client import current as current_catalog
 from app.repository.intake import SYSTEM
 
 OPEN_STATUSES = ("open", "in_progress")
@@ -57,25 +59,41 @@ class TaskRow:
 
 
 _SELECT = (
-    "SELECT t.uid, t.tenant_uid, t.onboarding_case_uid, c.opportunity_id, s.code, "
+    "SELECT t.uid, t.tenant_uid, t.onboarding_case_uid, c.opportunity_id, i.workflow_step_uid, "
     "t.title, t.context, t.status, t.priority, t.due_at, t.completion_event_type, t.outcome, "
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
     "t.completion_event_data, t.outbox_action_uid, c.owning_tenant_uid, t.for_role, "
     "t.for_user_type, t.answers FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
-    "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
 )
 
 
-def _row(r: Any) -> TaskRow:
+_SELECT_STEP = (
+    "SELECT i.workflow_step_uid FROM runtime.task t "
+    "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
+)
+
+
+async def _codes(rows: list[Any], known: dict[uuid.UUID, StepInfo] | None = None) -> list[TaskRow]:
+    """The task rows, each with its step's code (the step is the configurator-service's). ``known``:
+    the steps already asked for (a caller that holds a row lock asks BEFORE it takes the lock)."""
+    steps = (
+        known
+        if known is not None
+        else await current_catalog().steps({r[4] for r in rows if r[4] is not None})
+    )
+    return [_row(r, steps[r[4]].code if r[4] in steps else None) for r in rows]
+
+
+def _row(r: Any, step_code: str | None) -> TaskRow:
     context = json.loads(r[6]) if isinstance(r[6], str) else r[6]
     return TaskRow(
         uid=r[0],
         tenant_uid=r[1],
         onboarding_case_uid=r[2],
         opportunity_id=r[3],
-        step_code=r[4],
+        step_code=step_code,
         title=r[5],
         context=context,
         status=r[7],
@@ -215,10 +233,25 @@ class TaskRepository:
         )
 
     async def get(self, task_uid: uuid.UUID, *, lock: bool = False) -> TaskRow | None:
-        """One task. ``lock`` holds its row until the transaction ends (to complete it)."""
+        """One task. ``lock`` holds its row until the transaction ends (to complete it).
+
+        The step's name is the configurator-service's. With ``lock`` it is asked for BEFORE the row
+        is locked (the step of a task never changes), so no call to another service is made while
+        the lock is held."""
+        known: dict[uuid.UUID, StepInfo] | None = None
+        if lock:
+            step_uid = (
+                await self.session.execute(
+                    text(
+                        _SELECT_STEP + "WHERE t.uid = :u",
+                    ),
+                    {"u": task_uid},
+                )
+            ).scalar_one_or_none()
+            known = await current_catalog().steps({step_uid}) if step_uid is not None else {}
         sql = _SELECT + "WHERE t.uid = :u" + (" FOR UPDATE OF t" if lock else "")
         row = (await self.session.execute(text(sql), {"u": task_uid})).first()
-        return _row(row) if row else None
+        return (await _codes([row], known))[0] if row else None
 
     async def find(
         self,
@@ -247,7 +280,7 @@ class TaskRepository:
             text(_SELECT + clause + "ORDER BY t.priority DESC, t.created_at, t.uid LIMIT :n"),
             params,
         )
-        return [_row(r) for r in rows]
+        return await _codes(list(rows))
 
     async def complete_document_requests(
         self, case_uid: uuid.UUID, document_type: str, actor: str
@@ -272,33 +305,52 @@ class TaskRepository:
         )
         return int(result.rowcount)  # type: ignore[attr-defined]
 
+    async def _step_uid(self, case_uid: uuid.UUID, step_code: str) -> uuid.UUID | None:
+        """The uid of the step with this code in the workflow version the onboarding runs."""
+        version = (
+            await self.session.execute(
+                text("SELECT workflow_version_uid FROM runtime.onboarding_case WHERE uid = :c"),
+                {"c": case_uid},
+            )
+        ).scalar_one_or_none()
+        if version is None:
+            return None
+        steps = await current_catalog().steps_of_version(version)
+        return next((s.uid for s in steps if s.code == step_code), None)
+
     async def complete_by_title(self, case_uid: uuid.UUID, step_code: str, title: str) -> int:
         """The open tasks of the onboarding's step with this exact title, done by the engine
         (outcome ``auto``). Only this onboarding's tasks. Returns how many were closed."""
+        step_uid = await self._step_uid(case_uid, step_code)
+        if step_uid is None:
+            return 0
         result = await self.session.execute(
             text(
                 "UPDATE runtime.task t SET status = 'done', outcome = 'auto', "
                 "completed_by = 'workflow engine', completed_at = now(), updated_by = :sys "
-                "FROM runtime.workflow_step_instance i, config.workflow_step s "
-                "WHERE i.uid = t.workflow_step_instance_uid AND s.uid = i.workflow_step_uid "
-                "AND t.onboarding_case_uid = :c AND s.code = :code AND t.title = :title "
+                "FROM runtime.workflow_step_instance i "
+                "WHERE i.uid = t.workflow_step_instance_uid AND i.workflow_step_uid = :step "
+                "AND t.onboarding_case_uid = :c AND t.title = :title "
                 "AND t.status IN ('open', 'in_progress')"
             ),
-            {"sys": SYSTEM, "c": case_uid, "code": step_code, "title": title},
+            {"sys": SYSTEM, "c": case_uid, "step": step_uid, "title": title},
         )
         return int(result.rowcount)  # type: ignore[attr-defined]
 
     async def cancel_open_for_step(self, case_uid: uuid.UUID, step_code: str) -> int:
         """The open tasks of the onboarding's step, cancelled. Returns how many."""
+        step_uid = await self._step_uid(case_uid, step_code)
+        if step_uid is None:
+            return 0
         result = await self.session.execute(
             text(
                 "UPDATE runtime.task t SET status = 'cancelled', cancelled_at = now(), "
-                "updated_by = :sys FROM runtime.workflow_step_instance i, config.workflow_step s "
-                "WHERE i.uid = t.workflow_step_instance_uid AND s.uid = i.workflow_step_uid "
-                "AND t.onboarding_case_uid = :c AND s.code = :code "
+                "updated_by = :sys FROM runtime.workflow_step_instance i "
+                "WHERE i.uid = t.workflow_step_instance_uid AND i.workflow_step_uid = :step "
+                "AND t.onboarding_case_uid = :c "
                 "AND t.status IN ('open', 'in_progress')"
             ),
-            {"sys": SYSTEM, "c": case_uid, "code": step_code},
+            {"sys": SYSTEM, "c": case_uid, "step": step_uid},
         )
         return int(result.rowcount)  # type: ignore[attr-defined]
 

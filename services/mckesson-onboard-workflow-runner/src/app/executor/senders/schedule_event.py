@@ -13,7 +13,7 @@ TODO(azure-service-bus): this is where the carrier is chosen. Instead of only sa
 publish a Service Bus message scheduled for ``due_at`` whose consumer posts the event to ``/events``
 with the
 same dedupe key. The row stays as the record of what was scheduled; delivering twice is harmless.
-Until it is connected the Workflow Runner delivers due events on request.
+Until it is connected the Workflow Test Console delivers due events on request.
 """
 
 from __future__ import annotations

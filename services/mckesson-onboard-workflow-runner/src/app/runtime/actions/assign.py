@@ -26,7 +26,7 @@ async def _holds(ctx: Context, owner: uuid.UUID, role: str) -> bool:
     if tenant is None:
         return False
     scope = TenantScope(everything=False, tenant_uids=frozenset({tenant}))
-    return await StaffRepository(ctx.repo.session).holds(owner, role, scope)
+    return await StaffRepository(ctx.repo.identity).holds(owner, role, scope)
 
 
 class AssignOwner(ActionExecutor):

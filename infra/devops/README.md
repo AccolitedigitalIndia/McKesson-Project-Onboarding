@@ -41,6 +41,10 @@ infra/devops/
   layering it deploys the staff app. It needs the `dev-staff-*` Key Vault secrets and `id-bff-internal-dev` to exist,
   and the host stays unreachable until its DNS record, TLS secret and Okta redirect URI exist. On dev it is installed as
   its own release (`onboarding-staff`, with the customer services switched off), so it cannot hold up the customer release.
+- **Configurator-service** (off by default): `services.configurator-service` owns the `config` schema (port 8010, internal only);
+  `values/values-configurator-dev.yaml` is its own release (`onboarding-configurator`) and is not deployable until its
+  identity exists. The workflow-runner and `bff-internal` call it (`CONFIGURATOR_SERVICE_URL`/`_TOKEN`); see
+  `docs/workflow-runner-environments.md`.
 - Registry and image tag are never in git: the pipeline passes `global.registry` and `global.imageTag`
   (the short commit SHA).
 - Secrets are never in git. Either a pre-existing Kubernetes Secret (`bffCustomer.existingSecret`, used in dev

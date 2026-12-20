@@ -1,15 +1,18 @@
-"""The workflow runner page (a dev and demo tool), served through the staff BFF.
+"""The Workflow Test Console's proxy (a dev and demo tool), served through the staff BFF.
 
-``GET /wf-runner`` loads the worker's own runner page (``services/mckesson-onboard-workflow-runner``
-test UI) and ``/wf-runner/api/**`` carries the calls the page makes to the worker. The page needs no
-token and no tenant header: this service adds both (the person's tenants, read from the database),
-and whatever the browser sends for them is dropped.
+``/wfr/**`` carries the calls the console (web-internal, ``/internal/admin/console``)
+makes to the workflow runner. The browser sends no token and no tenant header: this service adds
+both (the person's tenants, read from the database), and whatever the browser sends for them is
+dropped.
 
 Off unless ``WF_RUNNER_UI=true`` (the routes do not exist otherwise: 404), and only for staff who
-may manage roles or hold the ``wf_runner`` role (dev and QA only), because the page can raise any
-event and move an onboarding's clock. It cannot edit the workflow definition: the worker's
-``/configurator`` routes need ``configurator.access``. The worker must run with
-``WORKER_TEST_UI=true`` too, else it answers 404.
+may manage roles or hold the ``wf_runner`` role (dev and QA only), because the console can raise any
+event and move an onboarding's clock. The worker must run with ``WORKER_CONSOLE_API=true`` too, else
+it answers 404.
+
+``/wfr/configurator/**`` (the Configurator tab) is not the worker's: it goes to the
+configurator-service, which asks the user-service for ``configurator.access`` on every call. All the
+other paths go to the worker.
 """
 
 from __future__ import annotations
@@ -26,39 +29,31 @@ from fastapi import APIRouter, HTTPException, Request, Response
 # WFRUNNER_0001 in dev and QA only and exist in no other environment.
 RUNNER_PERMISSIONS = ("roles.manage", "wf_runner.access")
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
-# The first segments of the worker routes the page uses: nothing else is reachable from here.
+# The first segments of the worker routes the console uses: nothing else is reachable from here.
 _ALLOWED = {
     "tasks",
     "events",
     "outbox",
     "documents",
     "configurator",
-    "test-ui",
+    # TODO: route /cases via mckesson-onboard-case-service once it is ready (PR 106 introduces that
+    # service); today WFR owns the cases.
+    "cases",  # the console views: GET /cases, /cases/{id}/trash and the like
+    "event-types",
+    "start-options",
+    "salesforce-id",
+    "tenant-code",
+    "inbox",
     "onboardings",  # handoff readiness: GET /onboardings/{id}/milestones
     "staff",  # who holds a role, for the task owner picker: GET /staff?role=
 }
-_BASE = "/wf-runner/api"
-_INJECT = f'<script>window.WF_API_BASE = "{_BASE}";</script>'
+_BASE = "/wfr"
 
 router = APIRouter(tags=["wf-runner"], include_in_schema=False)
 
 
 def enabled() -> bool:
     return (os.getenv("WF_RUNNER_UI") or "").strip().lower() == "true"
-
-
-@router.get("/wf-runner")
-@requires_any(*RUNNER_PERMISSIONS)
-async def page(staff: Staff, client: Client) -> Response:
-    upstream = await _call(client, staff, "GET", "/wf-runner", route="wf_runner.page")
-    if upstream.status_code != 200:
-        return upstream
-    html = upstream.body.decode().replace("</head>", f"{_INJECT}</head>", 1)
-    return Response(
-        content=html,
-        media_type="text/html; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
-    )
 
 
 @router.api_route(_BASE + "/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
@@ -76,4 +71,5 @@ async def api(path: str, request: Request, staff: Staff, client: Client) -> Resp
         params=dict(request.query_params),
         content=await request.body(),
         content_type=request.headers.get("content-type"),
+        configurator=segments[0] == "configurator",
     )

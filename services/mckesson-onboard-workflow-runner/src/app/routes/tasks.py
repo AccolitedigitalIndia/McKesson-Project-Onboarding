@@ -242,7 +242,9 @@ async def approve_task(
     # who approved: the signed-in person, never what the body says (the local Runner has none)
     approver = person.name if person is not None and person.name else body.actor
     repo = TaskRepository(session)
-    task = await repo.get(task_id, lock=True)
+    # Everything that asks another service (who holds the owner's role) is checked on an unlocked
+    # read; the row is locked only afterwards, to close the task once (see below).
+    task = await repo.get(task_id)
     if task is None or task.owning_tenant_uid is None or not scope.allows(task.owning_tenant_uid):
         if task is not None:
             log.warning("access_denied", reason="task_out_of_scope", task_id=str(task_id))
@@ -269,8 +271,9 @@ async def approve_task(
             case_scope = TenantScope(
                 everything=False, tenant_uids=frozenset({task.owning_tenant_uid})
             )
-            if not await StaffRepository(session).holds(
-                body.owner_user_uid, chosen["owner_role"], case_scope
+            # fresh: the right to act is decided on the current roles, not a list kept for seconds
+            if not await StaffRepository().holds(
+                body.owner_user_uid, chosen["owner_role"], case_scope, fresh=True
             ):
                 raise ApiError(
                     422, "owner_not_allowed", f"The owner must hold the role {chosen['owner_role']}"
@@ -285,6 +288,15 @@ async def approve_task(
             )
     elif body.answer is not None:
         raise ApiError(422, "answer_not_expected", "This task has no answers to choose from")
+    # Now the row is locked (the step's name is asked for before the lock, in ``get``) and the
+    # state read again: two approvals at once close the task once, the second one is a 409. The
+    # completion event below still makes calls (the user-service for the contact) inside this
+    # transaction: they belong to the event's own actions and cannot be moved out of it.
+    locked = await repo.get(task_id, lock=True)
+    if locked is None or locked.status not in OPEN_STATUSES:
+        raise ApiError(
+            409, "task_not_open", f"The task is already {locked.status if locked else 'gone'}"
+        )
     await repo.complete(
         task_id, str(chosen["status"]) if chosen else OUTCOME_APPROVED, approver, body.note
     )

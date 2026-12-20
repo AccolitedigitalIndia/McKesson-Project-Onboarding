@@ -56,11 +56,11 @@ MODULES = [
     "app.routes.health",
     "app.routes.events",
     "app.routes.tasks",
-    "app.testui",
-    "app.testui.expected",
-    "app.testui.routes",
-    "app.testui.schemas",
-    "app.testui.service",
+    "app.console",
+    "app.console.expected",
+    "app.console.routes",
+    "app.console.schemas",
+    "app.console.service",
 ]
 
 

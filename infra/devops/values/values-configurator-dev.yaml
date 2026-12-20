@@ -1,0 +1,78 @@
+# The configurator-service (services/mckesson-onboard-configurator-service) on the Bounteous dev cluster, namespace
+# bounteous-mack-onboard-dev. Non-secret values only. It owns the `config` schema; workflow-runner and bff-internal call it.
+#
+# NOT DEPLOYED YET: the release is the first entry of EXTRA_RELEASES (environments/dev.conf, edited 2026-12-20, not pushed), the
+# vault role is in place, and what is still missing is the new user-service image (push to dev only after it is out and the
+# two caller entries are back in dev-user-service-tokens). Done in dev (2026-12-20, by hand; Terraform: workloads.tfvars already lists the app, so the
+# identity, its federated credential and its vault role belong in the planned dev Terraform import; dev has no state yet):
+#   - Identity id-configurator-service-dev with its federated credential aks-dev for the ServiceAccount
+#     configurator-service (client ID below; it is not a secret).
+#   - Secrets in kv-mckesson-dev01 (random values, never written in this repo): dev-configurator-service-tokens,
+#     dev-configurator-service-user-service-token, dev-workflow-runner-configurator-token, dev-staff-configurator-token,
+#     dev-workflow-runner-user-service-token.
+#     dev-database-url already existed (shared by every service).
+# Still to do, before this release can run, in this order:
+#   1. DONE by hand 2026-12-20: the identity has "Key Vault Secrets User" on kv-mckesson-dev01
+#      (infra/devops/docs/internal-services-dev.md step 2; principalId d677978c-7b71-481e-9588-c8ed7506fef0); import it into terraform.
+#   2. Deploy the NEW user-service image (the one that knows the "configurator-service" and "workflow-runner" callers),
+#      THEN add the "configurator-service" and "workflow-runner" entries back to dev-user-service-tokens (values are
+#      in the secrets dev-configurator-service-user-service-token and dev-workflow-runner-user-service-token) and
+#      restart user-service so it reads them.
+#      NOTE: those two entries were added by hand and REMOVED again on 2026-12-20, because the user-service image
+#      running in dev refuses to start on an unknown caller name. Never add them before the new image is out.
+#   3. (Only after 1 and 2.) DONE in environments/dev.conf (first entry, BEFORE the worker and the staff app so it answers first):
+#        onboarding-configurator=infra/devops/values/values-configurator-dev.yaml
+#   4. Database role: this service needs `config` only (read and write); the workflow-runner role needs `runtime` only.
+#
+# WHAT A PUSH TO dev DOES UNTIL STEP 3 IS DONE: dev.conf deploys onboarding-workflow (the runner), then onboarding-staff,
+# and this release is not among them. The new runner then starts with no configurator-service behind it, so every runner
+# call that needs the workflow definition answers 503 config_unavailable (and 503 identity_unavailable until the new
+# user-service image, which ships with the main `onboarding` release deployed first, is out and restarted). Safe
+# procedure: do steps 1 and 2 first, add the EXTRA_RELEASES line in the same PR as the runner, or hold the push to dev.
+#
+# STANDALONE and its OWN release, onboarding-configurator, like values-workflow-dev.yaml: it is not layered on the customer
+# values, it switches the customer parts off, and it must never be used with the `onboarding` release.
+#
+#   helm upgrade --install onboarding-configurator infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
+#     -f infra/devops/values/values-configurator-dev.yaml \
+#     --set global.registry=acrmckessononboarardingdev.azurecr.io --set global.imageTag=<short SHA> \
+#     --rollback-on-failure --timeout 10m
+#
+# Internal-only (ClusterIP, no ingress). networkPolicy.enabled below limits who can reach it to bff-internal and
+# workflow-runner (needs a cluster whose network plugin enforces NetworkPolicy; otherwise the key is the only boundary).
+
+global:
+  environment: dev
+
+# This release owns only this service.
+bffCustomer: { enabled: false }
+webCustomer: { enabled: false }
+ingress: { enabled: false }
+
+keyVault:
+  enabled: true
+  name: kv-mckesson-dev01
+  tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
+  # The chart's guard requires it with keyVault.enabled; nothing reads it here (bff-customer is off).
+  workloadIdentityClientId: c43dc5de-0fcc-4562-a379-b1fe5dee15c4 # id-configurator-service-dev
+
+# Pods of the other releases are matched by their app.kubernetes.io/name label.
+networkPolicy:
+  enabled: true
+
+services:
+  configurator-service:
+    enabled: true
+    allowIngressFrom: [bff-internal, workflow-runner]
+    workloadIdentityClientId: c43dc5de-0fcc-4562-a379-b1fe5dee15c4 # id-configurator-service-dev
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: configurator-service
+      # Who may configure comes from user-service (configurator.access), asked on every call. Same namespace.
+      USER_SERVICE_URL: http://user-service:8003
+      # CONFIGURATOR_ALLOW_DEV_ACTOR is deliberately not set: the service refuses it unless ENVIRONMENT=local (dev is a
+      # deployed environment), and bff-internal always forwards the signed-in person in X-Actor-Uid.
+    secrets:
+      - { objectName: dev-database-url, envName: DATABASE_URL } # shared: same database
+      - { objectName: dev-configurator-service-tokens, envName: CONFIGURATOR_SERVICE_TOKENS }
+      - { objectName: dev-configurator-service-user-service-token, envName: USER_SERVICE_TOKEN }

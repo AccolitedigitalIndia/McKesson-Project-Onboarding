@@ -113,8 +113,9 @@ services/
   example-service/ -- Blueprint for internal-only services behind a BFF: FastAPI + Postgres + Alembic, CI-tested, not deployed (copy it; see services/example-service/README.md)
   mckesson-onboard-user-service/ -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
   mckesson-onboard-invitation-service/ -- Internal service: invites a user via user-service and Okta (no database of its own)
-  mckesson-onboard-workflow-runner/ -- Internal service: runs the workflow controller for each onboarding and sends the actions it decides on (structure only so far)
+  mckesson-onboard-workflow-runner/ -- Internal service: runs the workflow controller for each onboarding and sends the actions it decides on; touches the `runtime` schema only (identity from user-service, the workflow definition from configurator-service); its console APIs serve the Workflow Test Console (WFC) in web-internal
   mckesson-onboard-rules/ -- Internal service: the rule definitions (config.* tables) behind the rule editor
+  mckesson-onboard-configurator-service/ -- Internal service: owns the `config` schema (the Configurator and the read API of the workflow runner; port 8010)
   mckesson-onboard-mcp/ -- MCP server that gives Claude the rule and engine tools; holds no rules or business logic (port 8005)
 packages/
   js/
@@ -168,7 +169,7 @@ See `docs/testing-standard.md`. Summary: `tests/` unit, `itests/` integration, `
 pnpm dev          # Apply migrations (when DATABASE_URL is set), then start all dev servers
 pnpm build        # Build everything: JS, Python packages (wheel + lock check), then migrations when DATABASE_URL is set
 pnpm lint         # Lint TypeScript
-pnpm lint:python  # Lint Python with ruff (covers the BFFs and shared packages, not services/* or okta-client)
+pnpm lint:python  # Lint Python with ruff (covers the BFFs, the shared packages, the workflow runner and the configurator-service; not the other services/* or okta-client)
 pnpm typecheck    # TypeScript typecheck
 pnpm test         # Run the unit tests of every project (tests/)
 pnpm test:int     # Run the integration tests (itests/; need a throwaway database, see docs/testing-standard.md)

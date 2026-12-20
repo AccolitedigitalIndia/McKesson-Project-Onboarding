@@ -93,8 +93,8 @@ internalIngress:
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: 25m
   host: ""
-  # Also send /wf-runner (the workflow runner page and its /wf-runner/api calls) to bff-internal. Only with the
-  # runner on (bff-internal WF_RUNNER_UI=true and the worker's WORKER_TEST_UI=true): test environments only.
+  # Also send /wfr (the Workflow Test Console's /wfr calls) to bff-internal. Only with the
+  # runner on (bff-internal WF_RUNNER_UI=true and the worker's WORKER_CONSOLE_API=true): test environments only.
   wfRunner: false
   tls:
     enabled: false
@@ -115,6 +115,11 @@ keyVault:
 # Internal-only backends (no ingress), templates/internal-services.yaml. Each needs Key Vault (keyVault.enabled)
 # and its own workload identity; its secrets are synced into the Secret <name>-env. ENVIRONMENT comes from
 # global.environment and must not be set in config.
+# Optional NetworkPolicy per internal service (a service opts in with allowIngressFrom: [<app.kubernetes.io/name>, ...]).
+# Without it (or on a cluster that does not enforce NetworkPolicy) the service key is the only boundary.
+networkPolicy:
+  enabled: false
+
 services:
   user-service:
     enabled: false
@@ -129,6 +134,32 @@ services:
       LOG_FORMAT: json
       SERVICE_NAME: user-service
     secrets: [] # - { objectName: qa-database-url, envName: DATABASE_URL }
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+  # The configurator-service owns the `config` schema (the workflow definition and its catalogues). Internal-only;
+  # workflow-runner (read API) and bff-internal (the Configurator) call it with their own keys. It runs no migrations
+  # (the db-migrate image owns the schema). Its database role needs `config` only; it asks user-service who may configure.
+  configurator-service:
+    enabled: false
+    image:
+      repository: configurator-service
+      tag: ""
+    port: 8010
+    readinessPath: /ready # checks the database
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    allowIngressFrom: [] # with networkPolicy.enabled: names of the pods that may call it, e.g. [bff-internal, workflow-runner]
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: configurator-service
+      USER_SERVICE_URL: http://user-service:8003
+    # - { objectName: dev-database-url, envName: DATABASE_URL }
+    # The five secrets of this feature: dev-database-url (shared), dev-configurator-service-tokens, dev-configurator-service-user-service-token
+    # (this release) and dev-workflow-runner-configurator-token, dev-staff-configurator-token (read by the runner and staff releases, not this one).
+    # - { objectName: dev-configurator-service-tokens, envName: CONFIGURATOR_SERVICE_TOKENS } # JSON: {"bff-internal": <key>, "workflow-runner": <key>}, each 24+ characters
+    # - { objectName: dev-configurator-service-user-service-token, envName: USER_SERVICE_TOKEN } # its key at user-service ("configurator-service" entry of USER_SERVICE_TOKENS)
+    secrets: []
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }

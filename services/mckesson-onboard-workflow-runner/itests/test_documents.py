@@ -270,7 +270,7 @@ async def test_the_test_screen_shows_where_each_required_document_stands(
     await send(db)
     assert (await upload(client, case, "w_9", "w9.pdf")).status_code == 201
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
-        from app.testui.service import workflow_detail
+        from app.console.service import workflow_detail
 
         detail = await workflow_detail(ViewRepository(session), uuid.UUID(case), MockRules())
     stages = {d.key: d.status for d in detail.required_documents}

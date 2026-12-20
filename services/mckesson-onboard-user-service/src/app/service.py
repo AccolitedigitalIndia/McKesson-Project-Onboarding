@@ -13,7 +13,7 @@ import uuid
 from datetime import UTC, datetime
 
 from mckesson_db.constants import SUPER_TENANT_UID, UserStatus, UserType
-from mckesson_db.models import User
+from mckesson_db.models import Tenant, User
 from mckesson_logging import get_logger
 
 from app.audit import Stopwatch, changed_fields
@@ -93,13 +93,34 @@ class UserService:
             log.info("user_status_changed", user_uid=uid, new_status=status, duration_ms=watch.ms)
         return user
 
+    async def ensure_tenant(
+        self, tenant_code: str, name: str, actor: uuid.UUID | None
+    ) -> tuple[Tenant, bool]:
+        """The customer tenant with this code (made if missing) and whether this call made it."""
+        watch = Stopwatch()
+        tenant, created = await self._repo.ensure_external_tenant(tenant_code, name, actor)
+        if created:
+            log.info("tenant_created", tenant_uid=tenant.uid, duration_ms=watch.ms)
+        return tenant, created
+
+    async def get_tenant(self, uid: uuid.UUID) -> Tenant | None:
+        return await self._repo.get_tenant(uid)
+
+    async def list_tenants(self, uids: list[uuid.UUID]) -> list[Tenant]:
+        return await self._repo.list_tenants(uids)
+
     async def tenant_uid_for_code(
-        self, tenant_code: str, *, create: bool = False, actor: uuid.UUID | None = None
+        self,
+        tenant_code: str,
+        *,
+        create: bool = False,
+        actor: uuid.UUID | None = None,
+        name: str | None = None,
     ) -> uuid.UUID:
         """The uid of the tenant with this code; with `create`, a missing one is made."""
         watch = Stopwatch()
         tenant_uid, created = await self._repo.tenant_uid_for_code(
-            tenant_code, create=create, actor=actor
+            tenant_code, create=create, actor=actor, name=name
         )
         if created:
             log.info("tenant_created", tenant_uid=tenant_uid, duration_ms=watch.ms)

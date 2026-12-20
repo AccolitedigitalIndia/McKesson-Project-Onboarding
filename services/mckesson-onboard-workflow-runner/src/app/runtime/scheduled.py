@@ -8,7 +8,7 @@ means, and nothing watches the clock: whatever carries the event at its due time
 ``deliver_due``. The carrier that ships with the worker is ``run_scheduler``: a loop that polls the
 table every ``SCHEDULER_INTERVAL_SECONDS`` (``WORKER_SCHEDULER_ENABLED=true``) and alerts on rows
 that are overdue or failed. A message-bus carrier (Azure Service Bus scheduled messages) would call
-``deliver_due`` the same way. The Workflow Runner also calls it on request.
+``deliver_due`` the same way. The Workflow Test Console also calls it on request.
 
 An event is delivered once: its ``dedupe_key`` is the inbox dedupe key, and the row is marked
 ``delivered`` in the same transaction, so a repeat or a second carrier changes nothing. An event

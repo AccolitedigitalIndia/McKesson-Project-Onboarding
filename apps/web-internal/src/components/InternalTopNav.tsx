@@ -1,19 +1,31 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { getInitials, type AuthUser } from "@mckesson/auth";
 import { authProvider } from "../auth";
+import { ACCESS_QUERY_KEY, canUseWfConsole, loadAccess } from "../lib/access";
 
 // Ported from web-customer's InternalTopNav (Figma 376:5322). Reports/Resources
 // have no routes yet, so they render as aria-disabled spans. Admin settings
 // (wireframe 1.5 header) is admin-only; others land on 1.8 Access Denied.
-const NAV_ITEMS: { label: string; to?: "/internal/dashboard" | "/internal/admin" }[] = [
+type NavItem = {
+  label: string;
+  to?: "/internal/dashboard" | "/internal/admin" | "/internal/admin/console";
+};
+const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", to: "/internal/dashboard" },
   { label: "Reports" },
   { label: "Resources" },
   { label: "Admin settings", to: "/internal/admin" },
 ];
 
+// The Workflow Test Console (dev and QA): only for staff who may use it; the server re-checks.
+const CONSOLE_ITEM: NavItem = { label: "Test console", to: "/internal/admin/console" };
+
 export function InternalTopNav() {
+  const access = useQuery({ queryKey: ACCESS_QUERY_KEY, queryFn: () => loadAccess() });
+  const items =
+    access.data && canUseWfConsole(access.data) ? [...NAV_ITEMS, CONSOLE_ITEM] : NAV_ITEMS;
   return (
     <header
       className="flex h-20 shrink-0 items-center justify-between border-b border-solid border-b-[rgba(182,226,250,0.24)] px-6 md:px-12 xl:px-[135px]"
@@ -26,7 +38,7 @@ export function InternalTopNav() {
         <span className="text-sidebar-text text-base font-bold tracking-tight">McKesson</span>
         <nav aria-label="Primary navigation">
           <ul className="flex items-center gap-6">
-            {NAV_ITEMS.map((item) => (
+            {items.map((item) => (
               <li key={item.label}>
                 {item.to ? (
                   <Link

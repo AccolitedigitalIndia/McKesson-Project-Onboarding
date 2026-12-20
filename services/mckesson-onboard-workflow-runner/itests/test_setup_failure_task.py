@@ -6,6 +6,8 @@ Committed rows, so these use the ``world`` of ``conftest`` like ``test_executor`
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -13,11 +15,35 @@ from app.adapters.factory import default_adapters
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
+from app.identity import UserDirectory
+from app.identity import current as current_identity
+from app.identity import use as use_identity
 from app.repository.tasks import TaskRepository
 from itests.conftest import World
 from itests.test_executor import queue_row, row, scalar
 
 pytestmark = pytest.mark.usefixtures("clean")
+
+
+class NobodyHere:
+    """The world's user-service, except that its tenant has no contact (the records check asks)."""
+
+    def __init__(self, inner: UserDirectory) -> None:
+        self._inner = inner
+
+    async def tenant_has_external_user(self, tenant_uid: uuid.UUID) -> bool:
+        return False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+@pytest.fixture(autouse=True)
+def _user_service(world: World) -> Iterator[None]:
+    inner = current_identity()
+    use_identity(NobodyHere(inner))  # type: ignore[arg-type]
+    yield
+    use_identity(inner)
 
 
 def services() -> ExecutorServices:

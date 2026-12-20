@@ -263,6 +263,29 @@ async def test_access_is_the_union_of_active_roles_and_permissions(
     assert access["permissions"] == [view["code"]]  # review is inactive, edit's role is inactive
 
 
+async def test_a_disabled_staff_member_has_no_access(client: httpx.AsyncClient) -> None:
+    """Another service (the configurator) reads this on every call as its only permission check:
+    a staff member who is disabled keeps no permission (a customer: see test_runner_reads)."""
+    permission = await new_permission(client)
+    group = await new_group(client)
+    await client.put(
+        f"/auth-groups/{group['uid']}/permissions", json={"permission_uids": [permission["uid"]]}
+    )
+    staff = await new_staff(client)
+    await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    before = (await client.get(f"/users/{staff}/access")).json()
+    assert before["permissions"] == [permission["code"]]
+
+    assert (await client.patch(f"/users/{staff}", json={"status": "disabled"})).status_code == 200
+    gone = await client.get(f"/users/{staff}/access")
+    assert gone.status_code == 200  # the user exists: an empty answer, which callers read as 403
+    assert gone.json()["groups"] == [] and gone.json()["permissions"] == []
+
+    assert (await client.post(f"/users/{staff}/enable")).status_code == 200
+    back = (await client.get(f"/users/{staff}/access")).json()
+    assert back["permissions"] == [permission["code"]]
+
+
 async def test_a_user_without_roles_has_no_access(client: httpx.AsyncClient) -> None:
     staff = await new_staff(client)
     access = (await client.get(f"/users/{staff}/access")).json()

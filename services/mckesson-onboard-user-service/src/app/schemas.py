@@ -26,6 +26,36 @@ Email = Annotated[EmailStr, StringConstraints(strip_whitespace=True, max_length=
 TenantCode = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{1,24}$")]
 
 
+TenantName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class TenantCreate(BaseModel):
+    """Make a customer tenant (external) with this code and name; a repeat finds the one made."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_code: TenantCode
+    name: TenantName
+
+
+class TenantOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    uid: uuid.UUID
+    tenant_code: str
+    tenant_type: str
+    name: str
+    status: str
+    # True when this call made the tenant, False when it already existed (nothing was changed).
+    created: bool = False
+
+
+class TenantList(BaseModel):
+    """Tenants by uid (a batch read). A uid no tenant has is left out."""
+
+    items: list[TenantOut]
+
+
 class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -38,8 +68,9 @@ class UserCreate(BaseModel):
     is_primary: bool = False
     email: Email
     display_name: DisplayName
-    # Optional starting status: `invited` (an external user whose invitation was just sent) or
-    # `active` (the default). `disabled` is not a starting state.
+    # Optional starting status: `invited` (an external user whose invitation was just sent),
+    # `pending_approval` (recorded, not invited: the workflow runner) or `active` (the default).
+    # `disabled` is not a starting state.
     status: UserStatus | None = None
 
     @model_validator(mode="after")
@@ -156,6 +187,8 @@ class TenantLinkCreate(BaseModel):
     tenant_code: TenantCode | None = None
     # Create the customer tenant when no tenant has this code (needs `tenant_code`).
     create_tenant: bool = False
+    # The name of a tenant this call creates (default: its code). Ignored for a tenant that exists.
+    tenant_name: TenantName | None = None
 
     @model_validator(mode="after")
     def _one_tenant(self) -> Self:

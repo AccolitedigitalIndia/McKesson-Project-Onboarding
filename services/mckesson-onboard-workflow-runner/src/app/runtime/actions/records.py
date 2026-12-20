@@ -29,7 +29,7 @@ class RecordValuesParams(BaseModel):
 
     source: ValueSource
     # The data fields this event type may write. Left out: any field. A field outside the list
-    # refuses the event, and the Workflow Runner offers the event only for these fields.
+    # refuses the event, and the Workflow Test Console offers the event only for these fields.
     fields: list[str] | None = Field(default=None, min_length=1)
 
 

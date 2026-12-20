@@ -38,8 +38,8 @@ class Context:
     case_uid: uuid.UUID | None = None
     tenant_uid: uuid.UUID | None = None
     created: bool = False  # this event created the onboarding
-    tenant_created: bool = False
-    user_created: bool = False
+    tenant_created: bool = False  # this try made it (a retry finds it: False)
+    user_created: bool = False  # this try made it (a retry finds it: False)
     values_recorded: int = 0
     identifiers_recorded: int = 0
     accounts_created: int = 0

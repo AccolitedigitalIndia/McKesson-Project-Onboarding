@@ -28,8 +28,9 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
 from app.adapters.base import ADAPTER_ROLE, ADAPTER_USER_TYPE
-from app.errors import ApiError
+from app.errors import ApiError, is_outage
 from app.executor.base import ActionSender, PermanentFailure, SendContext
+from app.identity import current as current_identity
 from app.repository.intake import IntakeRepository
 from app.repository.tasks import TaskRepository
 from app.runtime.intake import accept_event
@@ -61,15 +62,17 @@ class InviteUserSender(ActionSender):
         repo = TaskRepository(ctx.session)
         if await repo.for_outbox(ctx.item.uid) is not None:
             return
-        found = (
+        case = (
             await ctx.session.execute(
                 text(
-                    "SELECT t.name, c.opportunity_id FROM runtime.onboarding_case c "
-                    "JOIN onboard.tenant t ON t.uid = c.tenant_uid WHERE c.uid = :c"
+                    "SELECT c.tenant_uid, c.opportunity_id FROM runtime.onboarding_case c "
+                    "WHERE c.uid = :c"
                 ),
                 {"c": ctx.item.onboarding_case_uid},
             )
         ).one()
+        tenants = await current_identity().tenants([case[0]])
+        found = (tenants[case[0]].name if case[0] in tenants else str(case[0]), case[1])
         try:
             await repo.create(
                 ctx.item.onboarding_case_uid,
@@ -125,4 +128,6 @@ class InviteUserSender(ActionSender):
                 description=description,
             )
         except ApiError as exc:
+            if is_outage(exc):
+                raise  # a service was down, not the event wrong: try again, not counted
             raise PermanentFailure(f"the invitation event was refused: {exc.code}") from None

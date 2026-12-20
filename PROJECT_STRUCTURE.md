@@ -51,7 +51,7 @@ React 19, TanStack Router (file-based) / Query / Form, Tailwind v4, Vite.
 - `src/hooks/` (TanStack Query hooks: onboarding, session, signin, legal), `src/services/`, `src/lib/` (auth, internal), `src/store/`, `src/utils/`, `src/styles/`, `src/content/`.
 
 ### `web-internal/` — internal frontend
-Scaffold: `src/components/app`, `src/lib`, `src/hooks`, `src/styles`. No real pages yet.
+Scaffold: `src/components/app`, `src/lib`, `src/hooks`, `src/styles`. Admin section: `/internal/admin` (roles) and `/internal/admin/console`, the Workflow Test Console (`src/components/console`, `src/lib/wfConsoleApi.ts`; dev and QA only, reached through bff-internal's `/wfr` proxy; the Action Register and Configurator Engine tabs are still stubs).
 
 ### `mckesson-onboard-bff-customer/` — customer backend (FastAPI, Poetry, port set via env)
 `src/app/`:
@@ -81,7 +81,8 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 | Service | Role |
 | --- | --- |
 | `mckesson-onboard-user-service` (port 8003) | CRUD for users, tenants (`onboard.user_tenant`), roles/permissions (`auth-groups`, `auth-permissions`, `user-groups`), staff access lookup, Okta linkage fields, soft delete. Runs no migrations. Has a Postman collection. |
-| `mckesson-onboard-workflow-runner` | Runs the workflow controller (`packages/python/mckesson-onboard-workflow-engine`) for each onboarding: inbox consumer, evaluation, timer poller, daily sweep, outbox executor. Structure only so far; no Dockerfile or manifest yet. |
+| `mckesson-onboard-workflow-runner` | Runs the workflow controller (`packages/python/mckesson-onboard-workflow-engine`) for each onboarding: inbox consumer, evaluation, timer poller, daily sweep, outbox executor. It touches the `runtime` schema only: identity comes from the user-service and the workflow definition from the configurator-service. Its console APIs (`/cases`, `/inbox`, ...) serve the Workflow Test Console in web-internal. |
+| `mckesson-onboard-configurator-service` | Owns the `config` schema (port 8010): the Configurator (`/configurator/...`, for the staff BFF) and the read API the workflow runner uses at run time (published snapshots, event catalogue, parameters, data fields, adapters, templates; ETag + cache headers). Reads no other schema; who may configure is asked of the user-service. The workflow runner reads `config` only through this service (it touches `runtime` only). |
 | `mckesson-onboard-invitation-service` | `POST /invitationService`: records an `invited` user via user-service, has Okta send the invitation email. No database; uses `okta-client`. |
 
 ## packages/

@@ -296,8 +296,63 @@ class UserRepository:
             return StatusResult(await self._commit_and_load(uid), False)
         return StatusResult(await self._apply(user, {"status": status}, actor), True)
 
+    async def ensure_external_tenant(
+        self, tenant_code: str, name: str, actor: uuid.UUID | None
+    ) -> tuple[Tenant, bool]:
+        """The customer tenant with this code, and whether this call made it (committed).
+
+        An existing external tenant is returned as it is (its name is not changed). A code that
+        belongs to an internal tenant is a 409 ``tenant_code_taken``: a customer can never be put
+        into an internal tenant.
+        """
+        find = select(Tenant).where(Tenant.tenant_code == tenant_code)
+        tenant = await self._session.scalar(find)
+        created = False
+        if tenant is not None and tenant.tenant_type != TenantType.EXTERNAL:
+            # Only an existing row can be of another type (one made here is external).
+            raise ApiError(
+                409, "tenant_code_taken", "This tenant code already belongs to another tenant"
+            )
+        if tenant is None:
+            tenant = Tenant(
+                tenant_code=tenant_code,
+                tenant_type=TenantType.EXTERNAL,
+                name=name,
+                created_by=actor,
+                updated_by=actor,
+            )
+            try:
+                async with self._session.begin_nested():
+                    self._session.add(tenant)
+                created = True
+            except IntegrityError:
+                # A simultaneous request made it first: use theirs.
+                tenant = await self._session.scalar(find)
+                if tenant is None:
+                    raise
+        await self._session.commit()
+        await self._session.refresh(tenant)
+        return tenant, created
+
+    async def get_tenant(self, uid: uuid.UUID) -> Tenant | None:
+        return await self._session.scalar(select(Tenant).where(Tenant.uid == uid))
+
+    async def list_tenants(self, uids: list[uuid.UUID]) -> list[Tenant]:
+        """The tenants with these uids (one that does not exist is left out), by code."""
+        if not uids:
+            return []
+        rows = await self._session.scalars(
+            select(Tenant).where(Tenant.uid.in_(uids)).order_by(Tenant.tenant_code)
+        )
+        return list(rows)
+
     async def tenant_uid_for_code(
-        self, tenant_code: str, *, create: bool, actor: uuid.UUID | None
+        self,
+        tenant_code: str,
+        *,
+        create: bool,
+        actor: uuid.UUID | None,
+        name: str | None = None,
     ) -> tuple[uuid.UUID, bool]:
         """The uid of the tenant with this code, and whether this call created it.
 
@@ -314,7 +369,7 @@ class UserRepository:
         tenant = Tenant(
             tenant_code=tenant_code,
             tenant_type=TenantType.EXTERNAL,
-            name=tenant_code,
+            name=name or tenant_code,
             created_by=actor,
             updated_by=actor,
         )

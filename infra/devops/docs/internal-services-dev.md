@@ -74,6 +74,8 @@ Copy-ToVault SIGNIN_AUDIT_HMAC_KEY  dev-signin-audit-hmac-key
 Copy-ToVault OKTA_EVENT_HOOK_SECRET dev-okta-event-hook-secret
 ```
 
+NOTE: this snippet is the first-time setup. The live secret now also holds a `bff-internal` entry (see `docs/handover-staff-role-admin.md`); re-running it as it stands would drop that entry, so read the current JSON and add to it instead.
+
 New random values for the service-to-service keys. user-service gives each caller its own key: bff-customer
 sends `dev-user-service-token`, invitation-service sends `dev-invitation-user-service-token`, and
 user-service reads both from the JSON in `dev-user-service-tokens`. All three are written together; JSON goes

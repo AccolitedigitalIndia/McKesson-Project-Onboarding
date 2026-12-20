@@ -27,7 +27,6 @@ from typing import Any
 from mckesson_db.workflow_constants import ActionType
 from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import text
 
 from app.adapters.base import (
     ADAPTER_ROLE,
@@ -36,8 +35,9 @@ from app.adapters.base import (
     AdapterOperation,
     HumanTask,
 )
-from app.errors import ApiError
+from app.errors import ApiError, is_outage
 from app.executor.base import ActionSender, PermanentFailure, SendContext
+from app.identity import current as current_identity
 from app.repository.intake import IntakeRepository
 from app.repository.tasks import TaskRepository
 from app.runtime.intake import accept_event
@@ -122,12 +122,10 @@ class CallAdapterSender(ActionSender):
 
     async def send(self, ctx: SendContext) -> None:
         operation = ctx.services.adapters.create(self.payload.operation, self.payload.inputs)
-        tenant_code = (
-            await ctx.session.execute(
-                text("SELECT tenant_code FROM onboard.tenant WHERE uid = :t"),
-                {"t": ctx.item.tenant_uid},
-            )
-        ).scalar_one()
+        tenants = await current_identity().tenants([ctx.item.tenant_uid])
+        if ctx.item.tenant_uid not in tenants:
+            raise PermanentFailure("the tenant of the onboarding does not exist")
+        tenant_code = tenants[ctx.item.tenant_uid].code
         adapter_ctx = AdapterContext(
             ctx.item.tenant_uid,
             tenant_code,
@@ -169,6 +167,8 @@ class CallAdapterSender(ActionSender):
                 description=_answer_text(operation.key, result.outcome, result.note),
             )
         except ApiError as exc:
+            if is_outage(exc):
+                raise  # a service was down, not the answer wrong: try again, not counted
             # the answer is refused (a status the event does not take, a field it may not write):
             # a mistake in the configuration, which trying again cannot mend
             raise PermanentFailure(f"the answer was refused: {exc.code}") from None

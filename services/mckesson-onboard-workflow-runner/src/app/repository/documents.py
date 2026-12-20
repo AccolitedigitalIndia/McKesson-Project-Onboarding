@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config_client import current as current_catalog
 from app.repository.intake import SYSTEM, CaseRef
 
 MOCK_REF = "mock://"
@@ -38,12 +39,7 @@ class DocumentRepository:
         self.session = session
 
     async def type_uid(self, key: str) -> uuid.UUID | None:
-        row = (
-            await self.session.execute(
-                text("SELECT uid FROM config.document_type WHERE type_key = :k"), {"k": key}
-            )
-        ).first()
-        return row[0] if row else None
+        return await current_catalog().document_type_uid(key)
 
     async def current(self, case_uid: uuid.UUID) -> list[DocumentRow]:
         rows = await self.session.execute(

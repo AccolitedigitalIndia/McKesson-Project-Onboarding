@@ -133,5 +133,30 @@ spec:
     app.kubernetes.io/name: {{ $name }}
   ports:
     - { name: http, port: {{ $svc.port }}, targetPort: http }
+{{- if and (default false (get (default dict $.Values.networkPolicy) "enabled")) $svc.allowIngressFrom }}
+---
+# Only the named pods (any release, same namespace) may reach this service. Egress is not restricted.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "onboarding.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $svc.allowIngressFrom }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ . | quote }}
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: {{ $svc.port }} }
+{{- end }}
 {{- end }}
 {{- end }}

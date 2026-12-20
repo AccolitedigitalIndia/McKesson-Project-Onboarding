@@ -25,8 +25,9 @@ sets ``next_attempt_at`` with an exponential backoff. After ``outbox_max_attempt
 once for a ``PermanentFailure``, the row is ``dead_letter`` and an ``executor.call.failed`` event is
 put in the inbox so the controller sees it. If the row is later replayed
 (``POST /outbox/{id}/retry``) and succeeds, an **``executor.replay.succeeded``** event is put in
-the inbox, in the transaction that marks it done. Both numbers are in ``config.config_parameter``
-(``outbox_max_attempts``, ``outbox_retry_base_seconds``), read when a row fails.
+the inbox, in the transaction that marks it done. Both numbers are parameters of the
+configurator-service (``outbox_max_attempts``, ``outbox_retry_base_seconds``), read when a row
+fails.
 
 A row whose kind has no sender registered is not claimed at all (see ``factory.py``), and a
 ``call_adapter`` row is claimed only for an operation that has an adapter
@@ -50,6 +51,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.channels import INBOX_CHANNEL, OUTBOX_CHANNEL
+from app.config_client import current as current_catalog
+from app.errors import OUTAGE_GIVE_UP_SECONDS, is_outage, next_outage_note, outage_delay
 from app.executor.base import OutboxItem, PermanentFailure, SendContext
 from app.executor.factory import SenderFactory
 from app.executor.services import ExecutorServices
@@ -62,9 +65,14 @@ log = get_logger(__name__)
 
 Sessions = async_sessionmaker[AsyncSession]
 
-DEFAULT_MAX_ATTEMPTS = 5  # used only if config.config_parameter has no usable outbox_max_attempts
+DEFAULT_MAX_ATTEMPTS = 5  # used only if the configurator-service has no usable outbox_max_attempts
 DEFAULT_RETRY_BASE_SECONDS = 30
 MAX_BACKOFF_SECONDS = 3600
+# A row that waits after the user-service or the configurator-service was down (not an attempt)
+# keeps the count and the time of the first outage in ``last_error`` (see ``errors``): after
+# ``OUTAGE_GIVE_UP_SECONDS`` from THAT outage the failure counts as an ordinary attempt.
+
+
 DEFAULT_CLAIM_TIMEOUT_SECONDS = 300
 # A send that takes longer is a failed attempt (retried with a back-off). The claim must outlast it
 # by a wide margin, or a slow send is claimed again by another worker while it is still running and
@@ -108,7 +116,8 @@ async def claim_next(
         await session.execute(
             text(
                 "SELECT uid, tenant_uid, onboarding_case_uid, workflow_step_instance_uid, "
-                "action_type, payload, retry_count, idempotency_key FROM runtime.outbox_action "
+                "action_type, payload, retry_count, idempotency_key, "
+                "extract(epoch FROM now() - created_at), last_error FROM runtime.outbox_action "
                 "WHERE action_type = ANY(:types) AND uid <> ALL(:exclude) "
                 "AND (action_type <> 'call_adapter' OR payload->>'operation' = ANY(:ops)) AND ("
                 "(status IN ('pending', 'failed') AND next_attempt_at <= now()) "
@@ -134,7 +143,9 @@ async def claim_next(
         {"w": worker, "sys": SYSTEM, "u": row[0]},
     )
     payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
-    return OutboxItem(row[0], row[1], row[2], row[3], row[4], payload, row[6], row[7])
+    return OutboxItem(
+        row[0], row[1], row[2], row[3], row[4], payload, row[6], row[7], float(row[8]), row[9]
+    )
 
 
 async def _mark_done(session: AsyncSession, uid: uuid.UUID) -> None:
@@ -147,20 +158,52 @@ async def _mark_done(session: AsyncSession, uid: uuid.UUID) -> None:
     )
 
 
+async def _defer(
+    sessions: Sessions, item: OutboxItem, error_type: str, note: str, count: int
+) -> tuple[int, int]:
+    """The user-service or the configurator-service was down: the row waits and goes again, and the
+    attempt is NOT counted (an outage must not dead-letter work that is fine). It reads no
+    parameter, so it cannot fail for the same reason. Returns (outage count, wait in seconds)."""
+    delay = outage_delay(count)
+    async with sessions() as session:
+        await session.execute(
+            text(
+                "UPDATE runtime.outbox_action SET status = 'failed', last_error = :e, "
+                "claimed_at = NULL, claimed_by = NULL, "
+                "next_attempt_at = now() + make_interval(secs => :delay), updated_by = :sys "
+                "WHERE uid = :u"
+            ),
+            {
+                "e": note,
+                "delay": delay,
+                "sys": SYSTEM,
+                "u": item.uid,
+            },
+        )
+        await session.commit()
+    return count, delay
+
+
 async def _record_failure(
     sessions: Sessions, item: OutboxItem, error_type: str, permanent: bool
 ) -> str:
     """Count the failed attempt in a new transaction. Returns ``failed`` or ``dead_letter``."""
     async with sessions() as session:
         attempts = item.retry_count + 1
+        # a failure is recorded even when the configurator-service is down: the defaults apply
         max_attempts = await whole_number(
-            session, "outbox_max_attempts", item.onboarding_case_uid, DEFAULT_MAX_ATTEMPTS
+            session,
+            "outbox_max_attempts",
+            item.onboarding_case_uid,
+            DEFAULT_MAX_ATTEMPTS,
+            default_when_unavailable=True,
         )
         base = await whole_number(
             session,
             "outbox_retry_base_seconds",
             item.onboarding_case_uid,
             DEFAULT_RETRY_BASE_SECONDS,
+            default_when_unavailable=True,
         )
         dead = permanent or attempts >= max_attempts
         delay = min(base * 2 ** (attempts - 1), MAX_BACKOFF_SECONDS)
@@ -230,8 +273,8 @@ async def _tell_the_controller(session: AsyncSession, item: OutboxItem, error_ty
 # A failed validation is the chance to correct the details: completing the task restarts S01.
 _STAFF_TASK_DEFAULT = (
     "Onboarding setup failed: {operation}",
-    "Fix the cause, then replay the action (Retry in the Workflow Runner). The onboarding stays "
-    "at S01 until it succeeds; it closes this task.",
+    "Fix the cause, then replay the action (Retry in the Workflow Test Console). "
+    "The onboarding stays at S01 until it succeeds; it closes this task.",
     None,
 )
 _STAFF_TASKS = {
@@ -335,12 +378,7 @@ async def _raise_event(
     data: dict[str, str],
 ) -> None:
     """Put an executor event about this row in the inbox and signal the controller."""
-    definition = (
-        await session.execute(
-            text("SELECT uid, source_system FROM config.event_definition WHERE event_type = :t"),
-            {"t": event_type},
-        )
-    ).first()
+    definition = await current_catalog().event_definition(event_type)
     envelope = {
         "subject": {"onboarding_id": str(item.onboarding_case_uid)},
         "data": {"outbox_action_uid": str(item.uid), "action_type": item.action_type, **data},
@@ -358,8 +396,8 @@ async def _raise_event(
             "t": item.tenant_uid,
             "dk": dedupe_key,
             "et": event_type,
-            "def": definition[0] if definition else None,
-            "src": definition[1] if definition else "executor",
+            "def": definition.uid if definition else None,
+            "src": definition.source_system if definition else "executor",
             "xi": str(item.onboarding_case_uid),
             "c": item.onboarding_case_uid,
             "p": json.dumps(envelope),
@@ -401,7 +439,36 @@ async def execute_one(
             # a failure that names its problems (ValidationFailed: codes, never values) is kept
             # and shown with them; any other by the type of the exception
             error_type = getattr(exc, "label", None) or type(exc).__name__
-            outcome = await _record_failure(sessions, item, error_type, permanent)
+            # the give-up time runs from the FIRST outage of this run, never from the age of the
+            # row: a row that waited for hours (a scheduled action) is not "out of time" at its
+            # first outage
+            note, count, outage_age = next_outage_note(error_type, item.last_error)
+            if is_outage(exc) and outage_age < OUTAGE_GIVE_UP_SECONDS:
+                count, delay = await _defer(sessions, item, error_type, note, count)
+                log.warning(
+                    "action_send_deferred",
+                    outbox_action_uid=str(item.uid),
+                    onboarding_case_uid=str(item.onboarding_case_uid),
+                    action_type=item.action_type,
+                    error_type=error_type,
+                    attempts=item.retry_count,  # unchanged: an outage is not an attempt
+                    outage_count=count,
+                    retry_in_seconds=delay,
+                )
+                return "failed"
+            if is_outage(exc):
+                log.error(
+                    "action_outage_gave_up",  # counted as an attempt from now on
+                    outbox_action_uid=str(item.uid),
+                    action_type=item.action_type,
+                    error_type=error_type,
+                    outage_age_seconds=round(outage_age),
+                )
+            # a failure after the give-up time keeps the note (the time of the first outage), so
+            # the next outage counts too; any other failure ends the run (plain error type)
+            outcome = await _record_failure(
+                sessions, item, note if is_outage(exc) else error_type, permanent
+            )
             (log.error if outcome == "dead_letter" else log.warning)(
                 "action_send_failed",
                 outbox_action_uid=str(item.uid),

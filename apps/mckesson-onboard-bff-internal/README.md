@@ -25,17 +25,23 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
 A gated pass-through to `services/mckesson-onboard-workflow-runner`: `GET /workflow/tasks`, `POST /workflow/tasks/{id}/approve`,
 `POST /workflow/outbox/{id}/retry` and `/workflow/configurator/**` (`configurator.access`). Set
 `WORKFLOW_RUNNER_URL` and `WORKFLOW_RUNNER_TOKEN` (the worker's own token); unset means 503. The
+configurator calls (`/workflow/configurator/**` and the console's `/wfr/configurator/**`) go to
+`services/mckesson-onboard-configurator-service` instead, which owns the `config` schema: set
+`CONFIGURATOR_SERVICE_URL` and `CONFIGURATOR_SERVICE_TOKEN` (this service's key, the
+`bff-internal` entry of its `CONFIGURATOR_SERVICE_TOKENS`); unset means 503. That service asks
+the user-service for `configurator.access` again on every call (`X-Actor-Uid` names the person).
+The
 person's tenants are read from the database on every call and sent as `X-Tenant-Scope` (a header
 from the browser is never forwarded); `actor` on an approval is the signed-in person. The worker's
-mock document upload, event door and test page are not exposed. Permission pairings are proposed,
+mock document upload and event door are not exposed (the console is reached through `/wfr`). Permission pairings are proposed,
 pending product confirmation.
 
-### The runner page (`/wf-runner`)
+### The Workflow Test Console proxy (`/wfr/**`)
 
-With `WF_RUNNER_UI=true` here and `WORKER_TEST_UI=true` on the worker, sign in as an administrator
-(`roles.manage`) and open `/wf-runner` on this service: it serves the worker's own runner page and
-carries its calls through `/wf-runner/api/**` (no token to paste; your tenants are added here). A
-dev and demo tool: off by default, the routes do not exist without the flag.
+With `WF_RUNNER_UI=true` here and `WORKER_CONSOLE_API=true` on the worker, an administrator (`roles.manage`)
+or a person with `wf_runner.access` uses the Workflow Test Console in `web-internal` (`/internal/admin/console`);
+its calls go through `/wfr/**` on this service (no token to paste; your tenants are added here). A
+dev and demo tool: off by default, the routes do not exist without the flag. This service serves no page.
 
 ## Local development
 

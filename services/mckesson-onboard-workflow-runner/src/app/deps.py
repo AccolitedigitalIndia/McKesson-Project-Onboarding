@@ -11,6 +11,7 @@ means nothing.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -19,14 +20,14 @@ from typing import Annotated
 
 from authz_core import get_caller
 from fastapi import Depends, Header, Request
-from mckesson_db.access import TenantScope, load_permission_codes, tenant_scope
-from mckesson_db.constants import UserType
+from mckesson_db.access import TenantScope, tenant_scope
 from mckesson_logging import AccessDenied, get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.callers import EVENT_SOURCE
 from app.db import get_session
 from app.errors import ApiError
+from app.identity import current as current_identity
 
 log = get_logger(__name__)
 
@@ -73,14 +74,17 @@ PermissionLoader = Callable[[AsyncSession, uuid.UUID], Awaitable[frozenset[str]]
 
 
 async def staff_permissions(session: AsyncSession, user_uid: uuid.UUID) -> frozenset[str]:
-    """What the person may do now, read from the database on this call (never from a token)."""
-    return await load_permission_codes(session, user_uid, UserType.INTERNAL)
+    """What the person may do now, asked of the user-service on this call (never from a token and
+    never kept: a role an administrator removes stops working at once). A user-service that cannot
+    answer raises, and the route answers 503, never an allow. ``session`` is not used: the roles
+    are the user-service's, the runner reads no ``onboard.*`` table."""
+    return await current_identity().permission_codes(user_uid)
 
 
 @dataclass(frozen=True)
 class Actor:
     """Who the staff BFF says is acting. ``uid`` is None only for the local Runner, which has no
-    sign-in (``dev``): the service refuses to run the Runner outside ``ENVIRONMENT=local``."""
+    sign-in (``dev``): ``needs_any`` lets such a call in only with ``ENVIRONMENT=local``."""
 
     uid: uuid.UUID | None
 
@@ -93,12 +97,17 @@ class Actor:
         return str(self.uid) if self.uid is not None else None
 
 
+def local_environment() -> bool:
+    """True only on a developer's machine (``ENVIRONMENT=local``); an unset value is not local."""
+    return os.environ.get("ENVIRONMENT", "").strip().lower() == "local"
+
+
 def needs_any(*codes: str) -> Callable[..., Awaitable[Actor | None]]:
     """A route dependency: the call must be made for a person who holds one of ``codes``.
 
     The staff BFF has signed the person in and sends their uid in ``X-Actor-Uid``; the worker
     believes it only because the call carries the ``bff-internal`` key (a per-call signed token is
-    not used yet). The permission is read from the database on every call: a role an administrator
+    not used yet). The permission is asked of the user-service on every call: a role an admin
     removes stops working at once. No actor is a 400, no permission a 403, a store failure a 503
     (never an allow). The ``event-source`` key has no person behind it and gets ``None`` (its
     routes admit no one else, so this never opens a staff route to it).
@@ -115,7 +124,10 @@ def needs_any(*codes: str) -> Callable[..., Awaitable[Actor | None]]:
         if get_caller(request).service_name == EVENT_SOURCE:
             return None
         if x_actor_uid is None:
-            if request.app.state.test_ui_enabled:  # local Runner: no sign-in, no permissions
+            # The local Runner has no sign-in and no permissions: only on a developer's machine
+            # (ENVIRONMENT=local). In dev and QA the console API is on too, and a call there with no
+            # person behind it is refused, so nobody reaches it by leaving the header out.
+            if request.app.state.console_api_enabled and local_environment():
                 log.warning("dev_actor_used", route=route)
                 return Actor(None)
             raise ApiError(400, "actor_required", f"{ACTOR_HEADER} is required")

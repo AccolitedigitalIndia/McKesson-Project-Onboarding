@@ -215,6 +215,17 @@ class AccessService:
 
     # --- effective access --------------------------------------------------------------------
 
+    async def role_types(self, role: str) -> set[RoleType]:
+        return await self._repo.role_types(role)
+
+    async def role_members(
+        self, role: str, tenant_uids: list[uuid.UUID] | None
+    ) -> list[tuple[uuid.UUID, str]]:
+        return await self._repo.role_members(role, tenant_uids)
+
+    async def is_staff_of_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+        return await self._repo.is_staff_of_tenant(user_uid, tenant_uid)
+
     async def access(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID | None
     ) -> tuple[list[str], list[str]] | None:

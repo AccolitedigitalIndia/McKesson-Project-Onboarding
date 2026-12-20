@@ -16,7 +16,14 @@ from authz_core.audit import _entries
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
-from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE, KNOWN_CALLERS
+from app.callers import (
+    BFF_CUSTOMER,
+    BFF_INTERNAL,
+    CONFIGURATOR_SERVICE,
+    INVITATION_SERVICE,
+    KNOWN_CALLERS,
+    WORKFLOW_RUNNER,
+)
 from app.config import MIN_TOKEN_LENGTH, Settings, get_settings
 from app.main import create_app
 
@@ -24,6 +31,8 @@ KEYS = {
     BFF_INTERNAL: "internal-key-" + "i" * MIN_TOKEN_LENGTH,
     INVITATION_SERVICE: "invitation-key-" + "v" * MIN_TOKEN_LENGTH,
     BFF_CUSTOMER: "customer-key-" + "c" * MIN_TOKEN_LENGTH,
+    WORKFLOW_RUNNER: "runner-key-" + "r" * MIN_TOKEN_LENGTH,
+    CONFIGURATOR_SERVICE: "configurator-key-" + "g" * MIN_TOKEN_LENGTH,
 }
 UID = "00000000-0000-0000-0000-000000000001"
 URL = "postgresql://u:p@localhost:1/none"
@@ -51,6 +60,20 @@ INVITATION_ROUTES = [
     ("POST", f"/users/{UID}/tenants"),
 ]
 BOUNCE_ROUTES = [("POST", "/users/invitation-bounces")]
+# The workflow runner makes the customer tenant and its contact, reads tenants by id, asks who
+# holds a role and whether someone is staff of a tenant, and reads a person's permissions: its own
+# routes, nothing else.
+RUNNER_ROUTES = [
+    ("POST", "/tenants"),
+    ("GET", "/tenants"),
+    ("GET", f"/tenants/{UID}"),
+    ("POST", "/users"),
+    ("GET", "/users"),
+    ("POST", f"/users/{UID}/tenants"),
+    ("GET", f"/users/{UID}/access"),
+    ("GET", f"/users/{UID}/staff-check"),
+    ("GET", "/role-members"),
+]
 # The destructive ones Sree listed: the admin service only.
 ADMIN_ONLY = [
     ("POST", "/auth-groups"),
@@ -93,6 +116,44 @@ def test_the_admin_service_may_list_users_but_not_create_them() -> None:
     client = _client()
     assert _call(client, BFF_INTERNAL, "GET", "/users") not in (401, 403)
     assert _call(client, BFF_INTERNAL, "POST", "/users") == 403
+
+
+@pytest.mark.parametrize(("method", "path"), RUNNER_ROUTES)
+def test_the_workflow_runner_reaches_its_routes(method: str, path: str) -> None:
+    client = _client()
+    assert _call(client, WORKFLOW_RUNNER, method, path) not in (401, 403)
+    assert _call(client, BFF_CUSTOMER, method, path) == 403
+
+
+def test_the_workflow_runner_reaches_nothing_else() -> None:
+    client = _client()
+    others = (
+        ADMIN_ONLY + BOUNCE_ROUTES + [("PATCH", f"/users/{UID}/okta"), ("GET", f"/users/{UID}")]
+    )
+    for method, path in others:
+        assert _call(client, WORKFLOW_RUNNER, method, path) == 403, path
+
+
+def test_only_the_runner_reads_tenants_and_role_members() -> None:
+    client = _client()
+    for caller in (INVITATION_SERVICE, BFF_INTERNAL, BFF_CUSTOMER):
+        for method, path in (
+            ("GET", "/tenants"),
+            ("GET", f"/tenants/{UID}"),
+            ("GET", "/role-members"),
+            ("GET", f"/users/{UID}/staff-check"),
+        ):
+            assert _call(client, caller, method, path) == 403, (caller, path)
+
+
+def test_the_admin_service_still_reads_a_persons_access() -> None:
+    assert _call(_client(), BFF_INTERNAL, "GET", f"/users/{UID}/access") not in (401, 403)
+
+
+def test_the_other_services_cannot_make_a_tenant() -> None:
+    client = _client()
+    for caller in (INVITATION_SERVICE, BFF_INTERNAL, BFF_CUSTOMER):
+        assert _call(client, caller, "POST", "/tenants") == 403
 
 
 @pytest.mark.parametrize(("method", "path"), BOUNCE_ROUTES)
@@ -176,3 +237,19 @@ def test_the_old_single_secret_alone_no_longer_starts_the_service(
 def test_bad_keys_cannot_build_settings(tokens: dict[str, str], message: str) -> None:
     with pytest.raises(RuntimeError, match=message):
         Settings(database_url=URL, service_tokens=tokens)
+
+
+def test_the_configurator_service_reads_a_persons_access_and_nothing_else() -> None:
+    """It asks what a staff member may do (for ``configurator.access``) on every call."""
+    client = _client()
+    assert _call(client, CONFIGURATOR_SERVICE, "GET", f"/users/{UID}/access") not in (401, 403)
+    others = (
+        ADMIN_ONLY
+        + RUNNER_ROUTES
+        + BOUNCE_ROUTES
+        + [("PATCH", f"/users/{UID}/okta"), ("GET", f"/users/{UID}")]
+    )
+    for method, path in others:
+        if (method, path) == ("GET", f"/users/{UID}/access"):
+            continue
+        assert _call(client, CONFIGURATOR_SERVICE, method, path) == 403, (method, path)

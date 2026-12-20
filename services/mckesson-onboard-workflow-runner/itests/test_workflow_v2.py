@@ -397,15 +397,15 @@ async def test_a_cancelled_case_can_be_moved_to_the_trash_and_back_without_losin
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
-    async with build_client(db, test_ui_enabled=True) as screen:
+    async with build_client(db, console_api_enabled=True) as screen:
         case = await released(screen, db, "v21-trash-1")
 
         async def listed(trashed: bool = False) -> list[str]:
-            url = "/test-ui/api/workflows" + ("?trashed=true" if trashed else "")
+            url = "/cases" + ("?trashed=true" if trashed else "")
             return [w["onboarding_id"] for w in (await screen.get(url)).json()]
 
         # a live case is not trashed: it must be cancelled first
-        refused = await screen.post(f"/test-ui/api/workflows/{case}/trash")
+        refused = await screen.post(f"/cases/{case}/trash")
         assert refused.status_code == 409
         assert case in await listed()
         cancel = event(
@@ -424,13 +424,11 @@ async def test_a_cancelled_case_can_be_moved_to_the_trash_and_back_without_losin
             f"WHERE c.uid = '{case}'",
         )
 
-        assert (await screen.post(f"/test-ui/api/workflows/{case}/trash")).json() == {
-            "trashed": True
-        }
+        assert (await screen.post(f"/cases/{case}/trash")).json() == {"trashed": True}
         assert case not in await listed()  # hidden from the dropdown
-        shown = [w for w in (await screen.get("/test-ui/api/workflows?trashed=true")).json()]
+        shown = [w for w in (await screen.get("/cases?trashed=true")).json()]
         assert [w["trashed"] for w in shown if w["onboarding_id"] == case] == [True]
-        detail = (await screen.get(f"/test-ui/api/workflows/{case}")).json()
+        detail = (await screen.get(f"/cases/{case}")).json()
         assert detail["status"] == "cancelled" and detail["trashed_at"] is not None
         # nothing was deleted
         assert (
@@ -444,13 +442,11 @@ async def test_a_cancelled_case_can_be_moved_to_the_trash_and_back_without_losin
             == before
         )
 
-        assert (await screen.post(f"/test-ui/api/workflows/{case}/restore")).json() == {
-            "trashed": False
-        }
+        assert (await screen.post(f"/cases/{case}/restore")).json() == {"trashed": False}
         assert case in await listed()
-        assert (await screen.get(f"/test-ui/api/workflows/{case}")).json()["trashed_at"] is None
+        assert (await screen.get(f"/cases/{case}")).json()["trashed_at"] is None
         missing = "00000000-0000-0000-0000-00000000dead"
-        assert (await screen.post(f"/test-ui/api/workflows/{missing}/trash")).status_code == 404
+        assert (await screen.post(f"/cases/{missing}/trash")).status_code == 404
 
 
 async def test_the_owner_must_belong_to_the_tenant_that_works_the_case(
@@ -1069,7 +1065,7 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_
 
 async def offered(client: httpx.AsyncClient, case: str) -> set[str]:  # noqa: F811
     """The events the Runner offers under "Play an event": what a started step waits for."""
-    response = await client.get(f"/test-ui/api/workflows/{case}")
+    response = await client.get(f"/cases/{case}")
     assert response.status_code == 200, response.text
     return {e["event_type"] for e in response.json()["expected_events"]}
 
@@ -1078,7 +1074,7 @@ async def test_the_runner_offers_only_the_events_the_state_of_the_case_waits_for
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
-    async with build_client(db, test_ui_enabled=True) as screen:
+    async with build_client(db, console_api_enabled=True) as screen:
         case = await released(screen, db, "v21-play-1")
         assert "portal.customer.signed_in" in await offered(screen, case)
         assert "portal.team_lic.assigned" not in await offered(screen, case)
