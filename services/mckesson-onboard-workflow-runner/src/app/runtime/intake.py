@@ -72,6 +72,7 @@ async def accept_event(
     *,
     commit: bool = True,
     description: str | None = None,
+    scoped_person: bool = False,
 ) -> Accepted:
     began = time.monotonic()
     definition = await repo.definition(event.event_type)
@@ -103,7 +104,7 @@ async def accept_event(
         return Accepted(existing, True, known_case, False, known_tenant)
 
     try:
-        ctx = await run_prerequisites(repo, definition, event, factory)
+        ctx = await run_prerequisites(repo, definition, event, factory, scoped_person=scoped_person)
     except ApiError as exc:
         log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
         raise

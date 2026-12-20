@@ -353,8 +353,9 @@ jobs:
             --set global.registry="$REGISTRY" --set global.imageTag="$TAG" \
             --wait --timeout 10m
 
-      # The environment's other releases (EXTRA_RELEASES in its .conf: the staff app, the worker), at the same tag, one
-      # after the other. After the main release on purpose: a failure here leaves the customer app already updated.
+      # The environment's other releases (EXTRA_RELEASES in its .conf: the staff app, the worker, the configurator-service),
+      # at the same tag, all at once (releases.sh deploy-extra starts them in parallel; there is no order between them).
+      # After the main release on purpose: a failure here leaves the customer app already updated.
       - name: Helm releases (extra)
         if: steps.current.outputs.deploy == 'true'
         run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" deploy-extra
@@ -393,6 +394,21 @@ jobs:
             curl "${opts[@]}" "https://$host/"
           fi
           echo "$ENVIRONMENT answers on https://$host/ with $TAG"
+
+      # The extra releases pass helm --wait on pod readiness only (/ready is a database check), so a green run says
+      # little about them. Where the deployments exist (dev today; QA and prod have none of them), wait for the rollout
+      # of the configurator-service and the workflow-runner. This does NOT prove the caller entries in
+      # <env>-user-service-tokens exist: until they do, calls that need a user answer 503 identity_unavailable.
+      - name: Rollout check (configurator-service, workflow-runner)
+        if: steps.current.outputs.deploy == 'true'
+        run: |
+          for d in configurator-service workflow-runner; do
+            if kubectl -n "$NAMESPACE" get deploy "$d" >/dev/null 2>&1; then
+              kubectl -n "$NAMESPACE" rollout status "deploy/$d" --timeout=300s
+            else
+              echo "::notice::deploy/$d does not exist in $NAMESPACE: not checked"
+            fi
+          done
 
       - name: Cluster state (on failure)
         if: failure()

@@ -2,9 +2,9 @@ import type { CfgWorkflow } from "@mckesson/api-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
-  CFG_KEY,
   isNotEnabled,
   isRefused,
+  useCfgKey,
   useCfgVersion,
   useCfgWorkflows,
   useMakeDraft,
@@ -12,6 +12,7 @@ import {
   useValidateVersion,
 } from "../../lib/wfConsoleApi";
 import { FactsView, MilestonesView, StepsView } from "./ConfiguratorEditors";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { failureText, NoteText, useNote } from "./ConfiguratorParts";
 import { Card, ConsoleButton, Muted, Problem, inputClass } from "./consoleParts";
 
@@ -40,6 +41,7 @@ function ListProblem({ error }: { error: unknown }) {
  *  A published version cannot be changed: "Create / open draft" copies the newest version. */
 export function ConfiguratorTab() {
   const queryClient = useQueryClient();
+  const cfgKey = useCfgKey();
   const workflows = useCfgWorkflows();
   const [versionId, setVersionId] = useState("");
   const [view, setView] = useState<View>("steps");
@@ -49,6 +51,7 @@ export function ConfiguratorTab() {
   const approve = useMoveVersion("approve");
   const publish = useMoveVersion("publish");
   const { note, setNote } = useNote();
+  const [confirmingPublish, setConfirmingPublish] = useState(false);
 
   const all = workflows.data ?? [];
   const choices = all.flatMap((w) => w.versions.map((v) => ({ id: v.version_id, w, v })));
@@ -113,13 +116,11 @@ export function ConfiguratorTab() {
 
   const publishIt = () => {
     if (!current) return;
-    if (
-      !window.confirm(
-        "Publish this version? New onboardings will start on it. A published version cannot be changed.",
-      )
-    ) {
-      return;
-    }
+    setConfirmingPublish(true);
+  };
+  const confirmPublish = () => {
+    setConfirmingPublish(false);
+    if (!current) return;
     publish.mutate(current.version_id, {
       onSuccess: () => say("Published and current."),
       onError: fail,
@@ -144,7 +145,7 @@ export function ConfiguratorTab() {
             ))}
           </select>
         </label>
-        <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: CFG_KEY })}>
+        <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: cfgKey })}>
           Refresh
         </ConsoleButton>
         <ConsoleButton onClick={makeDraft} disabled={choices.length === 0 || draft.isPending}>
@@ -202,6 +203,15 @@ export function ConfiguratorTab() {
         </>
       ) : version.isPending && versionId ? (
         <Muted>Loading...</Muted>
+      ) : null}
+      {confirmingPublish ? (
+        <ConfirmDialog
+          title="Publish this version?"
+          message="New onboardings will start on it. A published version cannot be changed."
+          confirmLabel="Publish version"
+          onCancel={() => setConfirmingPublish(false)}
+          onConfirm={confirmPublish}
+        />
       ) : null}
     </div>
   );

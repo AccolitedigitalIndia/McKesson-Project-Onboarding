@@ -78,7 +78,7 @@ async def test_a_bad_actor_header_is_a_400_and_a_failing_lookup_is_never_an_allo
     async with build_client(db) as client:
         assert (await client.get("/tasks", headers={"X-Actor-Uid": "nobody"})).status_code == 400
 
-        async def broken(_session: object, _uid: uuid.UUID) -> frozenset[str]:
+        async def broken(_uid: uuid.UUID) -> frozenset[str]:
             raise ConnectionError("down")
 
         client._transport.app.state.permission_loader = broken  # type: ignore[attr-defined]

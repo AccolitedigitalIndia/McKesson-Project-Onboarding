@@ -51,10 +51,8 @@ In the other modes the mock raises it as it "sends". The invitation service will
 **4. Step descriptions** (the Configurator tab) corrected and completed in one seed, `071_step_descriptions.sql`, and guarded by a test:
 every step has all four parts, and a step with a mock or stand-in says so.
 
-**5. The Workflow Test Console** (now `web-internal` `/internal/admin/console`; this note describes the old page): tick steps in "Steps started" to filter everything step-bound below; purple rows mark mocks
-(steps, Action Register, Outbox; reasons in `app/mocks.py`); **Action Register** (was "Actions queued") with a Progress column that says what
-happened; yellow tasks for adapter stand-ins (and the invitation); **Expected Events** (was "Fire an event"), where an event tied to an open
-task cannot be fired (button disabled, the task is named); a 404 on a task reloads the list. (The page is the uncommitted change above.)
+**5. The Workflow Test Console (WFC)** is no longer a page of this service: it is `web-internal` at `/internal/admin/console`, reached
+through `bff-internal` at `/wfr/**`. This service serves its API (`app/console/`, switch `WORKER_CONSOLE_API`). Mocks stay listed in `app/mocks.py`.
 
 ## Decisions worth remembering
 

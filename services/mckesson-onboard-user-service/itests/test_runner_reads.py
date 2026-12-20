@@ -99,6 +99,38 @@ async def test_role_members_can_be_limited_to_tenants(
     assert bad.status_code == 422
 
 
+async def test_a_role_held_in_another_tenant_does_not_count(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    """A contact of two customers who holds the external role only at the first is listed for that
+    one and not for the second, although they are a member of both (the holding is per tenant)."""
+    tenant_a, tenant_b = await new_tenant(), await new_tenant()
+    group = (
+        await client.post(
+            "/auth-groups",
+            json={"group_name": f"t.team.{uuid.uuid4().hex[:6]}", "role_type": "external"},
+        )
+    ).json()
+    email = f"c-{uuid.uuid4().hex[:6]}@acme.com"
+    contact = (await client.post("/users", json=external(tenant_a, email))).json()["uid"]
+    joined = await client.post(f"/users/{contact}/tenants", json={"tenant_uid": tenant_b})
+    assert joined.status_code in {200, 201}, joined.text
+    await assign(client, contact, group["uid"], tenant_a)
+
+    name = group["group_name"]
+
+    async def members(*tenants: str) -> list[str]:
+        response = await client.get(
+            "/role-members", params={"role": name, "tenant_uids": ",".join(tenants)}
+        )
+        assert response.status_code == 200, response.text
+        return [m["user_uid"] for m in response.json()["items"]]
+
+    assert await members(tenant_a) == [contact]
+    assert await members(tenant_b) == []  # a member of B, but the role is held at A
+    assert await members(tenant_a, tenant_b) == [contact]  # once, not twice
+
+
 async def test_an_unknown_role_has_no_members(client: httpx.AsyncClient) -> None:
     response = await client.get("/role-members", params={"role": "no.such.role"})
     assert response.status_code == 200 and response.json()["items"] == []

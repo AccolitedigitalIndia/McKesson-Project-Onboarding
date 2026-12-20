@@ -332,6 +332,8 @@ async def test_the_consumer_scans_when_it_is_signalled_and_not_before(
     recorder = Recorder()
     signal, stop, task = await start_consumer(world, database_url, recorder, fallback=60)
     try:
+        # inherent: a negative check (nothing may happen without a signal) can only be observed
+        # over a window; the waits are windows, not synchronisation points
         await asyncio.sleep(0.3)  # the first scan found nothing, and nothing is on a timer
         case = await world.case()
         event = await world.event(case)  # stored, no signal: the consumer does not know
@@ -398,7 +400,7 @@ async def test_an_event_posted_to_the_api_makes_the_controller_scan(
     transport = httpx.ASGITransport(app=app)
     async with app.router.lifespan_context(app):
         assert await until(lambda: app.state.session_factory is not None)
-        await asyncio.sleep(0.3)  # the consumer's first scan is done
+        await asyncio.sleep(0.3)  # inherent window: the consumer's first scan is done
         async with httpx.AsyncClient(
             transport=transport, base_url="http://test", headers={"X-Service-Token": TEST_TOKEN}
         ) as client:

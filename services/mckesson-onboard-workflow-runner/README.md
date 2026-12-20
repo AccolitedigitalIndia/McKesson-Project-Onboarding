@@ -155,7 +155,7 @@ stub `create_account` is refused by the default app and runs in one built with i
 | `create_onboarding` | the onboarding for the subject's opportunity, **in that tenant**, on the published workflow of the customer type. Needs `create_tenant` before it, or an onboarding that exists | none | written |
 | `record_values` | the envelope's `values`, each a new **version** of the value (the old one stops being current). The same value again changes nothing | `{"source": "sales"}`: who it came from (`customer`, `sales`, `system`, `employee`, `lookup`, `document_ai`). Optional `"fields": [...]`: the only data fields the event type may set; any other refuses the event (**422** `values_not_allowed`) | written |
 | `add_external_ref` | the subject's id against the onboarding, so later events find it | `{"system": "docusign"}`, optional: defaults to the event's source system | written |
-| `create_user` | the `contact` as an **external user** of the tenant (`onboard.user`, its `user_addon_info` with `is_primary`, and its `user_tenant` membership), status **`pending_approval`**: no Okta account, no invitation. One external user per email: a person already known is added to this tenant, not made again | `{"is_primary": true}` | written |
+| `create_user` | the `contact` as an **external user** of the tenant (`onboard.user`, its `user_addon_info` with `is_primary`, and its `user_tenant` membership), status **`pending_approval`**: no Okta account, no invitation. One external user per email: a person already known is added to this tenant, not made again, **but only by a system event** (Salesforce) or a member of the super tenant: an event a person with a limited scope posts is refused with 409 `contact_exists_elsewhere` before any action runs (see "Linking an existing contact"). Each link is logged as `tenant_member_linked` (ids only) | `{"is_primary": true}` | written |
 | `record_decision` | a decision about the onboarding as a new **version**; the same outcome again changes nothing. Needs an onboarding | `{"kind": "contact_approval", "outcome_from": "status"}`, or a fixed `"outcome"` instead | written |
 | `record_value_check` | the check of one value (S07): the event's status (`passed`, `failed`, `resolved`) becomes the validation status of the current value (`passed`, `discrepancy`, `resolved`); `data.field_key` names the field. A field with no value refuses the event (**409** `value_not_found`) | none | written |
 | `record_document` | a document of the onboarding: `{"mode": "uploaded"}` keeps a new version, `"checked"` sets the scan or the check of the current version, `"signed"` marks the current version signed (E09: `data.document_type` names the form; a form never uploaded is made, scan clean and check passed, because DocuSign is its source), `"received"` keeps a document from an outside system as a new version, scan clean and check passed (E14: the config row names `document_type`, here `manufacturer_response`; the event status is kept in the file name) | `{"mode": ...}` (`"received"` also `document_type`) | written |
@@ -228,6 +228,15 @@ fails half-way and comes again finds what it made. A user-service that cannot be
 refuses the runner's key is a 503 `identity_unavailable` (the event or the adapter action is tried again);
 for a permission lookup it is a 503 `permission_lookup_failed`, **never an allow**. A tenant code the
 user-service refuses is the same 409 `tenant_code_taken` / 422 `tenant_code_rejected` as before.
+
+**Linking an existing contact (ADR-0008).** There is one external user per email, and only an administrator adds a user to a tenant,
+with one exception: a **system event** (Salesforce, no `X-Tenant-Scope`) and a **member of the super tenant** (scope: everything; they see
+every tenant anyway, and the Workflow Test Console starts the hero customer again and again) may add a contact who already has an account,
+for another customer, to the new customer's tenant (a contact adding another site). An event a **person with a limited scope** posts through the BFF may not:
+`POST /events` answers 409 `contact_exists_elsewhere` (no email and no other tenant in the message) before `create_tenant` has made
+anything in the user-service, and `IntakeRepository.create_user(allow_link=False)` refuses again as a second line. Making a **new**
+contact stays allowed for both. Every link is logged at INFO as `tenant_member_linked` (`user_uid`, `tenant_uid`, `caller_kind`,
+`event_ref` = the dedupe key): never the email or the name. A disabled contact is never linked (422 `contact_disabled`).
 
 **The user-service must be up** for: the case view, the owner picker, an owner change, every staff call
 (the permission check), an invitation or adapter action, and an event whose evaluation reads the
@@ -310,6 +319,18 @@ trash, restore, move-time) show only the cases the caller's tenants own (`X-Tena
 read from the database on every call): a case of another tenant is a 404, no tenants means nothing. A call
 without `X-Actor-Uid` is accepted only with `ENVIRONMENT=local` (the local Runner has no sign-in) and sees
 everything; in dev and QA it is a 400.
+
+**One deliberate exception to "another tenant's record looks absent" (ADR-0008).** `GET /salesforce-id`
+answers `account` (taken) to a caller who may not see the case that holds the id. A Salesforce Account id
+must not be used twice, and the person starting an onboarding needs to know that before they send it. The
+answer is a bare "taken": no name, no opportunity, no count, and the same for an id held by a customer with no
+onboarding the caller can see. Anything else about it is shown only to a caller whose tenants own the case.
+
+A start event is checked against the caller's scope **before** any action runs: a new case is owned by
+Provider Solutions, so a person who may not see that tenant gets a 404 and no tenant is made in the
+user-service, because that call is not undone by a rollback (`routes/events.py`). Every reader of the console
+data takes the scope as a required argument (`tests/test_scope_required.py`); the evaluator, which acts for the
+system on a case it was handed, uses `ViewRepository.workflow_unscoped` by name.
 
 Joins across the two schemas are gone: the runner reads its runtime rows and then asks for the names of
 the steps, fields, versions and milestones in one batch each (`repository/view.py`, `writes.py`).
@@ -463,8 +484,9 @@ event arriving (the moment the reminder task is made). An SLA clock that a step 
 describes what it produces and the runner runs.)* An author does not write the actions by hand: the
 Configurator takes one rule (`sla_rules.py` of the configurator-service) and expands it into the `schedule_event` and response actions of the
 step, and registers the event types (`workflow.timer.<step>_<name>.reminder_due` and `.expiry_due`).
-`PUT /configurator/steps/{id}/sla-rules/{name}` makes or replaces a rule on a step of a draft, `GET .../sla-rules` reads
-the rules back, `DELETE` removes one; publish makes it live. A rule says where it starts counting (the step starting, or
+The routes that make, read and remove a rule (`/configurator/steps/{id}/sla-rules/...`) are the configurator-service's:
+see `services/mckesson-onboard-configurator-service/README.md`; this runner serves none of them. Publishing makes a rule
+live. A rule says where it starts counting (the step starting, or
 an event arriving: the completion event of a task or action is how a rule hangs on one action), a **reminder** (after,
 calendar, and what responds: a task for a queue or a notice) and an **expiry** (the same, counted from the start or from
 the reminder event arriving). Names that do not exist (queue, template, audience, calendar) are refused (422); a

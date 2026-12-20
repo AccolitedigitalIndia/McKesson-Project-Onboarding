@@ -1,5 +1,12 @@
 import { useState } from "react";
-import { ConsoleError, isNotEnabled, isUnauthorized, useWorkflows } from "../../lib/wfConsoleApi";
+import { useAccess } from "../../lib/useAccess";
+import {
+  ConsoleSubjectContext,
+  isNotEnabled,
+  isRefused,
+  isUnauthorized,
+  useWorkflows,
+} from "../../lib/wfConsoleApi";
 import { InternalTopNav } from "../InternalTopNav";
 import { ActionRegisterTab } from "./ActionRegisterTab";
 import { ConfiguratorTab } from "./ConfiguratorTab";
@@ -13,7 +20,7 @@ import { Card, ConsoleButton, Muted, errorText } from "./consoleParts";
 
 /** Where the console is off (the BFF or the runner answers 404), or refused: say so plainly. */
 function Unavailable({ error }: { error: unknown }) {
-  const refused = error instanceof ConsoleError && error.status === 403;
+  const refused = isRefused(error);
   return (
     <Card title="Workflow Test Console">
       <div role="alert">
@@ -37,8 +44,19 @@ function Unavailable({ error }: { error: unknown }) {
 }
 
 /** The Workflow Test Console: a development screen that starts onboardings, shows where each
- *  stands and fires events at them, through the staff BFF's proxy to the workflow runner. */
+ *  stands and fires events at them, through the staff BFF's proxy to the workflow runner.
+ *  Every console query is keyed by the signed-in person (the subject given below), so one
+ *  person's cached rows are never reachable by another. */
 export function ConsolePage() {
+  const subject = useAccess().data?.email ?? "";
+  return (
+    <ConsoleSubjectContext.Provider value={subject}>
+      <ConsoleScreen />
+    </ConsoleSubjectContext.Provider>
+  );
+}
+
+function ConsoleScreen() {
   const [tab, setTab] = useState<TabKey>("workflows");
   const [selectedId, setSelectedId] = useState("");
   // The steps ticked in the Workflows tab also filter the Action Register: they belong to one
@@ -56,9 +74,7 @@ export function ConsolePage() {
   // blip, a 5xx) keeps the tabs, with a retry.
   const blocked =
     probe.isError &&
-    (isNotEnabled(probe.error) ||
-      isUnauthorized(probe.error) ||
-      (probe.error instanceof ConsoleError && probe.error.status === 403));
+    (isNotEnabled(probe.error) || isUnauthorized(probe.error) || isRefused(probe.error));
 
   return (
     <div className="flex min-h-screen flex-col">

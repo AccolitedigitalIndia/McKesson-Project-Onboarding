@@ -64,15 +64,20 @@ async def salesforce_id_check(
     repo: ViewRepository,
     sf_id: str,
     directory: UserDirectory | None = None,
-    scope: TenantScope | None = None,
+    *,
+    scope: TenantScope,
 ) -> SalesforceIdCheck:
     """Who holds this Salesforce Account id: a customer, an account of an onboarding, or nobody.
 
-    With a ``scope`` the caller learns that the id is taken (any kind but ``new``), and nothing
-    else unless it may see an onboarding that holds it: for the others the answer is the same plain
-    ``account``, with no name, opportunity or count, no hint of what holds it (ADR-0008)."""
-    everything = scope is None or scope.everything
-    own = [] if scope is None else sorted(scope.tenant_uids)
+    The caller learns that the id is taken (any kind but ``new``), and nothing else unless it may
+    see an onboarding that holds it: for the others the answer is the same plain ``account``, with
+    no name, opportunity or count, no hint of what holds it.
+
+    This is a DELIBERATE exception to ADR-0008 ("another tenant's record looks absent"): an id that
+    is already used must be refused before the person sends the start event, so "taken" has to be
+    said. Nothing but that bare fact leaves the tenant (documented in the README)."""
+    everything = scope.everything
+    own = sorted(scope.tenant_uids)
     customer = (
         await repo.session.execute(
             text(
@@ -168,7 +173,7 @@ async def _accounts(repo: ViewRepository, case_uid: uuid.UUID) -> list[AccountOu
 
 
 async def list_workflows(
-    repo: ViewRepository, *, trashed: bool = False, scope: TenantScope | None = None
+    repo: ViewRepository, *, trashed: bool = False, scope: TenantScope
 ) -> list[WorkflowItem]:
     return [
         WorkflowItem(
@@ -220,7 +225,8 @@ async def workflow_detail(
     case_uid: uuid.UUID,
     rules: RuleEvaluator | None = None,
     directory: UserDirectory | None = None,
-    scope: TenantScope | None = None,
+    *,
+    scope: TenantScope,
 ) -> WorkflowDetail:
     started = time.perf_counter()
     row = await repo.workflow(case_uid, scope)  # a case outside the scope does not exist
@@ -572,7 +578,7 @@ def describe_action(action_type: str, what: str | None, goes_to: str | None) -> 
 
 
 async def list_outbox(
-    repo: ViewRepository, case_uid: uuid.UUID | None, scope: TenantScope | None = None
+    repo: ViewRepository, case_uid: uuid.UUID | None, scope: TenantScope
 ) -> list[OutboxItem]:
     return [
         OutboxItem(
@@ -612,7 +618,7 @@ def describe_prerequisite(action: dict[str, object]) -> str:
 
 
 async def list_inbox(
-    repo: ViewRepository, case_uid: uuid.UUID | None, scope: TenantScope | None = None
+    repo: ViewRepository, case_uid: uuid.UUID | None, scope: TenantScope
 ) -> list[InboxItem]:
     # what each event type does when it arrives is configuration (config.event_prerequisite_action)
     by_type = {

@@ -21,6 +21,10 @@ done: the downgrade stops instead), restores the two staff-only checks (stops wi
 an external row exists in ``user_group``, like ROLE_0001) and turns the ``complete_tasks`` rows of
 ``event_prerequisite_action`` away (the old check cannot hold them).
 
+Known limit of the downgrade: the role delete is skipped for a held role, but a role an administrator
+has since given permissions (``auth_group_permission``) fails with a foreign-key error; remove those
+mappings first.
+
 Re-running the upgrade data steps is safe (``ON CONFLICT`` on the role name).
 
 Revision ID: WFV22_0001

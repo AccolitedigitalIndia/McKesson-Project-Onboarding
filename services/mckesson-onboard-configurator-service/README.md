@@ -23,7 +23,8 @@ Every answer has an `ETag` and a `Cache-Control`; `If-None-Match` gets a 304. Ba
 
 | Route | Cache |
 | ----- | ----- |
-| `GET /workflow-versions?uids=`, `/workflow-versions/{uid}`, `/workflow-versions/{uid}/steps`, `/workflow-versions/{uid}/milestones`, `/workflow-steps?uids=` | 60 s |
+| `GET /workflow-versions?uids=`, `/workflow-versions/{uid}` | 60 s when every version in the answer is published, else 0 (revalidate: the status changes on approve and publish) |
+| `GET /workflow-versions/{uid}/steps`, `/workflow-versions/{uid}/milestones`, `/workflow-steps?uids=` | 60 s |
 | `GET /workflow-versions/{uid}/snapshot` (the pinned definition, its sha256, whether it still matches) | published: immutable, kept for good by uid; draft: not kept |
 | `GET /customer-types?keys=&uids=` | 60 s |
 | `GET /customer-types/{uid}/current-workflow-version?for_child=` | not kept (a publish moves it) |
@@ -80,7 +81,21 @@ publish.
 
 Making a draft locks the workflow's row for at most 5 seconds: a call that cannot get the lock in
 time is a 409 `draft_busy` (try again), and a call that finds an open draft lets go of the lock
-at once.
+at once. If the open version is already `in_review` or `approved` it cannot be edited and no new
+draft can be made until it is published: the draft route answers 409 `draft_in_review` (the message
+names the version), never a version id that every edit would refuse.
+
+A step patch takes only the shapes the snapshot reads: `documents` is a list of `{"type": key}` or
+`{"from_rule": key}` (one of the two), `who` a list of lowercase audience words.
+
+Known limitations (decided, not forgotten):
+- An SLA rule's task `role` is free text checked for its shape only. This service reads no `onboard`
+  table (that belongs to the user-service), so a typo'd or unheld role is found at runtime, not when
+  the rule is saved. A later check would go through the user-service, not a cross-schema read.
+- `PUT .../sla-rules/{name}` writes the rule's event definitions into `config.event_definition`
+  while the draft is edited. That table is shared by every version: the rows stay if the draft is
+  never published, and an event type another version already uses gets its description overwritten.
+  The row names and describes an event; it carries no behaviour.
 
 An edit (steps, dependencies, actions, facts, milestones, SLA rules) takes its version's row FOR SHARE
 and an approval or a publish takes it FOR UPDATE, so they never overlap: an approval sees every

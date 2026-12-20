@@ -58,6 +58,8 @@ export type HandoffReadiness = z.infer<typeof HandoffReadinessSchema>;
 export const STAFF_ROLES = {
   admin: "admin",
   specialist: "specialist",
+  // Created in dev and QA only (migration WFRUNNER_0001); may use the Workflow Test Console.
+  wfRunner: "system.wf_runner",
 } as const;
 
 // GET /api/admin/settings (placeholder until Admin settings is designed).
@@ -66,7 +68,7 @@ export type AdminSettings = z.infer<typeof AdminSettingsSchema>;
 
 // The Workflow Test Console (Admin section): for staff who may manage roles ("admin") or hold the
 // wf_runner role (created in dev and QA only). Display only: bff-internal checks the permission.
-export const WF_CONSOLE_ROLES = [STAFF_ROLES.admin, "system.wf_runner"] as const;
+export const WF_CONSOLE_ROLES = [STAFF_ROLES.admin, STAFF_ROLES.wfRunner] as const;
 export function canUseWfConsole(access: StaffAccess): boolean {
   const allowed: readonly string[] = WF_CONSOLE_ROLES;
   return access.status === "granted" && access.roles.some((role) => allowed.includes(role));

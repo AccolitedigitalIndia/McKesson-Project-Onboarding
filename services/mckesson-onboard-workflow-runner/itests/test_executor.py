@@ -410,7 +410,9 @@ async def running(world: World, database_url: str) -> AsyncIterator[asyncio.Even
     task = asyncio.create_task(
         run_executor(signal, world.sessions, default_factory(), fallback_seconds=60, stop=stop)
     )
-    await asyncio.sleep(0.3)  # the first scan is done
+    # inherent: the executor gives no signal when its first scan is done, and the test needs it
+    # idle before it queues a row; the pause is an observation window, not a synchronisation
+    await asyncio.sleep(0.3)
     yield stop
     stop.set()
     signal.wake()

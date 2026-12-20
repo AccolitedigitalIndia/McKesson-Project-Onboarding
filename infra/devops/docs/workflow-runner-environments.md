@@ -8,31 +8,42 @@ hand in dev.
 **Rule:** anything created in Azure by hand is added to `infra/terraform` at once, for dev and QA. Terraform holds no
 secret values, so secrets are listed here by name.
 
-> **DO THESE FIRST, IN THIS ORDER, before merging to `dev` (copy this box into the PR description).**
-> `dev.conf` deploys `onboarding-workflow` and `onboarding-staff` on every push to `dev`; they now need the items below,
-> or the worker crash-loops (it refuses to start without `USER_SERVICE_*` and `CONFIGURATOR_SERVICE_*`).
+> **DEPLOY PLAN: BEFORE THE PUSH, THE PUSH, AFTER THE PUSH (copy this box into the PR description).**
+> **Nothing deploys until these changes reach `dev`.** The pipeline (`.github/workflows/deploy.yml`) deploys only pushes to
+> `ALLOWED_REF` (`refs/heads/dev`, `environments/dev.conf`), and PR 108 targets `wf-engine/impl`.
 >
-> 1. Identity `id-configurator-service-dev` with its federated credential: **DONE by hand** (2026-12-20). Run
->    nothing to import today (dev has no Terraform state yet); include the identity, the credential and the role assignment of step 2 in the planned dev import (`infra/terraform/README.md`).
-> 2. Role `Key Vault Secrets User` on `kv-mckesson-dev01` for that identity (principalId `d677978c-7b71-481e-9588-c8ed7506fef0`):
->    **DONE by hand** (2026-12-20, using the Owner role activated for one hour in PIM). Terraform will manage it too (`key_vault = "secrets_user"`): include it in the dev import.
-> 3. The five secrets: **DONE** (values never in the repo). The `workflow-runner` and `configurator-service` entries of
->    `dev-user-service-tokens` were added by hand and then **REMOVED again on 2026-12-20**, because the user-service image
->    now in dev refuses unknown callers and would crash-loop on a restart. The key values still exist as the secrets
+> **Before the push** (all DONE by hand on 2026-12-20; nothing here needs a deploy):
+> 1. Identity `id-configurator-service-dev` with its federated credential `aks-dev`. Dev has no Terraform state yet, so
+>    nothing to import today: it joins the planned dev import (`infra/terraform/README.md`).
+> 2. Role `Key Vault Secrets User` on `kv-mckesson-dev01` for that identity (principalId `d677978c-7b71-481e-9588-c8ed7506fef0`),
+>    granted with a temporary Owner activation. Terraform will manage it too (`key_vault = "secrets_user"`): include it in the dev import.
+> 3. The five secrets (values never in the repo). The `workflow-runner` and `configurator-service` entries of
+>    `dev-user-service-tokens` are **deliberately ABSENT** (added by hand, then removed on 2026-12-20). **Do NOT add them
+>    before the push:** the user-service image running in dev refuses unknown callers and would crash-loop on any restart,
+>    taking bff-customer and invitation-service with it. Their key values are kept in the secrets
 >    `dev-workflow-runner-user-service-token` and `dev-configurator-service-user-service-token`.
-> 4. Deploy the **new user-service image first**; then **add the two entries back** to `dev-user-service-tokens` (copy
->    the values from those two secrets, never into a file or git), and only then restart user-service so it reads them.
-> 5. `onboarding-configurator=values-configurator-dev.yaml` is now the FIRST entry of `EXTRA_RELEASES` in
->    `environments/dev.conf` (edited 2026-12-20, uncommitted: it takes effect with the next push to `dev`, so push only
->    after steps 3 and 4 are done).
-> 6. Deploy in this order: user-service, configurator-service, workflow-runner, staff (bff-internal).
->    **Warning about `dev.conf`:** a push to `dev` deploys the main release (it carries user-service), then
->    `onboarding-workflow`, then `onboarding-staff`. Until step 5 is done there is NO configurator-service, so the new
->    runner answers 503 `config_unavailable` on every call that needs the workflow definition, and 503
->    `identity_unavailable` until user-service runs the new image and has been restarted (step 4). Either do steps 2, 4
->    and 5 before the push, or hold the push to `dev`. The order in `dev.conf` is left as is: it puts the runner before
->    the staff app because the staff app calls it by name.
-> 7. After the deploy, revoke the runner role's grants on `config` and `onboard` (it needs `runtime` only).
+>
+> **The push to `dev`** deploys, in this order: (a) the main release `onboarding` (it carries user-service, now on the
+> new image; `helm --wait` finishes before the next step), then (b) the extra releases of `EXTRA_RELEASES` in `dev.conf`:
+> `onboarding-configurator`, `onboarding-workflow`, `onboarding-staff`, **all at once, in parallel**
+> (`releases.sh deploy-extra`). Only "main first" is enforced; there is no order between the extras. The runner and the
+> staff app do not crash-loop while the configurator or user-service is not ready yet (they call them per request, not at
+> start-up): they answer 503 `config_unavailable` / `identity_unavailable` until those are up.
+>
+> **After the push** (needs the new user-service image, which the push just deployed):
+> 4. Add the `workflow-runner` and `configurator-service` entries to `dev-user-service-tokens` (values from the two secrets
+>    named above; never into a file or git), then **restart user-service** so it reads them. Until then every runner and
+>    configurator call that needs a user answers 503 `identity_unavailable`, and `helm --wait` still passes (readiness
+>    is only `SELECT 1`), so a green deploy does not prove this step is done.
+> 5. Check `/ready` of the configurator-service and the workflow-runner (`kubectl -n bounteous-mack-onboard-dev rollout
+>    status deploy/configurator-service deploy/workflow-runner`, then a console call that is not 503).
+>
+> **Rollback of user-service:** before `helm rollback` of user-service (or the main release) to an image that does not
+> know the two callers, **remove those two entries from `dev-user-service-tokens` first**; the old image crash-loops on
+> an unknown caller name.
+>
+> Not part of this checklist: the runner has no database role of its own yet, so there are no grants to revoke (see
+> "Database boundary" at the end of this page).
 
 ## The chain
 
@@ -58,8 +69,8 @@ Three services own three schemas: **workflow-runner** `runtime`, **user-service*
 | Console APIs allowed | `ENVIRONMENT=dev` | `ENVIRONMENT=qa` | worker `RUNNER_ENVIRONMENTS` in `app/config.py` (`local`, `dev`, `qa`; anything else refuses to start with `WORKER_CONSOLE_API=true`) |
 | Worker switches | `values-workflow-dev.yaml` | a QA copy of it (not written yet) | `WORKER_CONSOLE_API`, `WORKER_CONSUMER_ENABLED`, `WORKER_EXECUTOR_ENABLED` true; `WORKER_ADAPTERS=manual`; `WORKER_RULES=mock` |
 | Staff API switches | `values-staff-dev.yaml` | a QA copy (not written yet) | `WF_RUNNER_UI=true`, `WORKFLOW_RUNNER_URL`, `WORKFLOW_RUNNER_TOKEN`, `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` |
-| Configurator-service | `values-configurator-dev.yaml` (own release `onboarding-configurator`; not deployable until its identity exists) | a QA copy (not written yet) | the section at the end of this page; image in `environments/images.json` |
-| Ingress route | `internalIngress.wfRunner: true` | the same | chart `templates/internal-ingress.yaml` |
+| Configurator-service | `values-configurator-dev.yaml` (own release `onboarding-configurator`, listed in `EXTRA_RELEASES` of `dev.conf`; live once the push reaches `dev`) | a QA copy (not written yet) | the section at the end of this page; image in `environments/images.json` |
+| Ingress route | `internalIngress.wfRunner: true` | not applicable until QA has a staff values file (see "QA today" below) | chart `templates/internal-ingress.yaml` |
 | Workflow definitions | not loaded yet | not loaded | `infra/devops/jobs/workflow-seed.yaml` (writes to the database) |
 | An Admin user | not checked | not checked | a pre-provisioned staff user with the `portal.admin` role |
 | Staff host: DNS, TLS, Okta | `mck.dev-bounteous.com` (the customer app is parked there, `ingress.customerRoutes: false`) | not decided | outside Terraform and this repo (IT, certificate, Okta admin) |
@@ -115,8 +126,10 @@ dictionary, adapters, templates, SLA, reason codes) and the Configurator (`/conf
 (`environments/images.json`), Helm release `onboarding-configurator` (`values-configurator-dev.yaml`), a Terraform
 `workloads` entry for dev and QA (identity `id-configurator-service-<env>`).
 
-Deploy order: **configurator-service and user-service before the workflow-runner and bff-internal**: the runner
-answers 503 `config_unavailable` / `identity_unavailable` while either is down.
+Deploy order is **not enforced**: the main release (user-service) goes first and `helm --wait` finishes, then the extra
+releases (configurator-service, workflow-runner, staff) start in parallel. The runner and bff-internal start without
+their dependencies (no crash-loop) and answer 503 `config_unavailable` / `identity_unavailable` until the
+configurator-service and user-service are up (and, in dev, until the two caller entries are added: see the box at the top).
 
 **What DevOps must create or rename by hand for this branch** (names, never values):
 
@@ -128,15 +141,32 @@ answers 503 `config_unavailable` / `identity_unavailable` while either is down.
 | New worker settings `USER_SERVICE_URL`, `USER_SERVICE_TOKEN`, `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` | `values-workflow-dev.yaml` |
 | New bff-internal settings `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` | `values-staff-dev.yaml` |
 | Ingress path `/wf-runner` -> `/wfr` (redeploy the ingress) | chart `internal-ingress.yaml` |
-| `onboarding-configurator=values-configurator-dev.yaml` is the first entry of `EXTRA_RELEASES` in `environments/dev.conf` (listed first, before the worker and the staff app) | `environments/dev.conf` |
+| `onboarding-configurator=values-configurator-dev.yaml` is the first entry of `EXTRA_RELEASES` in `environments/dev.conf` (the extras deploy in parallel, so the position is only a convention) | `environments/dev.conf` |
 
-**Database roles** (all services share one database today; grants make the boundary real):
+## Database boundary (follow-up, not a deploy step)
 
-| Role of | Needs | Does not need |
-| --- | --- | --- |
-| workflow-runner | `runtime` (read and write) and what its foreign keys reference | `config`, `onboard` |
-| configurator-service | `config` (read and write) | `runtime`, `onboard` |
-| user-service | `onboard` | `runtime`, `config` |
+**Today there are no per-service database roles.** The workflow-runner, the configurator-service and the rest all
+connect with the shared secret `dev-database-url`; no script, job, migration or Terraform file creates a role or a grant.
+The runtime-only boundary of the runner is enforced **in code**: the guard tests `tests/test_no_onboard_access.py` and
+`tests/test_no_config_access.py` fail if the runner's SQL names `onboard.` or `config.`.
 
-After the three services are deployed and checked: **revoke the workflow-runner role's grants on `config` and `onboard`**,
-so that a regression fails loudly. Not done yet; it is an ops step.
+(`system.wf_runner`, created by migration `WFRUNNER_0001`, is an **application** staff role in `onboard.auth_group` with
+the permission `wf_runner.access`. It is not a database role, and no pod uses it to connect.)
+
+Follow-up runbook, to be done by DevOps when the boundary should also hold in the database:
+1. Create three database roles (for example `wf_runner`, `configurator`, `user_svc`) and grant: runner `runtime` (read and
+   write, plus what its foreign keys reference); configurator-service `config` (read and write); user-service `onboard`.
+2. Create the secrets `dev-workflow-runner-database-url` and `dev-configurator-database-url` (one URL per role; values
+   never in the repo) and map them in `values-workflow-dev.yaml` and `values-configurator-dev.yaml` instead of
+   `dev-database-url`.
+3. Only then revoke the runner's grants on `config` and `onboard` (nothing to revoke before step 1 and 2).
+
+## QA today
+
+QA has **no `EXTRA_RELEASES`** (`environments/qa.conf`) and no QA values files for the configurator-service, the
+workflow-runner or the staff app, so **QA deploys neither the runner nor the configurator-service yet**. Terraform
+(`envs/qa/workloads.tfvars`) creates their identities only. To deploy them in QA, follow "Doing it in QA" above and add the
+QA values files and the `EXTRA_RELEASES` line.
+
+TODO (not a guard today): add a `guards.yaml` check that `internalIngress.wfRunner` and `WF_RUNNER_UI` are set together;
+nothing stops one without the other in a new environment.

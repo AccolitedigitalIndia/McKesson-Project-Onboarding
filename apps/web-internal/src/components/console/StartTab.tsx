@@ -1,5 +1,5 @@
 import type { WfEventAccepted } from "@mckesson/api-types";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   EMPTY_SITE,
   StartFormError,
@@ -14,7 +14,7 @@ import {
 } from "../../lib/consolePayloads";
 import {
   isSalesforceIdFree,
-  reportUnauthorized,
+  useReportUnauthorized,
   useSalesforceIdCheck,
   useSendEvent,
   useStartOptions,
@@ -81,11 +81,17 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+// The form plus one stable id per child site (parallel to `sites`): a row keeps its React identity,
+// and so its focus and its debounced Salesforce note, when a row above it is removed.
+type StartState = StartForm & { siteIds: number[] };
+
 /** Starts an onboarding: fills in the start event (E01) and fires it at POST /events. */
 export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => void }) {
   const options = useStartOptions();
   const send = useSendEvent();
-  const [form, setForm] = useState<StartForm>(() => ({
+  const reportUnauthorized = useReportUnauthorized();
+  const nextSiteId = useRef(0);
+  const [form, setForm] = useState<StartState>(() => ({
     opportunityId: randomOpportunityId(),
     customerType: "",
     customerName: "Patel Ophthalmology",
@@ -95,6 +101,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
     salesforceId: "",
     valuesJson: defaultValuesJson("dr.patel@example.invalid", "Patel Ophthalmology"),
     sites: [],
+    siteIds: [],
   }));
   // The customer code follows the opportunity id until the person writes their own.
   const [ownCode, setOwnCode] = useState(false);
@@ -189,13 +196,34 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
 
   async function addSite() {
     const taken = [form.salesforceId.trim(), ...form.sites.map((s) => s.sf.trim())];
-    setForm((state) => ({ ...state, sites: [...state.sites, { ...EMPTY_SITE }] }));
-    const index = form.sites.length;
-    const id = await freshSalesforceId(taken);
+    const rowId = nextSiteId.current++;
     setForm((state) => ({
       ...state,
-      sites: state.sites.map((site, i) => (i === index && !site.sf ? { ...site, sf: id } : site)),
+      sites: [...state.sites, { ...EMPTY_SITE }],
+      siteIds: [...state.siteIds, rowId],
     }));
+    const id = await freshSalesforceId(taken);
+    // The row is found by its id: it may have moved (or gone) while the check ran.
+    setForm((state) => {
+      const at = state.siteIds.indexOf(rowId);
+      if (at < 0) return state;
+      return {
+        ...state,
+        sites: state.sites.map((site, i) => (i === at && !site.sf ? { ...site, sf: id } : site)),
+      };
+    });
+  }
+
+  function removeSite(rowId: number) {
+    setForm((state) => {
+      const at = state.siteIds.indexOf(rowId);
+      if (at < 0) return state;
+      return {
+        ...state,
+        sites: state.sites.filter((_, i) => i !== at),
+        siteIds: state.siteIds.filter((id) => id !== rowId),
+      };
+    });
   }
 
   return (
@@ -299,7 +327,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
         </span>
         {form.sites.map((site, index) => (
           <div
-            key={index}
+            key={form.siteIds[index]}
             className="border-slate-20 mt-2 grid gap-2 rounded border p-2 md:grid-cols-3"
           >
             {SITE_FIELDS.map((f) => (
@@ -314,9 +342,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
               </Field>
             ))}
             <div>
-              <ConsoleButton
-                onClick={() => patch({ sites: form.sites.filter((_, i) => i !== index) })}
-              >
+              <ConsoleButton onClick={() => removeSite(form.siteIds[index] ?? -1)}>
                 Remove this site
               </ConsoleButton>
             </div>

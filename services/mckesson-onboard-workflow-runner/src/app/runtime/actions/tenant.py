@@ -136,7 +136,11 @@ class CreateUser(ActionExecutor):
     """The contact as an external user of the tenant, ``pending_approval``: recorded, not invited.
 
     There is one external user per email, so a person who is already a user is added to this tenant
-    instead of being made again. The invitation is a step of the workflow, not of this action.
+    instead of being made again, but ONLY when a system event (Salesforce) or a member of the super
+    tenant says so: an event a person with a limited scope posted never links an existing contact
+    to a tenant (409
+    ``contact_exists_elsewhere``; the route refuses it before any action runs, this is the second
+    line). The invitation is a step of the workflow, not of this action.
     """
 
     action_type = EventActionType.CREATE_USER
@@ -155,4 +159,6 @@ class CreateUser(ActionExecutor):
             name or contact.email.split("@", 1)[0],
             self.params.is_primary,
             UserStatus.PENDING_APPROVAL.value,
+            allow_link=not ctx.scoped_person,
+            event_ref=ctx.event.dedupe_key,
         )

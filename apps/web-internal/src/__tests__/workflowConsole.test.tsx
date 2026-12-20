@@ -547,6 +547,30 @@ describe("the Start tab", () => {
     expect(body.accounts[1]!.salesforce_id).toMatch(/^001[A-Z0-9]{15}$/);
   });
 
+  it("keeps each child site's own row when a site above it is removed", async () => {
+    await render(<StartTab onStarted={() => {}} />);
+    for (let i = 0; i < 3; i++) await press("+ Add a child site");
+    const siteNames = () =>
+      [...container.querySelectorAll("label")]
+        .filter((l) => l.textContent?.startsWith("Site name"))
+        .map((l) => l.querySelector("input")!);
+    const [a, b, c] = siteNames();
+    await type(a!, "Site A");
+    await type(b!, "Site B");
+    await type(c!, "Site C");
+
+    const removes = [...container.querySelectorAll("button")].filter(
+      (button) => button.textContent === "Remove this site",
+    );
+    await act(async () => removes[1]!.click());
+
+    // The row of Site C is the same element as before (its focus and notes stay with it), and
+    // the row of Site B is gone: the rows were not re-used by position.
+    expect(siteNames().map((input) => input.value)).toEqual(["Site A", "Site C"]);
+    expect(c!.isConnected).toBe(true);
+    expect(b!.isConnected).toBe(false);
+  });
+
   it("shows the whole event in the editor before it is sent", async () => {
     await render(<StartTab onStarted={() => {}} />);
     await press("Show full payload...");

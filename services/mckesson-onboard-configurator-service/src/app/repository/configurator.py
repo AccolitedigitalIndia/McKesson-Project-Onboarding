@@ -963,6 +963,10 @@ class ConfiguratorRepository:
                     "params": json.dumps(spec["params"]),
                 },
             )
+        # NOTE: event_definition is shared by every version (it is not part of a draft). These rows
+        # are written NOW, while the draft is edited, and stay if the draft is never published; an
+        # event type another version already uses gets its description overwritten. The row is the
+        # name and description of an event the rule will emit: it carries no behaviour by itself.
         for event_type, description in slarules.events(step_code, name, rule):
             await self.session.execute(
                 text(

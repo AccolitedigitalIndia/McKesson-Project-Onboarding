@@ -12,6 +12,9 @@ from typing import Any
 import pytest
 
 from app.adapters.factory import default_adapters
+from app.config_client import ConfigUnavailable
+from app.config_client import current as current_catalog
+from app.config_client import use as use_catalog
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -138,3 +141,44 @@ async def test_a_failed_validation_is_dead_lettered_with_its_codes_and_makes_a_t
         f"WHERE t.onboarding_case_uid = '{case}' AND t.outbox_action_uid = '{uid}'",
     )
     assert task == "onboarding.specialist|The onboarding details need correcting|open"
+
+
+class CatalogDown:
+    """The configurator-service's stand-in, except that the event definitions and the steps (what a
+    dead letter needs to tell the controller and to make a task) are unreachable."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    async def event_definition(self, event_type: str) -> Any:
+        raise ConfigUnavailable("down")
+
+    async def steps(self, uids: Any) -> Any:
+        raise ConfigUnavailable("down")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+async def test_a_dead_letter_is_recorded_even_when_the_configurator_is_down(
+    world: World,
+) -> None:
+    """What a dead letter also does (the event for the controller, the staff task) needs the
+    configurator-service. If that is down the row still reaches ``dead_letter``: it must not stay
+    ``processing`` and loop until its claim goes stale."""
+    inner = current_catalog()
+    use_catalog(CatalogDown(inner))  # type: ignore[arg-type]
+    try:
+        _case, uid = await failing_setup_row(world)
+    finally:
+        use_catalog(inner)
+    found = await row(world, uid)
+    assert found["status"] == "dead_letter"
+    assert found["retry_count"] == 1
+    # the event went in without its definition link (the task does not need the catalogue here)
+    event = await scalar(
+        world,
+        "SELECT count(*) FROM runtime.event_inbox "
+        f"WHERE dedupe_key LIKE 'executor:{uid}:dead_letter:%' AND event_definition_uid IS NULL",
+    )
+    assert event == 1

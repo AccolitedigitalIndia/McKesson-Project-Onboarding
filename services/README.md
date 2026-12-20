@@ -17,4 +17,7 @@ See `user-service/` and `invitation-service/` for the current layout.
 | `mckesson-onboard-configurator-service` | 8010 | schema `config` (workflow definitions and catalogues), except the rules |
 
 The workflow runner touches only `runtime`: identity comes from the user-service and the workflow definition from the
-configurator-service.
+configurator-service. The configurator-service reads two tables of the rules service's part of `config` (`config.rule`
+and `config.rule_version`) to resolve the rules a workflow version uses. No service has a database role of its own yet
+(they share one `DATABASE_URL`), so the runner's runtime-only boundary is enforced by guard tests
+(`tests/test_no_onboard_access.py`, `tests/test_no_config_access.py`) until separate roles exist.

@@ -6,6 +6,7 @@ from typing import Annotated
 from authz_core import Caller, get_caller, trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import TenantType, UserStatus, UserType
+from mckesson_logging import get_logger
 from sqlalchemy.exc import IntegrityError
 
 from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE, WORKFLOW_RUNNER
@@ -29,6 +30,8 @@ from app.schemas import (
     UserUpdate,
 )
 from app.service import UserService
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -366,6 +369,13 @@ async def add_tenant(
         raise map_integrity_error(exc) from exc
     if user is None:
         raise not_found()
+    # ADR-0008: adding a member to a tenant is privileged, so every one is on record (ids only).
+    log.info(
+        "tenant_member_added",
+        caller=caller.service_name,
+        user_uid=str(uid),
+        tenant_uid=str(tenant_uid),
+    )
     return user
 
 

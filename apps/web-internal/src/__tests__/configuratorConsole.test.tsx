@@ -152,7 +152,6 @@ let root: Root;
 let listAnswer: () => Response;
 let patchAnswer: (url: string) => Response;
 let validation: { valid: boolean; problems: string[] };
-let confirmAnswer: boolean;
 let draftStatus: string;
 
 const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
@@ -189,10 +188,8 @@ beforeEach(() => {
   listAnswer = () => json(200, WORKFLOWS);
   patchAnswer = () => json(200, { id: "x", changed: ["name"] });
   validation = { valid: true, problems: [] };
-  confirmAnswer = true;
   draftStatus = "draft";
   vi.stubGlobal("fetch", fetchFake);
-  vi.stubGlobal("confirm", () => confirmAnswer);
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -390,12 +387,16 @@ describe("the Configurator Engine tab", () => {
       function_label: "Credit review",
     });
 
-    confirmAnswer = false;
+    // Remove asks first (a dialog of the console, not window.confirm); Cancel deletes nothing.
     await press(button("Remove"));
+    expect(container.querySelector("dialog")?.textContent).toContain("Remove this milestone?");
+    await press(button("Cancel"));
     expect(sent("DELETE", "/milestones/m1")).toHaveLength(0);
-    confirmAnswer = true;
+    expect(container.querySelector("dialog")).toBeNull();
     await press(button("Remove"));
+    await press(button("Remove milestone"));
     expect(sent("DELETE", "/milestones/m1")).toHaveLength(1);
+    expect(container.querySelector("dialog")).toBeNull();
 
     await type(byAria("Function key"), "mdm");
     await type(byAria("New order"), "1");
@@ -443,12 +444,13 @@ describe("the Configurator Engine tab", () => {
     expect(button("Approve").disabled).toBe(true);
     expect(button("Publish").disabled).toBe(false);
 
-    confirmAnswer = false;
     await press(button("Publish"));
+    expect(container.querySelector("dialog")?.textContent).toContain("Publish this version?");
+    await press(button("Cancel"));
     expect(sent("POST", "/versions/v-draft/publish")).toHaveLength(0);
 
-    confirmAnswer = true;
     await press(button("Publish"));
+    await press(button("Publish version"));
     expect(sent("POST", "/versions/v-draft/publish")).toHaveLength(1);
     expect(container.textContent).toContain("Published and current.");
   });

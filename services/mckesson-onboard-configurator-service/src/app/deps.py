@@ -15,11 +15,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, Header, Request
+from fastapi import Header, Request
 from mckesson_logging import AccessDenied, get_logger
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db import get_session
 from app.errors import ApiError
 from app.identity import current as current_identity
 
@@ -28,13 +26,13 @@ log = get_logger(__name__)
 ACTOR_HEADER = "X-Actor-Uid"
 LOOKUP_TIMEOUT_SECONDS = 3.0
 
-PermissionLoader = Callable[[AsyncSession, uuid.UUID], Awaitable[frozenset[str]]]
+PermissionLoader = Callable[[uuid.UUID], Awaitable[frozenset[str]]]
 
 
-async def staff_permissions(session: AsyncSession, user_uid: uuid.UUID) -> frozenset[str]:
+async def staff_permissions(user_uid: uuid.UUID) -> frozenset[str]:
     """What the person may do now, asked of the user-service on this call (never from a token and
     never kept). A user-service that cannot answer raises, and the route answers 503, never an
-    allow. ``session`` is not used: the roles are the user-service's."""
+    allow. No database session: the roles are the user-service's."""
     return await current_identity().permission_codes(user_uid)
 
 
@@ -75,7 +73,6 @@ def needs_any(*codes: str) -> Callable[..., Awaitable[Actor | None]]:
 
     async def check(
         request: Request,
-        session: Annotated[AsyncSession, Depends(get_session)],
         x_actor_uid: Annotated[str | None, Header()] = None,
     ) -> Actor | None:
         route = getattr(request.scope.get("route"), "path_format", None) or "unmatched"
@@ -92,7 +89,7 @@ def needs_any(*codes: str) -> Callable[..., Awaitable[Actor | None]]:
         started = time.monotonic()
         try:
             async with asyncio.timeout(LOOKUP_TIMEOUT_SECONDS):
-                granted = await loader(session, uid)
+                granted = await loader(uid)
         except Exception as exc:  # fail closed on anything, a timeout included
             log.error(
                 "permission_lookup_failed",

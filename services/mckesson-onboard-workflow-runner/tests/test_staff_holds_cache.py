@@ -110,8 +110,10 @@ async def test_a_burst_on_a_cold_key_makes_one_call(clock: Clock) -> None:
     directory = Directory()
     gate = asyncio.Event()
     original = directory.role_members
+    started = asyncio.Event()  # the first call is in flight
 
     async def slow(role: str, tenants: Iterable[uuid.UUID] | None) -> list[RoleMember]:
+        started.set()
         await gate.wait()
         return await original(role, tenants)
 
@@ -120,8 +122,9 @@ async def test_a_burst_on_a_cold_key_makes_one_call(clock: Clock) -> None:
     asking = [
         asyncio.create_task(repo.holds(PERSON, "mdm.specialist", scope(TENANT))) for _ in range(8)
     ]
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
+    await started.wait()  # no clock: the call is waiting on the gate
+    for _ in range(3):  # zero-length yields (no time): the other callers reach the shared call
+        await asyncio.sleep(0)
     gate.set()
     assert await asyncio.gather(*asking) == [True] * 8
     assert len(directory.asked) == 1
@@ -133,10 +136,12 @@ async def test_a_failed_call_is_shared_by_the_burst_and_is_not_kept(clock: Clock
     directory = Directory()
     gate = asyncio.Event()
     calls = 0
+    started = asyncio.Event()
 
     async def failing(role: str, tenants: Iterable[uuid.UUID] | None) -> list[RoleMember]:
         nonlocal calls
         calls += 1
+        started.set()
         await gate.wait()
         raise RuntimeError("down")
 
@@ -145,8 +150,9 @@ async def test_a_failed_call_is_shared_by_the_burst_and_is_not_kept(clock: Clock
     asking = [
         asyncio.create_task(repo.holds(PERSON, "mdm.specialist", scope(TENANT))) for _ in range(3)
     ]
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
+    await started.wait()
+    for _ in range(3):  # zero-length yields (no time): the other callers reach the shared call
+        await asyncio.sleep(0)
     gate.set()
     results = await asyncio.gather(*asking, return_exceptions=True)
     assert all(isinstance(r, RuntimeError) for r in results) and calls == 1

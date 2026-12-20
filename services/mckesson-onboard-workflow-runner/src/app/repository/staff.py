@@ -50,14 +50,13 @@ class StaffRepository:
     def directory(self) -> UserDirectory:
         return self._directory if self._directory is not None else current_identity()
 
-    async def with_role(self, role: str, scope: TenantScope | None = None) -> list[Staff]:
+    async def with_role(self, role: str, scope: TenantScope) -> list[Staff]:
         """The active users of the role's own type (an internal role: staff; an external role: a
         customer contact) who hold the role in at least one tenant, by name. With a
         ``scope`` only those who belong to a tenant it allows (no tenants: nobody)."""
-        if scope is not None and not scope.everything and not scope.tenant_uids:
+        if not scope.everything and not scope.tenant_uids:
             return []
-        limit = scope is not None and not scope.everything
-        tenants = sorted(scope.tenant_uids) if limit and scope else None
+        tenants = None if scope.everything else sorted(scope.tenant_uids)
         members = await self.directory.role_members(role, tenants)
         return [Staff(m.user_uid, m.display_name, role) for m in members]
 
@@ -65,7 +64,7 @@ class StaffRepository:
         self,
         user_uid: uuid.UUID | None,
         role: str,
-        scope: TenantScope | None = None,
+        scope: TenantScope,
         *,
         fresh: bool = False,
     ) -> bool:
@@ -76,14 +75,14 @@ class StaffRepository:
         if user_uid is None:
             return False
         directory = self.directory
-        if scope is not None and not scope.everything and not scope.tenant_uids:
+        if not scope.everything and not scope.tenant_uids:
             return False
         if fresh:
             found = await self.with_role(role, scope)
             return any(s.user_uid == user_uid for s in found)
         key = (
             role,
-            None if scope is None or scope.everything else tuple(sorted(scope.tenant_uids)),
+            None if scope.everything else tuple(sorted(scope.tenant_uids)),
         )
         now = time.monotonic()
         kept = _kept.setdefault(directory, {})
@@ -100,7 +99,7 @@ class StaffRepository:
         directory: object,
         key: _Key,
         role: str,
-        scope: TenantScope | None,
+        scope: TenantScope,
         kept: dict[_Key, tuple[float, list[Staff]]],
     ) -> list[Staff]:
         """One call to the user-service for a key, however many callers wait on it."""

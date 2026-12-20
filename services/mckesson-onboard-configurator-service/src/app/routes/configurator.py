@@ -42,7 +42,7 @@ from typing import Annotated, Any
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Path
 from mckesson_logging import get_logger
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from workflow_engine.snapshot import SnapshotError, parse_snapshot
@@ -73,18 +73,40 @@ def repo_of(session: AsyncSession, actor: Actor | None) -> ConfiguratorRepositor
     return ConfiguratorRepository(session, author=str(actor.uid), approver=str(actor.uid))
 
 
+KEY = r"^[a-z0-9_]+$"
+
+
+class DocumentNeed(BaseModel):
+    """A document a step needs: one document type, or the types a rule says (never both, never
+    neither): the shape ``parse_snapshot`` reads, so a draft cannot hold anything else."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: str | None = Field(default=None, pattern=KEY, max_length=60)
+    from_rule: str | None = Field(default=None, pattern=KEY, max_length=60)
+
+    @model_validator(mode="after")
+    def _one_of(self) -> DocumentNeed:
+        if (self.type is None) == (self.from_rule is None):
+            raise ValueError("each entry names a type or a rule, not both, not neither")
+        return self
+
+
 class StepPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    who: list[str] | None = Field(default=None, min_length=1)
+    # who the step is for: a few audience words such as "customer" or "internal"
+    who: list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=60)]] | None = Field(
+        default=None, min_length=1, max_length=20
+    )
     done_when: dict[str, Any] | None = None
     enabled: bool | None = None
     group_label: str | None = Field(default=None, max_length=200)
     position: int | None = Field(default=None, ge=1)
     description: str | None = Field(default=None, max_length=4000)
     # the documents the step needs: [{"type": "w_9"}, {"from_rule": "required_documents"}]
-    documents: list[dict[str, str]] | None = None
+    documents: list[DocumentNeed] | None = Field(default=None, max_length=50)
 
 
 class DependencyPatch(BaseModel):
@@ -135,9 +157,13 @@ class MilestoneNew(BaseModel):
 
 
 class Draft(BaseModel):
+    """The editable draft. ``status`` is always ``draft``: a version already in review or approved
+    is not editable, so asking for a draft then is a 409 ``draft_in_review``, never this answer."""
+
     version_id: uuid.UUID
     version_no: int
     created: bool
+    status: str = "draft"
 
 
 class Validation(BaseModel):
@@ -197,7 +223,19 @@ async def make_draft(workflow_key: str, session: Session, actor: Who) -> Draft:
         found = await repo.version(open_draft)
         assert found is not None
         await session.rollback()  # nothing written: let go of the workflow's row lock at once
-        return Draft(version_id=open_draft, version_no=found["version_no"], created=False)
+        if found["status"] != "draft":
+            raise ApiError(
+                409,
+                "draft_in_review",
+                f"Version {open_draft} ({found['version_no']}) is {found['status']}: it cannot be "
+                "edited, and no new draft can be made until it is published",
+            )
+        return Draft(
+            version_id=open_draft,
+            version_no=found["version_no"],
+            created=False,
+            status=found["status"],
+        )
     latest = await repo.latest_version(workflow_key)
     if latest is None:
         await session.rollback()
@@ -245,7 +283,7 @@ async def busy_guard(session: AsyncSession) -> AsyncIterator[None]:
 
 
 # ------------------------------------------------------------------ edit
-def _check_expressions(table: str, changes: dict[str, Any]) -> None:
+def _check_expressions(changes: dict[str, Any]) -> None:
     for column in ("done_when", "condition", "expression"):
         if column in changes:
             problems = shape_problems(changes[column])
@@ -260,7 +298,7 @@ async def _edit(
     if not changes:
         raise ApiError(422, "nothing_to_change", "Send at least one field to change")
     assert set(changes) <= set(EDITABLE[table])
-    _check_expressions(table, changes)
+    _check_expressions(changes)
     started = time.perf_counter()
     repo = repo_of(session, actor)
     try:
@@ -402,10 +440,19 @@ async def add_milestone(
 async def delete_milestone(milestone_id: uuid.UUID, session: Session, actor: Who) -> Changed:
     started = time.perf_counter()
     repo = repo_of(session, actor)
-    async with busy_guard(session):
-        await _draft_milestone(repo, milestone_id)
-        await repo.delete_milestone(milestone_id)
-        await session.commit()
+    try:
+        async with busy_guard(session):
+            await _draft_milestone(repo, milestone_id)
+            await repo.delete_milestone(milestone_id)
+            await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        log.warning(
+            "configurator_milestone_delete_refused", row_uid=str(milestone_id), reason="constraint"
+        )
+        raise ApiError(
+            409, "milestone_in_use", "Something in the draft still points at this milestone"
+        ) from None
     log.info(
         "configurator_milestone_deleted",
         row_uid=str(milestone_id),

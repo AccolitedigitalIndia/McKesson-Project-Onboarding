@@ -51,11 +51,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.channels import INBOX_CHANNEL, OUTBOX_CHANNEL
+from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
 from app.errors import OUTAGE_GIVE_UP_SECONDS, is_outage, next_outage_note, outage_delay
 from app.executor.base import OutboxItem, PermanentFailure, SendContext
 from app.executor.factory import SenderFactory
 from app.executor.services import ExecutorServices
+from app.identity import IdentityUnavailable
 from app.repository.intake import SYSTEM
 from app.repository.parameters import whole_number
 from app.repository.tasks import TaskRepository
@@ -187,7 +189,13 @@ async def _defer(
 async def _record_failure(
     sessions: Sessions, item: OutboxItem, error_type: str, permanent: bool
 ) -> str:
-    """Count the failed attempt in a new transaction. Returns ``failed`` or ``dead_letter``."""
+    """Count the failed attempt in a new transaction. Returns ``failed`` or ``dead_letter``.
+
+    The new state is always written. What a dead letter ALSO does (the event for the controller and
+    the staff task) needs the configurator-service or the user-service, and either may be down:
+    that is logged and left out (the event goes in without its definition; the staff task is
+    raised by the next dead letter of the row), never allowed to roll the recording back, or the
+    row would stay ``processing`` until its claim goes stale and never reach ``dead_letter``."""
     async with sessions() as session:
         attempts = item.retry_count + 1
         # a failure is recorded even when the configurator-service is down: the defaults apply
@@ -227,7 +235,16 @@ async def _record_failure(
         )
         if dead:
             await _tell_the_controller(session, item, error_type)
-            await _raise_staff_task(session, item, error_type)
+            try:
+                async with session.begin_nested():  # a savepoint: a failure leaves no half task
+                    await _raise_staff_task(session, item, error_type)
+            except (ConfigUnavailable, IdentityUnavailable) as exc:
+                log.warning(
+                    "staff_task_not_raised",
+                    reason="dependency_unavailable",
+                    error=type(exc).__name__,
+                    outbox_action_uid=str(item.uid),
+                )
         await session.commit()
         return "dead_letter" if dead else "failed"
 
@@ -298,7 +315,7 @@ async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type:
     """A task for staff when an S01 action is dead-lettered: the onboarding sits at S01 until it
     is replayed, and nobody would otherwise see it. Created once for the row (a second dead letter
     after a replay finds it). It holds the operation, the error's type and the attempts: no
-    personal data. It never stops the failure being recorded."""
+    personal data. The caller keeps a failure here from stopping the failure being recorded."""
     if not _is_setup(item):
         return
     repo = TaskRepository(session)
@@ -342,8 +359,8 @@ async def _generations(session: AsyncSession, item: OutboxItem, kind: str) -> in
     dedupe key carries that count: a fixed key would silently drop the second dead letter and the
     second replay of a row."""
     count = await session.scalar(
-        text("SELECT count(*) FROM runtime.event_inbox WHERE dedupe_key LIKE :k"),
-        {"k": f"executor:{item.uid}:{kind}%"},
+        text("SELECT count(*) FROM runtime.event_inbox WHERE starts_with(dedupe_key, :k)"),
+        {"k": f"executor:{item.uid}:{kind}"},
     )
     return int(count or 0)
 
@@ -378,7 +395,17 @@ async def _raise_event(
     data: dict[str, str],
 ) -> None:
     """Put an executor event about this row in the inbox and signal the controller."""
-    definition = await current_catalog().event_definition(event_type)
+    try:
+        definition = await current_catalog().event_definition(event_type)
+    except ConfigUnavailable:
+        # the event is still raised: the controller finds it by its type, the definition is only a
+        # link and the source label (the executor's own)
+        log.warning(
+            "event_definition_unavailable",
+            event_type=event_type,
+            outbox_action_uid=str(item.uid),
+        )
+        definition = None
     envelope = {
         "subject": {"onboarding_id": str(item.onboarding_case_uid)},
         "data": {"outbox_action_uid": str(item.uid), "action_type": item.action_type, **data},

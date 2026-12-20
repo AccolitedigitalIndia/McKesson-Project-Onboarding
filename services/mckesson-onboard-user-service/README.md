@@ -18,7 +18,11 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | POST   | `/users/okta-status-events/{okta_event_id}/factors-reset` | record that the factor reset of that event was done (`bff-customer` only) |
 | DELETE | `/users/{uid}`        | soft delete (`status = 'disabled'`), idempotent, 204                                               |
 | POST   | `/users/{uid}/enable` | back to `active`                                                                                   |
-| POST   | `/users/{uid}/tenants` | body `{"tenant_uid"}`: add a tenant (200, the user); 409 `already_member`                         |
+| POST   | `/users/{uid}/tenants` | body `{"tenant_uid"}` or `{"tenant_code"}` (with `create_tenant` and `tenant_name`, a code no tenant has yet creates the customer tenant): add a tenant (200, the user); 409 `already_member` |
+| POST   | `/tenants`            | create a customer tenant (201; repeat-safe; 409 `tenant_code_taken`); `workflow-runner` only        |
+| GET    | `/tenants`, `/tenants/{uid}` | customer tenants by `uids` (up to 200) / one; `workflow-runner` only (internal tenants are 404) |
+| GET    | `/role-members`       | active users holding a role (`role`, `tenant_uids`; needed for an external role, the match is on the tenant of the assignment); `workflow-runner` only |
+| GET    | `/users/{uid}/staff-check` | `tenant_uid`: is the user active internal staff with a role in that tenant; `workflow-runner` only |
 | DELETE | `/users/{uid}/tenants/{tenant_uid}` | remove a tenant (204); 409 `last_tenant` for the user's only one              |
 | GET    | `/users/{uid}/access` | staff access: active roles and permissions in a tenant (`tenant_uid`, default McKesson)            |
 | POST/GET | `/auth-permissions`, `/auth-permissions/{uid}` | permissions: create (409 `code_conflict`), list (`q`, `is_active`), one              |

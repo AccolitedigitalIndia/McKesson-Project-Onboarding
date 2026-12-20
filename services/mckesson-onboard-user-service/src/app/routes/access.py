@@ -253,11 +253,21 @@ user_groups_router = APIRouter(prefix="/user-groups", tags=["role assignments"])
 async def assign_role(
     body: UserGroupCreate, service: Service, actor: Actor, response: Response
 ) -> object:
-    """Give a staff member a role. 409 ``already_assigned`` for a repeat; 422 for an external
-    user, a user who is not in the tenant, an unknown role, or a customer-contact role
-    (``role_not_for_staff``)."""
+    """Give a role: a staff member an internal role, a customer contact an external role (the
+    external teams). 409 ``already_assigned`` for a repeat; 422 for a user who is not in the
+    tenant, an unknown user or role, a contact with an internal role (``not_staff``) or staff with
+    a customer-contact role (``role_not_for_staff``)."""
     try:
         row = await service.assign(body.user_uid, body.group_uid, body.tenant_uid, actor)
+    except ApiError as error:
+        log.warning(
+            "role_assignment_refused",
+            reason=error.code,
+            user_uid=body.user_uid,
+            group_uid=body.group_uid,
+            tenant_uid=body.tenant_uid,
+        )
+        raise
     except IntegrityError as exc:
         error = map_integrity_error(exc)
         log.warning(

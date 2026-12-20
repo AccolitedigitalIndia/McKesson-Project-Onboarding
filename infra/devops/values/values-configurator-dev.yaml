@@ -1,34 +1,29 @@
 # The configurator-service (services/mckesson-onboard-configurator-service) on the Bounteous dev cluster, namespace
 # bounteous-mack-onboard-dev. Non-secret values only. It owns the `config` schema; workflow-runner and bff-internal call it.
 #
-# NOT DEPLOYED YET: the release is the first entry of EXTRA_RELEASES (environments/dev.conf, edited 2026-12-20, not pushed), the
-# vault role is in place, and what is still missing is the new user-service image (push to dev only after it is out and the
-# two caller entries are back in dev-user-service-tokens). Done in dev (2026-12-20, by hand; Terraform: workloads.tfvars already lists the app, so the
-# identity, its federated credential and its vault role belong in the planned dev Terraform import; dev has no state yet):
+# NOT LIVE YET: this release is the first entry of EXTRA_RELEASES (environments/dev.conf) but nothing deploys until these
+# changes reach `dev` (deploy.yml deploys only pushes to refs/heads/dev). The identity and its vault role exist. Done in dev
+# (2026-12-20, by hand; Terraform: workloads.tfvars already lists the app, so the identity, its federated credential and
+# its vault role belong in the planned dev Terraform import; dev has no state yet):
 #   - Identity id-configurator-service-dev with its federated credential aks-dev for the ServiceAccount
 #     configurator-service (client ID below; it is not a secret).
+#   - Role "Key Vault Secrets User" on kv-mckesson-dev01 (principalId d677978c-7b71-481e-9588-c8ed7506fef0).
 #   - Secrets in kv-mckesson-dev01 (random values, never written in this repo): dev-configurator-service-tokens,
 #     dev-configurator-service-user-service-token, dev-workflow-runner-configurator-token, dev-staff-configurator-token,
 #     dev-workflow-runner-user-service-token.
 #     dev-database-url already existed (shared by every service).
-# Still to do, before this release can run, in this order:
-#   1. DONE by hand 2026-12-20: the identity has "Key Vault Secrets User" on kv-mckesson-dev01
-#      (infra/devops/docs/internal-services-dev.md step 2; principalId d677978c-7b71-481e-9588-c8ed7506fef0); import it into terraform.
-#   2. Deploy the NEW user-service image (the one that knows the "configurator-service" and "workflow-runner" callers),
-#      THEN add the "configurator-service" and "workflow-runner" entries back to dev-user-service-tokens (values are
-#      in the secrets dev-configurator-service-user-service-token and dev-workflow-runner-user-service-token) and
-#      restart user-service so it reads them.
-#      NOTE: those two entries were added by hand and REMOVED again on 2026-12-20, because the user-service image
-#      running in dev refuses to start on an unknown caller name. Never add them before the new image is out.
-#   3. (Only after 1 and 2.) DONE in environments/dev.conf (first entry, BEFORE the worker and the staff app so it answers first):
-#        onboarding-configurator=infra/devops/values/values-configurator-dev.yaml
-#   4. Database role: this service needs `config` only (read and write); the workflow-runner role needs `runtime` only.
+# The two caller entries "configurator-service" and "workflow-runner" are deliberately ABSENT from dev-user-service-tokens
+# (the user-service image running in dev refuses unknown callers). Do NOT add them before the push.
 #
-# WHAT A PUSH TO dev DOES UNTIL STEP 3 IS DONE: dev.conf deploys onboarding-workflow (the runner), then onboarding-staff,
-# and this release is not among them. The new runner then starts with no configurator-service behind it, so every runner
-# call that needs the workflow definition answers 503 config_unavailable (and 503 identity_unavailable until the new
-# user-service image, which ships with the main `onboarding` release deployed first, is out and restarted). Safe
-# procedure: do steps 1 and 2 first, add the EXTRA_RELEASES line in the same PR as the runner, or hold the push to dev.
+# THE PUSH TO dev deploys the main release (user-service, new image) first, then the extra releases (this one, the runner,
+# the staff app) all at once, in parallel: the order between them is not enforced. The runner starts without its
+# dependencies (no crash-loop) and answers 503 config_unavailable / identity_unavailable until they are up.
+# AFTER THE PUSH: add the "configurator-service" and "workflow-runner" entries to dev-user-service-tokens (values in the
+# secrets dev-configurator-service-user-service-token and dev-workflow-runner-user-service-token), restart user-service,
+# then check /ready of this service and of the runner. Full plan: infra/devops/docs/workflow-runner-environments.md.
+# Before a helm rollback of user-service, remove those two entries first.
+# Database: all services share dev-database-url today; this service needs `config` only, the runner `runtime` only. That
+# boundary is enforced in code until per-service database roles exist (same page, "Database boundary").
 #
 # STANDALONE and its OWN release, onboarding-configurator, like values-workflow-dev.yaml: it is not layered on the customer
 # values, it switches the customer parts off, and it must never be used with the `onboarding` release.

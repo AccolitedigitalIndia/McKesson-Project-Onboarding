@@ -51,7 +51,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cancelRefreshSoon();
+  cancelRefreshSoon(qc);
   act(() => root.unmount());
   container.remove();
   fetchFake.mockClear();
@@ -337,44 +337,71 @@ describe("the duplicate check", () => {
 });
 
 describe("the second refresh", () => {
+  const fakeClient = () => {
+    const invalidate = vi.fn();
+    return { invalidate, client: { invalidateQueries: invalidate } as unknown as QueryClient };
+  };
+
   it("runs once after the delay, and not at all once cancelled", () => {
     vi.useFakeTimers();
-    const invalidate = vi.fn();
-    const fake = { invalidateQueries: invalidate } as unknown as QueryClient;
+    const { invalidate, client } = fakeClient();
 
-    refreshSoon(fake);
+    refreshSoon(client);
     expect(invalidate).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(REFRESH_AGAIN_MS);
     expect(invalidate).toHaveBeenCalledTimes(2);
 
-    refreshSoon(fake);
-    cancelRefreshSoon();
+    refreshSoon(client);
+    cancelRefreshSoon(client);
     vi.advanceTimersByTime(REFRESH_AGAIN_MS * 2);
     expect(invalidate).toHaveBeenCalledTimes(3);
   });
 
   it("arms no second refresh once the page is closed (a send that ends after the close)", () => {
     vi.useFakeTimers();
-    const invalidate = vi.fn();
-    const fake = { invalidateQueries: invalidate } as unknown as QueryClient;
-    setConsoleOpen(false);
-    try {
-      refreshSoon(fake);
-      vi.advanceTimersByTime(REFRESH_AGAIN_MS * 2);
-      expect(invalidate).toHaveBeenCalledTimes(1);
-    } finally {
-      setConsoleOpen(true);
-    }
+    const { invalidate, client } = fakeClient();
+    setConsoleOpen(client, false);
+    refreshSoon(client);
+    vi.advanceTimersByTime(REFRESH_AGAIN_MS * 2);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+
+    setConsoleOpen(client, true);
+    refreshSoon(client);
+    vi.advanceTimersByTime(REFRESH_AGAIN_MS);
+    expect(invalidate).toHaveBeenCalledTimes(3);
   });
 
   it("keeps one pending timer when called twice in a row", () => {
     vi.useFakeTimers();
-    const invalidate = vi.fn();
-    const fake = { invalidateQueries: invalidate } as unknown as QueryClient;
-    refreshSoon(fake);
-    refreshSoon(fake);
+    const { invalidate, client } = fakeClient();
+    refreshSoon(client);
+    refreshSoon(client);
     vi.advanceTimersByTime(REFRESH_AGAIN_MS);
     expect(invalidate).toHaveBeenCalledTimes(3);
+  });
+
+  it("belongs to its own client: closing or cancelling one leaves another's timer alone", () => {
+    vi.useFakeTimers();
+    const first = fakeClient();
+    const second = fakeClient();
+    refreshSoon(first.client);
+    refreshSoon(second.client);
+
+    setConsoleOpen(first.client, false);
+    cancelRefreshSoon(first.client);
+    vi.advanceTimersByTime(REFRESH_AGAIN_MS);
+
+    expect(first.invalidate).toHaveBeenCalledTimes(1);
+    expect(second.invalidate).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates the key it is given (the signed-in person's), not another person's", () => {
+    vi.useFakeTimers();
+    const { invalidate, client } = fakeClient();
+    refreshSoon(client, ["wf-console", "sam@example.com"]);
+    vi.advanceTimersByTime(REFRESH_AGAIN_MS);
+    expect(invalidate).toHaveBeenNthCalledWith(1, { queryKey: ["wf-console", "sam@example.com"] });
+    expect(invalidate).toHaveBeenNthCalledWith(2, { queryKey: ["wf-console", "sam@example.com"] });
   });
 });
 

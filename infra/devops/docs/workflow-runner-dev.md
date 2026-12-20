@@ -75,7 +75,7 @@ schema) through the configurator-service, so it also needs `CONFIGURATOR_SERVICE
 key, `CONFIGURATOR_SERVICE_TOKEN` (24+ characters; it refuses to start without them). Create the secret
 `dev-workflow-runner-configurator-token` and add the same value to `dev-configurator-service-tokens` (JSON) as the entry
 `"workflow-runner"`. The configurator-service (`values-configurator-dev.yaml`, see
-`workflow-runner-environments.md`) must be running before the worker.
+`workflow-runner-environments.md`) is deployed together with the worker (the extra releases start in parallel); until it is up the worker answers 503 `config_unavailable`.
 
 ## 4. Images
 

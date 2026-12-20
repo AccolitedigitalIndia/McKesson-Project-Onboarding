@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { CONSOLE_KEY, useInbox, useOutbox, useRetryAction } from "../../lib/wfConsoleApi";
+import { useConsoleKey, useInbox, useOutbox, useRetryAction } from "../../lib/wfConsoleApi";
 import {
   ConsoleButton,
   DataTable,
@@ -37,14 +37,13 @@ function OnlyThis({
 /** The events received: the latest, for the chosen onboarding or for all. */
 export function InboxTab({ selectedId }: { selectedId: string }) {
   const queryClient = useQueryClient();
+  const consoleKey = useConsoleKey();
   const [only, setOnly] = useState(true);
   const inbox = useInbox(only && selectedId ? selectedId : null);
   return (
     <div>
       <div className="mb-3 flex items-center gap-3">
-        <ConsoleButton
-          onClick={() => void queryClient.invalidateQueries({ queryKey: CONSOLE_KEY })}
-        >
+        <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
         <OnlyThis checked={only} onChange={setOnly} disabled={!selectedId} />
@@ -85,6 +84,7 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
 /** The actions the controller decided on, with their delivery status. A dead letter can be retried. */
 export function OutboxTab({ selectedId }: { selectedId: string }) {
   const queryClient = useQueryClient();
+  const consoleKey = useConsoleKey();
   const [only, setOnly] = useState(true);
   const outbox = useOutbox(only && selectedId ? selectedId : null);
   const retry = useRetryAction();
@@ -102,9 +102,7 @@ export function OutboxTab({ selectedId }: { selectedId: string }) {
   return (
     <div>
       <div className="mb-3 flex items-center gap-3">
-        <ConsoleButton
-          onClick={() => void queryClient.invalidateQueries({ queryKey: CONSOLE_KEY })}
-        >
+        <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
         <OnlyThis checked={only} onChange={setOnly} disabled={!selectedId} />

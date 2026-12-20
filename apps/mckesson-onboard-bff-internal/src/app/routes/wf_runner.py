@@ -11,8 +11,10 @@ event and move an onboarding's clock. The worker must run with ``WORKER_CONSOLE_
 it answers 404.
 
 ``/wfr/configurator/**`` (the Configurator tab) is not the worker's: it goes to the
-configurator-service, which asks the user-service for ``configurator.access`` on every call. All the
-other paths go to the worker.
+configurator-service, which asks the user-service for ``configurator.access`` on every call; this
+proxy needs that permission too (on top of the gate above) and answers 403 without it. All the
+other paths go to the worker. Each first segment is served with its own methods only
+(``_ALLOWED``): any other method is a 405.
 """
 
 from __future__ import annotations
@@ -21,31 +23,36 @@ import os
 import re
 
 from app.deps import Staff
-from app.routes.workflow import Client, _call
+from app.routes.workflow import CONFIGURATOR_PERMISSION, Client, _call
 from authz_core import requires_any
 from fastapi import APIRouter, HTTPException, Request, Response
+from mckesson_logging import AccessDenied
 
 # The administrator, or a person with the wf_runner role. The role and its permission are created by
 # WFRUNNER_0001 in dev and QA only and exist in no other environment.
 RUNNER_PERMISSIONS = ("roles.manage", "wf_runner.access")
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
-# The first segments of the worker routes the console uses: nothing else is reachable from here.
-_ALLOWED = {
-    "tasks",
-    "events",
-    "outbox",
-    "documents",
-    "configurator",
+_READ = frozenset({"GET"})
+_READ_OR_ACT = frozenset({"GET", "POST"})
+_ALL = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+# The first segments of the routes the console uses, and the methods each one is served with
+# (what the worker and the configurator-service really offer): nothing else is reachable from here,
+# so a method a segment does not serve is refused here with a 405, not left to the callee.
+_ALLOWED: dict[str, frozenset[str]] = {
+    "tasks": _READ_OR_ACT,  # GET /tasks, POST /tasks/{id}/approve
+    "events": frozenset({"POST"}),
+    "outbox": _READ_OR_ACT,  # GET /outbox, POST /outbox/{id}/retry
+    "documents": frozenset({"POST"}),  # POST /documents/upload
+    "configurator": _ALL,  # the configurator-service's own routes
     # TODO: route /cases via mckesson-onboard-case-service once it is ready (PR 106 introduces that
     # service); today WFR owns the cases.
-    "cases",  # the console views: GET /cases, /cases/{id}/trash and the like
-    "event-types",
-    "start-options",
-    "salesforce-id",
-    "tenant-code",
-    "inbox",
-    "onboardings",  # handoff readiness: GET /onboardings/{id}/milestones
-    "staff",  # who holds a role, for the task owner picker: GET /staff?role=
+    "cases": _READ_OR_ACT,  # GET /cases, /cases/{id}; POST /cases/{id}/trash, /restore, /move-time
+    "start-options": _READ,
+    "salesforce-id": _READ,
+    "tenant-code": _READ,
+    "inbox": _READ,
+    "onboardings": _READ,  # handoff readiness: GET /onboardings/{id}/milestones
+    "staff": _READ,  # who holds a role, for the task owner picker: GET /staff?role=
 }
 _BASE = "/wfr"
 
@@ -62,14 +69,27 @@ async def api(path: str, request: Request, staff: Staff, client: Client) -> Resp
     segments = path.split("/")
     if not all(_SEGMENT.fullmatch(s) for s in segments) or segments[0] not in _ALLOWED:
         raise HTTPException(status_code=404, detail="Not found")
+    allowed = _ALLOWED[segments[0]]
+    if request.method not in allowed:
+        raise HTTPException(
+            status_code=405,
+            detail="Method not allowed",
+            headers={"Allow": ", ".join(sorted(allowed))},
+        )
+    configurator = segments[0] == "configurator"
+    if configurator and not staff.has(CONFIGURATOR_PERMISSION):
+        # The configurator-service asks for it again; checking it here as well means the gate this
+        # route declares is not the only word, and a refusal does not need a round trip.
+        raise AccessDenied("missing_permission", reason="missing_permission")
     return await _call(
         client,
         staff,
         request.method,
         f"/{path}",
         route="wf_runner.api",
-        params=dict(request.query_params),
+        params=request.query_params.multi_items(),
         content=await request.body(),
         content_type=request.headers.get("content-type"),
-        configurator=segments[0] == "configurator",
+        if_none_match=request.headers.get("if-none-match") if configurator else None,
+        configurator=configurator,
     )

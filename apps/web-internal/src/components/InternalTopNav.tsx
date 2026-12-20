@@ -1,9 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { getInitials, type AuthUser } from "@mckesson/auth";
 import { authProvider } from "../auth";
-import { ACCESS_QUERY_KEY, canUseWfConsole, loadAccess } from "../lib/access";
+import { canUseWfConsole } from "../lib/access";
+import { useAccess } from "../lib/useAccess";
 
 // Ported from web-customer's InternalTopNav (Figma 376:5322). Reports/Resources
 // have no routes yet, so they render as aria-disabled spans. Admin settings
@@ -23,7 +23,7 @@ const NAV_ITEMS: NavItem[] = [
 const CONSOLE_ITEM: NavItem = { label: "Test console", to: "/internal/admin/console" };
 
 export function InternalTopNav() {
-  const access = useQuery({ queryKey: ACCESS_QUERY_KEY, queryFn: () => loadAccess() });
+  const access = useAccess();
   const items =
     access.data && canUseWfConsole(access.data) ? [...NAV_ITEMS, CONSOLE_ITEM] : NAV_ITEMS;
   return (

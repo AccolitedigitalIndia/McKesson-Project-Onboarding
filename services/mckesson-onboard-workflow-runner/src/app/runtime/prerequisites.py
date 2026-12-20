@@ -49,7 +49,12 @@ async def _existing_onboarding(repo: IntakeRepository, event: EventIn) -> CaseRe
 
 
 async def run_prerequisites(
-    repo: IntakeRepository, definition: Definition, event: EventIn, factory: ActionFactory
+    repo: IntakeRepository,
+    definition: Definition,
+    event: EventIn,
+    factory: ActionFactory,
+    *,
+    scoped_person: bool = False,
 ) -> Context:
     """Run the event type's actions in order. Returns what they found or made.
 
@@ -63,7 +68,7 @@ async def run_prerequisites(
         )
         for row in rows
     ]
-    ctx = Context(repo=repo, event=event, definition=definition)
+    ctx = Context(repo=repo, event=event, definition=definition, scoped_person=scoped_person)
     existing = await _existing_onboarding(repo, event)
     if existing is not None:
         ctx.case_uid, ctx.tenant_uid = existing.uid, existing.tenant_uid

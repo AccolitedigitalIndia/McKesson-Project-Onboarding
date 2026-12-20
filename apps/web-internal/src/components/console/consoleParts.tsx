@@ -65,6 +65,11 @@ export function MockTag({ why }: { why: string | null }) {
   ) : null;
 }
 
+/** A column's key: its header text when that is a string (the columns of a table are fixed), else
+ *  its place. */
+const columnKey = (header: ReactNode, index: number): string =>
+  typeof header === "string" ? `${header}:${index}` : String(index);
+
 export function DataTable({
   head,
   rows,
@@ -80,7 +85,10 @@ export function DataTable({
         <thead>
           <tr>
             {head.map((cell, index) => (
-              <th key={index} className="border-slate-20 border-b px-2 py-1 font-semibold">
+              <th
+                key={columnKey(cell, index)}
+                className="border-slate-20 border-b px-2 py-1 font-semibold"
+              >
                 {cell}
               </th>
             ))}
@@ -90,7 +98,10 @@ export function DataTable({
           {rows.map((row) => (
             <tr key={row.key} className={highlight && row.mock ? "bg-purple-50" : undefined}>
               {row.cells.map((cell, index) => (
-                <td key={index} className="border-slate-10 border-b px-2 py-1 align-top">
+                <td
+                  key={columnKey(head[index], index)}
+                  className="border-slate-10 border-b px-2 py-1 align-top"
+                >
                   {cell}
                 </td>
               ))}

@@ -374,6 +374,45 @@ async def test_a_customer_contact_role_cannot_be_given_to_staff(
     assert (await client.delete(f"/auth-groups/{group['uid']}")).status_code == 204
 
 
+async def test_a_customer_contact_holds_a_customer_contact_role_and_staff_cannot(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    """The external teams of workflow v2.2: a contact of a customer holds an external role in that
+    customer's tenant, and role_members lists them for it. Staff cannot hold the role and a contact
+    cannot hold a staff role."""
+    tenant = await new_tenant()
+    name = unique("t.team")
+    created = await client.post("/auth-groups", json={"group_name": name, "role_type": "external"})
+    assert created.status_code == 201, created.text
+    group = created.json()
+    contact = (
+        await client.post("/users", json=external(tenant, f"{uuid.uuid4().hex[:8]}@acme.com"))
+    ).json()["uid"]
+
+    given = await client.post(
+        "/user-groups", json={"user_uid": contact, "group_uid": group["uid"], "tenant_uid": tenant}
+    )
+    assert given.status_code == 201, given.text
+    held = await client.get("/role-members", params={"role": name, "tenant_uids": tenant})
+    assert [m["user_uid"] for m in held.json()["items"]] == [contact]
+    again = await client.post(
+        "/user-groups", json={"user_uid": contact, "group_uid": group["uid"], "tenant_uid": tenant}
+    )
+    assert again.status_code == 409 and again.json()["code"] == "already_assigned"
+
+    staff = await new_staff(client)
+    refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    assert refused.status_code == 422 and refused.json()["code"] == "role_not_for_staff"
+
+    staff_role = await new_group(client)
+    wrong = await client.post(
+        "/user-groups",
+        json={"user_uid": contact, "group_uid": staff_role["uid"], "tenant_uid": tenant},
+    )
+    assert wrong.status_code == 422 and wrong.json()["code"] == "not_staff"
+    assert (await client.get("/user-groups", params={"user_uid": contact})).json()["total"] == 1
+
+
 async def test_the_type_of_a_role_cannot_be_changed_through_the_api(
     client: httpx.AsyncClient,
 ) -> None:

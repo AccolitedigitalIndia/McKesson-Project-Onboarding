@@ -25,7 +25,7 @@ from app.permissions import RUNNER
 
 
 def _call(granted: set[str]) -> Any:
-    async def loader(session: object, uid: uuid.UUID) -> set[str]:
+    async def loader(uid: uuid.UUID) -> set[str]:
         return granted
 
     request = SimpleNamespace(
@@ -46,7 +46,7 @@ def _call(granted: set[str]) -> Any:
     )
     setattr(request.state, CALLER_STATE, caller)
     check = needs_any(*RUNNER)
-    return asyncio.run(check(request, object(), str(uuid.uuid4())))
+    return asyncio.run(check(request, str(uuid.uuid4())))
 
 
 def test_the_runner_admits_administrators_and_the_wf_runner_permission() -> None:
@@ -80,7 +80,7 @@ def _http(granted: set[str]) -> Iterator[TestClient]:
         )
     )
 
-    async def loader(session: object, uid: uuid.UUID) -> set[str]:
+    async def loader(uid: uuid.UUID) -> set[str]:
         return granted
 
     async def no_database() -> Any:

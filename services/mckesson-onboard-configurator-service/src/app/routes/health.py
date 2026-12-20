@@ -24,7 +24,7 @@ async def ready(request: Request) -> JSONResponse:
     try:
         async with request.app.state.session_factory() as session:
             await session.execute(text("SELECT 1"))
-    except Exception:  # any failure means "not ready"; the reason is not exposed
-        log.warning("readiness_check_failed")
+    except Exception as exc:  # any failure means "not ready"; the reason is not exposed
+        log.warning("readiness_check_failed", error=type(exc).__name__)
         return JSONResponse({"status": "not_ready"}, status_code=503)
     return JSONResponse({"status": "ready"})

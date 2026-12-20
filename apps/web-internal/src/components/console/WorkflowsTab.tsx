@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { CONSOLE_KEY, useWorkflows } from "../../lib/wfConsoleApi";
+import { useConsoleKey, useWorkflows } from "../../lib/wfConsoleApi";
 import { ConsoleButton, Muted, Problem, errorText, inputClass } from "./consoleParts";
 import { WorkflowDetailView } from "./WorkflowDetailView";
 
@@ -19,6 +19,7 @@ export function WorkflowsTab({
   onSelectSteps?: (next: ReadonlySet<string>) => void;
 }) {
   const queryClient = useQueryClient();
+  const consoleKey = useConsoleKey();
   const [showTrashed, setShowTrashed] = useState(false);
   const list = useWorkflows(showTrashed);
   const items = list.data;
@@ -54,9 +55,7 @@ export function WorkflowsTab({
             </option>
           ))}
         </select>
-        <ConsoleButton
-          onClick={() => void queryClient.invalidateQueries({ queryKey: CONSOLE_KEY })}
-        >
+        <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
         <label
@@ -82,7 +81,7 @@ export function WorkflowsTab({
           onSelect={onSelectSteps}
           onGone={() => {
             onSelect("");
-            void queryClient.invalidateQueries({ queryKey: CONSOLE_KEY });
+            void queryClient.invalidateQueries({ queryKey: consoleKey });
           }}
         />
       ) : list.isSuccess ? (

@@ -131,6 +131,12 @@ Dev's resources already exist, so `10-foundation` and `20-data` adopt them throu
 (`import_existing = true` in `envs/dev/common.tfvars`) instead of creating them. The values in
 `envs/dev/*.tfvars` were read from Azure on 2026-11-30.
 
+**Dev import: extra tasks for `id-configurator-service-dev`** (created by hand on 2026-12-20): import the identity, its
+federated credential and its `Key Vault Secrets User` role assignment. The hand-made credential is named `aks-dev`; the
+module names it `<namespace>-<service_account>` (`bounteous-mack-onboard-dev-configurator-service`), so the first plan
+shows a replace of the credential: expected, harmless (same issuer and subject), apply it once the import is done. The
+other hand-made dev identities (for example `id-workflow-runner-dev`) have the same `aks-dev` naming.
+
 The first dev plan of each layer should list every resource as **"will be imported"**, with **tag updates
 only** (the code adds `ManagedBy`/`Repo`, writes `TicketID` and drops "Phase2"). Anything else means the code
 does not yet match Azure:

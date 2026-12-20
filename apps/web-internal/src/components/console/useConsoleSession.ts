@@ -1,7 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
-import { ACCESS_QUERY_KEY, forgetAccess, loadAccess } from "../../lib/access";
+import { forgetAccess } from "../../lib/access";
+import { useAccess } from "../../lib/useAccess";
 import {
   CONSOLE_KEY,
   cancelRefreshSoon,
@@ -24,7 +25,7 @@ import {
 export function useConsoleSession(): void {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const access = useQuery({ queryKey: ACCESS_QUERY_KEY, queryFn: () => loadAccess() });
+  const access = useAccess();
   const subject = access.data?.email ?? "";
 
   // Kept in refs: a new `navigate` identity re-subscribes below and must not redirect twice.
@@ -35,7 +36,7 @@ export function useConsoleSession(): void {
   useEffect(() => {
     // The page is (again) open: a redirect is possible again, and a finished send may refresh.
     leaving.current = false;
-    setConsoleOpen(true);
+    setConsoleOpen(queryClient, true);
     const toSignIn = (error: unknown) => {
       if (leaving.current || !isUnauthorized(error)) return;
       leaving.current = true;
@@ -43,7 +44,7 @@ export function useConsoleSession(): void {
       forgetAccess();
       void navigateRef.current({ to: "/login" });
     };
-    setUnauthorizedHandler(toSignIn);
+    setUnauthorizedHandler(queryClient, toSignIn);
     const stopQueries = queryClient.getQueryCache().subscribe((event) => {
       if (event.type === "updated" && event.action.type === "error") toSignIn(event.action.error);
     });
@@ -53,7 +54,7 @@ export function useConsoleSession(): void {
     return () => {
       stopQueries();
       stopMutations();
-      setUnauthorizedHandler(undefined);
+      setUnauthorizedHandler(queryClient, undefined);
     };
   }, [queryClient]);
 
@@ -78,8 +79,8 @@ export function useConsoleSession(): void {
     return () => {
       closing.current = setTimeout(() => {
         closing.current = null;
-        setConsoleOpen(false);
-        cancelRefreshSoon();
+        setConsoleOpen(queryClient, false);
+        cancelRefreshSoon(queryClient);
         queryClient.removeQueries({ queryKey: CONSOLE_KEY });
       }, 0);
     };

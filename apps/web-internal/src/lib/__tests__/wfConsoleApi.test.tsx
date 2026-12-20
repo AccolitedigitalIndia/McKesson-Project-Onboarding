@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ConsoleError, isNotEnabled, useWorkflows } from "../wfConsoleApi";
+import {
+  ConsoleError,
+  ConsoleSubjectContext,
+  isNotEnabled,
+  useConsoleKey,
+  useWorkflows,
+} from "../wfConsoleApi";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -78,6 +84,42 @@ describe("the console's calls", () => {
     expect((detail.error as ConsoleError).message).toBe("Not allowed");
   });
 
+  it("join the messages of a validation error (a FastAPI 422), with the field names", async () => {
+    const { error } = await ask(
+      false,
+      () =>
+        new Response(
+          JSON.stringify({
+            detail: [
+              {
+                loc: ["body", "days"],
+                msg: "Input should be a valid integer",
+                type: "int_parsing",
+              },
+              { loc: ["query", "onboarding_id"], msg: "Field required", type: "missing" },
+              { loc: [], msg: "Value error" },
+            ],
+          }),
+          { status: 422, statusText: "Unprocessable Entity" },
+        ),
+    );
+    expect((error as ConsoleError).message).toBe(
+      "days: Input should be a valid integer; onboarding_id: Field required; Value error",
+    );
+  });
+
+  it("fall back to the status text for a detail list with no message in it", async () => {
+    const { error } = await ask(
+      false,
+      () =>
+        new Response(JSON.stringify({ detail: [{ loc: ["body"] }, 7] }), {
+          status: 422,
+          statusText: "Unprocessable Entity",
+        }),
+    );
+    expect((error as ConsoleError).message).toBe("Unprocessable Entity");
+  });
+
   it("carry the status text when there is no JSON body", async () => {
     const bare = await ask(
       false,
@@ -100,5 +142,68 @@ describe("the console's calls", () => {
     );
     expect(error).toBeDefined();
     expect(isNotEnabled(error)).toBe(false);
+  });
+});
+
+describe("the console's query keys", () => {
+  let key: readonly unknown[] = [];
+  function KeyProbe() {
+    key = useConsoleKey();
+    return null;
+  }
+  const render = async (subject: string | null) => {
+    await act(async () => {
+      root.render(
+        subject === null ? (
+          <KeyProbe />
+        ) : (
+          <ConsoleSubjectContext.Provider value={subject}>
+            <KeyProbe />
+          </ConsoleSubjectContext.Provider>
+        ),
+      );
+    });
+    return key;
+  };
+
+  it("start with the signed-in person, so another person's rows cannot be reached", async () => {
+    expect(await render("sam@example.com")).toEqual(["wf-console", "sam@example.com"]);
+    expect(await render("ana@example.com")).toEqual(["wf-console", "ana@example.com"]);
+    expect(await render(null)).toEqual(["wf-console", ""]);
+  });
+
+  it("keep one person's cached list away from another's", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seen: unknown[] = [];
+    function List() {
+      const query = useWorkflows(false);
+      seen.push(query.data);
+      return null;
+    }
+    const mount = async (subject: string) => {
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <ConsoleSubjectContext.Provider value={subject}>
+              <List />
+            </ConsoleSubjectContext.Provider>
+          </QueryClientProvider>,
+        );
+      });
+      await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("[]", { status: 200 })),
+    );
+
+    await mount("sam@example.com");
+    expect(client.getQueryData(["wf-console", "sam@example.com", "workflows", false])).toEqual([]);
+    seen.length = 0;
+
+    // Another person on the same client: the first render must not show Sam's rows.
+    await mount("ana@example.com");
+    expect(seen[0]).toBeUndefined();
+    expect(client.getQueryData(["wf-console", "ana@example.com", "workflows", false])).toEqual([]);
   });
 });

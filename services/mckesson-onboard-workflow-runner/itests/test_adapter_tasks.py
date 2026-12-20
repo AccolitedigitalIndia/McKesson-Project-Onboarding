@@ -45,7 +45,7 @@ def client_of(world: World) -> httpx.AsyncClient:
         async with world.sessions() as s:
             yield s
 
-    async def held(_session, user_uid):  # type: ignore[no-untyped-def]
+    async def held(user_uid):  # type: ignore[no-untyped-def]
         return ALL_PERMISSIONS
 
     app.state.permission_loader = held

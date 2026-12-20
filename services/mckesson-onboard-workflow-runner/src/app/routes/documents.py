@@ -47,12 +47,17 @@ CHECKED_EVENT = "document_ai.document.checked"
 INFECTED_WORDS = ("virus", "infected")
 
 
+LOCAL_UPLOADER = "local runner (no sign-in)"  # the upload of a call with no person behind it
+
+
 class UploadIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     onboarding_id: uuid.UUID
     document_type: str = Field(pattern=KEY, max_length=60)
     file_name: str = Field(min_length=1, max_length=200, pattern=r"^[^/\\]+$")
+    # accepted for older callers, never stored: who uploaded is the signed-in person (or, for the
+    # local Runner with no sign-in, a fixed label), not what the body says
     actor: str = Field(default="customer", min_length=1, max_length=200)
 
 
@@ -74,7 +79,7 @@ async def upload(
     person: Annotated[Actor | None, Depends(needs_any(*ACT))],
 ) -> Uploaded:
     # who uploaded: the signed-in person, never what the body says (the local Runner has none)
-    uploader = person.name if person is not None and person.name else body.actor
+    uploader = person.name if person is not None and person.name else LOCAL_UPLOADER
     intake = IntakeRepository(session)
     case = await intake.case_by_uid(body.onboarding_id)
     owner = await intake.case_owner(case.uid) if case is not None else None

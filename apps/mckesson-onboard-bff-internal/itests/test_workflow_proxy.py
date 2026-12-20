@@ -362,7 +362,12 @@ async def test_the_runner_api_reaches_only_the_routes_the_console_uses(
         reached = len(worker)
         assert (await client.get(path)).status_code == 200, path
         assert len(worker) == reached + 1, path
+    # a method the worker does not have for that route is refused here, with Allow
     before = len(worker)
+    refused = await client.delete("/wfr/cases", headers=ORIGIN)
+    assert refused.status_code == 405 and "GET" in refused.headers["allow"]
+    assert (await client.patch("/wfr/events", headers=ORIGIN)).status_code == 405
+    assert len(worker) == before
     for path in (
         "/wfr/health",
         "/wfr/tasks/../health",
@@ -383,7 +388,12 @@ async def test_the_console_configurator_calls_go_to_the_configurator_service(
     await provision(engine)
     await _grant(engine, EMAIL, "roles.manage")
     sign_in()
+    # roles.manage alone reaches the runner, but not the definition: that needs its own permission
     assert (await client.get("/wfr/tasks")).status_code == 200
+    reached = len(worker)
+    assert (await client.get("/wfr/configurator/workflows")).status_code == 403
+    assert len(worker) == reached
+    await _grant(engine, EMAIL, "configurator.access")
     assert worker[-1].url.host == "worker.test"
     assert worker[-1].headers["x-service-token"] == TOKEN
     faked = "00000000-0000-0000-0000-00000000dead"
@@ -410,6 +420,7 @@ async def test_without_configurator_settings_the_definition_is_not_reachable(
 ) -> None:
     await provision(engine)
     await _grant(engine, EMAIL, "roles.manage")
+    await _grant(engine, EMAIL, "configurator.access")
     sign_in()
     monkeypatch.delenv("CONFIGURATOR_SERVICE_TOKEN")
     assert (await client.get("/wfr/configurator/workflows")).status_code == 503

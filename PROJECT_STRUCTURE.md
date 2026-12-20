@@ -51,7 +51,7 @@ React 19, TanStack Router (file-based) / Query / Form, Tailwind v4, Vite.
 - `src/hooks/` (TanStack Query hooks: onboarding, session, signin, legal), `src/services/`, `src/lib/` (auth, internal), `src/store/`, `src/utils/`, `src/styles/`, `src/content/`.
 
 ### `web-internal/` — internal frontend
-Scaffold: `src/components/app`, `src/lib`, `src/hooks`, `src/styles`. Admin section: `/internal/admin` (roles) and `/internal/admin/console`, the Workflow Test Console (`src/components/console`, `src/lib/wfConsoleApi.ts`; dev and QA only, reached through bff-internal's `/wfr` proxy; the Action Register and Configurator Engine tabs are still stubs).
+Scaffold: `src/components/app`, `src/lib`, `src/hooks`, `src/styles`. Admin section: `/internal/admin` (roles) and `/internal/admin/console`, the Workflow Test Console (`src/components/console`, `src/lib/wfConsoleApi.ts`; dev and QA only, reached through bff-internal's `/wfr` proxy; tabs: Read me, Workflows, Start, Inbox, Outbox, Action Register (`ActionRegisterTab`) and Configurator Engine (`ConfiguratorTab`, `ConfiguratorEditors`), all implemented).
 
 ### `mckesson-onboard-bff-customer/` — customer backend (FastAPI, Poetry, port set via env)
 `src/app/`:

@@ -18,8 +18,8 @@ Decision. It is passed in because it is not written yet (it needs the snapshot m
 * it marks every event it was given as processed (or ignored, or failed);
 * if it raises, or leaves an event ``new``, everything it wrote is rolled back, the failure is
   recorded, and the next scan tries again, up to the ``inbox_max_attempts`` parameter
-  (``config.config_parameter``, read when an event fails) times for an event. After that the event
-  is ``failed``, which is for a person (no scan picks it up).
+  (a parameter of the configurator-service, read when an event fails) times for an event. After
+  that the event is ``failed``, which is for a person (no scan picks it up).
 * the exception is an outage of the user-service or the configurator-service (``is_outage``):
   nothing is wrong with the event, so the attempt is NOT counted; the event stays ``new`` and the
   next scan after a wait that doubles (30 s up to 10 minutes, see ``claim``) tries again. The
@@ -56,7 +56,7 @@ log = get_logger(__name__)
 Handler = Callable[[AsyncSession, uuid.UUID, list[PendingEvent]], Awaitable[None]]
 Sessions = async_sessionmaker[AsyncSession]
 
-# Used only if config.config_parameter has no usable inbox_max_attempts.
+# Used only if the configurator-service has no usable inbox_max_attempts parameter.
 DEFAULT_MAX_ATTEMPTS = 5
 
 

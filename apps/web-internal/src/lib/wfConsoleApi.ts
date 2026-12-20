@@ -31,6 +31,7 @@ import {
   type WfEventAccepted,
 } from "@mckesson/api-types";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, useMemo } from "react";
 
 /** A refused or failed call: the HTTP status and the message the worker (or the proxy) gave. */
 export class ConsoleError extends Error {
@@ -55,13 +56,40 @@ export const isUnauthorized = (error: unknown): boolean =>
  *  nothing in the console lets a person edit it. */
 const CONSOLE_ACTOR = "test-console";
 
+// The parts of a validation error's `loc` that only say where in the request the field was.
+const LOC_ROOTS = new Set(["body", "query", "path", "header", "cookie"]);
+
+/** The text of a FastAPI `detail`: a plain string, or the list of validation errors
+ *  (`[{ loc, msg }]`) of a 422, joined as "field: message". */
+function detailText(detail: unknown): string | null {
+  if (typeof detail === "string") return detail;
+  if (!Array.isArray(detail)) return null;
+  const parts = detail.flatMap((item: unknown): string[] => {
+    if (typeof item === "string") return [item];
+    if (!item || typeof item !== "object") return [];
+    const { msg, loc } = item as { msg?: unknown; loc?: unknown };
+    if (typeof msg !== "string") return [];
+    const field = Array.isArray(loc)
+      ? loc
+          .filter(
+            (part): part is string | number => typeof part === "string" || typeof part === "number",
+          )
+          .filter((part) => !LOC_ROOTS.has(String(part)))
+          .join(".")
+      : "";
+    return [field ? `${field}: ${msg}` : msg];
+  });
+  return parts.length > 0 ? parts.join("; ") : null;
+}
+
 async function messageOf(response: Response): Promise<string> {
   try {
     const body: unknown = await response.json();
     if (body && typeof body === "object") {
       const { error, detail } = body as { error?: { message?: unknown }; detail?: unknown };
       if (typeof error?.message === "string") return error.message;
-      if (typeof detail === "string") return detail;
+      const text = detailText(detail);
+      if (text !== null) return text;
     }
   } catch {
     // No JSON body: the status text says what happened.
@@ -93,64 +121,87 @@ const withQuery = (url: string, params: Record<string, string | undefined>): str
   return query ? `${url}?${query}` : url;
 };
 
-// The cache is per person: ConsolePage removes every query under CONSOLE_KEY when the signed-in
-// person changes, on a 401 and when the page closes, so one person never sees another's data.
+// The cache is per person. Every console query key starts with the root below and then the
+// subject (the signed-in person's email, given by ConsolePage through ConsoleSubjectContext), so
+// another person's cached rows are unreachable by construction. Removing everything under the
+// root (when the person changes, on a 401 and when the page closes) is only clean-up.
 export const CONSOLE_KEY = ["wf-console"] as const;
-export const CONSOLE_KEYS = {
-  workflows: (trashed: boolean) => [...CONSOLE_KEY, "workflows", trashed] as const,
-  detail: (id: string) => [...CONSOLE_KEY, "detail", id] as const,
-  tasks: (id: string) => [...CONSOLE_KEY, "tasks", id] as const,
-  milestones: (id: string) => [...CONSOLE_KEY, "milestones", id] as const,
-  inbox: (id: string | null) => [...CONSOLE_KEY, "inbox", id] as const,
-  outbox: (id: string | null) => [...CONSOLE_KEY, "outbox", id] as const,
-};
+export type ConsoleKey = readonly [(typeof CONSOLE_KEY)[0], string];
+
+/** Who the console data belongs to: "" outside ConsolePage (the hooks' own tests). */
+export const ConsoleSubjectContext = createContext("");
+
+/** The key every console query of the signed-in person starts with. */
+export function useConsoleKey(): ConsoleKey {
+  const subject = useContext(ConsoleSubjectContext);
+  return useMemo(() => [...CONSOLE_KEY, subject] as const, [subject]);
+}
 
 // The controller takes a moment to answer an event: refresh now and once more a little later,
 // the way the old page reloaded a second or so after each action.
 export const REFRESH_AGAIN_MS = 1500;
-let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-// False while the console page is closed: a send that finishes after the page closed must not
-// arm a second refresh that outlives it. The page sets it on mount and on close.
-let consoleOpen = true;
 
-export function setConsoleOpen(open: boolean): void {
-  consoleOpen = open;
+// Per QueryClient, so a person switch, another client or a test cannot touch another's timer.
+const refreshTimers = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>();
+// Clients whose console page is closed: a send that finishes after the page closed must not arm
+// a second refresh that outlives it. The page marks its client on mount and on close.
+const closedClients = new WeakSet<QueryClient>();
+
+export function setConsoleOpen(queryClient: QueryClient, open: boolean): void {
+  if (open) closedClients.delete(queryClient);
+  else closedClients.add(queryClient);
 }
 
-// The sign-in path of the page (set by useConsoleSession). Calls that are not queries or
-// mutations (the Salesforce id check) report a 401 through it, so they redirect like the rest.
-let onUnauthorized: ((error: unknown) => void) | undefined;
+// The sign-in path of the page (set by useConsoleSession), per client. Calls that are not queries
+// or mutations (the Salesforce id check) report a 401 through it, so they redirect like the rest.
+const unauthorizedHandlers = new WeakMap<QueryClient, (error: unknown) => void>();
 
-export function setUnauthorizedHandler(handler: ((error: unknown) => void) | undefined): void {
-  onUnauthorized = handler;
+export function setUnauthorizedHandler(
+  queryClient: QueryClient,
+  handler: ((error: unknown) => void) | undefined,
+): void {
+  if (handler) unauthorizedHandlers.set(queryClient, handler);
+  else unauthorizedHandlers.delete(queryClient);
 }
 
-/** Sends the person to sign in when `error` is a 401; returns whether it was one. */
-export function reportUnauthorized(error: unknown): boolean {
-  if (!isUnauthorized(error)) return false;
-  onUnauthorized?.(error);
-  return true;
+/** Returns a function that sends the person to sign in when `error` is a 401 (and says whether
+ *  it was one). */
+export function useReportUnauthorized(): (error: unknown) => boolean {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (error: unknown) => {
+      if (!isUnauthorized(error)) return false;
+      unauthorizedHandlers.get(queryClient)?.(error);
+      return true;
+    },
+    [queryClient],
+  );
 }
 
-/** Stops the pending second refresh (the console page calls it when it closes). */
-export function cancelRefreshSoon(): void {
-  if (refreshTimer !== undefined) clearTimeout(refreshTimer);
-  refreshTimer = undefined;
+/** Stops the pending second refresh of this client (the console page calls it when it closes). */
+export function cancelRefreshSoon(queryClient: QueryClient): void {
+  const timer = refreshTimers.get(queryClient);
+  if (timer !== undefined) clearTimeout(timer);
+  refreshTimers.delete(queryClient);
 }
 
-export function refreshSoon(queryClient: QueryClient): void {
-  void queryClient.invalidateQueries({ queryKey: CONSOLE_KEY });
-  cancelRefreshSoon();
-  if (!consoleOpen) return;
-  refreshTimer = setTimeout(() => {
-    refreshTimer = undefined;
-    void queryClient.invalidateQueries({ queryKey: CONSOLE_KEY });
-  }, REFRESH_AGAIN_MS);
+export function refreshSoon(queryClient: QueryClient, key: readonly unknown[] = CONSOLE_KEY): void {
+  void queryClient.invalidateQueries({ queryKey: key });
+  cancelRefreshSoon(queryClient);
+  if (closedClients.has(queryClient)) return;
+  refreshTimers.set(
+    queryClient,
+    setTimeout(() => {
+      refreshTimers.delete(queryClient);
+      void queryClient.invalidateQueries({ queryKey: key });
+    }, REFRESH_AGAIN_MS),
+  );
 }
 
 export function useWorkflows(trashed: boolean) {
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: CONSOLE_KEYS.workflows(trashed),
+    queryKey: [...base, "workflows", trashed] as const,
     queryFn: () =>
       send(
         withQuery(WF_CONSOLE_PATHS.cases, { trashed: trashed ? "true" : undefined }),
@@ -161,8 +212,9 @@ export function useWorkflows(trashed: boolean) {
 }
 
 export function useWorkflowDetail(onboardingId: string | null) {
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: CONSOLE_KEYS.detail(onboardingId ?? ""),
+    queryKey: [...base, "detail", onboardingId ?? ""] as const,
     enabled: onboardingId !== null,
     queryFn: () =>
       send(
@@ -175,8 +227,9 @@ export function useWorkflowDetail(onboardingId: string | null) {
 
 // The open tasks of an onboarding: the person's queue and the choices a simulated system waits for.
 export function useOnboardingTasks(onboardingId: string | null) {
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: CONSOLE_KEYS.tasks(onboardingId ?? ""),
+    queryKey: [...base, "tasks", onboardingId ?? ""] as const,
     enabled: onboardingId !== null,
     queryFn: () =>
       send(
@@ -188,8 +241,9 @@ export function useOnboardingTasks(onboardingId: string | null) {
 }
 
 export function useHandoffMilestones(onboardingId: string | null) {
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: CONSOLE_KEYS.milestones(onboardingId ?? ""),
+    queryKey: [...base, "milestones", onboardingId ?? ""] as const,
     enabled: onboardingId !== null,
     queryFn: () =>
       send(
@@ -201,8 +255,9 @@ export function useHandoffMilestones(onboardingId: string | null) {
 }
 
 export function useStartOptions() {
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: [...CONSOLE_KEY, "start-options"],
+    queryKey: [...base, "start-options"],
     queryFn: () => send(WF_CONSOLE_PATHS.startOptions, WfStartOptionsSchema),
     retry: false,
   });
@@ -211,8 +266,9 @@ export function useStartOptions() {
 /** Who already holds a Salesforce Account id (the start form's duplicate check). */
 export function useSalesforceIdCheck(id: string) {
   const value = id.trim();
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: [...CONSOLE_KEY, "salesforce-id", value],
+    queryKey: [...base, "salesforce-id", value],
     enabled: value !== "",
     queryFn: () =>
       send(withQuery(WF_CONSOLE_PATHS.salesforceId, { id: value }), WfSalesforceIdCheckSchema),
@@ -223,8 +279,9 @@ export function useSalesforceIdCheck(id: string) {
 /** The customer code an opportunity id gets (and the one typed instead, if any). */
 export function useTenantCode(opportunityId: string, code?: string) {
   const opp = opportunityId.trim();
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: [...CONSOLE_KEY, "tenant-code", opp, code ?? ""],
+    queryKey: [...base, "tenant-code", opp, code ?? ""],
     enabled: opp !== "",
     queryFn: () =>
       send(
@@ -253,8 +310,9 @@ export async function isSalesforceIdFree(id: string): Promise<boolean> {
 }
 
 export function useInbox(onboardingId: string | null) {
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: CONSOLE_KEYS.inbox(onboardingId),
+    queryKey: [...base, "inbox", onboardingId] as const,
     queryFn: () =>
       send(
         withQuery(WF_CONSOLE_PATHS.inbox, { onboarding_id: onboardingId ?? undefined }),
@@ -265,8 +323,9 @@ export function useInbox(onboardingId: string | null) {
 }
 
 export function useOutbox(onboardingId: string | null) {
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: CONSOLE_KEYS.outbox(onboardingId),
+    queryKey: [...base, "outbox", onboardingId] as const,
     queryFn: () =>
       send(
         withQuery(WF_CONSOLE_PATHS.outbox, { onboarding_id: onboardingId ?? undefined }),
@@ -278,8 +337,9 @@ export function useOutbox(onboardingId: string | null) {
 
 /** The staff who hold a role: the choices of a task that asks who owns the case. */
 export function useStaffWithRole(role: string | null) {
+  const base = useConsoleKey();
   return useQuery({
-    queryKey: [...CONSOLE_KEY, "staff", role ?? ""],
+    queryKey: [...base, "staff", role ?? ""],
     enabled: role !== null,
     queryFn: () => send(withQuery(WF_CONSOLE_PATHS.staff, { role: role ?? "" }), WfStaffListSchema),
     retry: false,
@@ -289,10 +349,11 @@ export function useStaffWithRole(role: string | null) {
 /** Sends any event to POST /events exactly as typed (the payload editor and the start form). */
 export function useSendEvent() {
   const queryClient = useQueryClient();
+  const base = useConsoleKey();
   return useMutation({
     mutationFn: (payload: unknown): Promise<WfEventAccepted> =>
       send(WF_CONSOLE_PATHS.events, WfEventAcceptedSchema, { method: "POST", body: payload }),
-    onSuccess: () => refreshSoon(queryClient),
+    onSuccess: () => refreshSoon(queryClient, base),
   });
 }
 
@@ -307,6 +368,7 @@ export interface ApproveInput {
 
 export function useApproveTask() {
   const queryClient = useQueryClient();
+  const base = useConsoleKey();
   return useMutation({
     mutationFn: (input: ApproveInput) =>
       send(buildPath(WF_CONSOLE_PATHS.taskApprove, { id: input.taskId }), WfApprovedSchema, {
@@ -320,12 +382,13 @@ export function useApproveTask() {
           ...(input.note ? { note: input.note } : {}),
         },
       }),
-    onSettled: () => refreshSoon(queryClient),
+    onSettled: () => refreshSoon(queryClient, base),
   });
 }
 
 export function useUploadDocument() {
   const queryClient = useQueryClient();
+  const base = useConsoleKey();
   return useMutation({
     mutationFn: (input: { onboardingId: string; documentType: string; fileName: string }) =>
       send(WF_CONSOLE_PATHS.documentsUpload, WfUploadedSchema, {
@@ -337,40 +400,43 @@ export function useUploadDocument() {
           actor: CONSOLE_ACTOR,
         },
       }),
-    onSuccess: () => refreshSoon(queryClient),
+    onSuccess: () => refreshSoon(queryClient, base),
   });
 }
 
 export function useTrashCase(kind: "trash" | "restore") {
   const queryClient = useQueryClient();
+  const base = useConsoleKey();
   const path = kind === "trash" ? WF_CONSOLE_PATHS.caseTrash : WF_CONSOLE_PATHS.caseRestore;
   return useMutation({
     mutationFn: (onboardingId: string) =>
       send(buildPath(path, { id: onboardingId }), WfOkSchema, { method: "POST" }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: CONSOLE_KEY }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: base }),
   });
 }
 
 export function useMoveTime() {
   const queryClient = useQueryClient();
+  const base = useConsoleKey();
   return useMutation({
     mutationFn: (input: { onboardingId: string; days: number }) =>
       send(buildPath(WF_CONSOLE_PATHS.caseMoveTime, { id: input.onboardingId }), WfOkSchema, {
         method: "POST",
         body: { days: input.days },
       }),
-    onSuccess: () => refreshSoon(queryClient),
+    onSuccess: () => refreshSoon(queryClient, base),
   });
 }
 
 export function useRetryAction() {
   const queryClient = useQueryClient();
+  const base = useConsoleKey();
   return useMutation({
     mutationFn: (actionId: string) =>
       send(buildPath(WF_CONSOLE_PATHS.outboxRetry, { id: actionId }), WfOkSchema, {
         method: "POST",
       }),
-    onSuccess: () => refreshSoon(queryClient),
+    onSuccess: () => refreshSoon(queryClient, base),
   });
 }
 
@@ -378,23 +444,29 @@ export function useRetryAction() {
 // The engine's /configurator routes need configurator.access: staff without it get a 403, which
 // the tab shows as such (ConsoleError.status).
 
-export const CFG_KEY = [...CONSOLE_KEY, "cfg"] as const;
+/** The key of the Configurator Engine's queries (under the person's console key). */
+export function useCfgKey(): readonly [...ConsoleKey, "cfg"] {
+  const base = useConsoleKey();
+  return useMemo(() => [...base, "cfg"] as const, [base]);
+}
 
 /** 403: the signed-in person may use the console but not the configurator. */
 export const isRefused = (error: unknown): boolean =>
   error instanceof ConsoleError && error.status === 403;
 
 export function useCfgWorkflows() {
+  const cfg = useCfgKey();
   return useQuery({
-    queryKey: [...CFG_KEY, "workflows"],
+    queryKey: [...cfg, "workflows"],
     queryFn: () => send(WF_CONSOLE_PATHS.cfgWorkflows, CfgWorkflowListSchema),
     retry: false,
   });
 }
 
 export function useCfgVersion(versionId: string | null) {
+  const cfg = useCfgKey();
   return useQuery({
-    queryKey: [...CFG_KEY, "version", versionId ?? ""],
+    queryKey: [...cfg, "version", versionId ?? ""],
     enabled: versionId !== null && versionId !== "",
     queryFn: () =>
       send(buildPath(WF_CONSOLE_PATHS.cfgVersion, { id: versionId ?? "" }), CfgVersionSchema),
@@ -405,12 +477,13 @@ export function useCfgVersion(versionId: string | null) {
 /** Creates the draft of a workflow from its newest version, or opens the one already there. */
 export function useMakeDraft() {
   const queryClient = useQueryClient();
+  const cfg = useCfgKey();
   return useMutation({
     mutationFn: (workflowKey: string) =>
       send(buildPath(WF_CONSOLE_PATHS.cfgDraft, { key: workflowKey }), CfgDraftSchema, {
         method: "POST",
       }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: CFG_KEY }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: cfg }),
   });
 }
 
@@ -425,11 +498,12 @@ export function useValidateVersion() {
 
 export function useMoveVersion(kind: "approve" | "publish") {
   const queryClient = useQueryClient();
+  const cfg = useCfgKey();
   const path = kind === "approve" ? WF_CONSOLE_PATHS.cfgApprove : WF_CONSOLE_PATHS.cfgPublish;
   return useMutation({
     mutationFn: (versionId: string) =>
       send(buildPath(path, { id: versionId }), CfgMovedSchema, { method: "POST" }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: CFG_KEY }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: cfg }),
   });
 }
 
@@ -445,18 +519,20 @@ const CFG_EDIT_PATHS: Record<CfgEdit, string> = {
 /** Saves the changed fields of one row of a draft (the engine refuses a version that is not one). */
 export function useCfgPatch(kind: CfgEdit) {
   const queryClient = useQueryClient();
+  const cfg = useCfgKey();
   return useMutation({
     mutationFn: (input: { id: string; body: Record<string, unknown> }) =>
       send(buildPath(CFG_EDIT_PATHS[kind], { id: input.id }), CfgChangedSchema, {
         method: "PATCH",
         body: input.body,
       }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: CFG_KEY }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: cfg }),
   });
 }
 
 export function useAddMilestone() {
   const queryClient = useQueryClient();
+  const cfg = useCfgKey();
   return useMutation({
     mutationFn: (input: { versionId: string; body: Record<string, unknown> }) =>
       send(
@@ -464,17 +540,18 @@ export function useAddMilestone() {
         CfgChangedSchema,
         { method: "POST", body: input.body },
       ),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: CFG_KEY }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: cfg }),
   });
 }
 
 export function useDeleteMilestone() {
   const queryClient = useQueryClient();
+  const cfg = useCfgKey();
   return useMutation({
     mutationFn: (milestoneId: string) =>
       send(buildPath(WF_CONSOLE_PATHS.cfgMilestone, { id: milestoneId }), CfgChangedSchema, {
         method: "DELETE",
       }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: CFG_KEY }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: cfg }),
   });
 }

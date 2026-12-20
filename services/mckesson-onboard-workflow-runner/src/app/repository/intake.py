@@ -29,7 +29,8 @@ log = get_logger(__name__)
 SYSTEM = str(SYSTEM_USER_UID)
 # TODO: phase 1 has one internal tenant that works every case, Provider Solutions. Take the owner
 # from a rule (the customer type, a queue) once another internal group takes cases (ADR-0008).
-OWNING_TENANT = str(PROVIDER_SOLUTIONS_TENANT_UID)
+OWNING_TENANT_UID = PROVIDER_SOLUTIONS_TENANT_UID
+OWNING_TENANT = str(OWNING_TENANT_UID)
 
 
 @dataclass(frozen=True)
@@ -287,6 +288,9 @@ class IntakeRepository:
         display_name: str,
         is_primary: bool,
         status: str,
+        *,
+        allow_link: bool = True,
+        event_ref: str | None = None,
     ) -> tuple[uuid.UUID, bool]:
         """The external user for this email in the tenant, and whether this call created the user.
 
@@ -295,6 +299,11 @@ class IntakeRepository:
         gets the given status, with no invitation sent: the invitation is the workflow's step.
         The user-service does the writes and commits each at once; every call is repeat-safe, so an
         event that comes again finds what an earlier try made.
+
+        Linking an existing contact to a tenant is a power only a system event or a member of the
+        super tenant has (``allow_link``): with it False the contact is refused (409
+        ``contact_exists_elsewhere``, no email and no other tenant in the message) before anything
+        is written. Each link is logged (``tenant_member_linked``: ids only).
         """
         directory = self.identity
         contact = await directory.find_external_user(email)
@@ -312,6 +321,19 @@ class IntakeRepository:
                 if contact is None:  # cannot be: the user-service said it exists
                     raise IdentityUnavailable("the contact is neither found nor created") from None
         if tenant_uid not in contact.tenant_uids:
+            if not allow_link:
+                log.warning(
+                    "contact_link_refused",
+                    reason="scoped_person",
+                    tenant_uid=str(tenant_uid),
+                    user_uid=str(contact.uid),
+                )
+                raise ApiError(
+                    409,
+                    "contact_exists_elsewhere",
+                    "This contact already has an account: only a system event may add it to a "
+                    "customer",
+                )
             if contact.status == "disabled":
                 # CLAUDE.md: a disabled user is left alone. Never given one more tenant.
                 log.warning(
@@ -325,6 +347,13 @@ class IntakeRepository:
                     "This contact's account is disabled: it cannot be added to a new customer",
                 )
             await directory.add_user_to_tenant(contact.uid, tenant_uid)
+            log.info(
+                "tenant_member_linked",
+                user_uid=str(contact.uid),
+                tenant_uid=str(tenant_uid),
+                caller_kind="system",
+                event_ref=event_ref,
+            )
         return contact.uid, False
 
     # ------------------------------------------------------------------ the onboarding

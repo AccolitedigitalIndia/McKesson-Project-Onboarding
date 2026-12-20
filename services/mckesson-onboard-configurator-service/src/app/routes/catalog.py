@@ -113,7 +113,10 @@ def reply(
 async def versions(request: Request, session: Session, uids: str) -> Response:
     """Which workflow, version number and status each version is (a batch)."""
     found = await CatalogRepository(session).versions(_uids(uids) or [])
-    return reply(request, found)
+    # a version's status changes when it is approved or published: ask again before use, except
+    # when every version in the answer is published (its status can no longer change)
+    settled = bool(found) and all(v["status"] == "published" for v in found)
+    return reply(request, found, seconds=MAX_AGE_SECONDS if settled else 0)
 
 
 @router.get("/workflow-versions/{version_uid}")
@@ -122,7 +125,10 @@ async def version(request: Request, session: Session, version_uid: uuid.UUID) ->
     found = await CatalogRepository(session).versions([version_uid])
     if not found:
         raise ApiError(404, "version_not_found", "No such workflow version")
-    return reply(request, found[0])
+    # its status changes on approve and publish: ask again before use unless it is published
+    return reply(
+        request, found[0], seconds=MAX_AGE_SECONDS if found[0]["status"] == "published" else 0
+    )
 
 
 @router.get("/workflow-versions/{version_uid}/snapshot")

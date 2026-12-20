@@ -115,7 +115,7 @@ def build_client(
                 await s.rollback()
                 raise
 
-    async def held(_session: AsyncSession, user_uid: uuid.UUID) -> frozenset[str]:
+    async def held(user_uid: uuid.UUID) -> frozenset[str]:
         return permissions if str(user_uid) == TEST_ACTOR else frozenset()
 
     app.state.permission_loader = held  # the database lookup has its own test (test_permissions)

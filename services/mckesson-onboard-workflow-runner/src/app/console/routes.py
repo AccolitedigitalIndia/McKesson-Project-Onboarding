@@ -71,8 +71,8 @@ async def _visible(repo: ViewRepository, onboarding_id: uuid.UUID, scope: Tenant
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
 
 
-# TODO: route /cases via mckesson-onboard-case-service once it is ready (PR 106 introduces that
-# service); today WFR owns the cases.
+# Note: the runner owns the cases today. If a separate case service takes them over, /cases moves
+# there and this route goes through it.
 @api.get("/cases", response_model=list[WorkflowItem])
 @trusted_service_for(BFF_INTERNAL)
 async def workflows(session: Session, scope: Scope, trashed: bool = False) -> list[WorkflowItem]:

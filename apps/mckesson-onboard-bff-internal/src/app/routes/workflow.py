@@ -41,7 +41,8 @@ import httpx
 from app.deps import Staff
 from authz_core import requires, requires_any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from mckesson_logging import get_logger
+from fastapi.responses import JSONResponse
+from mckesson_logging import REQUEST_ID_HEADER, correlation_headers, error_envelope, get_logger
 
 log = get_logger(__name__)
 
@@ -60,7 +61,9 @@ RETRY_PERMISSIONS = ("task.reassign", "validation.override")
 
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 _TASK_QUERY = {"onboarding_id", "status"}
-_FORWARDED_RESPONSE_HEADERS = ("content-type",)
+# ETag and Cache-Control let a caller revalidate (the configurator-service answers them); the
+# rest of the upstream headers stay behind.
+_FORWARDED_RESPONSE_HEADERS = ("content-type", "etag", "cache-control")
 
 router = APIRouter(prefix="/workflow", tags=["workflow"])
 
@@ -96,12 +99,17 @@ async def _call(
     path: str,
     *,
     route: str,
-    params: dict[str, str] | None = None,
+    params: dict[str, str] | list[tuple[str, str]] | None = None,
     content: bytes | None = None,
     content_type: str | None = None,
+    if_none_match: str | None = None,
     configurator: bool = False,
 ) -> Response:
-    """Call the worker, or (``configurator=True``) the configurator-service, for this person."""
+    """Call the worker, or (``configurator=True``) the configurator-service, for this person.
+
+    ``params`` may repeat a name (a list of pairs). An upstream 5xx never reaches the browser with
+    its own text: the answer keeps the status and carries the standard error envelope and the
+    reference of this request."""
     if configurator:
         base, token = configurator_url(), configurator_token()
         target = "configurator_service"
@@ -109,13 +117,18 @@ async def _call(
         base, token = worker_url(), worker_token()
         target = "workflow_runner"
     if base is None or token is None:
-        log.error(f"{target}_not_configured", url_set=base is not None, token_set=token is not None)
+        log.error(
+            "upstream_not_configured",
+            target=target,
+            url_set=base is not None,
+            token_set=token is not None,
+        )
         raise HTTPException(status_code=503, detail="The workflow service is not configured")
     if not getattr(staff, "user_uid", None):
         # Never call a service without saying who acts: the callee would run as the system user (or
         # refuse). A signed-in staff member always has a user id: this is a bug, not a user error,
         # so it is not caught here: the middleware logs it and answers the standard 500 envelope.
-        log.error(f"{target}_actor_missing", route=route)
+        log.error("upstream_actor_missing", target=target, route=route)
         raise RuntimeError("The acting person could not be determined")
     headers = {
         "x-service-token": token,
@@ -128,6 +141,8 @@ async def _call(
         headers[SCOPE_HEADER] = ",".join(sorted(str(uid) for uid in staff.tenant_uids))
     if content_type:
         headers["content-type"] = content_type
+    if if_none_match:
+        headers["if-none-match"] = if_none_match
     started = time.perf_counter()
     try:
         upstream = await client.request(
@@ -135,7 +150,8 @@ async def _call(
         )
     except httpx.HTTPError as exc:
         log.error(
-            f"{target}_call_failed",
+            "upstream_call_failed",
+            target=target,
             route=route,
             method=method,
             error_type=type(exc).__name__,
@@ -145,12 +161,17 @@ async def _call(
             status_code=502, detail="The workflow service is not reachable"
         ) from None
     log.info(
-        f"{target}_called",
+        "upstream_called",
+        target=target,
         route=route,
         method=method,
         status=upstream.status_code,
         duration_ms=round((time.perf_counter() - started) * 1000),
     )
+    if upstream.status_code >= 500:
+        # The upstream's own text (an exception message, a hint about its internals) stays here.
+        reference = correlation_headers().get(REQUEST_ID_HEADER, "")
+        return JSONResponse(error_envelope(reference), status_code=upstream.status_code)
     out = Response(content=upstream.content, status_code=upstream.status_code)
     for name in _FORWARDED_RESPONSE_HEADERS:
         if (value := upstream.headers.get(name)) is not None:

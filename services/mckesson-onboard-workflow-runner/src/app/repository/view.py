@@ -215,11 +215,13 @@ def _typed(row: Any) -> Any:
     return _json(json_v)
 
 
-def _only(scope: TenantScope | None, alias: str = "c") -> tuple[list[str], dict[str, Any]]:
+def _only(scope: TenantScope, alias: str = "c") -> tuple[list[str], dict[str, Any]]:
     """The WHERE condition (and its parameter) that keeps the cases ``scope`` may see: those the
-    caller's tenants own (ADR-0008, the same rule as the tasks). ``None`` or ``everything``: no
-    condition. An empty scope is ``ANY('{}')``: nothing, never "no filter"."""
-    if scope is None or scope.everything:
+    caller's tenants own (ADR-0008, the same rule as the tasks). ``everything``: no condition. An
+    empty scope is ``ANY('{}')``: nothing, never "no filter". There is no default and no ``None``:
+    a caller that forgets the scope does not run (fail closed); the one reader that needs every
+    case, the evaluator, uses ``workflow_unscoped`` by name."""
+    if scope.everything:
         return [], {}
     return (
         [f"{alias}.owning_tenant_uid = ANY(CAST(:own AS uuid[]))"],
@@ -232,7 +234,7 @@ class ViewRepository:
         self.session = session
 
     async def active_workflows(
-        self, limit: int = 200, *, trashed: bool = False, scope: TenantScope | None = None
+        self, limit: int = 200, *, trashed: bool = False, scope: TenantScope
     ) -> list[WorkflowRow]:
         """The onboardings: the active ones first, then the finished ones (complete, cancelled).
         The ones in the trash are left out unless ``trashed`` is true. With a ``scope`` only the
@@ -251,7 +253,7 @@ class ViewRepository:
         )
         return await self._workflow_rows(list(rows))
 
-    async def visible(self, case_uid: uuid.UUID, scope: TenantScope | None) -> bool:
+    async def visible(self, case_uid: uuid.UUID, scope: TenantScope) -> bool:
         """Whether the case exists and ``scope`` may see it (a case outside it is, to the caller,
         a case that does not exist)."""
         conditions, params = _only(scope)
@@ -286,10 +288,19 @@ class ViewRepository:
             )  # fmt: skip
         return found
 
-    async def workflow(
-        self, case_uid: uuid.UUID, scope: TenantScope | None = None
-    ) -> WorkflowRow | None:
+    async def workflow(self, case_uid: uuid.UUID, scope: TenantScope) -> WorkflowRow | None:
+        """The case as ``scope`` may see it: a case outside the scope is, to the caller, absent."""
         conditions, params = _only(scope)
+        return await self._one_workflow(case_uid, conditions, params)
+
+    async def workflow_unscoped(self, case_uid: uuid.UUID) -> WorkflowRow | None:
+        """The case whoever owns it. For the evaluator and the executor, which act for the system
+        on a case they were handed, never for a caller's request: a route must use ``workflow``."""
+        return await self._one_workflow(case_uid, [], {})
+
+    async def _one_workflow(
+        self, case_uid: uuid.UUID, conditions: list[str], params: dict[str, Any]
+    ) -> WorkflowRow | None:
         row = (
             await self.session.execute(
                 text(_WORKFLOW + "WHERE c.uid = :u" + "".join(f" AND {c}" for c in conditions)),
@@ -477,7 +488,7 @@ class ViewRepository:
                 raise ConfigUnavailable("the configurator does not know a step of the onboarding")
             if info.code not in step_instances:
                 step_instances[info.code] = StepInstance(status, run_no)
-        case = await self.workflow(case_uid)
+        case = await self.workflow_unscoped(case_uid)
         tenant_ids = (
             await TenantIdRepository(self.session).for_tenant(case.tenant_uid) if case else []
         )
@@ -629,7 +640,7 @@ class ViewRepository:
         )
 
     async def outbox_list(
-        self, case_uid: uuid.UUID | None, limit: int = 100, scope: TenantScope | None = None
+        self, case_uid: uuid.UUID | None, limit: int = 100, *, scope: TenantScope
     ) -> list[OutboxListRow]:
         """The latest outbox rows, all or for one onboarding. Like ``outbox``, only the parts of
         the payload that name the action are read (never a context or an input). With a ``scope``
@@ -664,7 +675,7 @@ class ViewRepository:
         ]
 
     async def inbox(
-        self, case_uid: uuid.UUID | None, limit: int = 100, scope: TenantScope | None = None
+        self, case_uid: uuid.UUID | None, limit: int = 100, *, scope: TenantScope
     ) -> list[InboxRow]:
         """The latest events received, all or for one onboarding. With a ``scope`` only those of
         the cases it may see (an event not yet tied to a case is seen only by ``everything``)."""

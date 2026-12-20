@@ -1,6 +1,6 @@
 ---
-description: Review current changes with the react-reviewer, python-reviewer and generic-code-reviewer agents
-argument-hint: "[--full] [--react-only] [--python-only] [--generic-only]"
+description: Review current changes (or a PR) with the project review agents; optional deploy-readiness pass and a fix-and-review loop until only nits are left
+argument-hint: "[--full] [--react-only] [--python-only] [--generic-only] [--pr <n>] [--deploy] [--loop]"
 ---
 
 Review code in this repo using the project's review agents. Arguments: $ARGUMENTS
@@ -13,16 +13,63 @@ Review code in this repo using the project's review agents. Arguments: $ARGUMENT
 | `python-reviewer`       | `apps/bff-*`, `packages/python`, `services`, `scripts` (`.py`, Alembic migrations)                       |
 | `generic-code-reviewer` | Everything changed, language-agnostic: correctness, clarity, security, design (and `infra/`, config, docs) |
 
+## Flags
+
+- `--full`: review the whole codebase, not the diff.
+- `--react-only`, `--python-only`, `--generic-only`: run just that agent.
+- `--pr <n>`: review a pull request: diff `origin/<base>...HEAD` (`gh pr view <n> --json baseRefName`), `git fetch` first so a stale local ref does not widen the diff.
+- `--deploy`: add the deploy-readiness pass (section "Deploy readiness") as one extra `generic-code-reviewer`.
+- `--loop`: after the first report, fix the findings and review again until only nits are left (section "Fix-and-review loop").
+
 ## Steps
 
-1. Run `git status --porcelain` and `git diff HEAD --name-only` to find changed files. If `--full` is given, review the whole codebase instead of the diff. If there are no changes and no `--full`, say so and stop.
+1. Run `git status --porcelain` and `git diff HEAD --name-only` to find changed files (with `--pr`, diff against the PR base instead). If `--full` is given, review the whole codebase instead of the diff. If there are no changes and no `--full`, say so and stop.
 2. Pick agents:
-   - `--react-only`, `--python-only` or `--generic-only` runs just that agent.
    - Otherwise run `generic-code-reviewer` always, `react-reviewer` only if frontend files changed (or `--full`), and `python-reviewer` only if Python files changed (or `--full`).
-3. Launch the chosen agents **in parallel in a single message** with the Agent tool. In each prompt, list the changed files in that agent's scope (or state "full codebase review" for `--full`) and tell it to follow its own instructions and output format, and to check **tenant isolation** (ADR-0008) on every change: any code that lets a user reach another tenant's data is a Blocker.
+   - **Split a big diff.** One reviewer per area reads deeper than one reviewer for everything. For a large Python diff launch several `python-reviewer` agents with disjoint scopes (for example one per service plus one for the shared packages/BFF), and give the generic reviewer the cross-cutting scope (contracts between services, docs, hygiene, header trust, deleted files).
+3. Launch the chosen agents **in parallel in a single message** with the Agent tool. In each prompt list the changed files in that agent's scope (or state "full codebase review" for `--full`), tell it to follow its own instructions and output format, and to check **tenant isolation** (ADR-0008) on every change: any code that lets a user reach another tenant's data is a Blocker. Also put in every prompt:
+   - **Read-only**: do not edit files, do not commit.
+   - **Findings only**, grouped Blockers / Should fix / Nits, each with `file:line`, a concrete failure scenario (inputs/state -> wrong result) and, where possible, the fix; paste-ready markdown; **no "checked and fine" section**; a line cap (about 25-50). If nothing is at Should-fix or above it must say "No Blockers or Should-fix" and list the nits.
+   - **Do not re-run the full suites** (the author runs them once at the end). Lint, typecheck and targeted tests are fine. Say what it ran; if it ran nothing, say so (a read-only report must not claim green checks).
+   - **Databases**: only a throwaway database whose name contains `test`; the password only through an environment variable, never in a file, a command that is logged, or the report; drop it afterwards. Postgres lowercases unquoted names: use lowercase names.
+   - **Round 2+ prompts** name what was just fixed and ask the reviewer to verify those fixes and look for bugs the fixes introduced (races, lock order, retry loops, clocks, stale refs, contracts changed by parallel edits), not only to re-read old ground.
 4. When all agents finish, merge their reports into one summary:
-   - Findings grouped Blockers → Should fix → Nits, each tagged with the agent that raised it and `file:line`.
-   - Duplicate findings merged.
-   - The automated check results (lint, typecheck, tests) from each agent.
+   - Findings grouped Blockers -> Should fix -> Nits, each tagged with the agent that raised it and `file:line`.
+   - Duplicate findings merged. **Verify a claim before acting on it** when two reports disagree or it contradicts what you saw (a reviewer can read a stale ref or miss a file); say so when you decline a finding and why.
+   - The automated check results (lint, typecheck, tests) from each agent, plus what was NOT run.
    - An overall verdict (approve / approve with changes / request changes).
-5. Do not edit any files. Offer to fix findings only after presenting the report.
+   - **Decisions that belong to the user** (a design or policy question, an ADR exception, anything touching secrets or cloud resources) are listed separately with a recommendation; do not decide them silently.
+5. Without `--loop`: do not edit any files. Offer to fix findings only after presenting the report.
+
+## Deploy readiness (`--deploy`)
+
+A separate `generic-code-reviewer`, read-only (no `az`/`kubectl` that changes state, no secret values), whose only goal is that the whole setup deploys without issues. It must cite `file:line` and the failure at deploy time for each finding. Checklist:
+
+1. **Env vars and secrets**: for every service, compare each setting read in code with the Helm values and chart templates (names, required-ness, secret mappings objectName/envName, in-cluster URLs and ports, per-caller token pairs: the key a caller sends must be an entry of the receiver's token map). Unset `ENVIRONMENT` counts as production; dev-only flags must not be set where the service refuses them.
+2. **Build and CI**: new service in `images.json`, the build matrix, path filters, test jobs; Dockerfile (context, shared packages copied, port, user, healthcheck); `EXTRA_RELEASES` of every environment (is the runner deployed anywhere without a service it needs?).
+3. **Helm**: run `helm template` for every values combination the env conf files use (dummy `global.registry`/`imageTag`/ingress hosts) and report render errors; ingress paths and rewrites, probes (the paths exist in the app), NetworkPolicy selectors match pod labels, nothing exposed publicly that should sit behind a BFF.
+4. **Database**: who creates roles/grants, migration jobs and Alembic head (single head), seeds, who applies releases and with which role; claims such as "revoke the grants" must be doable (do per-service roles and URLs exist?).
+5. **Secrets and identity**: Key Vault names in values exist in the documented list; Terraform entries for each environment; service-account and federated-credential names match the chart.
+6. **Order and rollback**: what the *pipeline* really does (parallel vs sequential, what `--wait` checks), what happens on the first deploy when a service starts before its dependency, a rollback of an image that refuses new config, and **when the pipeline runs at all** (which branch is deployed: a PR into another branch deploys nothing). The docs and any "do these first" box must be followable in that real order.
+7. **Other environments**: what dev has that QA/stage/prod lack, stated plainly in the docs.
+
+## Fix-and-review loop (`--loop`)
+
+Repeat until a review round reports no Blockers and no Should-fix (only nits):
+
+1. **Fix in parallel with disjoint ownership.** One fork/agent per area (for example runner, user-service + configurator + BFF, web + api-types, infra + docs). Give each the exact findings, the files it owns and the files it must not touch (other forks edit those at the same time), and tell it: no commit/push/branch switch, never touch files that belong to the user, no secrets or cloud changes, unique throwaway database names per fork, one final check run, and a short final report (what changed per finding, test counts, what was not fixed and why).
+2. **Cross-fork contracts.** When one fork changes a server rule (status codes, required parameters, allowed values) the client fork must follow: say it in both prompts, and in the next review round have the generic reviewer check client against server again.
+3. **Decisions.** A finding that needs a policy decision goes to the user with a recommendation; if the user said to fix everything, apply the recommendation and list it.
+4. **Commit and push** only when the user asked for it (explicit file list, never the user's own uncommitted files, secret scan of the diff first); a push to the PR branch updates the PR. Never force-push, never merge.
+5. **Review again** (section Steps, round 2+ prompts) on the new state. A fix that touched a lock, a retry, a clock or a security rule deserves its own review round.
+6. **Stop** when only nits remain. Then run **every test suite once** on a quiet machine (one fork can do it): unit and integration tests of all projects, lint, typecheck, `helm template`; re-run a failing suite alone to tell a real failure from a load flake. Report a table suite -> passed / failed / skipped, the checks that could not run, and the open decisions and deploy steps for the user.
+
+Typical findings the reviewers keep catching (brief them to look for these):
+
+- Tenant isolation: a new path that reaches another tenant's data, a `scope=None` default that means "no filter" (make scope a required argument), existence oracles for a leaked service key (404/422 differences), a service key that is more powerful than the user it acts for.
+- Authorization: a route with no declaration, a permission cached instead of read per call, a dev bypass that works in a deployed environment (`dev` is deployed).
+- Concurrency: a check then act without a lock (two-person rule, orphan reuse), lock order, `SET LOCAL` timeouts that stay on, read-only routes that take write locks, UPDATE row counts ignored.
+- Retries: an outage counted as an attempt (or never counted), retries without back-off or cap, the 1 h cap measured from the row's age instead of the first failure, permanent errors for transient statuses (408/425/429).
+- Silent drops: `except` that swallows, `.catch(default)` in schemas hiding contract drift, skipped rows in the state used for deciding.
+- Frontend: query keys without the person's identity, module-level mutable state, timers that outlive the page, 401 not sent to sign-in, dedupe keys reused after an unknown outcome, `key={index}` on editable lists, `window.confirm` for destructive actions.
+- Docs and infra: a step that cannot be done in the order written, a claim the pipeline does not implement, a revoke/grant step that needs roles that do not exist, stale names after a rename.

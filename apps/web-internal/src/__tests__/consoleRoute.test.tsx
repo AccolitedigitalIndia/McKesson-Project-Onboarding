@@ -103,6 +103,19 @@ describe("/internal/admin/console", () => {
     ]);
   });
 
+  it("keeps the console's data under the signed-in person's key", async () => {
+    await renderAt("/internal/admin/console");
+
+    expect(queryClient.getQueryData(["wf-console", "sam@example.com", "workflows", false])).toEqual(
+      [],
+    );
+    // Nothing is kept under a key of nobody, or of another person.
+    expect(queryClient.getQueryData(["wf-console", "", "workflows", false])).toBeUndefined();
+    expect(
+      queryClient.getQueryData(["wf-console", "ana@example.com", "workflows", false]),
+    ).toBeUndefined();
+  });
+
   it("does not decide by role label: staff without the permission open the page and the BFF's 403 says no", async () => {
     roles = ["onboarding.specialist"];
     consoleStatus = 403;

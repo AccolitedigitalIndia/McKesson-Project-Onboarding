@@ -9,6 +9,7 @@ import type {
 import { useState } from "react";
 import { useAddMilestone, useCfgPatch, useDeleteMilestone } from "../../lib/wfConsoleApi";
 import { Field, JsonBox, NoteText, jsonText, parseJson, useNote } from "./ConfiguratorParts";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Card, ConsoleButton, DataTable, Muted, Tag, inputClass } from "./consoleParts";
 
 // The three views of the Configurator Engine tab: steps (with their dependencies and actions),
@@ -476,6 +477,7 @@ function MilestoneRow({
   const [label, setLabel] = useState(milestone.label);
   const [position, setPosition] = useState(String(milestone.position));
   const [fact, setFact] = useState(milestone.fact_key);
+  const [confirming, setConfirming] = useState(false);
   return (
     <tr>
       <td className="border-slate-10 border-b px-2 py-1">
@@ -522,17 +524,22 @@ function MilestoneRow({
         >
           Save
         </ConsoleButton>{" "}
-        <ConsoleButton
-          disabled={readOnly || remove.isPending}
-          onClick={() => {
-            if (window.confirm(`Remove the milestone ${milestone.label}?`)) {
-              void run(() => remove.mutateAsync(milestone.id));
-            }
-          }}
-        >
+        <ConsoleButton disabled={readOnly || remove.isPending} onClick={() => setConfirming(true)}>
           Remove
         </ConsoleButton>{" "}
         <NoteText note={note} />
+        {confirming ? (
+          <ConfirmDialog
+            title="Remove this milestone?"
+            message={`Remove the milestone ${milestone.label}? Onboardings that reach it no longer report it.`}
+            confirmLabel="Remove milestone"
+            onCancel={() => setConfirming(false)}
+            onConfirm={() => {
+              setConfirming(false);
+              void run(() => remove.mutateAsync(milestone.id));
+            }}
+          />
+        ) : null}
       </td>
     </tr>
   );

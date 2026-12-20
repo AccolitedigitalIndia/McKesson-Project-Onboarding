@@ -63,7 +63,7 @@ cluster), `services` (which services any release enables, so which images to bui
 1. builds the images of **every** release at the tag (dev: eight, with the staff app and the worker);
 2. checks that **every release renders** before anything changes (CI runs the same check on every pull request);
 3. migrates, then upgrades the main release as before;
-4. upgrades the extra releases, one after the other, at the same tag. A failure here leaves the customer app already
+4. upgrades the extra releases, all at once (in parallel), at the same tag. A failure here leaves the customer app already
    updated, so read the step's log, fix, and run the deploy again.
 
 A manual `image_tag` run needs every release's images to exist at that tag (the "Images exist" step says which are
