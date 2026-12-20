@@ -102,11 +102,14 @@ def is_transient(exc: BaseException) -> bool:
     """True for a failure that a later try can cure: an outage of the user-service or the
     configurator-service, a database connection that dropped or timed out, or a network timeout.
     Anything else (a refused event, bad data, a bug) is permanent for this event."""
-    return (
-        is_outage(exc)
-        or isinstance(exc, (OperationalError, InterfaceError, TimeoutError, ConnectionError))
-        or (isinstance(exc, DBAPIError) and exc.connection_invalidated)
-    )
+    if isinstance(exc, DBAPIError) and exc.connection_invalidated:
+        return True
+    if isinstance(exc, OperationalError):
+        # Only a connection-class failure (SQLSTATE 08 connection, 57P server shutdown) is a
+        # blip: a statement or lock timeout of the event's own SQL would fail again for good.
+        state = str(getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", "") or "")
+        return state[:2] == "08" or state.startswith("57P") or not state
+    return is_outage(exc) or isinstance(exc, (InterfaceError, TimeoutError, ConnectionError))
 
 
 async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID) -> float:
@@ -144,8 +147,9 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
             )
             await session.commit()
         except Exception as exc:
+            transient = is_transient(exc)  # decided before the rollback, which can itself raise
             await session.rollback()
-            if is_transient(exc):
+            if transient:
                 log.warning(
                     "scheduled_event_delivery_retry",
                     scheduled_event_uid=str(uid),

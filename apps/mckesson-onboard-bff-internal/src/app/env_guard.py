@@ -17,6 +17,7 @@ def environment() -> str:
     return (os.getenv("ENVIRONMENT") or "").strip().lower()
 
 
+# Call this at boot (main.py), so a bad setting stops the start-up, not a later request.
 def switch_is_on(name: str) -> bool:
     """True if the switch ``name`` is ``true``. Raises ``RuntimeError`` (the boot stops) when it is
     on outside a test environment."""
