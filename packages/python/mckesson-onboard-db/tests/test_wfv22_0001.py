@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from sqlalchemy import Table
 
 _FILE = (
     Path(__file__).resolve().parents[1]
@@ -46,6 +47,6 @@ def test_the_team_roles_are_listed(name: str) -> None:
 def test_the_model_has_the_one_type_match_check() -> None:
     from mckesson_db.models import UserGroup
 
-    names = {c.name for c in UserGroup.__table__.constraints if c.name}
+    names = {c.name for c in cast(Table, UserGroup.__table__).constraints if c.name}
     assert "user_group_type_role_match_ck" in names
     assert "user_group_type_ck" not in names and "user_group_role_type_ck" not in names
