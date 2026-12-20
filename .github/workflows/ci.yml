@@ -12,7 +12,7 @@ name: ci
 
 on:
   pull_request:
-    branches: [dev, main, qa]
+    branches: [dev, main, qa-release]
   workflow_call:
 
 permissions:

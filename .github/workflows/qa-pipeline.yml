@@ -1,21 +1,21 @@
-# Every push to the `qa` branch (a merged pull request from `dev` into `qa`): build and deploy to the QA environment,
+# Every push to the `qa-release` branch (a merged pull request from `dev` into `qa-release`): build and deploy to the QA environment,
 # check the deployment, and tell the team the result. QA is refreshed as dev is: merge dev into qa and nothing else is done by hand.
 #
-#   - no CI job here: the pull request into `qa` ran ci.yml (required check `pnpm verify`), and its content is dev's, which
+#   - no CI job here: the pull request into `qa-release` ran ci.yml (required check `pnpm verify`), and its content is dev's, which
 #     dev-pipeline.yml already tested
 #   - deploy.yml deploys with rollback_on_failure: a failed deploy or a failed post-deploy check puts every release back to the
 #     revision it had before this run (database migrations are not undone)
 #   - notify posts the result to QA_NOTIFY_WEBHOOK (a repository secret: an incoming webhook that takes {"text": "..."},
 #     as Slack and Teams do); without it the result is only in the run summary
 #
-# Merge the pull request with "Create a merge commit" so that `qa` holds the same files as `dev`. The deploy runs only on the
-# `qa` branch (ALLOWED_REF in environments/qa.conf and the federated credential of id-github-deploy-qa). It is skipped until the
+# Merge the pull request with "Create a merge commit" so that `qa-release` holds the same files as `dev`. The deploy runs only on the
+# `qa-release` branch (ALLOWED_REF in environments/qa.conf and the federated credential of id-github-deploy-qa). It is skipped until the
 # repository variable DEPLOY_QA_ENABLED is "true". See infra/devops/docs/build-deploy-pipeline.md ("QA: promote dev to qa").
 name: qa-pipeline
 
 on:
   push:
-    branches: [qa]
+    branches: [qa-release]
     # Nothing to build or test: documentation, and Terraform (checked by terraform-plan.yml and applied by hand).
     paths-ignore:
       - "**/*.md"
@@ -62,7 +62,7 @@ jobs:
               if [ -n "$TAG" ]; then
                 state="QA deployed $TAG and passed the post-deploy check"
               else
-                state="QA was not deployed for $short (the QA deploy is switched off, or a newer commit on qa deploys instead)"
+                state="QA was not deployed for $short (the QA deploy is switched off, or a newer commit on qa-release deploys instead)"
               fi ;;
             failure)
               case "$ROLLED_BACK" in
