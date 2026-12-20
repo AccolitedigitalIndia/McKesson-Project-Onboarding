@@ -5,9 +5,9 @@ GitHub Actions checks every change and deploys it to AKS. Environments are descr
 
 | Workflow | When | Does |
 | --- | --- | --- |
-| [`ci.yml`](../../../.github/workflows/ci.yml) | every pull request into `dev`, `main` or `qa`; called by `dev-pipeline.yml` | `pnpm verify`: lint, typecheck, tests, migration tests, JS and Python builds |
+| [`ci.yml`](../../../.github/workflows/ci.yml) | every pull request into `dev`, `main` or `qa-release`; called by `dev-pipeline.yml` | `pnpm verify`: lint, typecheck, tests, migration tests, JS and Python builds |
 | [`dev-pipeline.yml`](../../../.github/workflows/dev-pipeline.yml) | every push to `dev` (not docs-only or Terraform-only) | runs `ci.yml`, then, if it passes, `deploy.yml` for **dev** |
-| [`qa-pipeline.yml`](../../../.github/workflows/qa-pipeline.yml) | every push to `qa` (a merged pull request from `dev`) | `deploy.yml` for **qa** with rollback on failure, then posts the result |
+| [`qa-pipeline.yml`](../../../.github/workflows/qa-pipeline.yml) | every push to `qa-release` (a merged pull request from `dev`) | `deploy.yml` for **qa** with rollback on failure, then posts the result |
 | [`deploy.yml`](../../../.github/workflows/deploy.yml) | called by `dev-pipeline.yml` and `qa-pipeline.yml`, or run by hand (Actions tab, "Run workflow") | builds the images and deploys one environment |
 | [`terraform-plan.yml`](../../../.github/workflows/terraform-plan.yml) | pull requests touching `infra/terraform` | fmt, validate, test, tflint, plan (Terraform applies run from a laptop) |
 
@@ -16,7 +16,7 @@ GitHub Actions checks every change and deploys it to AKS. Environments are descr
 | Environment | Deployed | From | Status |
 | --- | --- | --- | --- |
 | dev | automatically on every push to `dev`, after CI passes | `dev` | wired, needs the one-time setup |
-| qa | automatically on every push to `qa`, i.e. when a pull request from `dev` is merged | `qa` | wired, needs the one-time setup (the `qa` branch, its protection, the federated credential) |
+| qa | automatically on every push to `qa-release`, i.e. when a pull request from `dev` is merged | `qa-release` | wired, needs the one-time setup (the `qa-release` branch, its protection, the federated credential) |
 | stage | on purpose, after a reviewed PR from `dev` into `main` | `main` | not built yet (see "Adding stage or prod") |
 | prod | the same | `main` | not built yet |
 
@@ -24,9 +24,9 @@ GitHub Actions checks every change and deploys it to AKS. Environments are descr
 
 QA holds the build somebody chose to promote, and no step after the merge is manual:
 
-1. Open a pull request **from `dev` into `qa`** (`gh pr create --base qa --head dev`). CI (`pnpm verify`) runs on it.
-2. Merge it with **Create a merge commit** (not squash), so `qa` holds the same files as `dev`.
-3. `qa-pipeline.yml` runs: it builds the images from the `qa` commit, pushes them to QA's registry and runs `deploy.yml`
+1. Open a pull request **from `dev` into `qa-release`** (`gh pr create --base qa-release --head dev`). CI (`pnpm verify`) runs on it.
+2. Merge it with **Create a merge commit** (not squash), so `qa-release` holds the same files as `dev`.
+3. `qa-pipeline.yml` runs: it builds the images from the `qa-release` commit, pushes them to QA's registry and runs `deploy.yml`
    for `qa` (migrate, synced secrets, Helm releases, smoke test, rollout check) with `rollback_on_failure`.
 4. **Post-deploy check** (`releases.sh qa post-check`, the `post-deploy-check` skill automated): every deployment rolled
    out, no pod crash-looping or failing to pull, every synced secret has every key, no `IdentityUnavailable` that lasts,
@@ -38,12 +38,14 @@ QA holds the build somebody chose to promote, and no step after the merge is man
    `QA_NOTIFY_WEBHOOK` (an incoming webhook taking `{"text": "..."}`, Slack or Teams); without it the result is only
    in the run summary.
 
-To redeploy a tag already in QA's registry, run `deploy` by hand on branch `qa` with `image_tag` set. A QA deploy from
+To redeploy a tag already in QA's registry, run `deploy` by hand on branch `qa-release` with `image_tag` set. A QA deploy from
 any other branch is refused (`ALLOWED_REF`).
 
-One-time setup for this: create the `qa` branch from `dev`; protect it (pull request required, check `pnpm verify`,
+The branch is `qa-release`, not `qa`: Git cannot hold `qa` next to the existing `qa/test-automation`.
+
+One-time setup for this: create the `qa-release` branch from `dev`; protect it (pull request required, check `pnpm verify`,
 no direct push, no force push, same as `dev`); apply `infra/terraform/envs/qa` layer `30-cluster` so the federated
-credential of `id-github-deploy-qa` trusts `refs/heads/qa` instead of `refs/heads/dev`; set the repository secret
+credential of `id-github-deploy-qa` trusts `refs/heads/qa-release` instead of `refs/heads/dev`; set the repository secret
 `QA_NOTIFY_WEBHOOK`.
 
 ## What `deploy.yml` does
@@ -145,7 +147,7 @@ identity. Instead, each environment has its own Azure identity whose federated c
 | Environment | Subject the identity trusts |
 | --- | --- |
 | dev | `repo:AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083:ref:refs/heads/dev` |
-| qa | `repo:AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083:ref:refs/heads/qa` |
+| qa | `repo:AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083:ref:refs/heads/qa-release` |
 | stage, prod (later) | `repo:AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083:ref:refs/heads/main` |
 
 The repository uses GitHub's immutable subjects (the owner's and repository's numeric ids after `@`), and Entra ID
@@ -153,7 +155,7 @@ matches the subject exactly, so the Terraform setting `github_deploy.repository`
 
 Pull requests (`...:pull_request`) and other branches get no Azure token, even if they edit a workflow, and
 `ALLOWED_REF` in the `.conf` file turns that into a clear error. So **whoever can merge to `dev` can deploy dev, and
-whoever can merge to `qa` can deploy QA**; for prod, who can merge to `main`.
+whoever can merge to `qa-release` can deploy QA**; for prod, who can merge to `main`.
 
 A manual `deploy` run does not run CI first, so it can deploy a commit whose CI failed, and any workflow file on `dev`
 that asks for `id-token: write` can sign in as the identity. **Branch protection on `dev` is therefore a prerequisite
@@ -230,7 +232,7 @@ repository's admin role). Variables, not secrets: these are IDs, and variables s
 
 ### 3. First run
 
-Actions tab > **deploy** > Run workflow > branch `qa`, environment `qa`, `image_tag` empty (afterwards QA is deployed by merging `dev` into `qa`). Watch the three jobs;
+Actions tab > **deploy** > Run workflow > branch `qa-release`, environment `qa`, `image_tag` empty (afterwards QA is deployed by merging `dev` into `qa-release`). Watch the three jobs;
 the run summary lists the images and the Helm history. Then QA runs the head of `dev` with the pipeline's tags.
 
 ### 4. Branch protection (GitHub)
