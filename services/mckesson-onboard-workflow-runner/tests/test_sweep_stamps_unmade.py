@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from app.errors import ApiError
 from app.executor import outbox
 
 
@@ -129,3 +130,44 @@ async def test_a_row_that_made_no_task_is_left_alone_until_the_back_off_has_pass
     await outbox.raise_missing_staff_tasks(sessions_of(third))  # type: ignore[arg-type]
     assert third.selects[0]["skip"] == []
     assert attempts == [stuck, stuck]
+
+
+async def test_a_row_hit_by_an_outage_is_stamped_but_not_backed_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    down, bad = uuid.uuid4(), uuid.uuid4()
+
+    async def fake_raise(session: Any, item: Any, error_type: str) -> bool:
+        if item.uid == down:
+            raise ApiError(503, "identity_unavailable", "user-service is down")
+        raise RuntimeError("bad data")
+
+    monkeypatch.setattr(outbox, "_raise_staff_task", fake_raise)
+    monkeypatch.setattr(outbox, "_sweep_tried", {})
+    session = FakeSession([row(down), row(bad)])
+
+    assert await outbox.raise_missing_staff_tasks(sessions_of(session)) == 0  # type: ignore[arg-type]
+
+    # both go to the back of the line, but only the bad one is left alone for an hour
+    assert set(session.updates[0]["uids"]) == {down, bad}
+    assert set(outbox._sweep_tried) == {bad}
+
+
+async def test_a_failed_commit_backs_nothing_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    stuck = uuid.uuid4()
+
+    async def fake_raise(session: Any, item: Any, error_type: str) -> bool:
+        return False
+
+    class FailingCommit(FakeSession):
+        async def commit(self) -> None:
+            raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(outbox, "_raise_staff_task", fake_raise)
+    monkeypatch.setattr(outbox, "_sweep_tried", {})
+    session = FailingCommit([row(stuck)])
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await outbox.raise_missing_staff_tasks(sessions_of(session))  # type: ignore[arg-type]
+
+    assert outbox._sweep_tried == {}
