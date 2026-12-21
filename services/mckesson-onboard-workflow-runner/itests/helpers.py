@@ -25,16 +25,20 @@ from app.adapters.factory import default_adapters
 from app.callers import BFF_CUSTOMER, BFF_INTERNAL, EVENT_SOURCE, TIMER_LISTENER
 from app.clients import CaseServiceClient, ServiceClients, UserServiceClient
 from app.config import Settings
+from app.config_client import use as use_catalog
 from app.db import get_session
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
+from app.identity import UserServiceClient as IdentityClient
+from app.identity import use as use_identity
 from app.main import create_app
-from app.permissions import ACT, CONFIGURATOR, RETRY, RUNNER, VIEW
+from app.permissions import ACT, RETRY, RUNNER, VIEW
 from app.repository.view import ViewRepository  # noqa: F401
 from app.runtime.actions import ActionFactory
 from app.runtime.claim import pending_events
 from app.runtime.evaluation import evaluate_onboarding
+from testing.fake_configurator_service import FakeConfiguratorService
 
 EMAIL = "dr.patel@example.com"
 
@@ -148,7 +152,7 @@ CALLER_KEYS = {
 SYSTEM_CALLERS = (EVENT_SOURCE, TIMER_LISTENER, BFF_CUSTOMER)  # no person: no actor header
 TEST_ACTOR = "00000000-0000-0000-0002-000000000001"  # the seeded dev user: the person the BFF names
 ALL_PERMISSIONS = frozenset(
-    {*VIEW, *ACT, *RETRY, *CONFIGURATOR, *RUNNER}
+    {*VIEW, *ACT, *RETRY, *RUNNER}
 )  # what the test person holds unless a test says otherwise
 SUPER_SCOPE = "00000000-0000-0000-0000-000000010000"
 
@@ -185,7 +189,7 @@ def build_client(
                 await s.rollback()
                 raise
 
-    async def held(_session: AsyncSession, user_uid: uuid.UUID) -> frozenset[str]:
+    async def held(user_uid: uuid.UUID) -> frozenset[str]:
         return permissions if str(user_uid) in {TEST_ACTOR, *also_permitted} else frozenset()
 
     app.state.permission_loader = held  # the database lookup has its own test (test_permissions)
@@ -218,10 +222,23 @@ async def committed_change(engine: AsyncEngine, do: str, undo: str) -> AsyncIter
 @pytest_asyncio.fixture
 async def db(published: AsyncEngine, services: object) -> AsyncIterator[AsyncConnection]:
     """One connection in a transaction that is rolled back at the end of the test. What the
-    services commit meanwhile (the tenant, the case, its records) is removed after it."""
+    services commit meanwhile (the tenant, the case, its records) is removed after it.
+
+    People and tenants are the real user-service's (the runner's identity client points at it);
+    the workflow definition comes from the configurator-service's stand-in, which answers from this
+    connection (see ``testing.fake_configurator_service``)."""
     async with published.connect() as conn:
         outer = await conn.begin()
+        use_identity(
+            IdentityClient.from_config(
+                base_url=SERVICE_SETTINGS["user_service_url"],
+                service_token=SERVICE_SETTINGS["user_service_token"],
+            )
+        )
+        use_catalog(FakeConfiguratorService(conn))
         yield conn
+        use_identity(None)
+        use_catalog(None)
         if outer.is_active:
             await outer.rollback()
     await clean(published)

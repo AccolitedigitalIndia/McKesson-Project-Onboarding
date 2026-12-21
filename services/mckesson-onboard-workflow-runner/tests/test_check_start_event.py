@@ -144,7 +144,9 @@ async def test_the_runner_stops_at_the_action_that_ignores_the_event() -> None:
     repo = Repo()
     repo.clients = FakeRepo(EXISTING).clients  # case-service knows the opportunity
     factory.clients = repo.clients
-    c = await run_prerequisites(repo, DEFINITION, start(), factory)  # type: ignore[arg-type]
+    c = await run_prerequisites(  # type: ignore[arg-type]
+        repo, DEFINITION, start(), factory, caller_kind="system"
+    )
     assert c.ignored_reason == "existing_customer" and not Later.ran
 
 

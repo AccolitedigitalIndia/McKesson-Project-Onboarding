@@ -34,7 +34,7 @@ from mckesson_logging import get_logger
 
 from app.clients import ServiceUnavailable
 from app.errors import ApiError
-from app.repository.intake import Definition, IntakeRepository
+from app.repository.intake import CallerKind, Definition, IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.prerequisites import run_prerequisites
 from app.schemas import EventIn
@@ -76,6 +76,7 @@ async def accept_event(
     *,
     commit: bool = True,
     description: str | None = None,
+    caller_kind: CallerKind,
 ) -> Accepted:
     began = time.monotonic()
     definition = await repo.definition(event.event_type)
@@ -115,7 +116,7 @@ async def accept_event(
         return Accepted(existing, True, known_case, False, known_tenant)
 
     try:
-        ctx = await run_prerequisites(repo, definition, event, factory)
+        ctx = await run_prerequisites(repo, definition, event, factory, caller_kind=caller_kind)
     except ApiError as exc:
         log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
         raise
@@ -154,6 +155,8 @@ async def accept_event(
         await repo.session.commit()  # a caller that passes commit=False saves it with its own work
 
     if ctx.created:
+        # tenant_created / user_created say what THIS try made in the user-service. A retry of an
+        # event whose earlier try failed after those calls reports False: they were made by then.
         log.info(
             "onboarding_started",
             onboarding_case_uid=str(ctx.case_uid),

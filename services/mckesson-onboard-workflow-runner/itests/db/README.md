@@ -32,6 +32,12 @@ together. A frozen folder and an applied revision are never edited.
 
 Cases keep the version they started on in both. Flow v2.1 is `WFR_0001_release_onboarding_v2_1`.
 
+Releases so far: `WFR_0001` (version 1, flow v2.1), `WFR_0002` (version 2), `WFR_0003` (deletes version 1), `WFR_0004` (version 3,
+flow v2.1 Steps 4-7) and `WFR_0005` (**version 4, flow v2.2**: per-team intake, team review with mock DocuSign signing,
+steps S01-S03, S31-S32, S41-S48, then S05 order block and S06 first order; replaces version 3; chains after `WFV22_0001`).
+The seed in `v2/` builds version 4. The product decisions of the dev merge (v2.2 replaces dev's S04 Documents and S05 team review) are
+in the PR description; versions 1 to 3 are frozen releases.
+
 **Deleting the version a release replaced.** `--replaces K` only retires version K: its row and snapshot stay. `WFR_0003`
 (`delete_previous_workflow_version`) goes one step further for `onboarding_v2` version 1 (the one `WFR_0002` retired): it deletes
 the version and everything it owns (steps, actions, dependencies, facts, milestones, pinned rules and SLA targets). It deletes only

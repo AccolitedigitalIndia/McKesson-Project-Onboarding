@@ -36,6 +36,7 @@ export const API_PATHS = {
   // Administrators only: roles, who holds them, and the staff list (a pass-through to the user-service).
   adminAccessRoles: "/api/admin/access/auth-groups",
   adminAccessAssignments: "/api/admin/access/user-groups",
+  adminAccessPermissions: "/api/admin/access/auth-permissions",
   adminAccessStaff: "/api/admin/access/users",
   // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
   staffAccess: "/api/access",
@@ -118,3 +119,41 @@ export function buildPath(path: string, params: Record<string, string>): string 
   }
   return result;
 }
+
+// The Workflow Test Console (staff app, Admin section). Every call goes to bff-internal's
+// `/wfr/**` proxy, which adds the token and the tenant scope: the browser sends neither.
+// The proxy answers 404 where the console is switched off.
+const WF_CONSOLE_BASE = "/wfr";
+export const WF_CONSOLE_PATHS = {
+  cases: `${WF_CONSOLE_BASE}/cases`,
+  caseDetail: `${WF_CONSOLE_BASE}/cases/:id`,
+  caseTrash: `${WF_CONSOLE_BASE}/cases/:id/trash`,
+  caseRestore: `${WF_CONSOLE_BASE}/cases/:id/restore`,
+  caseMoveTime: `${WF_CONSOLE_BASE}/cases/:id/move-time`,
+  startOptions: `${WF_CONSOLE_BASE}/start-options`,
+  salesforceId: `${WF_CONSOLE_BASE}/salesforce-id`,
+  customerName: `${WF_CONSOLE_BASE}/customer-name`,
+  tenantCode: `${WF_CONSOLE_BASE}/tenant-code`,
+  inbox: `${WF_CONSOLE_BASE}/inbox`,
+  outbox: `${WF_CONSOLE_BASE}/outbox`,
+  tasks: `${WF_CONSOLE_BASE}/tasks`,
+  taskApprove: `${WF_CONSOLE_BASE}/tasks/:id/approve`,
+  events: `${WF_CONSOLE_BASE}/events`,
+  documentsUpload: `${WF_CONSOLE_BASE}/documents/upload`,
+  milestones: `${WF_CONSOLE_BASE}/onboardings/:id/milestones`,
+  staff: `${WF_CONSOLE_BASE}/staff`,
+  outboxRetry: `${WF_CONSOLE_BASE}/outbox/:id/retry`,
+  // The Configurator Engine tab (the engine's /configurator routes need configurator.access).
+  cfgWorkflows: `${WF_CONSOLE_BASE}/configurator/workflows`,
+  cfgVersion: `${WF_CONSOLE_BASE}/configurator/versions/:id`,
+  cfgDraft: `${WF_CONSOLE_BASE}/configurator/workflows/:key/draft`,
+  cfgValidate: `${WF_CONSOLE_BASE}/configurator/versions/:id/validate`,
+  cfgApprove: `${WF_CONSOLE_BASE}/configurator/versions/:id/approve`,
+  cfgPublish: `${WF_CONSOLE_BASE}/configurator/versions/:id/publish`,
+  cfgVersionMilestones: `${WF_CONSOLE_BASE}/configurator/versions/:id/milestones`,
+  cfgStep: `${WF_CONSOLE_BASE}/configurator/steps/:id`,
+  cfgDependency: `${WF_CONSOLE_BASE}/configurator/dependencies/:id`,
+  cfgAction: `${WF_CONSOLE_BASE}/configurator/actions/:id`,
+  cfgFact: `${WF_CONSOLE_BASE}/configurator/facts/:id`,
+  cfgMilestone: `${WF_CONSOLE_BASE}/configurator/milestones/:id`,
+} as const;

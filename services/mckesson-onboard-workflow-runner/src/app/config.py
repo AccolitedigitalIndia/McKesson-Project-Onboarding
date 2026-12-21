@@ -19,7 +19,7 @@ from app.ingest.settings import runner_url
 from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
 
 MIN_TOKEN_LENGTH = 24
-# Where the Workflow Runner (the test page) may be switched on: where no real customer is.
+# Where the Workflow Test Console (the test page) may be switched on: where no real customer is.
 RUNNER_ENVIRONMENTS = ("local", "dev", "qa")
 DEFAULT_MAX_PAYLOAD_BYTES = 1_000_000
 DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
@@ -83,10 +83,10 @@ class Settings:
     # a hint and can be lost (a restart, a dropped connection), so this is what guarantees an event
     # is found.
     fallback_scan_seconds: float = DEFAULT_FALLBACK_SCAN_SECONDS
-    # The Workflow Runner (/wf-runner) and its read APIs. For local development and testing only: it
-    # shows onboardings and lets a person fire events. Off by default; never switch it on where real
-    # customers are.
-    test_ui_enabled: bool = False
+    # The Workflow Test Console's read APIs (/cases, /inbox, ...). For local development and
+    # testing only: it shows onboardings and lets a person fire events. Off by default; never
+    # switch it on where real customers are.
+    console_api_enabled: bool = False
     # FastAPI's own /docs, /redoc and /openapi.json are open to anyone: off unless asked for.
     enable_docs: bool = False
     # A send that runs longer is a failed attempt. The row's claim lasts twice this, or a slow send
@@ -116,6 +116,20 @@ class Settings:
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
     rules_mode: str = "off"
+    # The user-service, which owns tenants, users, roles and permissions (``onboard.*``): the runner
+    # reads and writes them through its HTTP API, never in the database (it has no access to the
+    # ``onboard`` schema). Empty when Settings is built by hand
+    # (a test that brings its own ``IdentityDirectory``); get_settings() always sets both.
+    user_service_url: str = ""
+    user_service_token: str = field(default="", repr=False)
+    user_service_timeout_seconds: float = 5.0
+    # The configurator-service, which owns the ``config`` schema (the workflow definition and the
+    # catalogues): the runner reads it through the service's read API, never in the database (it
+    # has no access to the ``config`` schema). Empty when Settings is built by hand (a test that
+    # brings its own ``ConfigCatalog``); get_settings() always sets both.
+    configurator_service_url: str = ""
+    configurator_service_token: str = field(default="", repr=False)
+    configurator_service_timeout_seconds: float = 5.0
     # The invitation service (``invite_user``): where it is, the key it admits this service with
     # (its INTERNAL_API_KEY), and how long one call may take. Unset: the invitation is the mock
     # (or, in ``manual`` mode, a task for a person). Both are set together or neither.
@@ -160,8 +174,6 @@ class Settings:
     # all four, so a deployed runner never starts without them.
     case_service_url: str = ""
     case_service_token: str = ""
-    user_service_url: str = ""
-    user_service_token: str = ""
     # How long one call to either service may take. Intake makes the calls while it holds a database
     # connection (and, for a start event, the opportunity lock), so a service that never answers
     # holds them for this long, per call. Short on purpose: the sender and the Kafka ingest retry a
@@ -390,15 +402,46 @@ def get_settings() -> Settings:
         raise RuntimeError(
             f"EXECUTOR_SEND_TIMEOUT_SECONDS must be at most {MAX_SEND_TIMEOUT_SECONDS}"
         )
-    test_ui = os.environ.get("WORKER_TEST_UI", "false").strip().lower() == "true"
+    user_service_url = os.environ.get("USER_SERVICE_URL", "").strip().rstrip("/")
+    user_service_token = os.environ.get("USER_SERVICE_TOKEN", "").strip()
+    if not user_service_url:
+        raise RuntimeError(
+            "USER_SERVICE_URL is required: the customer tenant and its contact are made through "
+            "the user-service"
+        )
+    if len(user_service_token) < MIN_TOKEN_LENGTH:
+        raise RuntimeError(
+            f"USER_SERVICE_TOKEN is required (at least {MIN_TOKEN_LENGTH} characters): the "
+            "runner's own key in the user-service's USER_SERVICE_TOKENS (caller 'workflow-runner')"
+        )
+    configurator_url = os.environ.get("CONFIGURATOR_SERVICE_URL", "").strip().rstrip("/")
+    configurator_token = os.environ.get("CONFIGURATOR_SERVICE_TOKEN", "").strip()
+    if not configurator_url:
+        raise RuntimeError(
+            "CONFIGURATOR_SERVICE_URL is required: the workflow definition and the catalogues "
+            "are read from the configurator-service"
+        )
+    if len(configurator_token) < MIN_TOKEN_LENGTH:
+        raise RuntimeError(
+            f"CONFIGURATOR_SERVICE_TOKEN is required (at least {MIN_TOKEN_LENGTH} characters): "
+            "the runner's own key in the configurator-service's CONFIGURATOR_SERVICE_TOKENS "
+            "(caller 'workflow-runner')"
+        )
+    if os.environ.get("WORKER_TEST_UI", "").strip().lower() == "true":
+        raise RuntimeError(
+            "WORKER_TEST_UI is no longer read: the page is gone and the switch was renamed to "
+            "WORKER_CONSOLE_API (the Workflow Test Console is in web-internal)"
+        )
+    console_api = os.environ.get("WORKER_CONSOLE_API", "false").strip().lower() == "true"
     # The Runner lets a person fire events and answer tasks: only where no real customer is. An
     # unset ENVIRONMENT counts as production (ADR-0007), like the other services. "dev" is the
     # shared development and QA environments (test data only); stage, uat and prod are never listed.
-    if test_ui and os.environ.get("ENVIRONMENT", "").strip().lower() not in RUNNER_ENVIRONMENTS:
+    environment = os.environ.get("ENVIRONMENT", "").strip().lower()
+    if console_api and environment not in RUNNER_ENVIRONMENTS:
         raise RuntimeError(
-            "WORKER_TEST_UI=true is allowed only with ENVIRONMENT="
+            "WORKER_CONSOLE_API=true is allowed only with ENVIRONMENT="
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
-            "the Workflow Runner must never run where real customers are"
+            "the Workflow Test Console must never run where real customers are"
         )
     npi = _npi_settings()
     _check_npi_budget(npi, send_timeout)
@@ -422,7 +465,6 @@ def get_settings() -> Settings:
                 f"{removed}=true: the loop was removed; set WORKER_ENGINE=temporal instead"
             )
     case_service = _service("CASE_SERVICE_URL", "CASE_SERVICE_TOKEN")
-    user_service = _service("USER_SERVICE_URL", "USER_SERVICE_TOKEN")
     on_temporal = engine == "temporal" or _flag("WORKER_TEMPORAL_ENABLED")
     carrier = _choice("WORKER_TIMER_CARRIER", "none", ("none", "servicebus"))
     sb_namespace = os.environ.get("WORKER_SERVICEBUS_NAMESPACE", "").strip() or None
@@ -475,8 +517,6 @@ def get_settings() -> Settings:
         service_tokens=tokens,
         case_service_url=case_service[0],
         case_service_token=case_service[1],
-        user_service_url=user_service[0],
-        user_service_token=user_service[1],
         service_timeout_seconds=_seconds(
             "SERVICE_TIMEOUT_SECONDS", DEFAULT_SERVICE_TIMEOUT_SECONDS
         ),
@@ -488,7 +528,7 @@ def get_settings() -> Settings:
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",
-        test_ui_enabled=test_ui,
+        console_api_enabled=console_api,
         executor_send_timeout_seconds=send_timeout,
         lookup_timeout_seconds=lookup_timeout,
         orphan_case_age_seconds=_seconds(
@@ -501,6 +541,12 @@ def get_settings() -> Settings:
         timer_republish_on_start=republish,
         adapters_mode=adapters,
         rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        user_service_url=user_service_url,
+        user_service_token=user_service_token,
+        user_service_timeout_seconds=_seconds("USER_SERVICE_TIMEOUT_SECONDS", 5.0),
+        configurator_service_url=configurator_url,
+        configurator_service_token=configurator_token,
+        configurator_service_timeout_seconds=_seconds("CONFIGURATOR_SERVICE_TIMEOUT_SECONDS", 5.0),
         invitation_service_url=invitation_url,
         invitation_service_api_key=invitation_key,
         invitation_service_timeout_seconds=invitation_timeout,

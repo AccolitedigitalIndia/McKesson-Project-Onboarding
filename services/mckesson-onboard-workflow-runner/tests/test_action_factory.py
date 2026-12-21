@@ -43,6 +43,7 @@ WRITTEN = {
     EventActionType.RECORD_VALUE_CHECK,
     EventActionType.RESTART_STEP,
     EventActionType.ASSIGN_OWNER,
+    EventActionType.COMPLETE_TASKS,
 }
 # create_user, create_account and add_external_ref moved to case-service and user-service: the
 # runner no longer has a class for them (their rows are disabled in the release)
@@ -89,6 +90,7 @@ _VALID: dict[EventActionType, dict[str, Any]] = {
     EventActionType.RECORD_IDENTIFIER: {"types": ["hin"]},
     EventActionType.RECORD_DOCUMENT: {"mode": "uploaded"},
     EventActionType.RECORD_VALUE_CHECK: {},
+    EventActionType.COMPLETE_TASKS: {"step": "S09", "title": "Sign"},
 }
 
 
@@ -232,7 +234,7 @@ async def run(
     rows: list[ConfiguredAction], factory: ActionFactory, existing: CaseRef | None = None
 ) -> Context:
     repo = cast(IntakeRepository, FakeRepo(rows, existing))
-    return await run_prerequisites(repo, DEFINITION, event(), factory)
+    return await run_prerequisites(repo, DEFINITION, event(), factory, caller_kind="system")
 
 
 class Order(ActionExecutor):

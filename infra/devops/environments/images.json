@@ -61,5 +61,11 @@
     "dockerfile": "services/mckesson-onboard-workflow-runner/Dockerfile",
     "context": ".",
     "service": "workflow-runner"
+  },
+  {
+    "image": "configurator-service",
+    "dockerfile": "services/mckesson-onboard-configurator-service/Dockerfile",
+    "context": ".",
+    "service": "configurator-service"
   }
 ]

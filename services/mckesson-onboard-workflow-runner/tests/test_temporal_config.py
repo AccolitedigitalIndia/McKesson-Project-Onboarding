@@ -67,7 +67,7 @@ def test_service_addresses_and_keys_are_checked_at_start_up(
         get_settings()
     monkeypatch.setenv("CASE_SERVICE_URL", "http://case-service:8006")
     monkeypatch.setenv("USER_SERVICE_TOKEN", "short")
-    with pytest.raises(RuntimeError, match="USER_SERVICE_TOKEN must be at least"):
+    with pytest.raises(RuntimeError, match="USER_SERVICE_TOKEN is required"):
         get_settings()
     monkeypatch.setenv("USER_SERVICE_TOKEN", "user-service-key-0123456789-abcdef")
     assert get_settings().case_service_url == "http://case-service:8006"

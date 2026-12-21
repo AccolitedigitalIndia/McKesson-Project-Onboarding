@@ -54,6 +54,9 @@ class EventActionType(StrEnum):
     RECORD_VALUE_CHECK = "record_value_check"
     RESTART_STEP = "restart_step"  # a new run of a step, so its actions run again
     ASSIGN_OWNER = "assign_owner"  # the person who owns the case (a team lead assigns a specialist)
+    COMPLETE_TASKS = (
+        "complete_tasks"  # closes a step's open tasks once their documents are in order
+    )
 
 
 class TenantIdType(StrEnum):

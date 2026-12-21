@@ -1,4 +1,4 @@
-"""Which actions involve a mock: so the Workflow Runner can highlight them.
+"""Which actions involve a mock: so the Workflow Test Console can highlight them.
 
 An action involves a mock when what it does is **not real yet**:
 

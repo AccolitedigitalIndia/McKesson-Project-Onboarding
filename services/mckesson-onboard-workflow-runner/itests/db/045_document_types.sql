@@ -2,6 +2,8 @@
 --   * The first 8 are the choices of the outcome required_documents in the Rules Editor POC catalog.
 --   * manufacturer_response and declaration_form are named by the stage-catalog facts and steps.
 --   * The last four are the credit categories the Baseline Brief names (profit and loss, insurance, AR aging, voided check).
+-- The last four (ACH form, GPO enrollment form, Merck and Pfizer declarations) are the documents the customer signs in flow v2.2 (Step 4, DocuSign):
+-- DocuSign confirms the signature, so no team owns them.
 -- owner_role: the team that decides whether a document of the type is valid (Step 4). PLACEHOLDER until the document
 -- catalogue (open item Q3, Connor) says: the five of the full intake set are owned here, the rest by nobody.
 -- Which documents credit requires for which case is not supplied; the rule credit_submission_complete says so.
@@ -21,7 +23,11 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'profit_and_loss', 'Profit and loss statement', NULL),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'insurance_certificate', 'Insurance certificate', NULL),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ar_aging', 'Accounts receivable aging', NULL),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'voided_check', 'Voided check', NULL)
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'voided_check', 'Voided check', NULL),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ach_form', 'ACH authorisation form', NULL),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'gpo_enrollment_form', 'GPO enrollment form', NULL),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'declaration_merck', 'Manufacturer declaration: Merck', NULL),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'declaration_pfizer', 'Manufacturer declaration: Pfizer', NULL)
 ON CONFLICT (type_key) DO UPDATE SET
   name = EXCLUDED.name,
   owner_role = EXCLUDED.owner_role,

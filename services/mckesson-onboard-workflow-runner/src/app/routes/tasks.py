@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.base import ADAPTER_ROLE, AdapterContext
 from app.adapters.factory import default_adapters
 from app.callers import BFF_INTERNAL
-from app.clients import ServiceClients
+from app.clients import ServiceClients, ServiceUnavailable
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
@@ -288,7 +288,9 @@ async def approve_task(
     # who approved: the signed-in person, never what the body says (the local Runner has none)
     approver = person.name if person is not None and person.name else body.actor
     repo = TaskRepository(session)
-    task = await repo.get(task_id, lock=True)
+    # Everything that asks another service (who holds the owner's role, the viewer's roles) is
+    # checked on an unlocked read; the row is locked only afterwards, to close the task once.
+    task = await repo.get(task_id)
     viewer = await build_viewer(session, person, scope)
     if (
         task is None
@@ -322,11 +324,14 @@ async def approve_task(
             # user-service answers, the same as when the assignment itself runs
             clients: ServiceClients = request.app.state.service_clients
             owner_uid = body.owner_user_uid
-            staff = (
-                await clients.users.staff_in_tenant(task.owning_tenant_uid, owner_uid)
-                if owner_uid is not None
-                else None
-            )
+            try:
+                staff = (
+                    await clients.users.staff_in_tenant(task.owning_tenant_uid, owner_uid)
+                    if owner_uid is not None
+                    else None
+                )
+            except ServiceUnavailable as exc:  # the user-service is away: 503, the person retries
+                raise exc.to_api_error() from None
             if staff is None or not staff.may_own(str(chosen["owner_role"])):
                 log.warning(
                     "owner_refused",
@@ -347,6 +352,15 @@ async def approve_task(
             )
     elif body.answer is not None:
         raise ApiError(422, "answer_not_expected", "This task has no answers to choose from")
+    # Now the row is locked (the step's name is asked for before the lock, in ``get``) and the
+    # state read again: two approvals at once close the task once, the second one is a 409. The
+    # completion event below still makes calls (the user-service for the contact) inside this
+    # transaction: they belong to the event's own actions and cannot be moved out of it.
+    locked = await repo.get(task_id, lock=True)
+    if locked is None or locked.status not in OPEN_STATUSES:
+        raise ApiError(
+            409, "task_not_open", f"The task is already {locked.status if locked else 'gone'}"
+        )
     await repo.complete(
         task_id, str(chosen["status"]) if chosen else OUTCOME_APPROVED, approver, body.note
     )
@@ -394,6 +408,7 @@ async def approve_task(
                 values=values,
             ),
             factory,
+            caller_kind="scoped_person",
         )
         event = EventAccepted(
             inbox_uid=accepted.inbox_uid,
@@ -479,8 +494,8 @@ async def assign_task(
     target = body.assigned_user_uid
     if target is not None:
         case_scope = TenantScope(everything=False, tenant_uids=frozenset({task.owning_tenant_uid}))
-        if not await StaffRepository(session).holds(
-            target, specialist_role(department), case_scope
+        if not await StaffRepository().holds(
+            target, specialist_role(department), case_scope, fresh=True
         ):
             raise ApiError(
                 422,

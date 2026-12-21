@@ -41,7 +41,12 @@ INTERNAL = {
     "technology.team_lead",
     "customer_success.team_lead",
 }
-EXTERNAL = {"primary", "secondary"}
+EXTERNAL = {
+    "primary",
+    "secondary",
+    "external.licensing_compliance",  # WFV22_0001
+    "external.accounts_payable",  # WFV22_0001
+}
 REMOVED = ("onboarding.reviewer", "onboarding.viewer")
 
 

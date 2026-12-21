@@ -4,7 +4,8 @@ Routes call this class, never the repository. Logging lives here, not in the rep
 structured event per successful write, with ids and field names (never values) and the
 ``duration_ms`` of the database call. Database rules surface as ``IntegrityError`` and are mapped
 to HTTP errors by the routes, because that mapping is HTTP-specific. Reads are covered by the
-per-request line the correlation middleware writes.
+per-request line the correlation middleware writes; the workflow runner's reads (``role_members``,
+``is_staff_of_tenant``) add one line with counts, never names.
 """
 
 from __future__ import annotations
@@ -59,12 +60,14 @@ class AccessService:
             )
         return row
 
-    async def delete_permission(self, uid: uuid.UUID) -> bool:
+    async def deactivate_permission(self, uid: uuid.UUID, actor: uuid.UUID | None) -> bool:
         watch = Stopwatch()
-        deleted = await self._repo.delete_permission(uid)
-        if deleted:
-            log.info("permission_deleted", permission_uid=uid, duration_ms=watch.ms)
-        return deleted
+        done = await self._repo.deactivate_permission(uid, actor)
+        if done:
+            log.info(
+                "permission_deactivated", permission_uid=uid, actor_uid=actor, duration_ms=watch.ms
+            )
+        return done
 
     # --- groups (roles) ----------------------------------------------------------------------
 
@@ -103,12 +106,12 @@ class AccessService:
             )
         return row
 
-    async def delete_group(self, uid: uuid.UUID) -> bool:
+    async def deactivate_group(self, uid: uuid.UUID, actor: uuid.UUID | None) -> bool:
         watch = Stopwatch()
-        deleted = await self._repo.delete_group(uid)
-        if deleted:
-            log.info("group_deleted", group_uid=uid, duration_ms=watch.ms)
-        return deleted
+        done = await self._repo.deactivate_group(uid, actor)
+        if done:
+            log.info("group_deactivated", group_uid=uid, actor_uid=actor, duration_ms=watch.ms)
+        return done
 
     # --- group <-> permission ----------------------------------------------------------------
 
@@ -145,12 +148,14 @@ class AccessService:
             )
         return row
 
-    async def remove_group_permission(self, uid: uuid.UUID, permission_uid: uuid.UUID) -> bool:
+    async def remove_group_permission(
+        self, uid: uuid.UUID, permission_uid: uuid.UUID, actor: uuid.UUID | None
+    ) -> bool:
         watch = Stopwatch()
-        removed = await self._repo.remove_group_permission(uid, permission_uid)
+        removed = await self._repo.remove_group_permission(uid, permission_uid, actor)
         if removed:
             log.info(
-                "group_permission_removed",
+                "group_permission_deactivated",
                 group_uid=uid,
                 permission_uid=permission_uid,
                 duration_ms=watch.ms,
@@ -200,11 +205,11 @@ class AccessService:
 
     async def revoke(self, uid: uuid.UUID, actor: uuid.UUID | None) -> bool:
         watch = Stopwatch()
-        revoked = await self._repo.revoke(uid)  # one statement; the ids come back with it
+        revoked = await self._repo.revoke(uid, actor)  # one statement; the ids come back with it
         if revoked is None:
             return False
         log.info(
-            "role_revoked",
+            "role_assignment_deactivated",
             user_uid=revoked.user_uid,
             group_uid=revoked.group_uid,
             tenant_uid=revoked.tenant_uid,
@@ -214,6 +219,35 @@ class AccessService:
         return True
 
     # --- effective access --------------------------------------------------------------------
+
+    async def role_types(self, role: str) -> set[RoleType]:
+        return await self._repo.role_types(role)
+
+    async def role_members(
+        self, role: str, tenant_uids: list[uuid.UUID] | None
+    ) -> list[tuple[uuid.UUID, str]]:
+        watch = Stopwatch()
+        rows = await self._repo.role_members(role, tenant_uids)
+        log.info(
+            "role_members_listed",
+            role=role,
+            tenant_count=None if tenant_uids is None else len(tenant_uids),
+            returned=len(rows),
+            duration_ms=watch.ms,
+        )
+        return rows
+
+    async def is_staff_of_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+        watch = Stopwatch()
+        eligible = await self._repo.is_staff_of_tenant(user_uid, tenant_uid)
+        log.debug(
+            "staff_check_done",
+            user_uid=user_uid,
+            tenant_uid=tenant_uid,
+            eligible=eligible,
+            duration_ms=watch.ms,
+        )
+        return eligible
 
     async def access(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID | None

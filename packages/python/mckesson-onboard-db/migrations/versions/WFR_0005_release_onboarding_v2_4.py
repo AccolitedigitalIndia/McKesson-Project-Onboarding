@@ -1,11 +1,11 @@
 # ruff: noqa: E501
 """Database migration (Alembic), not a test: releases onboarding_v2 version 4.
 
-MPL-1061 AC12 and MPL-1083 AC5-AC6: Sales review lookups, plain contact email check before release, case owner through the services (on top of dev's v2_2)
+Flow v2.2 Steps 1-4: per-team intake, team review, DocuSign signing; order block and first order renumbered S05 and S06
 
 Loads the frozen scripts of ``migrations/releases/onboarding_v2_4/`` (reference data that is missing, never
 overwritten; the workflow) and publishes version 4, which becomes the
-current one; every older version stays published. Cases keep the version they started on.
+current one; version 3 is retired (its snapshot stays as a retired row). Cases keep the version they started on.
 
 Statements that change rows that may already exist (each is limited as shown):
 
@@ -19,7 +19,6 @@ Statements that change rows that may already exist (each is limited as shown):
 * 100_workflow_v2.sql: DELETE FROM config.dependency_fact: only a draft workflow version (the database refuses changes to a published one)
 * 100_workflow_v2.sql: DELETE FROM config.dependency: only a draft workflow version (the database refuses changes to a published one)
 * 100_workflow_v2.sql: DELETE FROM config.workflow_step_action: only a draft workflow version (the database refuses changes to a published one)
-* 100_workflow_v2.sql: UPDATE config.workflow_step: only a draft workflow version (the database refuses changes to a published one)
 
 Applied only when ``APPLY_WORKFLOW_RELEASES`` is true (the migrate Job sets it); otherwise it logs
 ``workflow_release_skipped`` and records the revision without loading anything. To load it later:
@@ -27,10 +26,15 @@ Applied only when ``APPLY_WORKFLOW_RELEASES`` is true (the migrate Job sets it);
 flag. Skipped when the version is already published or retired, and when no active internal user holds the
 ``portal.admin`` role (the approver): it then logs an error (``workflow_release_skipped ... reason=no_approver``)
 and records itself, so create the first administrator and use the retry Job (``infra/devops/jobs/workflow-release-retry.yaml``)
-to load it. The downgrade does nothing: a published version cannot be withdrawn.
+to load it (a retry re-runs only this revision: an earlier release skipped for the same reason needs its own retry).
+A draft with this version number made by a person is never loaded into: ``reason=draft_not_ours``. To go on,
+delete that draft, or renumber it (the Configurator makes the next draft the next number), then run the retry Job. The
+check runs under the workflow's row lock (``FOR UPDATE``, the lock the Configurator takes before it numbers a draft), so a
+draft cannot appear between the check and the load.
+The downgrade does nothing: a published version cannot be withdrawn.
 
 Revision ID: WFR_0005
-Revises: WFE_0011
+Revises: WFV22_0001
 """
 
 from __future__ import annotations
@@ -43,7 +47,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "WFR_0005"
-down_revision = "WFE_0011"
+down_revision = "WFV22_0001"
 branch_labels = None
 depends_on = None
 
@@ -52,7 +56,7 @@ log = logging.getLogger("alembic.runtime.migration")
 _RELEASE = "onboarding_v2_4"
 _WORKFLOW_KEY = "onboarding_v2"
 _VERSION_NO = 4
-_REPLACES = None  # the version retired by this release, or None
+_REPLACES = 3  # the version retired by this release, or None
 _SYSTEM_USER = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 _MCKESSON_TENANT = "00000000-0000-0000-0000-000000010000"
 _PS_TENANT = "00000000-0000-0000-0000-000000020000"
@@ -122,18 +126,34 @@ def _restore_system_user(bind: sa.engine.Connection) -> None:
 
 def upgrade() -> None:
     if os.getenv("APPLY_WORKFLOW_RELEASES", "").strip().lower() not in ("1", "true", "yes"):
-        log.warning(
-            "workflow_release_skipped release=%s reason=APPLY_WORKFLOW_RELEASES_not_true", _RELEASE
-        )
+        log.warning("workflow_release_skipped release=%s reason=APPLY_WORKFLOW_RELEASES_not_true", _RELEASE)
         return
     bind = op.get_bind()
-    state = bind.execute(
+    # The workflow's row, the lock the Configurator takes before it numbers a new draft: nobody can add a version with this
+    # number between the check below and the load. Held until the migration's transaction ends.
+    # migrations/env.py sets lock_timeout for the whole run (MIGRATION_LOCK_TIMEOUT_SECONDS, default 120): a lock someone
+    # else holds fails the deploy with an error and does not hang it. The load blocks drafting in the Configurator
+    # (409 draft_busy) only for its own few seconds.
+    bind.execute(sa.text("SELECT w.uid FROM config.workflow w WHERE w.workflow_key = :k FOR UPDATE"), {"k": _WORKFLOW_KEY})
+    existing = bind.execute(
         sa.text(
-            "SELECT v.status FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid "
+            "SELECT v.status, v.created_by FROM config.workflow_version v JOIN config.workflow w ON w.uid = v.workflow_uid "
             "WHERE w.workflow_key = :k AND v.version_no = :n"
         ),
         {"k": _WORKFLOW_KEY, "n": _VERSION_NO},
-    ).scalar_one_or_none()
+    ).first()
+    state = existing[0] if existing is not None else None
+    if existing is not None and state == "draft" and str(existing[1]) != _SYSTEM_USER:
+        # A person (the Configurator) already made a draft with this number: loading the release into it would
+        # overwrite their work and publish it. The revision records itself; nothing is loaded.
+        log.error(
+            "workflow_release_skipped release=%s reason=draft_not_ours workflow=%s version=%s "
+            "remedy=delete_or_renumber_the_draft_then_run_the_retry_job",
+            _RELEASE,
+            _WORKFLOW_KEY,
+            _VERSION_NO,
+        )
+        return
     if state in ("published", "retired"):
         log.warning(
             "workflow_release_skipped release=%s reason=already_%s workflow=%s version=%s",
@@ -145,10 +165,10 @@ def upgrade() -> None:
         return
 
     # An existing admin (role portal.admin) approves the version: no user is created. The earliest active
-    # one, so the same person is chosen on every run. None -> the migration fails and nothing is recorded.
+    # one, so the same person is chosen on every run. None -> the release is skipped: the error below is logged, nothing is loaded, and the revision still records itself (run-job.sh warns; the retry Job loads it).
     approver = bind.execute(
         sa.text(
-            'SELECT u.uid FROM onboard."user" u JOIN onboard.user_group ug ON ug.user_uid = u.uid '
+            "SELECT u.uid FROM onboard.\"user\" u JOIN onboard.user_group ug ON ug.user_uid = u.uid "
             "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
             "WHERE g.group_name = 'portal.admin' AND u.user_type = 'internal' AND u.status = 'active' "
             "ORDER BY u.created_at, u.uid LIMIT 1"
@@ -160,7 +180,7 @@ def upgrade() -> None:
         # it as a warning) and infra/devops/jobs/workflow-release-retry.yaml loads the release once an admin exists.
         log.error(
             "workflow_release_skipped release=%s reason=no_approver workflow=%s version=%s "
-            "retry_from=WFE_0011",
+            "retry_from=WFV22_0001",
             _RELEASE,
             _WORKFLOW_KEY,
             _VERSION_NO,

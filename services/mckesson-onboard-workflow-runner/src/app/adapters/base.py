@@ -48,7 +48,7 @@ Outcome = Literal[
 
 # Who the human tasks that stand in for an outside system are for (see ``HumanTask``): whoever
 # plays the system's part in a test. This is not a role of ``onboard.auth_group``: nobody holds it,
-# so no person's list has these tasks, and only the Workflow Runner shows them (as "Needs your
+# so no person's list has these tasks, and only the Workflow Test Console shows them (as "Needs your
 # choice"). Nothing in a workflow definition sends work to it. In production the system answers
 # and none exist.
 ADAPTER_ROLE, ADAPTER_USER_TYPE = "simulated_systems", "internal"
@@ -171,7 +171,7 @@ class AdapterOperation(ABC):
     inputs_model: ClassVar[type[BaseModel]]
     response_event: ClassVar[str | None] = None
     result_field: ClassVar[str | None] = None
-    # True until the operation is real: it is simulated, so the Workflow Runner highlights it. An
+    # True until the operation is real: it is simulated, so the Test Console highlights it. An
     # operation that writes real records (S01's ``onboard.*``) sets it False. A new operation is
     # a mock until someone says otherwise.
     mock: ClassVar[bool] = True

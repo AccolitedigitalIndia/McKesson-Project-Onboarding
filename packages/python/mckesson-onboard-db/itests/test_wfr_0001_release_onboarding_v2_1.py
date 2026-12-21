@@ -10,7 +10,6 @@ database and rebuilds it afterwards.
 from __future__ import annotations
 
 import importlib.util
-import os
 import re
 import shutil
 from pathlib import Path
@@ -322,15 +321,14 @@ def _run_revision(sync_conn: Connection, revision_file: Path) -> None:
 async def _release_v2(
     engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, replaces: int | None
 ) -> list[tuple[object, ...]]:
-    # The schema the local scripts need (the owner of a document type, the start event gate). The
-    # releases on the way (WFR_0002 publishes version 2, WFR_0003 deletes version 1) are not what
-    # this test is about: they are passed over with the flag off, recorded and loading nothing.
-    flag = os.environ.pop("APPLY_WORKFLOW_RELEASES", None)
-    try:
-        alembic("upgrade", "WFE_0011")
-    finally:
-        if flag is not None:
-            os.environ["APPLY_WORKFLOW_RELEASES"] = flag
+    # The schema the local scripts need: the draft is the newest flow (it uses `complete_tasks`, which
+    # WFV22_0001 adds to the action check, and the start event gate of WFE_0011), so go to WFE_0011, the
+    # last revision before the releases that follow. The flag is off meanwhile, so WFR_0002 to WFR_0006
+    # load nothing; the generated release below is the only one that does.
+    monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+    alembic("upgrade", "WFE_0011")
+    monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+
     migrations = tmp_path / "migrations"
     (migrations / "versions").mkdir(parents=True)
     _, revision_file = wr.generate(

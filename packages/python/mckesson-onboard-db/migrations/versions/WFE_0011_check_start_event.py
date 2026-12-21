@@ -22,22 +22,22 @@ a database that ran WFR_0001 holds them at positions 3 to 7, enabled. They are p
 disabled, where a fresh load of the release puts them, so they never run beside S01's service calls.
 Both states end the same.
 
-There is no WFE_0010 (an earlier version of this change had one and it was dropped).
+WFE_0010 is task_for_user (not related to this change).
 
 Revision ID: WFE_0011
-Revises: WFR_0004
+Revises: SOFTDEL_0001
 """
 
 from alembic import op
 
 revision = "WFE_0011"
-down_revision = "TASK_0004"
+down_revision = "SOFTDEL_0001"
 branch_labels = None
 depends_on = None
 
 SYSTEM = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 START_EVENT = "salesforce.opportunity.secure_voc"
-_OLD = "'create_tenant', 'create_onboarding', 'create_user', 'create_account', 'record_values', 'record_decision', 'record_document', 'add_external_ref', 'record_identifier', 'record_value_check', 'restart_step', 'assign_owner'"
+_OLD = "'create_tenant', 'create_onboarding', 'create_user', 'create_account', 'record_values', 'record_decision', 'record_document', 'add_external_ref', 'record_identifier', 'record_value_check', 'restart_step', 'assign_owner', 'complete_tasks'"
 _NEW = _OLD + ", 'check_start_event'"
 # The rows the start event used to make the records itself (S01 does it through the services now)
 _CREATION_ROWS = (

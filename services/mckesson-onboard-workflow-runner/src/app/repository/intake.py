@@ -7,11 +7,13 @@ value: the callers log ids and counts only.
 from __future__ import annotations
 
 import json
+import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SYSTEM_USER_UID
 from mckesson_logging import get_logger
@@ -20,19 +22,100 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels import INBOX_CHANNEL
+from app.config_client import current as current_catalog
 from app.errors import ApiError
+from app.identity import IdentityUnavailable, UserDirectory
+from app.identity import current as current_identity
+
+log = get_logger(__name__)
 
 log = get_logger(__name__)
 
 SYSTEM = str(SYSTEM_USER_UID)
 # How long a second start event for the same opportunity waits for the first (see lock_opportunity)
 OPPORTUNITY_LOCK_WAIT_MS = 10_000
+
+
+def contact_link_refused(**fields: Any) -> ApiError:
+    """The one refusal of a person's event that would add an existing contact to a customer (409
+    ``contact_exists_elsewhere``), logged as ``contact_link_refused`` with ids only. The message
+    names neither the contact nor any other tenant. It does tell the caller that the address has an
+    account: a deliberate exception to ADR-0008 (like ``salesforce_id_check``), because the Start
+    tab of limited-scope staff cannot work without that answer."""
+    log.warning("contact_link_refused", **fields)
+    return ApiError(
+        409,
+        "contact_exists_elsewhere",
+        "This contact already has an account: only a system event may add it to a customer",
+    )
+
+
 # The step that invites the customer's primary contact and waits for the sign-in: the one place
 # that names it. A bounced invitation only matters to a case whose instance of this step is started.
 INVITATION_STEP_CODE = "S02"
 # TODO: phase 1 has one internal tenant that works every case, Provider Solutions. Take the owner
 # from a rule (the customer type, a queue) once another internal group takes cases (ADR-0008).
-OWNING_TENANT = str(PROVIDER_SOLUTIONS_TENANT_UID)
+OWNING_TENANT_UID = PROVIDER_SOLUTIONS_TENANT_UID
+OWNING_TENANT = str(OWNING_TENANT_UID)
+
+# Who posted an event: "system" (Salesforce, the executor's own re-run, a schedule), "super_tenant"
+# (a person who sees every tenant) or "scoped_person" (a signed-in person whose scope is LIMITED,
+# forwarded by a BFF). A typed value, so a misspelt kind cannot silently count as a system caller.
+CallerKind = Literal["system", "super_tenant", "scoped_person"]
+
+# A case that is not closed: the ones whose owner matters (cancelled and complete are history).
+_OPEN_CASE = "status IN ('active', 'on_hold', 'postponed')"
+
+
+# The most checks of one pass that may fail in a row, and the most time one pass may take, before it
+# stops asking: with the user-service slow or down, N pairs would cost N times the client timeout
+# (and retries) and hold up the inbox bridge's loop for all of it. The pairs not asked are asked
+# again on the next pass.
+OWNER_CHECK_MAX_CONSECUTIVE_FAILURES = 3
+OWNER_CHECK_BUDGET_SECONDS = 20.0
+
+
+async def unqualified_pairs(
+    identity: UserDirectory,
+    pairs: Sequence[tuple[uuid.UUID, uuid.UUID]],
+    *,
+    max_consecutive_failures: int = OWNER_CHECK_MAX_CONSECUTIVE_FAILURES,
+    budget_seconds: float = OWNER_CHECK_BUDGET_SECONDS,
+) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """The (owner, tenant) pairs whose owner may no longer own a case of that tenant: the
+    user-service's staff check, the rule ``assign_owner`` applies, so a case is never given to
+    someone it would at once be taken from. A pair the user-service cannot answer for is kept
+    (no answer is never "no longer qualifies") and a lone failure does not stop the rest. After
+    ``max_consecutive_failures`` failures in a row (the service is down) or ``budget_seconds`` of
+    checking, the pass stops: the remaining pairs are kept too and asked again on the next pass.
+    One summary warning per call counts the pairs left unanswered."""
+    lost: list[tuple[uuid.UUID, uuid.UUID]] = []
+    answered = 0
+    failures_in_a_row = 0
+    stopped = ""
+    began = time.monotonic()
+    for owner, tenant in pairs:
+        if failures_in_a_row >= max_consecutive_failures:
+            stopped = "service_down"
+            break
+        if time.monotonic() - began >= budget_seconds:
+            stopped = "budget_spent"
+            break
+        try:
+            if not await identity.is_staff_of_tenant(owner, tenant):
+                lost.append((owner, tenant))
+            answered += 1
+            failures_in_a_row = 0
+        except IdentityUnavailable:
+            failures_in_a_row += 1
+    if answered < len(pairs):
+        log.warning(
+            "owner_checks_failed",
+            unanswered=len(pairs) - answered,
+            checked=len(pairs),
+            stopped=stopped or "none",
+        )
+    return lost
 
 
 @dataclass(frozen=True)
@@ -62,6 +145,15 @@ class CaseRef:
 
     uid: uuid.UUID
     tenant_uid: uuid.UUID
+
+
+@dataclass(frozen=True)
+class ReleasedCase:
+    """An open case whose owner lost access: it has no owner now, so it is the Team Lead's."""
+
+    case_uid: uuid.UUID
+    former_owner_uid: uuid.UUID
+    tenant_uid: uuid.UUID  # the internal tenant that works the case (``owning_tenant_uid``)
 
 
 @dataclass(frozen=True)
@@ -113,50 +205,49 @@ def coerce(data_type: str, value: Any) -> tuple[str, Any] | None:
 
 
 class IntakeRepository:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, identity: UserDirectory | None = None) -> None:
         self.session = session
+        self._identity = identity
+
+    @property
+    def identity(self) -> UserDirectory:
+        """Who makes the customer tenant and its contact: the user-service (``app.identity``)."""
+        return self._identity if self._identity is not None else current_identity()
 
     # ------------------------------------------------------------------ config
+    # The definition of the workflow and the catalogues are the configurator-service's
+    # (``app.config_client``): the runner reads no ``config.*`` table.
     async def definition(self, event_type: str) -> Definition | None:
-        row = (
-            await self.session.execute(
-                text(
-                    "SELECT uid, event_type, source_system, statuses, description "
-                    "FROM config.event_definition WHERE event_type = :t"
-                ),
-                {"t": event_type},
-            )
-        ).first()
-        if row is None:
+        found = await current_catalog().event_definition(event_type)
+        if found is None:
             return None
-        return Definition(row[0], row[1], row[2], list(row[3]) if row[3] else None, row[4])
+        return Definition(
+            found.uid, found.event_type, found.source_system, found.statuses, found.description
+        )
 
     async def prerequisite_actions(self, definition_uid: uuid.UUID) -> list[ConfiguredAction]:
-        """What to do before passing this event on, in order. Only enabled, approved rows count:
-        ``enabled`` is the kill switch, and a draft is not run."""
-        rows = await self.session.execute(
-            text(
-                "SELECT position, action_type, params FROM config.event_prerequisite_action "
-                "WHERE event_definition_uid = :d AND enabled "
-                "AND status IN ('approved', 'published') ORDER BY position"
-            ),
-            {"d": definition_uid},
-        )
-        return [
-            ConfiguredAction(r[0], r[1], r[2] if isinstance(r[2], dict) else json.loads(r[2]))
-            for r in rows
-        ]
+        """What to do before passing this event on, in order. Only enabled, approved rows count
+        (the configurator-service answers only those): ``enabled`` is the kill switch, and a draft
+        is not run."""
+        found = await current_catalog().event_definition_by_uid(definition_uid)
+        if found is None:
+            return []
+        return [ConfiguredAction(a.position, a.action_type, a.params) for a in found.actions]
 
     async def data_fields(self, keys: list[str]) -> dict[str, DataField]:
         if not keys:
             return {}
-        found = await self.session.execute(
-            text(
-                "SELECT field_key, uid, data_type FROM config.data_field WHERE field_key = ANY(:k)"
-            ),
-            {"k": keys},
-        )
-        return {r[0]: DataField(r[1], r[2]) for r in found}
+        found = await current_catalog().data_fields_by_key(keys)
+        return {key: DataField(f.uid, f.data_type) for key, f in found.items()}
+
+    async def _version_of(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+        """The workflow version the onboarding is pinned to."""
+        return (
+            await self.session.execute(
+                text("SELECT workflow_version_uid FROM runtime.onboarding_case WHERE uid = :c"),
+                {"c": case_uid},
+            )
+        ).scalar_one_or_none()
 
     # ------------------------------------------------------------------ inbox
     async def insert_inbox(
@@ -267,59 +358,37 @@ class IntakeRepository:
         )
         return result.first() is not None
 
-    async def bounced_contacts(
-        self, limit: int, after: tuple[datetime, uuid.UUID] | None = None
-    ) -> list[tuple[uuid.UUID, str, datetime]]:
-        """The contacts whose invitation bounce is on record and not cleared by a later send:
-        (user, Okta event id, when it bounced), oldest first. A person who has been sent a new
-        invitation since (the BFF's record is cleared then) is not listed. ``after`` is the
-        (bounced at, user) of the last contact of the page before: the next page starts past it,
-        so a long list is read to its end and a pass never re-reads the same oldest ones."""
-        keyset = "AND (a.invitation_bounced_at, a.user_uid) > (:at, :uid) " if after else ""
-        params: dict[str, object] = {"n": limit}
-        if after:
-            params.update(at=after[0], uid=after[1])
-        found = await self.session.execute(
-            text(
-                "SELECT a.user_uid, a.invitation_bounce_event_id, a.invitation_bounced_at "
-                "FROM onboard.user_addon_info a "
-                "WHERE a.invitation_bounced_at IS NOT NULL "
-                "AND a.invitation_bounce_event_id IS NOT NULL "
-                "AND (a.invitation_bounce_cleared_at IS NULL "
-                "OR a.invitation_bounce_cleared_at < a.invitation_bounced_at) "
-                f"{keyset}"
-                "ORDER BY a.invitation_bounced_at, a.user_uid LIMIT :n"
-            ),
-            params,
-        )
-        return [(r[0], str(r[1]), r[2]) for r in found]
-
     async def cases_awaiting_invitation(
-        self, user_uid: uuid.UUID, occurred_at: datetime | None = None
+        self, tenant_uids: Sequence[uuid.UUID], occurred_at: datetime | None = None
     ) -> list[uuid.UUID]:
-        """The cases that wait on this person's invitation: a tenant the person belongs to, where
-        they are the primary contact, and the invitation step is started (so the customer has not
-        signed in: that ends the step). A held case counts (its events wait for the resume); a
-        cancelled or finished one does not. A bounce is about an address, so every such case is
-        affected. Nothing records which invitation went to which case: this is the inference.
-        ``occurred_at``, when given, drops a case whose current run of the step began after the
-        bounce (a late hook for an address that has been corrected since)."""
+        """The cases that wait on a primary contact's invitation: one of the tenants the contact
+        belongs to (the user-service says which, and that the person is the primary contact), where
+        the invitation step is started (so the customer has not signed in: that ends the step). A
+        held case counts (its events wait for the resume); a cancelled or finished one does not. A
+        bounce is about an address, so every such case is affected. Nothing records which
+        invitation went to which case: this is the inference. ``occurred_at``, when given, drops a
+        case whose current run of the step began after the bounce (a late hook for an address that
+        has been corrected since)."""
+        if not tenant_uids:
+            return []
         found = await self.session.execute(
             text(
-                "SELECT DISTINCT c.uid FROM runtime.onboarding_case c "
-                "JOIN onboard.user_tenant ut ON ut.tenant_uid = c.tenant_uid AND ut.user_uid = :u "
-                "JOIN onboard.user_addon_info a ON a.user_uid = ut.user_uid AND a.is_primary "
+                "SELECT c.uid, i.workflow_step_uid FROM runtime.onboarding_case c "
                 "JOIN runtime.workflow_step_instance i ON i.onboarding_case_uid = c.uid "
-                "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
-                "WHERE c.status IN ('active', 'on_hold') AND s.code = :step "
+                "WHERE c.tenant_uid = ANY(CAST(:t AS uuid[])) "
+                "AND c.status IN ('active', 'on_hold') "
                 "AND i.status = 'started' "
                 "AND (CAST(:at AS timestamptz) IS NULL "
                 "OR i.started_at <= CAST(:at AS timestamptz)) "
                 "ORDER BY c.uid"
             ),
-            {"u": user_uid, "step": INVITATION_STEP_CODE, "at": occurred_at},
+            {"t": list(tenant_uids), "at": occurred_at},
         )
-        return [row[0] for row in found]
+        rows = found.all()
+        steps = await current_catalog().steps({r[1] for r in rows})
+        return sorted(
+            {r[0] for r in rows if r[1] in steps and steps[r[1]].code == INVITATION_STEP_CODE}
+        )
 
     async def mark_inbox_ignored(self, inbox_uid: uuid.UUID, reason: str) -> None:
         """The event is kept but nothing will be done for it: the consumer claims only ``new``."""
@@ -422,15 +491,30 @@ class IntakeRepository:
         back to ``started`` with the next ``run_no``. The actions it plans from now on carry that
         number in their key, so they are queued again. False if the step has not run yet (there
         is nothing to restart: it will start by itself)."""
+        version = await self._version_of(case.uid)
+        step = (
+            next(
+                (
+                    s
+                    for s in await current_catalog().steps_of_version(version)
+                    if s.code == step_code
+                ),
+                None,
+            )
+            if version is not None
+            else None
+        )
+        if step is None:
+            return False
         made = await self.session.execute(
             text(
                 "UPDATE runtime.workflow_step_instance i SET run_no = i.run_no + 1, "
                 "status = 'started', done_at = NULL, satisfied = false, waiting_on = '{}', "
-                "started_at = now(), updated_by = :sys FROM config.workflow_step s "
-                "WHERE s.uid = i.workflow_step_uid AND i.onboarding_case_uid = :c "
-                "AND s.code = :code AND i.scope = 'onboarding' RETURNING i.uid"
+                "started_at = now(), updated_by = :sys "
+                "WHERE i.workflow_step_uid = :step AND i.onboarding_case_uid = :c "
+                "AND i.scope = 'onboarding' RETURNING i.uid"
             ),
-            {"sys": SYSTEM, "c": case.uid, "code": step_code},
+            {"sys": SYSTEM, "c": case.uid, "step": step.uid},
         )
         instance = made.first()
         if instance is None:
@@ -460,16 +544,60 @@ class IntakeRepository:
         """Make the current values of these onboarding-level fields no longer current, so the
         facts that read them are false again (a rerun of a lookup). The versions stay as history.
         Returns how many values were cleared."""
+        fields = await current_catalog().data_fields_by_key(field_keys)
         cleared = await self.session.execute(
             text(
                 "UPDATE runtime.onboarding_case_value v SET is_current = false, updated_by = :sys "
-                "FROM config.data_field f WHERE f.uid = v.data_field_uid AND f.field_key = ANY(:k) "
+                "WHERE v.data_field_uid = ANY(:f) "
                 "AND v.onboarding_case_uid = :c AND v.is_current "
                 "AND v.onboarding_case_account_uid IS NULL RETURNING v.uid"
             ),
-            {"sys": SYSTEM, "c": case.uid, "k": field_keys},
+            {"sys": SYSTEM, "c": case.uid, "f": [f.uid for f in fields.values()]},
         )
         return len(cleared.all())
+
+    async def owner_case_pairs(self) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """The distinct (owner, tenant) pairs of the open cases that have an owner."""
+        found = await self.session.execute(
+            text(
+                "SELECT DISTINCT owner_user_uid, owning_tenant_uid "
+                "FROM runtime.onboarding_case "
+                "WHERE owner_user_uid IS NOT NULL AND owning_tenant_uid IS NOT NULL "
+                f"AND {_OPEN_CASE}"
+            )
+        )
+        return [(r[0], r[1]) for r in found.all()]
+
+    async def release_owners(
+        self, pairs: Sequence[tuple[uuid.UUID, uuid.UUID]]
+    ) -> list[ReleasedCase]:
+        """Take the open cases of each (owner, tenant) pair: they have no owner now, so they are
+        the Team Lead's. A case given to someone else since the pair was read keeps its new owner
+        (the owner is matched again here). The staff check is not repeated here: an owner who was
+        enabled again between the check and this update still loses the cases, and the Team Lead
+        names the owner again (a rare, harmless race that keeps the update to one statement).
+        Returns what was released, by case. Does not commit."""
+        released: list[ReleasedCase] = []
+        for owner, tenant in pairs:
+            rows = await self.session.execute(
+                text(
+                    "UPDATE runtime.onboarding_case SET owner_user_uid = NULL, "
+                    "updated_by = :sys, updated_at = now() "
+                    "WHERE owner_user_uid = :o AND owning_tenant_uid = :t "
+                    f"AND {_OPEN_CASE} RETURNING uid"
+                ),
+                {"sys": SYSTEM, "o": owner, "t": tenant},
+            )
+            released.extend(ReleasedCase(r[0], owner, tenant) for r in rows)
+        return sorted(released, key=lambda c: c.case_uid)
+
+    async def release_unqualified_owners(self) -> list[ReleasedCase]:
+        """Take every open case from an owner who no longer may own it (AC8), in one session:
+        read the pairs, check them (``unqualified_pairs``), release the ones that fail. The
+        bridge does the same in three steps so that no database session is held open while the
+        user-service answers (``runtime/owner_release.py``). Does not commit."""
+        pairs = await self.owner_case_pairs()
+        return await self.release_owners(await unqualified_pairs(self.identity, pairs))
 
     async def record_value(
         self,
@@ -554,26 +682,24 @@ class IntakeRepository:
 
         False if the onboarding has no value for that field.
         """
+        fields = await current_catalog().data_fields_by_key([field_key])
+        if field_key not in fields:
+            return False
         found = (
             await self.session.execute(
                 text(
                     "UPDATE runtime.onboarding_case_value v SET validation_status = :s, "
-                    "updated_by = :sys FROM config.data_field f "
-                    "WHERE f.uid = v.data_field_uid AND f.field_key = :k "
+                    "updated_by = :sys WHERE v.data_field_uid = :f "
                     "AND v.onboarding_case_uid = :c AND v.onboarding_case_account_uid IS NULL "
                     "AND v.is_current RETURNING v.uid"
                 ),
-                {"s": status, "k": field_key, "c": case.uid, "sys": SYSTEM},
+                {"s": status, "f": fields[field_key].uid, "c": case.uid, "sys": SYSTEM},
             )
         ).first()
         return found is not None
 
     async def reason_code_exists(self, scope: str, code_key: str) -> bool:
-        found = await self.session.execute(
-            text("SELECT 1 FROM config.reason_code WHERE scope = :s AND code_key = :k"),
-            {"s": scope, "k": code_key},
-        )
-        return found.first() is not None
+        return await current_catalog().reason_code_uid(scope, code_key) is not None
 
     async def record_decision(
         self,

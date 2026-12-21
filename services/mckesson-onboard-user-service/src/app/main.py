@@ -66,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.router.dependencies.append(Depends(build_interceptor(app, resolved)))
     app.include_router(users.router)
     app.include_router(tenants.router)
+    app.include_router(tenants.case_router)
     for router in access.routers:
         app.include_router(router)
 

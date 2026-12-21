@@ -13,9 +13,10 @@ from collections.abc import AsyncIterator, Callable
 import httpx
 import pytest
 import pytest_asyncio
+from workflow_engine import step2_settings as step2
 
-from app import step2_settings as step2
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -63,7 +64,7 @@ async def contact(world: World, request: pytest.FixtureRequest) -> AsyncIterator
 
 def services_for(handler: Callable[[httpx.Request], httpx.Response]) -> ExecutorServices:
     return ExecutorServices(
-        adapters=default_adapters("off"),
+        adapters=default_adapters("off", ServiceClients.unconnected()),
         invitations=InvitationClient(
             "http://invitations.test",
             "secret-key-0123456789",
@@ -227,7 +228,9 @@ async def test_a_tenant_with_no_primary_contact_is_a_permanent_failure(world: Wo
 async def test_with_no_service_configured_the_invitation_is_still_the_mock(world: World) -> None:
     case = await world.case()
     uid = await invite_row(world, case)
-    await run(world, ExecutorServices(adapters=default_adapters("off")))
+    await run(
+        world, ExecutorServices(adapters=default_adapters("off", ServiceClients.unconnected()))
+    )
     assert (await row(world, uid))["status"] == "done"
     assert [e for e in await events(world, case) if e[0] == SENT] == [(SENT, None)]
 

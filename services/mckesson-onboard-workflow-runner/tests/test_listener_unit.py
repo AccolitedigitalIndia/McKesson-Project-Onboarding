@@ -19,6 +19,16 @@ from app.schemas import Contact, EventIn, Subject, TenantIn
 from app.tenant_code import tenant_code_for
 from testing.support import SERVICES
 
+
+@pytest.fixture(autouse=True)
+def _user_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    """get_settings() needs the user-service address and the runner's key."""
+    monkeypatch.setenv("USER_SERVICE_URL", "http://user-service:8003/")
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "u" * 24)
+    monkeypatch.setenv("CONFIGURATOR_SERVICE_URL", "http://configurator-service:8010/")
+    monkeypatch.setenv("CONFIGURATOR_SERVICE_TOKEN", "c" * 24)
+
+
 TOKEN = "t" * 24
 TOKENS = '{"event-source": "' + TOKEN + '"}'
 CASE = str(uuid.uuid4())
@@ -170,12 +180,24 @@ def test_the_runner_is_refused_unless_the_environment_is_local_dev_or_qa(
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
     monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
-    monkeypatch.setenv("WORKER_TEST_UI", "true")
+    monkeypatch.setenv("WORKER_CONSOLE_API", "true")
     if environment is None:
         monkeypatch.delenv("ENVIRONMENT", raising=False)
     else:
         monkeypatch.setenv("ENVIRONMENT", environment)
     with pytest.raises(RuntimeError, match="ENVIRONMENT=local"):
+        get_settings()
+
+
+def test_the_old_switch_name_is_noticed_not_silently_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    # the OLD name is set on purpose: the point of the test is that it is refused, not ignored
+    monkeypatch.setenv("WORKER_TEST_UI", "true")
+    with pytest.raises(RuntimeError, match="WORKER_CONSOLE_API"):
         get_settings()
 
 
@@ -185,12 +207,12 @@ def test_the_runner_starts_in_local_dev_and_qa_and_is_off_otherwise(
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
     monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
-    monkeypatch.setenv("WORKER_TEST_UI", "true")
+    monkeypatch.setenv("WORKER_CONSOLE_API", "true")
     monkeypatch.setenv("ENVIRONMENT", environment)
-    assert get_settings().test_ui_enabled is True
-    monkeypatch.delenv("WORKER_TEST_UI")
+    assert get_settings().console_api_enabled is True
+    monkeypatch.delenv("WORKER_CONSOLE_API")
     monkeypatch.delenv("ENVIRONMENT")
-    assert get_settings().test_ui_enabled is False
+    assert get_settings().console_api_enabled is False
 
 
 @pytest.mark.parametrize(
@@ -210,6 +232,35 @@ def test_the_service_keys_are_one_per_known_caller_and_long_enough(
     monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", raw)
     with pytest.raises(RuntimeError, match=message):
         get_settings()
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        ("USER_SERVICE_URL", "", "USER_SERVICE_URL is required"),
+        ("USER_SERVICE_TOKEN", "", "USER_SERVICE_TOKEN is required"),
+        ("USER_SERVICE_TOKEN", "short", "at least 24"),
+    ],
+)
+def test_the_user_service_address_and_key_are_required(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str, message: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
+    monkeypatch.setenv(name, value)
+    with pytest.raises(RuntimeError, match=message):
+        get_settings()
+
+
+def test_the_user_service_settings_are_read_and_the_key_is_not_in_the_repr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
+    settings = get_settings()
+    assert settings.user_service_url == "http://user-service:8003"  # no trailing slash
+    assert settings.user_service_token == "u" * 24
+    assert "u" * 24 not in repr(settings)
 
 
 def test_the_old_single_key_is_no_longer_read(monkeypatch: pytest.MonkeyPatch) -> None:

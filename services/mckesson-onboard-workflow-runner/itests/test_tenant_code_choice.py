@@ -157,19 +157,17 @@ def test_the_tenant_part_of_the_envelope_takes_an_optional_code() -> None:
 async def test_the_start_panel_preview_uses_the_code_it_is_given(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    async with build_client(db, test_ui_enabled=True) as screen:
-        derived = (
-            await screen.get("/test-ui/api/tenant-code", params={"opportunity_id": "006-7003"})
-        ).json()
+    async with build_client(db, console_api_enabled=True) as screen:
+        derived = (await screen.get("/tenant-code", params={"opportunity_id": "006-7003"})).json()
         mine = (
             await screen.get(
-                "/test-ui/api/tenant-code",
+                "/tenant-code",
                 params={"opportunity_id": "006-7003", "code": "ACME_EVEN_2"},
             )
         ).json()
         odd = (
             await screen.get(
-                "/test-ui/api/tenant-code",
+                "/tenant-code",
                 params={"opportunity_id": "006-7008", "code": "ACME_ODD_7"},
             )
         ).json()
@@ -194,3 +192,30 @@ async def test_a_code_the_database_does_not_accept_is_a_clear_422_and_keeps_noth
         )
         == 0
     ), "nothing was kept"
+
+
+async def test_a_tenant_an_earlier_try_of_the_same_event_left_behind_is_reused(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """The user-service commits the tenant at once; if the runner's transaction then rolled back,
+    the tenant is there with no case and no Salesforce id. The same event must find it."""
+    code = tenant_code_for("006-orphan-2")
+    await db.exec_driver_sql(
+        "INSERT INTO onboard.tenant (tenant_code, tenant_type, name, created_by, updated_by) "
+        f"VALUES ('{code}', 'external', 'Patel Ophthalmology', '{SYSTEM_USER}', '{SYSTEM_USER}')"
+    )
+    response = await post(client, named("006-orphan-2", None))
+    assert response.status_code == 202, response.text
+    assert response.json()["started"] is True
+    assert await one(db, f"SELECT count(*) FROM onboard.tenant WHERE tenant_code = '{code}'") == 1
+
+
+async def test_a_tenant_that_has_another_opportunitys_case_is_still_refused_after_the_orphan_rule(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    first = await post(client, named("006-orphan-3", "ACME_ORPHAN_3"))
+    assert first.status_code == 202
+    clash = await post(client, named("006-orphan-4", "ACME_ORPHAN_3"))
+    assert clash.status_code == 409 and clash.json()["error"]["code"] == "tenant_code_taken"

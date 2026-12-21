@@ -6,7 +6,7 @@
 #   ./scripts/dev-start.sh            # --no-temporal serves only the HTTP side (nothing is evaluated or sent)
 #   (needs a Temporal server at TEMPORAL_ADDRESS, localhost:7233: `temporal server start-dev`)
 #
-# Settings it applies, unless you set them first: WORKFLOW_RUNNER_TOKEN (a local dev token), WORKER_TEST_UI=true,
+# Settings it applies, unless you set them first: WORKFLOW_RUNNER_TOKEN (a local dev token), WORKER_CONSOLE_API=true,
 # WORKER_ENGINE=temporal, WORKER_ADAPTERS=manual, WORKER_RULES=mock.
 # The output goes to logs/worker-dev.log in the repository (git-ignored; worker-dev-<port>.log on another port). It waits until /ready answers.
 set -euo pipefail
@@ -46,8 +46,14 @@ fi
 export WORKFLOW_RUNNER_TOKEN="${WORKFLOW_RUNNER_TOKEN:-dev-token-0123456789-abcdefgh}"
 # One key per calling service: the staff BFF's is WORKFLOW_RUNNER_TOKEN, the system callers' a dev key.
 export WORKFLOW_RUNNER_TOKENS="${WORKFLOW_RUNNER_TOKENS:-{\"bff-internal\": \"$WORKFLOW_RUNNER_TOKEN\", \"event-source\": \"dev-event-source-0123456789-abcd\"}}"
-export WORKER_TEST_UI="${WORKER_TEST_UI:-true}"
+export WORKER_CONSOLE_API="${WORKER_CONSOLE_API:-true}"
 export ENVIRONMENT="${ENVIRONMENT:-local}"  # the Runner is refused anywhere else
+# The runner reads no onboard.* or config.* table: it needs the user-service (8003) and the
+# configurator-service (8010) running, with these keys in their token lists (local dev keys only).
+export USER_SERVICE_URL="${USER_SERVICE_URL:-http://localhost:8003}"
+export USER_SERVICE_TOKEN="${USER_SERVICE_TOKEN:-dev-runner-user-service-0123456789}"
+export CONFIGURATOR_SERVICE_URL="${CONFIGURATOR_SERVICE_URL:-http://localhost:8010}"
+export CONFIGURATOR_SERVICE_TOKEN="${CONFIGURATOR_SERVICE_TOKEN:-dev-runner-configurator-0123456789}"
 if [ "$TEMPORAL" = false ]; then unset WORKER_ENGINE WORKER_TEMPORAL_ENABLED; else export WORKER_ENGINE="${WORKER_ENGINE:-temporal}"; fi
 export WORKER_ADAPTERS="${WORKER_ADAPTERS:-manual}"
 export WORKER_RULES="${WORKER_RULES:-mock}"
@@ -75,6 +81,7 @@ fi
 DB_NAME="${DATABASE_URL##*/}"; DB_NAME="${DB_NAME%%\?*}"
 echo "workflow-runner is running on port $PORT (database: $DB_NAME)"
 echo "  engine   : ${WORKER_ENGINE:-none (HTTP only)} (adapters: $WORKER_ADAPTERS, rules: $WORKER_RULES)"
-echo "  test page: http://localhost:$PORT/wf-runner#token=$WORKFLOW_RUNNER_TOKEN"
+echo "  console  : web-internal /internal/admin/console (needs bff-internal with WF_RUNNER_UI=true; the runner serves no page)"
+echo "  api      : http://localhost:$PORT (X-Service-Token: $WORKFLOW_RUNNER_TOKEN)"
 echo "  log      : $OUT"
 echo "Stop it with scripts/dev-stop.sh"

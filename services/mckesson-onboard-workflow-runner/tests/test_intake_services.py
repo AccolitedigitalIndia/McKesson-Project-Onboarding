@@ -140,5 +140,5 @@ async def test_an_outage_at_intake_is_a_503_and_nothing_is_kept() -> None:
     )
     factory = default_factory(clients)  # type: ignore[arg-type]
     with pytest.raises(ApiError) as caught:
-        await accept_event(IntakeRepo(), start(), factory)  # type: ignore[arg-type]
+        await accept_event(IntakeRepo(), start(), factory, caller_kind="system")  # type: ignore[arg-type]
     assert (caught.value.status_code, caught.value.code) == (503, "service_unavailable")
