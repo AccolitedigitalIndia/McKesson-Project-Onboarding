@@ -122,8 +122,13 @@ Okta-hosted redirect login (`/auth/login`) is unaffected.
 
 Staff never use the customer password and code screens.
 
-1. On the shared email screen (0.1, in the customer app), an address on a
-   `STAFF_EMAIL_DOMAINS` domain shows 1.1 "Taking you to McKesson sign-in…".
+1. On the shared email screen (0.1, in the customer app), an address that belongs to a staff user
+   (`onboard.user.user_type` is `internal`) shows 1.1 "Taking you to McKesson sign-in…". The
+   `STAFF_EMAIL_DOMAINS` list decides only for an address the database does not know or cannot be
+   asked about; in generic enumeration mode the database never says "staff" on its own for a domain
+   outside that list, so an anonymous caller cannot learn that an address is a staff member's. When
+   the customer sign-in finishes, an internal user is refused whatever the mode (`staff_identity`),
+   so a staff member on an unlisted domain never gets a customer session.
 2. The browser goes to the staff app's `/auth/login?login_hint=<email>` (bff-internal).
 3. bff-internal starts the Okta authorization code flow (PKCE, state, nonce)
    against the **workforce app**, forwarding `login_hint`. (In production the workforce
@@ -171,7 +176,7 @@ Staff access is decided in the database, not in Okta (ADR-0006, ADR-0007). Staff
 | Layer      | Rule                                                                                   | Screen         |
 | ---------- | -------------------------------------------------------------------------------------- | -------------- |
 | Sign-in    | An active internal user with this verified email exists. Otherwise no session.         | 1.10           |
-| Role       | The person holds at least one permission through a portal role. Otherwise no session.  | 1.7            |
+| Role       | The person holds at least one permission through a portal role. Otherwise no session.  | 1.10           |
 | Page / API | Every route declares the permission it needs; permission codes are read on every call. | 1.8 (HTTP 403) |
 
 Okta only proves who the person is (and the email). It carries no staff account type, no

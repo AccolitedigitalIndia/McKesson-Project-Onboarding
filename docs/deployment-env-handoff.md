@@ -113,7 +113,6 @@ values). On the Bounteous dev cluster it is deployed as its own release from the
 | `WEB_ORIGIN` | `https://<staff host>` | no |
 | `COOKIE_SECURE` | `true` (required outside local/dev) | no |
 | `LOGIN_FAILURE_URL` | `https://<web host>/login/error?who=staff` | no |
-| `STAFF_PENDING_URL` | `https://<staff host>/role-pending`. Where a sign-in with no role yet lands | no |
 | `DATABASE_URL` | same database | **yes** |
 | `SESSION_REFRESH_TOKEN_KEYS`, `SERVICE_TOKEN_PRIVATE_KEY_PEM`, `SERVICE_TOKEN_KID` | bff-internal's **own** session and service-token secrets, not bff-customer's. The app refuses to start without them | **yes** |
 | `USER_SERVICE_URL` / `USER_SERVICE_TOKEN` | the admin proxy's calls to user-service; the token is bff-internal's own entry there | token: **yes** |
