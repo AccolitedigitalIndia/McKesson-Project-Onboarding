@@ -1,7 +1,7 @@
 """Wake a case's workflow after a route has committed its change.
 
-A route that changes what the workflow waits for (a resent action, a hold or cancel) commits first,
-then calls ``wake_after_commit``: the workflow looks at the database again now, not at its next
+A route that changes what the workflow waits for (a hold, resume or cancel, a task answer) commits
+first, then calls ``wake_after_commit``: the workflow looks at the database again now, not at its next
 timer. A failed wake is reported, never raised: the change is committed and the bridge's next
 pass wakes the case.
 """

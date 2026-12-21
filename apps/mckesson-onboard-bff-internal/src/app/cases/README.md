@@ -307,10 +307,9 @@ Permissions: in a deployed database `onboarding.team_lead` holds `case.hold` and
 (migration `PERM_0002`) and `queue.view_own`, `queue.view_team` and `task.reassign` (migration
 `PERM_0003`). The runner's `app/permissions.py` needs one `VIEW` code (`queue.view_own`,
 `queue.view_team`, `case.view_cross_team`) to read the case view and list the Team Lead's
-dead-letter tasks, one `ACT` code (`document.review`, `signoff.business_unit`, `task.reassign`,
-`validation.override`) to answer a task, and one `RETRY` code (`task.reassign`,
-`validation.override`) to replay a failed action: `queue.view_*` give the first, `task.reassign`
-the other two. `PERM_0003` is proposed, pending product confirmation (an administrator can move
+tasks, and one `ACT` code (`document.review`, `signoff.business_unit`, `task.reassign`,
+`validation.override`) to answer a task: `queue.view_*` give the first, `task.reassign` the
+second. `PERM_0003` is proposed, pending product confirmation (an administrator can move
 the codes on the Permissions page; its downgrade removes only these three mappings). The rest of
 the Team Lead's matrix set (`document.review`, `validation.override`, `case.view_cross_team`, the
 envelope and invitation codes) is still not mapped.

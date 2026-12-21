@@ -12,7 +12,7 @@ import uuid
 from typing import Annotated
 
 from authz_core import trusted_service_for
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from mckesson_db.access import TenantScope
 from mckesson_logging import get_logger
 from pydantic import BaseModel
@@ -25,7 +25,6 @@ from app.errors import ApiError
 from app.permissions import RETRY
 from app.repository.intake import IntakeRepository
 from app.repository.outbox import OutboxRepository
-from app.temporal.wake import wake_after_commit
 from app.visibility import build_viewer, case_visible
 
 log = get_logger(__name__)
@@ -44,7 +43,6 @@ class Retried(BaseModel):
 @trusted_service_for(BFF_INTERNAL)
 async def retry_action(
     action_id: uuid.UUID,
-    request: Request,
     session: Session,
     scope: Scope,
     person: Annotated[Actor | None, Depends(needs_any(*RETRY))],
@@ -83,8 +81,6 @@ async def retry_action(
         raise ApiError(409, "action_not_dead_letter", f"The action is {action.status}")
     await repo.requeue(action_id)
     await session.commit()
-    # the case may be waiting on a timer: have it look at the queue now
-    await wake_after_commit(request.app.state, action.onboarding_case_uid)
     log.info(
         "outbox_action_requeued",
         outbox_uid=str(action_id),

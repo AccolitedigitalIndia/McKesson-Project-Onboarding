@@ -8,8 +8,8 @@ ROLE_0003 took that back and gave primary and secondary access.send_invitation; 
 sales.account_manager case.release; ROLE_0004 renamed the role sales.account_manager to bd.sales_ae
 (the older migrations' frozen copies keep the name they ran with); PERM_0002 then gave
 onboarding.team_lead case.hold and case.cancel (codes PERM_0001 created), and PERM_0003 gave it
-back queue.view_own, queue.view_team and task.reassign (part of its 0011 set) so it can list,
-answer and replay the alerts a dead letter raises for it.
+back queue.view_own, queue.view_team and task.reassign (part of its 0011 set) so it can list
+and answer the tasks a failed action raises for it.
 Every other role holds nothing in the database until a mapping is applied; the role x action tests
 of the services read the matrix from here and grant it themselves.
 

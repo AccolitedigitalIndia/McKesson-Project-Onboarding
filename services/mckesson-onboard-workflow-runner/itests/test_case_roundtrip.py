@@ -1,8 +1,8 @@
 """MPL-1064 / MPL-1078 acceptance: every Step 1 field written and read back.
 
 Each test writes once through the door a staff member uses (``POST /cases/{id}/actions``), or the
-event the Step 1 screen causes (the start event, ``hibcc.hin.issued``, the resend route), and reads
-the value back through ``GET /cases/{id}/view`` (``detail``) as the Team Lead.
+event the Step 1 screen causes (the start event, ``hibcc.hin.issued``), and reads the value back
+through ``GET /cases/{id}/view`` (``detail``) as the Team Lead.
 
 Task answers are written by the shared test client (a super-tenant member holding every task code),
 as ``test_case_actions.test_answer_task_is_the_same_as_approve`` does: a task of the Sales or the
@@ -13,7 +13,6 @@ simulated adapters in one rolled-back transaction, as ``test_case_detail`` does.
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -22,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from itests.helpers import (  # noqa: F401  (fixtures)
     EMAIL,
     TEST_ACTOR,
-    build_client,
     client,
     db,
     event,
@@ -32,10 +30,8 @@ from itests.helpers import (  # noqa: F401  (fixtures)
 from itests.test_case_actions import act
 from itests.test_case_actions import person as lead_client
 from itests.test_case_detail import detail
-from itests.test_outbox_resend_wake import _app, _case_of, _status
 from itests.test_review_ac12 import begin
 from itests.test_task_visibility import ONBOARDING_LEAD, owning_tenant
-from itests.test_tenant_scope import _dead_letter
 from itests.test_workflow_v2 import (
     ASSIGN,
     MANDATORY,
@@ -217,29 +213,3 @@ async def test_owner_roundtrip(
     await answer_task(client, db, case, ASSIGN, "assign", owner_user_uid=OWNER)
     assert (await as_lead(db, case))["owner_user_uid"] == OWNER
 
-
-async def test_resend_roundtrip(
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    """A dead-lettered action of a Step 1 case, resent: the row is pending again and the case is
-    woken (a Temporal client stands in; no Temporal-mode itest harness exists, so the wake is
-    asserted on its mock, as ``test_outbox_resend_wake`` does)."""
-    async with build_client(db) as api:
-        case = await begin(api, "rt-resend-1")
-        await settle(db, case)
-        action = await _dead_letter(db, case)
-        _app(api).state.temporal_client = MagicMock()
-        _app(api).state.session_factory = MagicMock()  # no lifespan runs under ASGITransport
-        _app(api).state.temporal_settings = MagicMock()
-        with (
-            patch("app.temporal.wake.wake_case", new=AsyncMock()) as wake,
-            patch("app.temporal.wake.load_labels", new=AsyncMock(return_value=None)),
-        ):
-            resent = await api.post(f"/outbox/{action}/retry")
-        assert resent.status_code == 200, resent.text
-        assert await _status(db, action) == "pending"
-        wake.assert_awaited_once()
-        assert wake.await_args is not None
-        assert wake.await_args.args[2] == await _case_of(db, action) == case
-        # the case is still readable as it was (the resend changes no Step 1 field)
-        assert (await as_lead(db, case))["status"] == "active"
