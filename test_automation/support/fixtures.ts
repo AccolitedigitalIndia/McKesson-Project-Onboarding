@@ -1,6 +1,8 @@
 import { ActivationPage } from "./pages/activation-page";
 import { RecoveryPage } from "./pages/recovery-page";
 import { LoginPage } from "./pages/login-page";
+import { StaffQueuePage } from "./pages/staff-queue-page";
+import { WfConsolePage } from "./pages/wf-console-page";
 import { signInAs, type SignInAs } from "./auth";
 import { request, test as base, type APIRequestContext } from "@playwright/test";
 import { createHash } from "node:crypto";
@@ -69,6 +71,8 @@ export const test = base.extend<{
   login: LoginPage;
   activation: ActivationPage;
   recovery: RecoveryPage;
+  wfConsole: WfConsolePage;
+  staffQueue: StaffQueuePage;
   signIn: (who: SignInAs) => Promise<void>;
 }>({
   // The customer sign-in screens: `async ({ login }) => { await login.open(); ... }`.
@@ -87,6 +91,14 @@ export const test = base.extend<{
   // The forgot-password screens.
   recovery: async ({ page }, use) => {
     await use(new RecoveryPage(page));
+  },
+  // The staff app's Workflow Test Console (/internal/admin/console).
+  wfConsole: async ({ page }, use) => {
+    await use(new WfConsolePage(page));
+  },
+  // The staff app's case queues (/internal/dashboard/<role>).
+  staffQueue: async ({ page }, use) => {
+    await use(new StaffQueuePage(page));
   },
 
   // The header is added by interception, after the browser's CORS checks: a

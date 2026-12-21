@@ -207,6 +207,12 @@ export const sessionWarningSeconds = config.session.warningSeconds;
 // deployed environment has the staff app or a staff Okta app yet.
 export const SKIP_NO_STAFF_SIGNIN = `needs a staff sign-in (the staff app), which E2E_ENV=${environment.name} does not have`;
 
+// The workflow runner flows (Workflow Test Console, then the staff queues) need a deployed staff app
+// with the runner and Temporal behind it (QA or dev). Locally that is the start-wfc skill, which the
+// suite does not start, so the local target skips them.
+export const workflowRunnerAvailable = environment.name !== "local";
+export const SKIP_NO_WORKFLOW_RUNNER = `needs the staff app with the workflow runner and Temporal (QA or dev), which E2E_ENV=${environment.name} does not start`;
+
 // Database mode, opt-in with E2E_DB=true. Without it the BFFs run on their
 // in-memory fixtures (no database). With it both BFFs get DATABASE_URL, the
 // customer API enforces customer links (customer_users / onboard.user), and

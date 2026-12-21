@@ -17,9 +17,11 @@
     }
   },
   "testing": {
-    "_comment": "Shared QA environment (infra/devops/values/values-qa.yaml): one host, the API under /api, real Okta sign-in (okta_js, org integrator-9693938), self-signed certificate. No staff app; the invitation service is public under /invitationService (X-API-Key; 2 requests/second per IP). inviteTenantCode: the customer tenant invitations go to; inviteEmailDomain: domain of addresses that are never sent to (the service refuses .invalid).",
-    "web": "https://mck.staging-bounteous.com",
-    "api": "https://mck.staging-bounteous.com/api",
+    "_comment": "Shared QA environment (infra/devops/values/values-customer-okta-qa.yaml and values-staff-qa.yaml): since 20 Dec 2026 two hosts. The customer app (web-customer, bff-customer; API under /api, real Okta sign-in, org integrator-9693938) is on mck-customer.staging-bounteous.com; the staff app (web-internal, bff-internal; email + password sign-in at /login/ba, ADR-0009) is on mck.staging-bounteous.com, which also keeps the invitation service, public under /invitationService (X-API-Key; 2 requests/second per IP). inviteTenantCode: the customer tenant invitations go to; inviteEmailDomain: domain of addresses that are never sent to (the service refuses .invalid).",
+    "web": "https://mck-customer.staging-bounteous.com",
+    "api": "https://mck-customer.staging-bounteous.com/api",
+    "staffWeb": "https://mck.staging-bounteous.com",
+    "staffApi": "https://mck.staging-bounteous.com/api",
     "invitation": "https://mck.staging-bounteous.com/invitationService",
     "inviteTenantCode": "PATEL_OPHTHALMOLOGY",
     "inviteEmailDomain": "example.com",

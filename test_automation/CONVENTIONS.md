@@ -10,8 +10,8 @@ written, so a new test looks like the ones around it. No BDD or Gherkin: tests a
 | `tests/ui/` | Browser tests, one file per feature or screen group |
 | `tests/api/` | Tests that call a service directly (no browser) |
 | `support/` | Helpers shared by tests; nothing in here is a test |
-| `support/pages/` | Page objects: one class per screen group (`LoginPage`, `ActivationPage`, `RecoveryPage`) |
-| `support/auth/` | Every way the suite signs in: customer (mock and real Okta), staff, and the session helpers |
+| `support/pages/` | Page objects: one class per screen group (`LoginPage`, `ActivationPage`, `RecoveryPage`; staff app: `WfConsolePage`, `StaffQueuePage`) |
+| `support/auth/` | Every way the suite signs in: customer (mock and real Okta), staff (mock, and the temporary password bypass), and the session helpers |
 | `support/config.ts` | The one place that reads environment variables |
 | `support/test-data.ts` | Test data (`test-data/*.json`) and the target's profile (`environments.json`) |
 | `support/mailbox.ts` | Test addresses (`+e2e-` aliases of `E2E_MAIL_BASE`) and reading their emails (Outlook, `support/ms-graph.ts`) |
@@ -40,6 +40,17 @@ written, so a new test looks like the ones around it. No BDD or Gherkin: tests a
   from the inbox) or `signIn({ staff: email })` (local staff mock). Session checks (`sessionStatus`,
   `signOut`) are in the same module. Do not write new sign-in steps in a spec: add them to `support/auth`,
   so a change of identity provider, or a temporary bypass, is made in one place.
+- **Staff sign-in bypass (TEMPORARY):** while staff cannot sign in through Okta, use
+  `signIn({ passwordUser: "admin" | "specialist" | "teamlead" })` (`support/auth/password.ts`): it
+  signs in on the staff app's `/login/ba` (ADR-0009, local/dev/QA only) with the `E2E_PW_STAFF_*` users
+  and keeps the session in `.auth/` for the rest of the run. Guard with `passwordLoginEnabled`
+  (`SKIP_NO_PASSWORD_LOGIN`). It never types the password through a step that reports it. Remove it,
+  `tests/ui/staff-password-signin.spec.ts` and the settings once Okta works for staff again.
+- **Workflow runner flows** (`tests/ui/wf-runner-*.spec.ts`): staff screens through the `wfConsole`
+  (Workflow Test Console) and `staffQueue` (dashboards, Assign owner drawer) fixtures. They write to
+  the target: each run starts one onboarding named `Test Demo QA <n>`, the next number the console
+  accepts as unused (`nextFreeCustomerName`). Serial with no retries, so a retry never starts a second
+  one. Guarded by `workflowRunnerAvailable` (`SKIP_NO_WORKFLOW_RUNNER`; not local) and the password bypass.
 - **Real customers:** `createActiveCustomer` creates an invited, activated customer in Okta and
   uses a user slot. The QA org allows 10 users and 4 are real people, so 6 are left for tests;
   `support/okta-slots.ts` cleans up during a run and `support/global-teardown.ts` removes the run's

@@ -113,6 +113,21 @@ export const config = {
     folder: text("E2E_MAIL_FOLDER"),
   },
 
+  /**
+   * TEMPORARY sign-in bypass (support/auth/password.ts): staff sign in with an email and password at
+   * <staff app>/login/ba (ADR-0009, local/dev/QA only) instead of Okta. One user per role; the users
+   * already exist and have their password (PWLOGIN_0004 or set once by hand). Remove with the module.
+   */
+  passwordLogin: {
+    enabled: flag("E2E_PASSWORD_LOGIN"),
+    password: text("E2E_PW_STAFF_PASSWORD"),
+    staff: {
+      specialist: text("E2E_PW_STAFF_SPECIALIST"),
+      teamlead: text("E2E_PW_STAFF_TEAMLEAD"),
+      admin: text("E2E_PW_STAFF_ADMIN"),
+    },
+  },
+
   staff: {
     api: text("E2E_STAFF_API_URL", "http://127.0.0.1:8011"),
     webOrigin: text("E2E_STAFF_WEB_ORIGIN", "http://localhost:5184"),
