@@ -32,6 +32,7 @@ from app.data import onboard_users
 from app.limiter import limiter
 from app.logging import get_logger
 from app.signin import recovery_state_client
+from app.signin.audience import is_staff_signin
 from app.signin.audit import audit, email_fingerprint
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import GatewayError
@@ -95,7 +96,7 @@ async def start(
 
     email = str(body.email).strip().lower()
     fingerprint = email_fingerprint(email)
-    if config.is_staff_email(email):
+    if await is_staff_signin(config, email):
         audit("recovery_staff_redirect", email_fp=fingerprint)
         logger.info(
             "okta_recovery_started", outcome="staff_redirect", email_fingerprint=fingerprint

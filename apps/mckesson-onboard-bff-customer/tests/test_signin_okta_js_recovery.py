@@ -397,3 +397,20 @@ def test_the_recovery_attempt_outlives_the_sign_in_attempt_ttl(account: FakeStat
 
     assert f"Max-Age={config.activation_ttl_seconds}" in resp.headers["set-cookie"]
     assert config.activation_ttl_seconds > config.transaction_ttl_seconds
+
+
+def test_start_staff_domain_address_of_a_customer_is_reset_as_a_customer(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    async def user_kind(email: str) -> str | None:
+        return "external"
+
+    monkeypatch.setattr(onboard_users, "user_kind", user_kind)
+    client, _ = _client()
+
+    body = _start(client, STAFF)
+
+    assert body["step"] == "idx"
+    assert TXN_COOKIE in client.cookies

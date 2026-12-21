@@ -509,3 +509,33 @@ def _sign_in_fully(client: TestClient, email: str) -> None:
     identify(client, email)
     password(client)
     assert code(client)["step"] == "done"
+
+
+def test_a_customer_on_a_staff_domain_is_not_handed_to_the_staff_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.data import onboard_users
+
+    async def user_kind(email: str) -> str | None:
+        return "external"
+
+    monkeypatch.setattr(onboard_users, "user_kind", user_kind)
+    monkeypatch.setenv("SIGNIN_GATEWAY", "okta")
+    app = create_app()
+    install_session_login(
+        app, default_cookie_name=COOKIE, required=False, settings=_session_settings()
+    )
+    install_signin(
+        app,
+        config=SigninConfig(
+            staff_email_domains=frozenset({"mckesson.example"}),
+            staff_signin_url="http://localhost:5174/auth/login",
+        ),
+    )
+    client = TestClient(app)
+
+    resp = client.post(
+        "/auth/signin/identify", json={"email": "partner@mckesson.example"}, headers=ORIGIN
+    )
+
+    assert resp.status_code == 503  # the customer path (its gateway is not built), not staff

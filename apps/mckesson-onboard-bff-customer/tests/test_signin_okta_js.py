@@ -1087,3 +1087,72 @@ def test_activation_start_is_rate_limited_to_10_per_minute(client: TestClient) -
 
     assert statuses[:10] == [200] * 10
     assert statuses[10] == 429
+
+
+# --- Staff or customer comes from the database; the domain list is only the fallback -------------
+
+PARTNER = "partner@mckesson.example"  # on the staff domain, but a customer contact
+CONTRACTOR = "contractor@other.example"  # staff, but not on the staff domain
+
+
+def _kind(monkeypatch: pytest.MonkeyPatch, answer: str | None) -> None:
+    from app.data import onboard_users
+
+    async def user_kind(email: str) -> str | None:
+        return answer
+
+    async def has_active_account(email: str) -> bool | None:
+        return True
+
+    monkeypatch.setattr(onboard_users, "user_kind", user_kind)
+    monkeypatch.setattr(onboard_users, "has_active_account", has_active_account)
+
+
+def test_start_staff_domain_address_of_a_customer_goes_the_customer_way(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _kind(monkeypatch, "external")
+
+    body = start(client, PARTNER)
+
+    assert body["step"] == "idx"
+    assert body["state"]
+
+
+def test_start_staff_address_on_another_domain_goes_to_the_staff_app(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _kind(monkeypatch, "internal")
+
+    body = start(client, CONTRACTOR)
+
+    assert body["step"] == "staff"
+    assert parse_qs(urlsplit(body["redirectTo"]).query) == {"login_hint": [CONTRACTOR]}
+    assert TXN_COOKIE not in client.cookies
+
+
+def test_complete_staff_domain_address_of_a_customer_signs_in(
+    client: TestClient, okta: FakeOkta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _kind(monkeypatch, "external")
+    okta.claim_overrides = {"email": PARTNER}
+    state = start(client, PARTNER)["state"]
+
+    resp = complete(client, state)
+
+    assert resp.json() == {"step": "done", "redirectTo": "/"}
+    assert client.cookies.get(COOKIE)
+
+
+def test_complete_with_an_identity_the_database_says_is_staff_is_rejected(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    state = start(client)["state"]  # started as a customer: the database knew nothing yet
+    _kind(monkeypatch, "internal")  # ... and now says this address is staff
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "failed"
+    assert "staff_identity" in caplog.text
+    assert COOKIE not in client.cookies

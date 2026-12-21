@@ -26,6 +26,7 @@ from urllib.parse import urlencode
 import httpx
 from app.limiter import limiter
 from app.logging import get_logger
+from app.signin.audience import is_staff_signin
 from app.signin.audit import audit, email_fingerprint, mask_email, new_reference
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import (
@@ -342,7 +343,7 @@ async def identify(
 
     email = str(body.email).strip().lower()
     fingerprint = email_fingerprint(email)
-    if config.is_staff_email(email):
+    if await is_staff_signin(config, email):
         # Staff never use these screens: hand off to the staff app, which signs
         # them in through McKesson's identity provider (separate Okta org).
         # This works even when the customer gateway is unavailable.
