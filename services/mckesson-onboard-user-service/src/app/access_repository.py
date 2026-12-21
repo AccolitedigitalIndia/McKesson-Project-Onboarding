@@ -391,7 +391,15 @@ class AccessRepository:
     async def group_holds_active_permission(self, group_uid: uuid.UUID) -> bool:
         """True if the role is mapped to at least one active permission. An inactive permission,
         or a mapping that was removed (deactivated, not deleted), grants nothing, so it does not
-        count."""
+        count.
+
+        The row found is locked ``FOR SHARE`` (the mapping and its permission) until the caller's
+        transaction ends. A plain read would see the last committed state, so an edit committing
+        between this check and the caller's commit (the last mapping removed, the permission
+        deactivated) would leave a role that grants nothing assigned. With the lock, an edit that
+        is already under way makes this wait for it and see the result, and one that comes later
+        waits for the assignment to commit. Call it inside the transaction that saves the
+        assignment, as ``assign`` does."""
         found = await self._session.scalar(
             select(AuthGroupPermission.group_uid)
             .join(AuthPermission, AuthPermission.uid == AuthGroupPermission.permission_uid)
@@ -401,6 +409,7 @@ class AccessRepository:
                 AuthPermission.is_active.is_(True),
             )
             .limit(1)
+            .with_for_update(read=True, of=(AuthGroupPermission, AuthPermission))
         )
         return found is not None
 
