@@ -14,7 +14,7 @@
 # The dev pipeline deploys this release too (EXTRA_RELEASES in environments/dev.conf), at the same tag as the rest.
 # The two client IDs below are id-workflow-runner-dev's (created by hand, see the doc); they are not secret.
 #
-# Background work and the runner page are ON here (consumer, executor, manual adapters, mock rules, test UI): the dev
+# Background work and the console APIs are ON here (consumer, executor, manual adapters, mock rules, console API): the dev
 # outcome is an Admin running a workflow end to end from the staff app. They need the workflow definitions loaded
 # first (jobs/workflow-seed.yaml); with none loaded the worker idles.
 
@@ -44,18 +44,25 @@ services:
     config:
       LOG_FORMAT: json
       SERVICE_NAME: workflow-runner
-      # An Admin runs a workflow end to end from the staff app's /wf-runner (bff-internal WF_RUNNER_UI), so the
-      # controller runs on Temporal once values-workflow-temporal-dev.yaml is added (ADR-0010: the consumer, the
-      # executor and the scheduler were removed). The adapters are "manual" (an action waits for a person in the runner
-      # to complete it) and the business rules are the built-in mocks; the one call that leaves the cluster is the NPI
-      # registry lookup (NPI_MODE below).
+      # An Admin runs a workflow end to end from the Workflow Test Console in the staff app (web-internal
+      # /internal/admin/console, via bff-internal WF_RUNNER_UI), so the controller runs on Temporal once
+      # values-workflow-temporal-dev.yaml is added (ADR-0010: the consumer, the executor and the scheduler were removed).
+      # The adapters are "manual" (an action waits for a person in the runner to complete it) and the business rules are
+      # the built-in mocks; the one call that leaves the cluster is the NPI registry lookup (NPI_MODE below).
       # This base file starts the worker with the HTTP side only; add values-workflow-temporal-dev.yaml (WORKER_ENGINE:
       # temporal) once a Temporal server is reachable, or nothing is evaluated or sent.
       WORKER_ADAPTERS: manual
       WORKER_RULES: mock
-      # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the
+      # The console APIs (allowed in local, dev and qa only; the worker refuses them elsewhere). They replace WORKER_TEST_UI:
+      # redeploy with the new name, the worker stops at start-up while WORKER_TEST_UI=true is still set. Reached through the
       # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
-      WORKER_TEST_UI: "true"
+      WORKER_CONSOLE_API: "true"
+      # The customer tenant and its contact are made through the user-service (the runner never writes onboard.*).
+      # Same namespace, so the Service name resolves.
+      USER_SERVICE_URL: http://user-service:8003
+      # The workflow definition and its catalogues (the `config` schema) are read through the configurator-service: the
+      # runner touches the `runtime` schema only. Same namespace, so the Service name resolves.
+      CONFIGURATOR_SERVICE_URL: http://configurator-service:8010
       # The NPI registry lookup is real: the runner calls npiregistry.cms.hhs.gov (public, no credentials; ADR-0011).
       # The cluster's egress must allow it on port 443; check from the pod first.
       NPI_MODE: live
@@ -74,6 +81,12 @@ services:
       # worker) no longer reads a single shared key (the first image, c350dca, read WORKFLOW_WORKER_TOKEN): it refuses
       # to start without this.
       - { objectName: dev-workflow-runner-tokens, envName: WORKFLOW_RUNNER_TOKENS }
+      # Its own key at the user-service (24+ characters): the same value as the "workflow-runner" entry of
+      # dev-user-service-tokens (JSON). The runner refuses to start without it.
+      - { objectName: dev-workflow-runner-user-service-token, envName: USER_SERVICE_TOKEN }
+      # Its own key at the configurator-service (24+ characters): the same value as the "workflow-runner" entry of
+      # dev-configurator-service-tokens (JSON). The runner refuses to start without it.
+      - { objectName: dev-workflow-runner-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }

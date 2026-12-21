@@ -240,3 +240,15 @@ def snapshot_raw(**actions: list[dict[str, Any]]) -> dict[str, Any]:
     for step in raw["steps"]:
         step["actions"] = actions.get(step["code"], [])
     return raw
+
+
+def test_a_step_saved_as_done_stays_done_when_its_done_condition_turns_false() -> None:
+    """The controller never re-opens a done step because its facts changed: only an explicit
+    restart does. The v2.2 workflow relies on it (a Credit override finishes S42 at once), so the
+    seed must not forget an event that a finished step needed."""
+    snap = snapshot()
+    # S02 needs the values a and b, which are absent: its done condition is false
+    state = replace(START, step_instances={"S02": StepInstance("done", 1)})
+    decision = decide(snap, state)
+    assert "S02" not in statuses(decision)
+    assert {r.code: r.saved_status for r in decision.step_results}["S02"] == "done"

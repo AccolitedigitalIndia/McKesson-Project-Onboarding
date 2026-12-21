@@ -49,13 +49,16 @@ ARG VITE_SIGNIN_TRANSPORT=gateway
 # email screen; the customer app only hands staff off to the staff app's origin.
 ARG VITE_CUSTOMER_APP_URL=
 ARG VITE_STAFF_APP_URL=
+# web-internal only: shows the Test console menu entry (dev and QA builds set true; production leaves it empty).
+ARG VITE_WF_CONSOLE=
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL} \
     VITE_AUTH_PROVIDER=${VITE_AUTH_PROVIDER} \
     VITE_OKTA_ISSUER=${VITE_OKTA_ISSUER} \
     VITE_OKTA_CLIENT_ID=${VITE_OKTA_CLIENT_ID} \
     VITE_SIGNIN_TRANSPORT=${VITE_SIGNIN_TRANSPORT} \
     VITE_CUSTOMER_APP_URL=${VITE_CUSTOMER_APP_URL} \
-    VITE_STAFF_APP_URL=${VITE_STAFF_APP_URL}
+    VITE_STAFF_APP_URL=${VITE_STAFF_APP_URL} \
+    VITE_WF_CONSOLE=${VITE_WF_CONSOLE}
 
 # The staff app cannot start without the customer app's URL; fail the build
 # here rather than ship an image that renders a blank page.

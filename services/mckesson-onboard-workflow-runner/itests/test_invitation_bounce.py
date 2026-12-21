@@ -37,6 +37,7 @@ from itests.test_workflow_v2 import (  # noqa: F401  (fixtures and helpers)
     titled,
     to_review,
 )
+from testing.fake_user_service import FakeUserService
 
 
 async def contact_of(db: AsyncConnection, case: str) -> uuid.UUID:  # noqa: F811
@@ -53,8 +54,12 @@ async def contact_of(db: AsyncConnection, case: str) -> uuid.UUID:  # noqa: F811
 
 
 async def waiting_cases(db: AsyncConnection, user: uuid.UUID) -> list[str]:  # noqa: F811
+    """What the runner does: the user-service says the sites of the person and whether they are the
+    primary contact (here the fake over the same database); the repository finds the cases."""
+    membership = await FakeUserService(db).membership(user)
+    sites = membership.tenant_uids if membership and membership.is_primary else ()
     async with sessions(db)() as session:
-        return [str(c) for c in await IntakeRepository(session).cases_awaiting_invitation(user)]
+        return [str(c) for c in await IntakeRepository(session).cases_awaiting_invitation(sites)]
 
 
 async def test_a_primary_contact_with_a_case_in_step_2_is_found(

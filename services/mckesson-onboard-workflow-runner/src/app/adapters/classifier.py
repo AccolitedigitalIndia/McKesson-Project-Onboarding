@@ -23,14 +23,15 @@ from app.adapters.base import AdapterContext, AdapterOperation, AdapterResult
 class IntakeToClassify(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    document_set: str = Field(min_length=1)  # the set the intake form led to: full or small
+    document_set: str = Field(min_length=1)  # the set the intake led to: full, small or two
 
 
 class ClassifierClient(Protocol):
     async def classify(self, document_set: str) -> dict[str, Any]: ...
 
 
-# team -> data group (the example teams of the flow page; the real list is the catalogue)
+# team -> data group (the example teams of the flow page; the real list is the catalogue).
+# Sets: full = 5 teams, small = 3, two = 2 (flow v2.2)
 _TEAMS = (
     ("Licensing and compliance", "licensing"),
     ("Accounts payable", "banking"),
@@ -39,13 +40,22 @@ _TEAMS = (
     ("Receiving", "receiving"),
 )
 _SMALL = 3
+_TWO = (
+    2  # flow v2.2 shows two external teams (Open Item Q10): the set of the intake of this release
+)
 
 
 class SimulatedClassifierClient:
     """TODO(adapter): a stand-in for the classifier (see the module note)."""
 
     async def classify(self, document_set: str) -> dict[str, Any]:
-        teams = _TEAMS[:_SMALL] if document_set == "small" else _TEAMS
+        teams = (
+            _TEAMS[:_TWO]
+            if document_set == "two"
+            else _TEAMS[:_SMALL]
+            if document_set == "small"
+            else _TEAMS
+        )
         return {"document_set": document_set, "groups": {group: team for team, group in teams}}
 
 

@@ -1,0 +1,88 @@
+# Every push to the `qa-release` branch (a merged pull request from `dev` into `qa-release`): build and deploy to the QA environment,
+# check the deployment, and tell the team the result. QA is refreshed as dev is: merge dev into qa and nothing else is done by hand.
+#
+#   - no CI job here: the pull request into `qa-release` ran ci.yml (required check `pnpm verify`), and its content is dev's, which
+#     dev-pipeline.yml already tested
+#   - deploy.yml deploys with rollback_on_failure: a failed deploy or a failed post-deploy check puts every release back to the
+#     revision it had before this run (database migrations are not undone)
+#   - notify posts the result to QA_NOTIFY_WEBHOOK (a repository secret: an incoming webhook that takes {"text": "..."},
+#     as Slack and Teams do); without it the result is only in the run summary
+#
+# Merge the pull request with "Create a merge commit" so that `qa-release` holds the same files as `dev`. The deploy runs only on the
+# `qa-release` branch (ALLOWED_REF in environments/qa.conf and the federated credential of id-github-deploy-qa). It is skipped until the
+# repository variable DEPLOY_QA_ENABLED is "true". See infra/devops/docs/build-deploy-pipeline.md ("QA: promote dev to qa").
+name: qa-pipeline
+
+on:
+  push:
+    branches: [qa-release]
+    # Nothing to build or test: documentation, and Terraform (checked by terraform-plan.yml and applied by hand).
+    paths-ignore:
+      - "**/*.md"
+      - "knowledge/**"
+      - "docs/**"
+      - "infra/terraform/**"
+      - ".github/workflows/terraform-*.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: qa
+      rollback_on_failure: true
+    permissions:
+      contents: read
+      id-token: write # a called workflow cannot ask for more than its caller grants
+
+  notify:
+    name: notify
+    needs: deploy
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      WEBHOOK: ${{ secrets.QA_NOTIFY_WEBHOOK }}
+      RESULT: ${{ needs.deploy.result }}
+      TAG: ${{ needs.deploy.outputs.tag }}
+      ROLLED_BACK: ${{ needs.deploy.outputs.rolled_back }}
+      ACTOR: ${{ github.actor }}
+      SHA: ${{ github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Result
+        run: |
+          set -u
+          short=${SHA::7}
+          case "$RESULT" in
+            success)
+              if [ -n "$TAG" ]; then
+                state="QA deployed $TAG and passed the post-deploy check"
+              else
+                state="QA was not deployed for $short (the QA deploy is switched off, or a newer commit on qa-release deploys instead)"
+              fi ;;
+            failure)
+              case "$ROLLED_BACK" in
+                true) state="QA deploy of $short FAILED and was rolled back to the previous releases" ;;
+                failed) state="QA deploy of $short FAILED and the rollback FAILED too: QA needs a look" ;;
+                *) state="QA deploy of $short FAILED (no rollback ran: it failed before the rollback step, see the run)" ;;
+              esac ;;
+            cancelled) state="QA deploy of $short was cancelled" ;;
+            *) state="QA deploy of $short ended as $RESULT" ;;
+          esac
+          message="$state. Merged by $ACTOR. $RUN_URL"
+          echo "### $state" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$WEBHOOK" ]; then
+            echo "::notice::QA_NOTIFY_WEBHOOK is not set: the result is only in the run summary."
+            exit 0
+          fi
+          # The webhook is a secret: never print it, and never fail the run because the message did not go out.
+          payload=$(jq -cn --arg text "$message" '{text: $text}')
+          if curl -fsS --max-time 20 --retry 3 -H 'Content-Type: application/json' -d "$payload" "$WEBHOOK" >/dev/null; then
+            echo "Sent to the QA channel."
+          else
+            echo "::warning::The result could not be sent to QA_NOTIFY_WEBHOOK."
+          fi

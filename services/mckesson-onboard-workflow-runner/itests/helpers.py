@@ -22,16 +22,20 @@ from sqlalchemy.ext.asyncio import (
 from app.adapters.factory import default_adapters
 from app.callers import BFF_CUSTOMER, BFF_INTERNAL, EVENT_SOURCE, TIMER_LISTENER
 from app.config import Settings
+from app.config_client import use as use_catalog
 from app.db import get_session
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
+from app.identity import use as use_identity
 from app.main import create_app
-from app.permissions import ACT, CONFIGURATOR, RETRY, RUNNER, VIEW
+from app.permissions import ACT, RETRY, RUNNER, VIEW
 from app.repository.view import ViewRepository  # noqa: F401
 from app.runtime.actions import ActionFactory
 from app.runtime.claim import pending_events
 from app.runtime.evaluation import evaluate_onboarding
+from testing.fake_configurator_service import FakeConfiguratorService
+from testing.fake_user_service import FakeUserService
 
 EMAIL = "dr.patel@example.invalid"
 
@@ -86,7 +90,7 @@ CALLER_KEYS = {
 SYSTEM_CALLERS = (EVENT_SOURCE, TIMER_LISTENER, BFF_CUSTOMER)  # no person: no actor header
 TEST_ACTOR = "00000000-0000-0000-0002-000000000001"  # the seeded dev user: the person the BFF names
 ALL_PERMISSIONS = frozenset(
-    {*VIEW, *ACT, *RETRY, *CONFIGURATOR, *RUNNER}
+    {*VIEW, *ACT, *RETRY, *RUNNER}
 )  # what the test person holds unless a test says otherwise
 SUPER_SCOPE = "00000000-0000-0000-0000-000000010000"
 
@@ -121,7 +125,7 @@ def build_client(
                 await s.rollback()
                 raise
 
-    async def held(_session: AsyncSession, user_uid: uuid.UUID) -> frozenset[str]:
+    async def held(user_uid: uuid.UUID) -> frozenset[str]:
         return permissions if str(user_uid) in {TEST_ACTOR, *also_permitted} else frozenset()
 
     app.state.permission_loader = held  # the database lookup has its own test (test_permissions)
@@ -140,7 +144,13 @@ def build_client(
 @pytest_asyncio.fixture
 async def db(published: AsyncConnection) -> AsyncIterator[AsyncConnection]:
     savepoint = await published.begin_nested()
+    # The customer tenant and its contact are made by the user-service; here its stand-in writes
+    # the same tables on this connection, so the test sees them and they are rolled back with it.
+    use_identity(FakeUserService(published))
+    use_catalog(FakeConfiguratorService(published))
     yield published
+    use_identity(None)
+    use_catalog(None)
     if savepoint.is_active:
         await savepoint.rollback()
 

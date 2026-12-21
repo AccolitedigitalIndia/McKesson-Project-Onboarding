@@ -13,8 +13,8 @@ from collections.abc import AsyncIterator, Callable
 import httpx
 import pytest
 import pytest_asyncio
+from workflow_engine import step2_settings as step2
 
-from app import step2_settings as step2
 from app.adapters.factory import default_adapters
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox

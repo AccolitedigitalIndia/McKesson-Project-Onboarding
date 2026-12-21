@@ -65,6 +65,11 @@ MODULES = [
     "app.routes.health",
     "app.routes.events",
     "app.routes.tasks",
+    "app.console",
+    "app.console.expected",
+    "app.console.routes",
+    "app.console.schemas",
+    "app.console.service",
     "app.ingest",
     "app.ingest.contract",
     "app.ingest.mapper",
@@ -73,11 +78,6 @@ MODULES = [
     "app.ingest.health",
     "app.ingest.settings",
     "app.ingest.replay",
-    "app.testui",
-    "app.testui.expected",
-    "app.testui.routes",
-    "app.testui.schemas",
-    "app.testui.service",
 ]
 
 

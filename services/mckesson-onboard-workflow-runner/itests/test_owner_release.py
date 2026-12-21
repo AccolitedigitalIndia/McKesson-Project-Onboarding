@@ -1,9 +1,11 @@
 """AC8: when a staff member's access is removed, their open cases lose their owner.
 
 A case with no owner is the Onboarding Team Lead's (the staff cases README). The rule for who may
-own a case is the one ``assign_owner`` enforces, and ``release_unqualified_owners`` takes the case
-from an owner who no longer meets it: an active internal user with an active role in the case's own
-tenant. Runs in one rolled-back transaction, like ``test_workflow_v2.py``, and uses its fixtures.
+own a case is the user-service's ``staff-check`` (an active internal user with an active role who
+belongs to the case's own tenant), the one ``assign_owner`` enforces, and
+``release_unqualified_owners`` asks the same question of each owner and takes the case from one who
+no longer meets it. Runs in one rolled-back transaction, like ``test_workflow_v2.py``, and uses its
+fixtures (``FakeUserService`` answers the staff-check from the same rows).
 """
 
 from __future__ import annotations
@@ -18,8 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.errors import ApiError
 from app.repository.intake import CaseRef, IntakeRepository, ReleasedCase
 from app.runtime.owner_release import release_cases_of_lost_owners
-from itests.helpers import client, db, rows, sessions  # noqa: F401  (fixtures)
-from itests.test_evaluation import begin
+from itests.helpers import client, db, post, rows, sessions, start_event  # noqa: F401  (fixtures)
 from itests.test_workflow_v2 import OWNER, hibcc_has_a_hin, released  # noqa: F401
 
 PS = str(PROVIDER_SOLUTIONS_TENANT_UID)
@@ -66,7 +67,13 @@ async def owned_case(
     tenant: str = PS,
 ) -> str:
     """A case worked by ``tenant``, owned by ``owner``, in ``status``."""
-    case = await begin(client, opp)
+    # a customer name of its own: the service refuses a second customer with the same name
+    sent = await post(
+        client,
+        start_event(opp, tenant={"name": f"Release {opp}", "salesforce_account_id": f"001-{opp}"}),
+    )
+    assert sent.status_code == 202, sent.text
+    case = str(sent.json()["onboarding_case_uid"])
     owner_sql = f"'{owner}'" if owner else "NULL"
     await db.exec_driver_sql(
         f"UPDATE runtime.onboarding_case SET owner_user_uid = {owner_sql}, "
@@ -137,16 +144,48 @@ async def test_an_owner_with_a_second_role_in_the_tenant_keeps_the_case(
     assert await owner_of(db, case) == owner
 
 
-async def test_only_the_tenant_that_lost_the_role_is_released(
+async def test_only_the_tenant_the_owner_left_is_released(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    owner = await staff(db, 4, tenants=(PS, SES), roles={PS: (SPECIALIST,)})
+    owner = await staff(db, 4, tenants=(PS,), roles={PS: (SPECIALIST,)})
     kept = await owned_case(client, db, "rel-4a", owner, tenant=PS)
-    lost = await owned_case(client, db, "rel-4b", owner, tenant=SES)
+    lost = await owned_case(client, db, "rel-4b", owner, tenant=SES)  # not a member of SES
     assert [r.case_uid for r in await release(db)] == [uuid.UUID(lost)]
     assert await owner_of(db, kept) == owner
     assert await owner_of(db, lost) is None
+
+
+async def test_an_owner_with_a_role_in_another_tenant_keeps_a_case_they_are_a_member_of(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """Roles are added together over every tenant the person belongs to: a member of both tenants
+    whose role was given in SES may own a Provider Solutions case, so it is not taken back."""
+    owner = await staff(db, 10, tenants=(PS, SES), roles={SES: (SPECIALIST,)})
+    case = await owned_case(client, db, "rel-10", owner, tenant=PS)
+    assert await release(db) == []
+    assert await owner_of(db, case) == owner
+
+
+async def test_an_owner_the_user_service_cannot_answer_for_keeps_every_case(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """A user-service outage is never read as "no longer qualifies": nothing is released."""
+    from app.identity import use as use_identity
+    from testing.fake_user_service import FakeUserService
+
+    class Down(FakeUserService):
+        async def is_staff_of_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+            raise RuntimeError("user-service unavailable")
+
+    owner = await staff(db, 11, status="disabled")
+    case = await owned_case(client, db, "rel-11", owner)
+    use_identity(Down(db))
+    with pytest.raises(RuntimeError):
+        await release(db)
+    assert await owner_of(db, case) == owner
 
 
 async def test_a_deactivated_role_counts_as_no_role(
@@ -196,13 +235,13 @@ async def test_a_case_with_no_owner_is_left_alone(
     assert await release(db) == []
 
 
-async def test_assign_owner_refuses_a_user_whose_only_role_is_in_another_tenant(
+async def test_assign_owner_refuses_a_user_who_is_not_a_member_of_the_cases_tenant(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    """A member of both tenants with a role only in SES must not be given a Provider Solutions
-    case: the release would take it back at once."""
-    user = await staff(db, 9, tenants=(PS, SES), roles={SES: (SPECIALIST,)})
+    """A user with a role who does not belong to the tenant must not be given its case: the
+    release would take it back at once (it asks the same question)."""
+    user = await staff(db, 9, tenants=(SES,), roles={SES: (SPECIALIST,)})
     case = await owned_case(client, db, "rel-9", None, tenant=PS)
     async with sessions(db)() as session:
         with pytest.raises(ApiError) as refused:

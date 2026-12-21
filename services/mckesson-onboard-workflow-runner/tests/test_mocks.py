@@ -1,4 +1,4 @@
-"""Which actions involve a mock, for the Workflow Runner to highlight."""
+"""Which actions involve a mock, for the Workflow Test Console to highlight."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ SEED = Path(__file__).resolve().parents[1] / "itests" / "db" / "v2" / "100_workf
         "salesforce.complete_account",
         "docusign.send_prefilled_form",
         "docusign.send_declarations",
+        "docusign.check_signature",
     ],
 )
 def test_a_simulated_adapter_operation_is_a_mock(key: str) -> None:

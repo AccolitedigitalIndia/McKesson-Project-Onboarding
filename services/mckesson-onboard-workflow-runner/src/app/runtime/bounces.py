@@ -21,6 +21,8 @@ from datetime import datetime
 
 from mckesson_logging import get_logger
 
+from app.identity import BouncedContact
+from app.identity import current as current_identity
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.inbox import Sessions
@@ -40,10 +42,19 @@ async def raise_bounce(
     user_uid: uuid.UUID,
     okta_event_id: str,
     occurred_at: datetime,
+    contact: BouncedContact | None = None,
 ) -> tuple[list[uuid.UUID], int]:
     """Give ``okta.invitation.bounced`` to every case that waits on this person's invitation (the
-    cases, and how many events were new). The caller commits."""
-    cases = await repo.cases_awaiting_invitation(user_uid, occurred_at)
+    cases, and how many events were new). The caller commits. ``contact``, when the caller has just
+    read it from the user-service, saves a second call."""
+    if contact is not None:
+        sites, primary = contact.tenant_uids, contact.is_primary
+    else:
+        membership = await current_identity().membership(user_uid)
+        sites = membership.tenant_uids if membership else ()
+        primary = membership.is_primary if membership else False
+    # a bounce is about the primary contact's invitation: another person's address is no case's
+    cases = await repo.cases_awaiting_invitation(sites if primary else (), occurred_at)
     new = 0
     for case_uid in cases:
         accepted = await accept_event(
@@ -57,6 +68,7 @@ async def raise_bounce(
             factory,
             commit=False,
             description="Invitation email bounced",
+            caller_kind="system",
         )
         new += 0 if accepted.duplicate else 1
     return cases, new
@@ -79,27 +91,28 @@ async def reconcile_bounces(sessions: Sessions, factory: ActionFactory) -> int:
         repo = IntakeRepository(session)
         after: tuple[datetime, uuid.UUID] | None = None
         while True:
-            page = await repo.bounced_contacts(BATCH, after)
-            for user_uid, okta_event_id, occurred_at in page:
+            page = await current_identity().bounced_contacts(BATCH, after)
+            for found in page:
                 try:
                     async with session.begin_nested():
                         _, made = await raise_bounce(
                             repo,
                             factory,
-                            user_uid=user_uid,
-                            okta_event_id=okta_event_id,
-                            occurred_at=occurred_at,
+                            user_uid=found.user_uid,
+                            okta_event_id=found.okta_event_id,
+                            occurred_at=found.bounced_at,
+                            contact=found,
                         )
                 except Exception:  # rolled back to its savepoint; the others go on
                     failed += 1
-                    log.exception("bounce_reconcile_contact_failed", user_uid=str(user_uid))
+                    log.exception("bounce_reconcile_contact_failed", user_uid=str(found.user_uid))
                     continue
                 new += made
             contacts_seen += len(page)
             await session.commit()
             if len(page) < BATCH:
                 break
-            after = (page[-1][2], page[-1][0])
+            after = (page[-1].bounced_at, page[-1].user_uid)
     if new or failed:
         log.info(
             "invitation_bounces_reconciled",

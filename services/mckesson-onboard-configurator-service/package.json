@@ -1,0 +1,10 @@
+{
+  "name": "@mckesson/configurator-service",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "poetry run uvicorn --factory app.main:create_app --reload --app-dir src --port 8010 --no-access-log --env-file .env",
+    "test": "poetry run pytest tests",
+    "test:int": "poetry run pytest itests"
+  }
+}

@@ -112,7 +112,7 @@ def current_role(role: str) -> str:
 
 
 _ALLOWED = {
-    "call_adapter": {"inputs", "only_if", "when", "fields", "generation_of"},
+    "call_adapter": {"inputs", "only_if", "when", "fields", "generation_of", "once"},
     "create_task": {
         "title",
         "context",
@@ -265,6 +265,10 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
     for marker in ("rule", "part"):
         if marker in action.params and not isinstance(action.params[marker], str):
             problems.append(f"{marker} must be text")
+    if "once" in action.params and not (
+        isinstance(action.params["once"], bool) and action.fires_when == "on_event"
+    ):
+        problems.append("once is true or false, on an on_event action")
     if action.action_type == "schedule_event":
         problems += _schedule_problems(action.params)
     fields = action.params.get("fields")
@@ -350,6 +354,9 @@ def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any],
 def _key(
     step: Step, action: Action, run_no: int, payload: dict[str, Any], generation: int | None = None
 ) -> str:
+    # ``once``: one send for the whole case, not one for each run of the step. A restart (a new run)
+    # does not send it again: a call that must not be repeated (a signing packet sent to the
+    # customer) is asked once, even when the step restarts to check a signature again.
     # An ``on_event`` action is one send for the event that triggers it: the key is the step, the
     # run, the position and the triggering condition, NOT the payload. Hashing the payload meant a
     # corrected input queued a second send. (What was sent first stands; a correction is a new run.)
@@ -362,7 +369,8 @@ def _key(
     digest = hashlib.sha256(
         json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:16]
-    key = f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
+    run = "once" if action.params.get("once") is True else run_no
+    key = f"{step.code}:{run}:{action.fires_when}:{action.position}:{digest}"
     # a task that may be asked again (a restart): one send for each version of the decision
     return key if generation is None else f"{key}:g{generation}"
 
