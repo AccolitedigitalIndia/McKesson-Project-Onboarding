@@ -21,6 +21,7 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | POST   | `/users/{uid}/tenants` | body `{"tenant_uid"}` or `{"tenant_code"}` (with `create_tenant` and `tenant_name`, a code no tenant has yet creates the customer tenant): add a tenant (200, the user); 409 `already_member` |
 | POST   | `/tenants`            | create a customer tenant (201; repeat-safe; 409 `tenant_code_taken`); `workflow-runner` only        |
 | GET    | `/tenants`, `/tenants/{uid}` | customer tenants by `uids` (up to 200) / one; `workflow-runner` only (internal tenants are 404) |
+| GET    | `/tenants/by-name?name=` | the customer tenants with this name (case and edge spaces ignored, at most 5; internal tenants never); `workflow-runner` only. The runner uses it so a customer name is not used twice |
 | GET    | `/role-members`       | active users holding a role (`role`, `tenant_uids`; needed for an external role, the match is on the tenant of the assignment); `workflow-runner` only |
 | GET    | `/users/{uid}/staff-check` | `tenant_uid`: is the user active internal staff with a role in that tenant; `workflow-runner` only |
 | DELETE | `/users/{uid}/tenants/{tenant_uid}` | remove a tenant (204); 409 `last_tenant` for the user's only one              |

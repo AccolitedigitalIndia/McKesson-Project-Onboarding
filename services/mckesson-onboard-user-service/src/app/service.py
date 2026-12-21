@@ -126,6 +126,13 @@ class UserService:
         log.info("tenants_listed", requested=len(uids), returned=len(tenants), duration_ms=watch.ms)
         return tenants
 
+    async def customer_tenants_named(self, name: str) -> list[Tenant]:
+        """The customer tenants with this name (case and edge spaces ignored)."""
+        watch = Stopwatch()
+        tenants = await self._repo.external_tenants_named(name)
+        log.info("tenants_searched_by_name", returned=len(tenants), duration_ms=watch.ms)
+        return tenants
+
     async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
         """``pending_approval`` -> ``invited`` (the first invitation is being sent). Idempotent."""
         watch = Stopwatch()
