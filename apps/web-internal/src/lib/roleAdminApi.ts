@@ -7,8 +7,10 @@
 import {
   API_PATHS,
   AdminAccessErrorSchema,
+  AdminPermissionPageSchema,
   AdminRoleAssignmentPageSchema,
   AdminRolePageSchema,
+  AdminRolePermissionListSchema,
   AdminStaffPageSchema,
   type AdminRoleAssignment,
 } from "@mckesson/api-types";
@@ -66,6 +68,8 @@ export const ROLE_ADMIN_KEYS = {
   staffPage: (page: number, size: number, q: string) =>
     ["admin", "staff", "page", page, size, q] as const,
   roles: ["admin", "roles"] as const,
+  permissions: ["admin", "permissions"] as const,
+  rolePermissions: (roleUid: string) => ["admin", "role-permissions", roleUid] as const,
   assignmentsAll: ["admin", "assignments"] as const,
   assignments: (userUid: string) => ["admin", "assignments", userUid] as const,
   assignmentsOf: (userUids: string[]) => ["admin", "assignments", "of", ...userUids] as const,
@@ -167,5 +171,94 @@ export function useRevokeRole() {
       if (!response.ok && response.status !== 404) throw await failure(response);
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ROLE_ADMIN_KEYS.assignmentsAll }),
+  });
+}
+
+// Every permission, inactive ones too (an inactive one can still be carried by a role).
+export function usePermissions() {
+  return useQuery({
+    queryKey: ROLE_ADMIN_KEYS.permissions,
+    queryFn: () =>
+      getEvery(
+        (offset) => `${API_PATHS.adminAccessPermissions}?limit=${PAGE_LIMIT}&offset=${offset}`,
+        AdminPermissionPageSchema,
+      ),
+  });
+}
+
+// Adds a permission. The code is fixed afterwards; the service answers 409 for a code that exists.
+export function useCreatePermission() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ code, description }: { code: string; description: string }) => {
+      const response = await fetch(API_PATHS.adminAccessPermissions, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, description: description || null }),
+      });
+      if (!response.ok) throw await failure(response);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ROLE_ADMIN_KEYS.permissions }),
+  });
+}
+
+// Switches a permission on or off (it is never deleted from here: a role may still carry it).
+export function useSetPermissionActive() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ uid, isActive }: { uid: string; isActive: boolean }) => {
+      const response = await fetch(
+        `${API_PATHS.adminAccessPermissions}/${encodeURIComponent(uid)}`,
+        {
+          method: "PATCH",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_active: isActive }),
+        },
+      );
+      if (!response.ok) throw await failure(response);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ROLE_ADMIN_KEYS.permissions }),
+  });
+}
+
+// The permissions a role carries now (uids).
+export function useRolePermissions(roleUid: string | null) {
+  return useQuery({
+    queryKey: ROLE_ADMIN_KEYS.rolePermissions(roleUid ?? ""),
+    enabled: roleUid !== null,
+    queryFn: () =>
+      getPage(
+        `${API_PATHS.adminAccessRoles}/${encodeURIComponent(roleUid ?? "")}/permissions`,
+        AdminRolePermissionListSchema,
+      ),
+  });
+}
+
+// Saves the role's permissions: the role carries exactly this list afterwards.
+export function useSaveRolePermissions() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      roleUid,
+      permissionUids,
+    }: {
+      roleUid: string;
+      permissionUids: string[];
+    }) => {
+      const response = await fetch(
+        `${API_PATHS.adminAccessRoles}/${encodeURIComponent(roleUid)}/permissions`,
+        {
+          method: "PUT",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ permission_uids: permissionUids }),
+        },
+      );
+      if (!response.ok) throw await failure(response);
+    },
+    onSettled: (_data, _error, { roleUid }) =>
+      queryClient.invalidateQueries({ queryKey: ROLE_ADMIN_KEYS.rolePermissions(roleUid) }),
   });
 }
