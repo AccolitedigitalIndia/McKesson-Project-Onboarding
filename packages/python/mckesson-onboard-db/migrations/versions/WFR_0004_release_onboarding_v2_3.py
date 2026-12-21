@@ -122,7 +122,9 @@ def _restore_system_user(bind: sa.engine.Connection) -> None:
 
 def upgrade() -> None:
     if os.getenv("APPLY_WORKFLOW_RELEASES", "").strip().lower() not in ("1", "true", "yes"):
-        log.warning("workflow_release_skipped release=%s reason=APPLY_WORKFLOW_RELEASES_not_true", _RELEASE)
+        log.warning(
+            "workflow_release_skipped release=%s reason=APPLY_WORKFLOW_RELEASES_not_true", _RELEASE
+        )
         return
     bind = op.get_bind()
     state = bind.execute(
@@ -146,7 +148,7 @@ def upgrade() -> None:
     # one, so the same person is chosen on every run. None -> the release is skipped: the error below is logged, nothing is loaded, and the revision still records itself (run-job.sh warns; the retry Job loads it).
     approver = bind.execute(
         sa.text(
-            "SELECT u.uid FROM onboard.\"user\" u JOIN onboard.user_group ug ON ug.user_uid = u.uid "
+            'SELECT u.uid FROM onboard."user" u JOIN onboard.user_group ug ON ug.user_uid = u.uid '
             "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
             "WHERE g.group_name = 'portal.admin' AND u.user_type = 'internal' AND u.status = 'active' "
             "ORDER BY u.created_at, u.uid LIMIT 1"

@@ -90,6 +90,7 @@ describe("dashboard routes", () => {
     container.remove();
     queryClient.clear();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -158,8 +159,10 @@ describe("dashboard routes", () => {
   });
 
   it("the administrator has the Admin settings link in the account menu", async () => {
+    vi.stubEnv("VITE_WF_CONSOLE", "true");
     expect(await accountMenuAfterOpening("/", ["portal.admin", "admin"])).toEqual([
       ADMIN_SETTINGS.title,
+      "Test console",
       SIGN_OUT,
     ]);
   });

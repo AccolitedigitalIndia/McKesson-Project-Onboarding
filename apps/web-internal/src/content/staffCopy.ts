@@ -6,6 +6,8 @@ import { MIN_PASSWORD_LENGTH } from "@mckesson/api-types";
 export const NOTIFICATIONS = "Notifications";
 // The account menu under the avatar (not in Figma).
 export const SIGN_OUT = "Sign out";
+// The account menu entry that opens the Workflow Test Console (dev and QA builds only).
+export const TEST_CONSOLE = "Test console";
 
 export const ROLE_RESOLUTION = {
   // 1.4

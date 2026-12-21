@@ -66,6 +66,7 @@ async def post_timer_event(
             subject=Subject(onboarding_id=body.onboarding_id),
         ),
         request.app.state.action_factory,
+        caller_kind="system",
     )
     if accepted.ignored or accepted.duplicate:
         response.status_code = 200

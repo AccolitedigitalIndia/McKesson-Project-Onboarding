@@ -9,20 +9,23 @@ the logs). ``inactive_user_report_item`` holds the rows of the first job's repor
 not signed in for the configured number of days when that run started. Both follow the standard
 columns of the onboard schema. Deleting a user or a run deletes its report rows.
 
+Every statement is safe to run again: the workflow-release retry stamps the revision back and upgrades
+to head, which runs this migration a second time on a database that already has the tables.
+
 Revision ID: JOBS_0001
-Revises: WFR_0004
+Revises: SOFTDEL_0001
 """
 
 from alembic import op
 
 revision = "JOBS_0001"
-down_revision = "WFR_0004"
+down_revision = "SOFTDEL_0001"
 branch_labels = None
 depends_on = None
 
 _UPGRADE = [
     """
-CREATE TABLE onboard.job_run (
+CREATE TABLE IF NOT EXISTS onboard.job_run (
   uid            uuid NOT NULL DEFAULT gen_random_uuid(),
   job_name       text NOT NULL,
   status         text NOT NULL DEFAULT 'running',
@@ -44,11 +47,12 @@ CREATE TABLE onboard.job_run (
   CONSTRAINT job_run_updated_by_fk     FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid)
 )
 """,
-    "CREATE INDEX job_run_job_name_started_at_idx ON onboard.job_run (job_name, started_at DESC)",
+    "CREATE INDEX IF NOT EXISTS job_run_job_name_started_at_idx ON onboard.job_run (job_name, started_at DESC)",
+    "DROP TRIGGER IF EXISTS job_run_set_updated_at ON onboard.job_run",
     "CREATE TRIGGER job_run_set_updated_at BEFORE UPDATE ON onboard.job_run "
     "FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()",
     """
-CREATE TABLE onboard.inactive_user_report_item (
+CREATE TABLE IF NOT EXISTS onboard.inactive_user_report_item (
   uid            uuid NOT NULL DEFAULT gen_random_uuid(),
   job_run_uid    uuid NOT NULL,
   user_uid       uuid NOT NULL,
@@ -73,7 +77,8 @@ CREATE TABLE onboard.inactive_user_report_item (
   CONSTRAINT inactive_user_report_item_updated_by_fk     FOREIGN KEY (updated_by) REFERENCES onboard."user" (uid)
 )
 """,
-    "CREATE INDEX inactive_user_report_item_user_uid_idx ON onboard.inactive_user_report_item (user_uid)",
+    "CREATE INDEX IF NOT EXISTS inactive_user_report_item_user_uid_idx ON onboard.inactive_user_report_item (user_uid)",
+    "DROP TRIGGER IF EXISTS inactive_user_report_item_set_updated_at ON onboard.inactive_user_report_item",
     "CREATE TRIGGER inactive_user_report_item_set_updated_at BEFORE UPDATE ON onboard.inactive_user_report_item "
     "FOR EACH ROW EXECUTE FUNCTION onboard.set_updated_at()",
 ]
@@ -85,5 +90,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP TABLE onboard.inactive_user_report_item")  # takes its indexes and trigger too
-    op.execute("DROP TABLE onboard.job_run")
+    op.execute("DROP TABLE IF EXISTS onboard.inactive_user_report_item")  # takes its indexes and trigger too
+    op.execute("DROP TABLE IF EXISTS onboard.job_run")
