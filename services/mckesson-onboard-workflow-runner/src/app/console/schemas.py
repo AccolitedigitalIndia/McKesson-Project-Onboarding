@@ -260,4 +260,6 @@ class InboxItem(BaseModel):
     received_at: datetime
     opportunity_id: str | None
     description: str | None = None
+    # what the worker does with the event, in words (for a tooltip) and as the action codes
     actions: list[str] = Field(default_factory=list)
+    action_codes: list[str] = Field(default_factory=list)

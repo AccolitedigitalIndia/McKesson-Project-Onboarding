@@ -182,6 +182,7 @@ export const WfInboxItemSchema = z.object({
   opportunity_id: z.string().nullable(),
   description: z.string().nullable().default(null),
   actions: z.array(z.string()).default([]),
+  action_codes: z.array(z.string()).default([]),
 });
 export type WfInboxItem = z.infer<typeof WfInboxItemSchema>;
 

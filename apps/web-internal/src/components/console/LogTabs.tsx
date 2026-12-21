@@ -96,12 +96,12 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
                 {when24(i.received_at)}
               </span>,
               <EventTag key="e" type={i.event_type} />,
-              i.actions.length > 0 ? (
-                <span key="a" className="whitespace-nowrap text-xs" title={i.actions.join(", ")}>
-                  {i.actions.join(", ")}
+              i.action_codes.length > 0 ? (
+                <span key="a" className="text-xs" title={i.actions.join("\n")}>
+                  {i.action_codes.join(", ")}
                 </span>
               ) : (
-                <span key="a" className="text-slate-80 whitespace-nowrap text-xs">
+                <span key="a" className="text-slate-80 text-xs">
                   none (recorded only)
                 </span>
               ),

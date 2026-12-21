@@ -688,6 +688,9 @@ async def list_inbox(
                 describe_recorded(a, i.values_sent, i.identifiers_sent)
                 for a in catalog.get(i.event_type, [])
             ],
+            action_codes=list(
+                dict.fromkeys(str(a["action_type"]) for a in catalog.get(i.event_type, []))
+            ),
         )
         for i in await repo.inbox(case_uid, scope=scope)
     ]
