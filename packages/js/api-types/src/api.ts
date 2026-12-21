@@ -138,6 +138,7 @@ export const WF_CONSOLE_PATHS = {
   caseMoveTime: `${WF_CONSOLE_BASE}/cases/:id/move-time`,
   startOptions: `${WF_CONSOLE_BASE}/start-options`,
   salesforceId: `${WF_CONSOLE_BASE}/salesforce-id`,
+  customerName: `${WF_CONSOLE_BASE}/customer-name`,
   tenantCode: `${WF_CONSOLE_BASE}/tenant-code`,
   inbox: `${WF_CONSOLE_BASE}/inbox`,
   outbox: `${WF_CONSOLE_BASE}/outbox`,

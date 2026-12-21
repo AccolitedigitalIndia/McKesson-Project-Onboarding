@@ -48,9 +48,9 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: "Environment to deploy to."
+        description: "Environment to deploy to. Only dev can be run by hand: QA deploys only from a merged pull request into qa-release (qa-pipeline.yml)."
         type: choice
-        options: [dev, qa]
+        options: [dev]
         required: true
       image_tag:
         description: "Deploy this existing tag (commit SHA; only its first 7 characters are used) without building, with this commit's chart and values. Empty = build this commit."

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,6 +18,12 @@ _FILE = (
     / "versions"
     / "PWLOGIN_0004_role_test_users.py"
 )
+
+
+class _Conn(str):
+    """A stand-in connection: equal to "conn", and it answers the host of its URL (a local one)."""
+
+    engine = SimpleNamespace(url=SimpleNamespace(host="localhost", query={}))
 
 
 def _load() -> ModuleType:
@@ -32,13 +38,13 @@ def _no_db() -> type:
     return type("Op", (), {"get_bind": staticmethod(lambda: pytest.fail("touched the db"))})
 
 
-@pytest.mark.parametrize("value", ["dev", "qa", " DEV "])
+@pytest.mark.parametrize("value", ["local", "dev", "qa", " DEV "])
 def test_it_provisions_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     monkeypatch.delenv("PWLOGIN_SEED", raising=False)
     module: Any = _load()
     seen: list[Any] = []
-    module.op = type("Op", (), {"get_bind": staticmethod(lambda: "conn")})
+    module.op = type("Op", (), {"get_bind": staticmethod(lambda: _Conn("conn"))})
 
     def spy(bind: Any, users: Any, password_hash: str) -> int:
         seen.append((bind, users, password_hash))
@@ -49,7 +55,7 @@ def test_it_provisions_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str
     assert seen == [("conn", module.USERS, module.PASSWORD_HASH)]
 
 
-@pytest.mark.parametrize("value", ["prod", "production", "stage", "local", "", "dev-qa"])
+@pytest.mark.parametrize("value", ["prod", "production", "stage", "", "dev-qa"])
 def test_it_does_nothing_anywhere_else(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     module: Any = _load()
@@ -74,14 +80,14 @@ def test_seed_off_skips_even_in_dev(monkeypatch: pytest.MonkeyPatch) -> None:
     module.upgrade()
 
 
-@pytest.mark.parametrize("value", ["dev", "qa"])
+@pytest.mark.parametrize("value", ["local", "dev", "qa"])
 def test_the_downgrade_removes_the_users_in_dev_and_qa(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     module: Any = _load()
     seen: list[Any] = []
-    module.op = type("Op", (), {"get_bind": staticmethod(lambda: "conn")})
+    module.op = type("Op", (), {"get_bind": staticmethod(lambda: _Conn("conn"))})
     module.remove = lambda bind, users, h: seen.append((bind, users, h))
     module.downgrade()
     assert seen == [("conn", module.USERS, module.PASSWORD_HASH)]

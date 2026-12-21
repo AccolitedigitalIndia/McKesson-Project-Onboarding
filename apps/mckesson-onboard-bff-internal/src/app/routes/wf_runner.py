@@ -49,6 +49,7 @@ _ALLOWED: dict[str, frozenset[str]] = {
     "cases": _READ_OR_ACT,  # GET /cases, /cases/{id}; POST /cases/{id}/trash, /restore, /move-time
     "start-options": _READ,
     "salesforce-id": _READ,
+    "customer-name": _READ,
     "tenant-code": _READ,
     "inbox": _READ,
     "onboardings": _READ,  # handoff readiness: GET /onboardings/{id}/milestones

@@ -21,6 +21,7 @@ from app.adapters.simulated import has_a_hin
 from app.callers import BFF_INTERNAL
 from app.console import service
 from app.console.schemas import (
+    CustomerNameCheck,
     EventType,
     InboxItem,
     MoveTime,
@@ -168,6 +169,20 @@ async def salesforce_id(
     """Who holds this Salesforce Account id: a customer, an account of an onboarding, or nobody.
     For the start panel, so a duplicate is seen before the event is fired."""
     return await service.salesforce_id_check(ViewRepository(session), id.strip(), scope=scope)
+
+
+@api.get("/customer-name", response_model=CustomerNameCheck)
+@trusted_service_for(BFF_INTERNAL)
+async def customer_name(
+    name: Annotated[str, Query(min_length=1, max_length=200)],
+) -> CustomerNameCheck:
+    """Whether a customer already has this name (case and edge spaces ignored). For the start
+    panel, so a duplicate is seen before the event is fired. Only the bare ``taken`` leaves the
+    tenant, and only for a name: there is no code to probe."""
+    name = name.strip()
+    if not name:
+        raise ApiError(422, "name_required", "A customer name is required")
+    return CustomerNameCheck(name=name, taken=await service.customer_name_taken(name))
 
 
 @api.get("/tenant-code", response_model=TenantCodePreview)
