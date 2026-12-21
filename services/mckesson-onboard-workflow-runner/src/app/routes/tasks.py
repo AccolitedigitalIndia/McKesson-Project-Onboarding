@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -76,7 +77,9 @@ async def load_task_for_audit(session: AsyncSession, task_id: uuid.UUID) -> dict
     return None if row is None else dict(row)
 
 
-def audited_task(action: str) -> Any:
+def audited_task(
+    action: str,
+) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
     """``@audited`` for a task route: the case is the record's ``case_ref``."""
     return audited(
         entity="task",
