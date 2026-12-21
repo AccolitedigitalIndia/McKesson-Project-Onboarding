@@ -9,9 +9,14 @@ from collections.abc import AsyncIterator
 
 import pytest
 import pytest_asyncio
+from app.cases.acting import set_acting
 from app.cases.db_source import ASSIGNABLE_GROUP, SALES_REP_GROUP, DbCaseSource
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError
-from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SES_TENANT_UID
+from mckesson_db.constants import (
+    INTERNAL_TENANT_UID,
+    PROVIDER_SOLUTIONS_TENANT_UID,
+    SES_TENANT_UID,
+)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from structlog.testing import capture_logs
@@ -395,6 +400,7 @@ async def test_the_review_shows_only_fields_that_may_be_shown(
         "lookup",
         value_json='{"found": false, "system": "npi"}',
     )
+    set_acting(uuid.UUID(world["rep"]), frozenset({PROVIDER_SOLUTIONS_TENANT_UID}))
     with capture_logs() as logs:
         extras = await DbCaseSource().case_extras(IDS["live"])
     assert extras.release is not None
@@ -437,3 +443,17 @@ async def test_a_similar_event_name_does_not_await_a_release(
     await _review_task(engine, IDS["live"], world["lead"], event="command_center.case.released_x")
     [case] = [c for c in await DbCaseSource().cases() if c.id == IDS["live"]]
     assert not case.awaiting_sales_review
+
+
+async def test_the_review_is_read_only_inside_the_callers_tenants(
+    engine: AsyncEngine, world: dict[str, str], review_rows: None
+) -> None:
+    await _review_task(engine, IDS["live"], world["lead"])
+    await _value(engine, IDS["live"], world["lead"], "legal", "sales", value_text="Acme")
+    source = DbCaseSource()
+    set_acting(uuid.UUID(world["rep"]), frozenset({SES_TENANT_UID}))  # another tenant
+    assert (await source.case_extras(IDS["live"])).release is None
+    set_acting(uuid.UUID(world["rep"]), frozenset())  # no tenants means nothing
+    assert (await source.case_extras(IDS["live"])).release is None
+    set_acting(uuid.UUID(world["rep"]), frozenset({INTERNAL_TENANT_UID}))  # the super tenant
+    assert (await source.case_extras(IDS["live"])).release is not None

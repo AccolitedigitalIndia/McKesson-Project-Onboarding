@@ -14,6 +14,7 @@ the case; otherwise the rep is unknown (None), never a system or service user's 
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -36,6 +37,7 @@ from app.cases.records import (
 from app.cases.runner_client import RunnerTasks
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
 from app.db.engine import get_sessionmaker
+from mckesson_db.access import tenant_scope
 from mckesson_db.models import AuthGroup, OnboardingCase, Task, Tenant, User, UserGroup
 from mckesson_logging import get_logger
 from shared_api import (
@@ -548,7 +550,15 @@ class DbCaseSource:
         case = await self._case(case_id)
         opened = datetime.now(UTC).date() - timedelta(days=case.days_in_queue)
         release = None
-        if case.status is CaseStatus.ready_for_review:
+        who = acting()
+        # The values are customer data and are read by the case id alone, so the caller's scope is
+        # checked here too, not only by the route: no acting person, or a case of a tenant they
+        # do not see, gets no review.
+        if (
+            case.status is CaseStatus.ready_for_review
+            and who is not None
+            and tenant_scope(who.tenant_uids).allows(case.tenant_uid)
+        ):
             release = await self._release_review(case_id)
         return CaseExtras(created_on=opened, release=release)
 
@@ -583,8 +593,11 @@ class DbCaseSource:
         who = acting()
         if who is None:
             return ()
-        done = await self._runner.tasks_of(who, case_id, status="done")
-        open_ = await self._runner.tasks_of(who, case_id, status="open")
+        # the runner has no "all" status: the two asks go out together
+        done, open_ = await asyncio.gather(
+            self._runner.tasks_of(who, case_id, status="done"),
+            self._runner.tasks_of(who, case_id, status="open"),
+        )
         return sorted([*done, *open_], key=lambda t: t.created_at)
 
     async def answer_task(

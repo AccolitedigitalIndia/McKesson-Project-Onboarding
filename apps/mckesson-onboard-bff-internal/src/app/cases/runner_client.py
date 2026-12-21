@@ -152,11 +152,22 @@ class RunnerTasks:
         )
         return []
 
+    @staticmethod
+    def _degraded(route: str) -> list[TaskRecord]:
+        """The runner is down or not reachable (`_send` logged it): a read shows no tasks, so the
+        dashboard and the case page still open on what the database holds. An answer never
+        degrades: a release that cannot be delivered is refused."""
+        log.warning("upstream_read_degraded", target="workflow_runner", route=route)
+        return []
+
     async def open_tasks(self, who: Acting) -> list[TaskRecord]:
         """Every open task the person may see (the runner applies their roles and tenants)."""
-        response = await self._send(
-            who, "GET", "/tasks", route="tasks.list", params={"status": "open"}
-        )
+        try:
+            response = await self._send(
+                who, "GET", "/tasks", route="tasks.list", params={"status": "open"}
+            )
+        except HTTPException:
+            return self._degraded("tasks.list")
         if response.status_code != 200:
             return self._no_tasks("tasks.list", response)
         return [to_task_record(t) for t in response.json()]
@@ -166,7 +177,10 @@ class RunnerTasks:
         params = {"onboarding_id": case_id}
         if status:
             params["status"] = status
-        response = await self._send(who, "GET", "/tasks", route="tasks.list", params=params)
+        try:
+            response = await self._send(who, "GET", "/tasks", route="tasks.list", params=params)
+        except HTTPException:
+            return self._degraded("tasks.list")
         if response.status_code != 200:
             return self._no_tasks("tasks.list", response)
         return sorted((to_task_record(t) for t in response.json()), key=lambda t: t.created_at)

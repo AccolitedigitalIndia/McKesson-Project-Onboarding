@@ -136,7 +136,7 @@ async def test_an_upstream_failure_is_a_503_never_an_allow() -> None:
         return httpx.Response(500, text="boom: internal text")
 
     with pytest.raises(HTTPException) as raised:
-        await _client(httpx.MockTransport(handler)).open_tasks(WHO)
+        await _client(httpx.MockTransport(handler)).answer(WHO, TASK, answer="release")
     assert raised.value.status_code == 503
     assert "boom" not in str(raised.value.detail)
 
@@ -147,7 +147,7 @@ async def test_an_unreachable_runner_is_a_502() -> None:
         raise httpx.ConnectError("down")
 
     with pytest.raises(HTTPException) as raised:
-        await _client(httpx.MockTransport(handler)).open_tasks(WHO)
+        await _client(httpx.MockTransport(handler)).answer(WHO, TASK, answer="release")
     assert raised.value.status_code == 502
 
 
@@ -155,7 +155,7 @@ async def test_an_unreachable_runner_is_a_502() -> None:
 async def test_a_runner_that_is_not_configured_is_a_503(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("WORKFLOW_RUNNER_URL")
     with pytest.raises(HTTPException) as raised:
-        await RunnerTasks().open_tasks(WHO)
+        await RunnerTasks().answer(WHO, TASK, answer="release")
     assert raised.value.status_code == 503
 
 
@@ -166,3 +166,14 @@ async def test_a_read_the_runner_refuses_shows_no_tasks_instead_of_failing(statu
     client = _client(httpx.MockTransport(lambda r: httpx.Response(status, json={"detail": "x"})))
     assert await client.open_tasks(WHO) == []
     assert await client.tasks_of(WHO, CASE, status="open") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [502, 503])
+async def test_a_runner_outage_degrades_reads_but_never_an_answer(status: int) -> None:
+    client = _client(httpx.MockTransport(lambda r: httpx.Response(status, json={})))
+    assert await client.open_tasks(WHO) == []
+    assert await client.tasks_of(WHO, CASE, status="done") == []
+    with pytest.raises(HTTPException) as down:
+        await client.answer(WHO, TASK, answer="release")
+    assert down.value.status_code == 503
