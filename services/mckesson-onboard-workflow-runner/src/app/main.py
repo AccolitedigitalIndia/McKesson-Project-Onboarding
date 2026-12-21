@@ -55,6 +55,7 @@ from app.identity import use as use_identity
 from app.invitation_client import InvitationClient
 from app.mocks import set_live
 from app.routes import (
+    case_actions,
     case_views,
     documents,
     events,
@@ -352,6 +353,7 @@ def create_app(
     app.include_router(outbox.router)
     app.include_router(milestones.router)
     app.include_router(case_views.router)
+    app.include_router(case_actions.router)
     app.include_router(documents.router)
     app.include_router(health.router)
     if resolved.console_api_enabled:
