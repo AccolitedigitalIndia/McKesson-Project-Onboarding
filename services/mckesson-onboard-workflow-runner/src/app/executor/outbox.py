@@ -88,6 +88,8 @@ REPLAY_SUCCEEDED_EVENT_TYPE = "executor.replay.succeeded"
 # When an action that creates the onboarding's own entities (S01's ``onboard.*``) is dead-lettered
 # the onboarding cannot go on, so staff get a task. TODO: an exception type for it, too.
 STAFF_ROLE, STAFF_USER_TYPE = "onboarding.specialist", "internal"
+# Any other dead letter (an outside call, a notice, a task) alerts the Team Lead (MPL-1064).
+LEAD_ROLE = "onboarding.team_lead"
 SETUP_OPERATION_PREFIX = "onboard."
 # The contact email check holds the release (Sales already answered): a check that can never answer
 # must be seen too, so it is raised like a setup failure.
@@ -538,6 +540,12 @@ _STAFF_TASK_DEFAULT = (
     "The onboarding stays at S01 until it succeeds; it closes this task.",
     None,
 )
+_LEAD_TASK = (
+    "An outside call failed: {operation}",
+    "Fix the cause, then replay the action (Retry in the Workflow Runner). "
+    "The replay closes this task.",
+    None,
+)
 _STAFF_TASKS = {
     "contact_email.check": (
         "The contact email could not be checked: release waits",
@@ -563,25 +571,35 @@ def _is_setup(item: OutboxItem) -> bool:
     )
 
 
+def _alerts_staff(item: OutboxItem) -> bool:
+    """Every dead letter alerts someone: setup rows the specialist, all others the Team Lead."""
+    return True
+
+
 async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type: str) -> bool:
     """A task for staff when an S01 action is dead-lettered: the onboarding sits at S01 until it
     is replayed, and nobody would otherwise see it. Created once for the row (a second dead letter
     after a replay finds it). It holds the operation, the error's type and the attempts: no
     personal data. The caller keeps a failure here from stopping the failure being recorded.
     Returns True when it made the task, False when it made none (not a setup row, the row has a
-    task already, or the onboarding is gone)."""
-    if not _is_setup(item):
+    task already, or the onboarding is gone). A setup row's task is for ``STAFF_ROLE``; any other
+    dead letter makes one for ``LEAD_ROLE``."""
+    if not _alerts_staff(item):
         return False
     repo = TaskRepository(session)
     if await repo.for_outbox(item.uid) is not None:
         return False
-    operation = str(item.payload["operation"])
-    title, what_to_do, completion_event = _STAFF_TASKS.get(operation, _STAFF_TASK_DEFAULT)
+    setup = _is_setup(item)
+    operation = str(item.payload.get("operation") or item.action_type)
+    if setup:
+        title, what_to_do, completion_event = _STAFF_TASKS.get(operation, _STAFF_TASK_DEFAULT)
+    else:
+        title, what_to_do, completion_event = _LEAD_TASK
     try:
         await repo.create(
             item.onboarding_case_uid,
             title.format(operation=operation),
-            role=STAFF_ROLE,
+            role=STAFF_ROLE if setup else LEAD_ROLE,
             user_type=STAFF_USER_TYPE,
             context={
                 "What failed": operation,
@@ -627,10 +645,10 @@ async def _tell_replay_succeeded(session: AsyncSession, item: OutboxItem) -> Non
     dead = await _generations(session, item, "dead_letter")
     if dead == 0 or await _generations(session, item, "replay_succeeded") >= dead:
         return  # never dead-lettered, or this dead letter's replay was already reported
-    if _is_setup(item):
-        await TaskRepository(session).resolve_for_outbox(
-            item.uid, "The action was replayed and succeeded"
-        )
+    # a row that has a task (setup or Team Lead) closes it; one without is left as it is
+    await TaskRepository(session).resolve_for_outbox(
+        item.uid, "The action was replayed and succeeded"
+    )
     await _raise_event(
         session,
         item,

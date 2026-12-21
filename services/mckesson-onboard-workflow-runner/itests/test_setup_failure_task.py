@@ -18,7 +18,7 @@ from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
 from app.config_client import use as use_catalog
 from app.executor.factory import default_factory
-from app.executor.outbox import raise_missing_staff_tasks, scan_outbox
+from app.executor.outbox import LEAD_ROLE, raise_missing_staff_tasks, scan_outbox
 from app.executor.services import ExecutorServices
 from app.identity import UserDirectory
 from app.identity import current as current_identity
@@ -117,9 +117,9 @@ async def test_a_dead_lettered_email_check_makes_a_task_for_staff(world: World) 
     )
 
 
-async def test_a_dead_letter_of_an_outside_call_makes_no_staff_task(world: World) -> None:
+async def _dead_letter_npi_lookup(world: World) -> tuple[uuid.UUID, uuid.UUID]:
     case = await world.case()
-    await queue_row(
+    uid = await queue_row(
         world,
         case,
         action_type="call_adapter",
@@ -130,10 +130,39 @@ async def test_a_dead_letter_of_an_outside_call_makes_no_staff_task(world: World
         default_factory(),
         ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected())),
     )
+    return case, uid
+
+
+async def test_a_dead_letter_of_an_outside_call_makes_a_task_for_the_team_lead(
+    world: World,
+) -> None:
+    case, uid = await _dead_letter_npi_lookup(world)
+    assert (await row(world, uid))["status"] == "dead_letter"
+    async with world.sessions() as session:
+        task = await TaskRepository(session).for_outbox(uid)
+    assert task is not None
+    assert task.onboarding_case_uid == case
+    assert task.for_role == LEAD_ROLE == "onboarding.team_lead"
+    assert task.title.startswith("An outside call failed")
+    assert task.status == "open"
+    assert task.context["What failed"] == "npi.lookup"
     count = await scalar(
         world, f"SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = '{case}'"
     )
-    assert count == 0, "only S01's own entities raise a task for staff"
+    assert count == 1
+
+
+async def test_a_successful_replay_closes_the_lead_task(world: World) -> None:
+    _case, uid = await _dead_letter_npi_lookup(world)
+    async with world.sessions() as session:
+        closed = await TaskRepository(session).resolve_for_outbox(uid, "replayed")
+        await session.commit()
+    assert closed == 1
+    state = await scalar(
+        world,
+        f"SELECT status || '|' || outcome FROM runtime.task WHERE outbox_action_uid = '{uid}'",
+    )
+    assert state == "done|resolved"
 
 
 async def test_a_successful_replay_closes_the_task(world: World) -> None:
