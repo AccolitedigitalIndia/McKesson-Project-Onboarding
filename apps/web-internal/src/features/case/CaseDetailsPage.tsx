@@ -188,11 +188,13 @@ function Shell({ role, children }: { role: QueueRole | null; children: ReactNode
   );
 }
 
-/** The page of one case. Keyed by the case, so opening another one starts clean: no saved
- * message, open drawer or half-written review of the case before is carried over. */
+/** The page of one case, in one role. Keyed by both, so opening another case, or the same case
+ * in another of the person's roles, starts clean: no saved message, open drawer or half-written
+ * review of the one before is carried over. (A tab change keeps the page.) */
 export function CaseDetailsPage() {
   const { caseId } = route.useParams();
-  return <CasePage key={caseId} caseId={caseId} />;
+  const { role } = route.useSearch();
+  return <CasePage key={`${caseId}:${role ?? ""}`} caseId={caseId} />;
 }
 
 function CasePage({ caseId }: { caseId: string }) {
