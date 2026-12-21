@@ -20,6 +20,7 @@ from mckesson_db.constants import (
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from structlog.testing import capture_logs
+from testing.scope import EVERYTHING
 
 PS = str(PROVIDER_SOLUTIONS_TENANT_UID)
 SES = str(SES_TENANT_UID)
@@ -159,7 +160,7 @@ async def test_assign_sets_the_owner(world: dict[str, str]) -> None:
     source = DbCaseSource()
     case = await source.assign_owner(IDS["live"], world["alice"], actor_id=world["lead"])
     assert case.owner_id == world["alice"]
-    [stored] = [c for c in await source.cases() if c.id == IDS["live"]]
+    [stored] = [c for c in await source.cases(EVERYTHING) if c.id == IDS["live"]]
     assert stored.owner_id == world["alice"]
 
 
@@ -227,7 +228,7 @@ async def test_staff_are_offered_in_every_tenant_where_they_are_specialists(
 
 
 async def test_the_rep_is_the_creator_only_when_a_sales_ae(world: dict[str, str]) -> None:
-    cases = {c.id: c for c in await DbCaseSource().cases()}
+    cases = {c.id: c for c in await DbCaseSource().cases(EVERYTHING)}
     assert cases[IDS["live"]].sales_rep_id == world["rep"]
     assert cases[IDS["system"]].sales_rep_id is None
     # The rep is a Sales AE of Provider Solutions, not of SES, which owns this case.
@@ -337,11 +338,11 @@ async def test_a_case_with_an_open_sales_review_awaits_it_until_it_is_released(
 ) -> None:
     await _review_task(engine, IDS["live"], world["lead"])
     source = DbCaseSource()
-    [waiting] = [c for c in await source.cases() if c.id == IDS["live"]]
+    [waiting] = [c for c in await source.cases(EVERYTHING) if c.id == IDS["live"]]
     assert waiting.awaiting_sales_review and waiting.status.value == "ready_for_review"
     assert waiting.sales_rep_id == world["rep"], "the creator is the rep"
     # a case with no Sales task waits for no one
-    [other] = [c for c in await source.cases() if c.id == IDS["system"]]
+    [other] = [c for c in await source.cases(EVERYTHING) if c.id == IDS["system"]]
     assert not other.awaiting_sales_review
 
 
@@ -356,7 +357,7 @@ async def test_the_person_who_released_the_case_is_its_rep_afterwards(
         outcome="release",
         completed_by=world["rep"],
     )
-    [released] = [c for c in await DbCaseSource().cases() if c.id == IDS["system"]]
+    [released] = [c for c in await DbCaseSource().cases(EVERYTHING) if c.id == IDS["system"]]
     assert not released.awaiting_sales_review
     assert released.sales_rep_id == world["rep"]
 
@@ -380,7 +381,7 @@ async def test_a_rerun_or_a_name_in_place_of_a_person_does_not_make_a_rep(
         outcome="release",
         completed_by="console",
     )
-    [case] = [c for c in await DbCaseSource().cases() if c.id == IDS["system"]]
+    [case] = [c for c in await DbCaseSource().cases(EVERYTHING) if c.id == IDS["system"]]
     assert case.sales_rep_id is None
 
 
@@ -433,7 +434,7 @@ async def test_the_release_is_found_by_its_event_whatever_the_answer_is_named(
         completed_by=world["rep"],
         answer="released",
     )
-    [case] = [c for c in await DbCaseSource().cases() if c.id == IDS["system"]]
+    [case] = [c for c in await DbCaseSource().cases(EVERYTHING) if c.id == IDS["system"]]
     assert case.sales_rep_id == world["rep"]
 
 
@@ -441,7 +442,7 @@ async def test_a_similar_event_name_does_not_await_a_release(
     engine: AsyncEngine, world: dict[str, str], review_rows: None
 ) -> None:
     await _review_task(engine, IDS["live"], world["lead"], event="command_center.case.released_x")
-    [case] = [c for c in await DbCaseSource().cases() if c.id == IDS["live"]]
+    [case] = [c for c in await DbCaseSource().cases(EVERYTHING) if c.id == IDS["live"]]
     assert not case.awaiting_sales_review
 
 
@@ -457,3 +458,15 @@ async def test_the_review_is_read_only_inside_the_callers_tenants(
     assert (await source.case_extras(IDS["live"])).release is None
     set_acting(uuid.UUID(world["rep"]), frozenset({INTERNAL_TENANT_UID}))  # the super tenant
     assert (await source.case_extras(IDS["live"])).release is not None
+
+
+async def test_the_list_holds_only_the_cases_of_the_scope(world: dict[str, str]) -> None:
+    from mckesson_db.access import tenant_scope
+
+    source = DbCaseSource()
+    ps = {c.id for c in await source.cases(tenant_scope([PROVIDER_SOLUTIONS_TENANT_UID]))}
+    assert IDS["live"] in ps and IDS["ses_case"] not in ps
+    ses = {c.id for c in await source.cases(tenant_scope([SES_TENANT_UID]))}
+    assert ses == {IDS["ses_case"]}
+    assert await source.cases(tenant_scope([])) == [], "no tenants means nothing"
+    assert IDS["ses_case"] in {c.id for c in await source.cases(EVERYTHING)}

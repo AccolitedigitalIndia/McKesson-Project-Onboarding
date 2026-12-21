@@ -24,6 +24,7 @@ from mckesson_db.constants import (
 from mckesson_db.permission_matrix import ROLES
 from shared_api import QUEUE_STAFF_ROLES, QueueTab, StaffRole
 from structlog.testing import capture_logs
+from testing.scope import EVERYTHING
 from testing.staff_client import (
     CREDIT,
     DUAL,
@@ -63,7 +64,7 @@ async def _queue(
         role=role,
         me=me,
         staff=await source.staff(),
-        cases=await source.cases(),
+        cases=await source.cases(EVERYTHING),
         incoming=await source.incoming(),
         last_synced_at=await source.last_synced_at(),
         permissions=ROLES[role.value] if permissions is None else permissions,
@@ -93,7 +94,7 @@ async def test_each_role_gets_its_tabs(
 async def test_a_specialist_is_sent_only_their_own_cases(source: MockCaseSource) -> None:
     queue = await _queue(source, StaffRole.onboarding_specialist, SPECIALIST)
     me = await source.identify(role=StaffRole.onboarding_specialist, email=SPECIALIST)
-    owners = {c.id: c.owner_id for c in await source.cases()}
+    owners = {c.id: c.owner_id for c in await source.cases(EVERYTHING)}
     assert queue.cases, "the mock gives the specialist cases"
     assert {owners[c.id] for c in queue.cases} == {me.id}
 
@@ -104,7 +105,7 @@ async def test_a_team_permission_opens_all_onboarding(source: MockCaseSource, co
     queue = await _queue(source, StaffRole.onboarding_specialist, SPECIALIST, held)
     assert [t.id.value for t in queue.tabs] == ["my_queue", "all_onboarding", "archived"]
     me = await source.identify(role=StaffRole.onboarding_specialist, email=SPECIALIST)
-    owners = {c.id: c.owner_id for c in await source.cases()}
+    owners = {c.id: c.owner_id for c in await source.cases(EVERYTHING)}
     assert {owners[c.id] for c in queue.cases} - {me.id}, "other owners' cases are included"
 
 
@@ -181,7 +182,7 @@ async def test_sales_sees_only_their_accounts(source: MockCaseSource) -> None:
     assert me.id == "stf-max"
     queue = await _queue(source, StaffRole.bd_sales_ae, SALES)
     assert queue.tabs[0].case_ids == ["c12", "c14"]
-    pending = [c.id for c in tab_cases(QueueTab.pending, await source.cases(), me)]
+    pending = [c.id for c in tab_cases(QueueTab.pending, await source.cases(EVERYTHING), me)]
     assert "c11" not in pending  # Alex Moreno's account
     by_id = {c.id: c for c in queue.cases}
     assert by_id["c14"].actions == ["release"]
@@ -293,7 +294,7 @@ async def test_a_released_case_waits_on_the_customer_not_on_the_assignment(
     """WF v2.1: nothing waits for the Team Lead to assign an owner. Once released, the case waits
     for the customer to activate the invitation, before and after an owner is assigned."""
     await source.release("c12", actor_id="stf-max")
-    released = next(c for c in await source.cases() if c.id == "c12")
+    released = next(c for c in await source.cases(EVERYTHING) if c.id == "c12")
     assert released.owner_id is None
 
     def row():  # c12 as its rep sees it
@@ -327,7 +328,7 @@ async def test_the_mdm_queue_holds_only_the_callers_own_work(source: MockCaseSou
         email="other.mdm@mckesson.example",
         roles=(StaffRole.mdm_specialist,),
     )
-    assert tab_cases(QueueTab.mdm_queue, await source.cases(), other) == []
+    assert tab_cases(QueueTab.mdm_queue, await source.cases(EVERYTHING), other) == []
 
 
 def test_sales_cannot_act_on_another_reps_case() -> None:
@@ -606,7 +607,9 @@ async def test_a_case_cannot_be_assigned_to_someone_in_another_tenant(
     """A case is worked inside the tenant that owns it, even when the caller sees both."""
     sam = next(s for s in await source.staff() if s.id == "stf-sam")
     source._by_id["stf-sam"] = dataclasses.replace(sam, tenant_uid=SES_TENANT_UID)
-    live = next(c for c in await source.cases() if c.owner_id != "stf-sam" and c.archived is None)
+    live = next(
+        c for c in await source.cases(EVERYTHING) if c.owner_id != "stf-sam" and c.archived is None
+    )
     with pytest.raises(CaseActionRefusedError) as refused:
         await source.assign_owner(live.id, "stf-sam", actor_id="stf-lee")
     assert refused.value.reason == "unknown_assignee"
@@ -643,7 +646,7 @@ async def test_a_specialist_in_another_tenant_is_not_offered_for_the_case(
         role=StaffRole.onboarding_team_lead,
         me=lee,
         staff=staff,
-        cases=await source.cases(),
+        cases=await source.cases(EVERYTHING),
         incoming=await source.incoming(),
         last_synced_at=await source.last_synced_at(),
         permissions=ROLES[StaffRole.onboarding_team_lead.value],

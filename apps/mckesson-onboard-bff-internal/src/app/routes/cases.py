@@ -84,6 +84,24 @@ _CONFLICTS = frozenset(
         "already_settled",
     }
 )
+# Refusals that are not about the state: who may (403) and what the source cannot do yet (501).
+_FORBIDDEN = frozenset({"not_your_case"})
+_UNSUPPORTED = frozenset({"not_supported"})
+
+
+def _refusal_status(reason: str) -> int:
+    """One mapping for every action route: a changed state is 409, a refusal of who is 403, a
+    source that cannot do it (the database source has no review editing yet) is 501, and the
+    engine's refusals of the answer itself are 422."""
+    if reason in _CONFLICTS:
+        return 409
+    if reason in _FORBIDDEN:
+        return 403
+    if reason in _UNSUPPORTED:
+        return 501
+    return 422
+
+
 # A path value is logged only once the source has matched it (a case, a task, an issue, a
 # setting): one that matched nothing is the caller's text, which may be anything.
 
@@ -119,7 +137,7 @@ async def _open_case(
     roles = [queue_role(staff, role)] if role else queue_roles(staff)
     if not roles:
         queue_role(staff, None)  # raises 403 no_queue_role
-    cases = in_scope(staff, await source.cases())
+    cases = in_scope(staff, await source.cases(staff.scope))
     no_record: HTTPException | None = None
     for candidate in roles:
         try:
@@ -340,7 +358,7 @@ async def answer_task(
         raise HTTPException(status_code=404, detail="Task not found") from None
     except CaseActionRefusedError as exc:
         # The engine's own refusals of an answer are 422s; a changed state is a 409.
-        status = 409 if exc.reason in _CONFLICTS else 422
+        status = _refusal_status(exc.reason)
         raise _task_refused(staff, opened, task.id, op, exc.reason, status=status) from None
     log.info(
         "case_task_answered",
@@ -396,7 +414,7 @@ async def _review_of(
 def _review_refused(staff: StaffContext, case_id: str, op: str, exc: Exception) -> HTTPException:
     if isinstance(exc, CaseActionRefusedError):
         reason = exc.reason
-        status = 409 if reason in _CONFLICTS else 403 if reason == "not_your_case" else 422
+        status = _refusal_status(reason)
     else:
         reason, status = "not_found", 404
     log.warning(
