@@ -5,6 +5,7 @@ Committed rows, so these use the ``world`` of ``conftest`` like ``test_executor`
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -152,17 +153,50 @@ async def test_a_dead_letter_of_an_outside_call_makes_a_task_for_the_team_lead(
     assert count == 1
 
 
+async def _replay(world: World, uid: uuid.UUID, inputs: dict[str, Any]) -> None:
+    """What ``POST /outbox/{id}/retry`` does (the row back to pending), then one scan; ``inputs``
+    decide whether the send works."""
+    payload = json.dumps({"operation": "npi.lookup", "inputs": inputs})
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "UPDATE runtime.outbox_action SET status = 'pending', retry_count = 0, "
+            "last_error = NULL, next_attempt_at = now(), claimed_at = NULL, claimed_by = NULL, "
+            f"payload = '{payload}'::jsonb WHERE uid = '{uid}'"
+        )
+    await scan_outbox(
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected())),
+    )
+
+
+def _lead_tasks(uid: uuid.UUID) -> str:
+    return (
+        "SELECT status || '|' || coalesce(outcome, '') FROM runtime.task "
+        f"WHERE outbox_action_uid = '{uid}' AND for_role = '{LEAD_ROLE}'"
+    )
+
+
 async def test_a_successful_replay_closes_the_lead_task(world: World) -> None:
     _case, uid = await _dead_letter_npi_lookup(world)
-    async with world.sessions() as session:
-        closed = await TaskRepository(session).resolve_for_outbox(uid, "replayed")
-        await session.commit()
-    assert closed == 1
-    state = await scalar(
+    assert await scalar(world, _lead_tasks(uid)) == "open|"
+    await _replay(world, uid, {"npi": "1234567893"})  # a number that fits: the replay succeeds
+    assert (await row(world, uid))["status"] == "done"
+    assert await scalar(world, _lead_tasks(uid)) == "done|resolved"
+
+
+async def test_a_second_dead_letter_of_the_same_lead_row_makes_no_second_task(
+    world: World,
+) -> None:
+    case, uid = await _dead_letter_npi_lookup(world)
+    await _replay(world, uid, {})  # dead-letters again
+    assert (await row(world, uid))["status"] == "dead_letter"
+    count = await scalar(
         world,
-        f"SELECT status || '|' || outcome FROM runtime.task WHERE outbox_action_uid = '{uid}'",
+        f"SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = '{case}' "
+        f"AND for_role = '{LEAD_ROLE}'",
     )
-    assert state == "done|resolved"
+    assert count == 1
 
 
 async def test_a_successful_replay_closes_the_task(world: World) -> None:

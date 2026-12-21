@@ -571,21 +571,14 @@ def _is_setup(item: OutboxItem) -> bool:
     )
 
 
-def _alerts_staff(item: OutboxItem) -> bool:
-    """Every dead letter alerts someone: setup rows the specialist, all others the Team Lead."""
-    return True
-
-
 async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type: str) -> bool:
     """A task for staff when an S01 action is dead-lettered: the onboarding sits at S01 until it
     is replayed, and nobody would otherwise see it. Created once for the row (a second dead letter
     after a replay finds it). It holds the operation, the error's type and the attempts: no
     personal data. The caller keeps a failure here from stopping the failure being recorded.
-    Returns True when it made the task, False when it made none (not a setup row, the row has a
+    Returns True when it made the task, False when it made none (the row has a
     task already, or the onboarding is gone). A setup row's task is for ``STAFF_ROLE``; any other
     dead letter makes one for ``LEAD_ROLE``."""
-    if not _alerts_staff(item):
-        return False
     repo = TaskRepository(session)
     if await repo.for_outbox(item.uid) is not None:
         return False
