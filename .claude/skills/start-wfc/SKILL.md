@@ -9,9 +9,22 @@ tags:
 # Start the Workflow Test Console locally
 
 ```bash
-python .claude/skills/start-wfc/start_wfc.py          # start
-python .claude/skills/start-wfc/start_wfc.py --stop   # stop what it started
+python .claude/skills/start-wfc/start_wfc.py                          # start, profile local
+python .claude/skills/start-wfc/start_wfc.py --profile local_mock     # start with the mock sign-in and mock cases
+python .claude/skills/start-wfc/start_wfc.py --stop                   # stop what it started
 ```
+
+## Profiles
+
+| | `local` (default) | `local_mock` |
+|---|---|---|
+| Meant to be | the same as dev and QA | a quick run with nothing real |
+| Sign-in | email + password at `/login/ba` (`PASSWORD_LOGIN=true`) | mock staff sign-in: `http://localhost:5174/auth/login?login_hint=admin@mckesson.example` (`SIGNIN_GATEWAY=mock`) |
+| Sessions | database (`SESSION_BACKEND=db`) | in memory |
+| Dashboard cases | the database (`CASE_SOURCE=db`, as in dev) | mock cases (`CASE_SOURCE=mock`) |
+| Needs | `reset-local-db` first (creates the sign-in users and permissions) | a database with the schema; the script gives the mock administrator a database row (`seed_wfc_admin.py`) so the console works |
+
+Both run with `ENVIRONMENT=local` (the developer-only switches of the services). The profile only decides the bff-internal settings above; a service that is already running is left alone, so to change profile stop bff-internal first (or `--stop`) and start again.
 
 It starts, in order, each only if its port is free (a port already in use is reported and left alone, never killed):
 
@@ -34,6 +47,7 @@ Then sign in at `http://localhost:5174/login/ba` (email + password, the same sig
 - Logs: `logs/wfc-<service>.log` (runner: `logs/worker-dev.log`), git-ignored. The process ids it started are in `logs/wfc-pids.json`; `--stop` ends only those.
 - Stop only what you started. Do not run it twice at once.
 - For a clean database run the `reset-local-db` skill first (and stop the services before it).
-- Sign-in is the dev/QA password sign-in (ADR-0009), allowed locally with `ENVIRONMENT=local`: bff-internal runs with `PASSWORD_LOGIN=true`, `SESSION_BACKEND=db`, `COOKIE_SECURE=false`. The users come from the `PWLOGIN_*` migrations that `reset-local-db` runs with `ENVIRONMENT=local`: `sree_admin@mck.com` chooses a password the first time (date of birth and two security answers, on `/login/ba`), and the `mckesson_<team>_<role>@mck.com` test users (including `mckesson_admin@mck.com`, `portal.admin`) have the shared dev/QA test password. The console needs `roles.manage` or `wf_runner.access`; `portal.admin` has it.
+- `local`: the dev/QA password sign-in (ADR-0009), allowed locally with `ENVIRONMENT=local`. The users come from the `PWLOGIN_*` migrations that `reset-local-db` runs: `sree_admin@mck.com` chooses a password the first time (date of birth and two security answers, on `/login/ba`), and the `mckesson_<team>_<role>@mck.com` test users (including `mckesson_admin@mck.com`, `portal.admin`) have the shared dev/QA test password. The console needs `roles.manage` or `wf_runner.access`; `portal.admin` has it.
+- `local_mock`: the mock people live in bff-internal's memory, but the runner and the configurator ask user-service (the database) what a person may do, so the script seeds the mock `admin@mckesson.example` (active internal user, `portal.admin`, `roles.manage` and `configurator.access` mapped; local host only). Only that user can open the console; the other mock users sign in but get 403 there.
 - If the runner dies with `ModuleNotFoundError` (for example `integration_core`), its virtualenv is stale: `poetry install` in `services/mckesson-onboard-workflow-runner`, then run the skill again.
 - Lookups, document scan and check, invitations and most rules are simulated by the runner locally; say so, never present a mock result as real.

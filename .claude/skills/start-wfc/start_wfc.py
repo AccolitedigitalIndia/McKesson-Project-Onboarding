@@ -1,6 +1,12 @@
 """Start everything the Workflow Test Console (WFC) needs on this machine, or stop what this script started.
 
-Run from anywhere: `python .claude/skills/start-wfc/start_wfc.py [--stop]`.
+Run from anywhere: `python .claude/skills/start-wfc/start_wfc.py [--profile local|local_mock] [--stop]`.
+
+Profiles (what the staff API runs with; both keep ENVIRONMENT=local for the developer-only switches):
+  local       (default) the same as dev and QA: email + password sign-in (/login/ba), sessions and cases in the
+              database (SESSION_BACKEND=db, CASE_SOURCE=db). Needs reset-local-db first (it creates the users).
+  local_mock  no real sign-in and no database cases: the mock staff sign-in (SIGNIN_GATEWAY=mock, in-memory
+              sessions) and the mock cases. The mock administrator gets a database row so the console works.
 
 Starts, in this order, each only if its port is free (a port already in use is reported, never killed):
 Temporal dev server 7233, user-service 8003, configurator-service 8010, workflow runner 8004 (scripts/dev-start.ps1),
@@ -121,6 +127,9 @@ def stop() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stop", action="store_true", help="stop what this script started")
+    parser.add_argument(
+        "--profile", choices=["local", "local_mock"], default="local", help="see the top of this file"
+    )
     args = parser.parse_args()
     if args.stop:
         stop()
@@ -192,6 +201,30 @@ def main() -> None:
         PIDS.write_text(json.dumps(started))
         report.append(("runner", 8004, "up" if answers(8004, "/ready") else "NOT UP, see logs/worker-dev.log"))
 
+    if args.profile == "local_mock":
+        profile_env = {
+            "SESSION_BACKEND": "memory",
+            "SIGNIN_GATEWAY": "mock",
+            "PASSWORD_LOGIN": "false",
+            "CASE_SOURCE": "mock",
+            "CASE_MOCK_PERSONAS": "true",
+            "COOKIE_SECURE": "false",
+        }
+        # the mock people live in bff-internal's memory, but the runner and configurator ask user-service (the
+        # database) what a person may do: the mock administrator needs a row and permissions there
+        subprocess.run(
+            [poetry, "run", "python", str(Path(__file__).with_name("seed_wfc_admin.py"))],
+            check=True, env=base, cwd=RUNNER,
+        )
+    else:
+        profile_env = {
+            "SESSION_BACKEND": "db",
+            "PASSWORD_LOGIN": "true",
+            "CASE_SOURCE": "db",
+            "CASE_MOCK_PERSONAS": "false",
+            "COOKIE_SECURE": "false",
+        }
+
     # 5. bff-internal: the process environment wins over its .env, so that file needs no edit
     launch(
         "bff-internal", 8001, "/auth/session",
@@ -200,9 +233,7 @@ def main() -> None:
         {
             **base,
             "ENVIRONMENT": "local",
-            "SESSION_BACKEND": "db",
-            "COOKIE_SECURE": "false",
-            "PASSWORD_LOGIN": "true",
+            **profile_env,
             "WF_RUNNER_UI": "true",
             "WORKFLOW_RUNNER_URL": "http://localhost:8004",
             "WORKFLOW_RUNNER_TOKEN": K_BFF_RUNNER,
@@ -219,7 +250,10 @@ def main() -> None:
     print()
     for name, port, state in report:
         print(f"{name:<22}{port:<7}{state}")
-    print("\nSign in:  http://localhost:5174/login/ba   (email + password, as in dev and QA)")
+    if args.profile == "local_mock":
+        print("\nSign in:  http://localhost:5174/auth/login?login_hint=admin@mckesson.example   (mock sign-in)")
+    else:
+        print("\nSign in:  http://localhost:5174/login/ba   (email + password, as in dev and QA)")
     print("Console:  http://localhost:5174/internal/admin/console")
     print("Stop:     python .claude/skills/start-wfc/start_wfc.py --stop")
 
