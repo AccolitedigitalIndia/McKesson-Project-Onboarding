@@ -461,6 +461,7 @@ def allowed_actions(c: CaseRecord, role: StaffRole, me: StaffRecord) -> list[Cas
     if (
         role is StaffRole.bd_sales_ae
         and c.status is CaseStatus.ready_for_review
+        and not is_closed(c)
         and is_sales_rep(c, me)
     ):
         return [CaseAction.release]
@@ -493,7 +494,10 @@ def tab_cases(tab: QueueTab, cases: Sequence[CaseRecord], me: StaffRecord) -> li
             and c.gpo.ready
             and not c.gpo.done
         ),
-        QueueTab.start_onboarding: lambda c: c.status is CaseStatus.ready_for_review and rep(c),
+        # A case cancelled while it waited for its release is closed: there is nothing to start.
+        QueueTab.start_onboarding: lambda c: (
+            c.archived is None and c.status is CaseStatus.ready_for_review and rep(c)
+        ),
         QueueTab.pending: lambda c: (
             c.archived is None and c.status is not CaseStatus.ready_for_review and rep(c)
         ),

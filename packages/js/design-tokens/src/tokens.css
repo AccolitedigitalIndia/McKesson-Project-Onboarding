@@ -834,7 +834,8 @@
   --panel-bg: var(--cc-tint);
   --panel-radius: 1.25rem;
   --panel-title-fg: var(--color-mck-navy-100); /* 18 Semibold */
-  --panel-description-fg: var(--cc-muted-fg);
+  /* Gray · 80 on the tint: 7.4:1 (Gray · 60 is 4.1:1, under the 4.5:1 of WCAG AA). */
+  --panel-description-fg: var(--color-content-muted);
   --panel-card-bg: var(--color-mck-white);
   --panel-card-radius: 0.75rem;
   --panel-card-highlight: var(--color-mck-blue-100); /* the card the next step is about */

@@ -63,6 +63,7 @@ from app.cases.records import (
 )
 from app.cases.rules import is_live
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
+from app.cases.tasks import REVIEW_TASK_KEY
 from mckesson_db.access import TenantScope
 from mckesson_db.constants import (
     PROVIDER_SOLUTIONS_TENANT_CODE,
@@ -293,6 +294,12 @@ class MockCaseSource:
             DETAILS_FIXTURE.read_text(encoding="utf-8")
         )["cases"]
         self._fixed_now = today is not None
+        # When each case was created (noon, so the day is the same wherever the page is read):
+        # worked out once, so a release, which restarts the days in the queue, does not move it.
+        self._created = {
+            c.id: (self._now - timedelta(days=c.days_in_queue + 3)).replace(hour=12, minute=0)
+            for c in self._cases
+        }
         # Tasks (see `app.cases.mock_tasks`): the facts the engine would know, the engine tasks
         # answered here (done, newest last) and how often each was.
         self._facts: dict[str, set[str]] = {
@@ -342,8 +349,7 @@ class MockCaseSource:
     async def case_extras(self, case_id: str) -> CaseExtras:
         case = copy.deepcopy(self._find(case_id))
         detail = self._details.get(case_id, {})
-        # Noon, so the day is the same wherever the page is read.
-        created = (self._now - timedelta(days=case.days_in_queue + 3)).replace(hour=12, minute=0)
+        created = self._created[case.id]
         number = case.number.removeprefix("OB-")
         credit_sent = case.credit.ready or case.credit.decision is not CreditDecision.none
         return CaseExtras(
@@ -788,4 +794,4 @@ def _config(chosen: dict[str, str], specialty: str) -> list[ReleaseConfigRecord]
 
 
 # The Sales review of step 1: its first answer is the release.
-REVIEW_KEY = "S01-30"
+REVIEW_KEY = REVIEW_TASK_KEY
