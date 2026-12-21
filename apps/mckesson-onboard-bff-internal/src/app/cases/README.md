@@ -206,13 +206,17 @@ Answering needs one of the codes the runner's proxy asks for on an approve
   `case.release` in the runner too is open.
 - **The runner does not ask for `task.reassign` on the assign task either**; here it is needed,
   as for the dashboard's "Assign owner".
-- **A case reached through a task is not on the dashboard.** The Team Lead opens a case before
-  its release when it has, or once had, a task for them (a failed lookup), and a function role
-  one that has, or once had, a task for it (MDM's shell account), as the workflow runner's
-  visibility has it (`_through_a_task` in `routes/cases.py`). No dashboard tab lists those cases
-  yet, so they are reached by their address only. The runner also shows a department specialist
-  only the tasks assigned to them by the department's team lead; the Command Center has no such
-  assignment yet, so the task shows to anyone in the role.
+- **A case reached through a task.** The Team Lead opens a case before its release when it
+  has, or once had, a task for them (a failed lookup), and a function role one that has, or
+  once had, a task for it (MDM's shell account), as the workflow runner's visibility has it
+  (`_through_a_task` in `routes/cases.py`). The dashboard lists such a case while its task is
+  open: on the Team Lead's Team Overview and on MDM's queue (`TASK_TAB` in `rules.py`, from
+  `CaseSource.task_cases`), with "Respond to a task" as the next action. Once the task is
+  answered the case leaves the dashboard and still opens by its address. The runner also shows a
+  department specialist only the tasks assigned to them by the department's team lead; the
+  Command Center has no such assignment yet, so the task shows to anyone in the role. The mock
+  raises the shell-account task on every case early in onboarding, so MDM's queue lists all of
+  those; the engine raises it only where a shell account is needed.
 - **A case with no owner is read-only for a Specialist**, so the step 2 invitation tasks (48
   hours, failed call, 72 hours) cannot be answered until the Team Lead assigns an owner, though
   the engine raises them for the Specialist role at once.

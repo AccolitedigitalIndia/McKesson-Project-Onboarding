@@ -11,7 +11,7 @@ change anything; a source still refuses a change its own data does not allow.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Protocol
 
@@ -95,6 +95,11 @@ class CaseSource(Protocol):
 
     # ── tasks ─────────────────────────────────────────────────────────────────────────────────
     # The same rule as the actions above: re-check the task's state atomically with the change.
+
+    async def task_cases(self, role: StaffRole) -> Collection[str]:
+        """The ids of the open cases that have an open task for `role`: what the dashboard lists
+        beyond the role's own tabs. A source with no tasks returns none."""
+        ...
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
         """Every task of one case, open and done, oldest first. Raises `CaseNotFoundError`."""

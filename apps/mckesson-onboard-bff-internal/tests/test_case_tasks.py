@@ -311,8 +311,6 @@ def test_the_team_lead_opens_a_case_before_its_release_to_answer_a_failed_lookup
     }
     assert _answer(SALES, SALES_ROLE, "c14", "c14-S01-11", answer="corrected", values=values)
     lead = client_for(LEAD, L)
-    queue = lead.get("/api/queue", params={"role": L.value}).json()
-    assert "c14" not in {c["id"] for c in queue["cases"]}
     detail = lead.get("/api/cases/c14", params={"role": L.value})
     assert detail.status_code == 200 and detail.json()["case"]["status"] == "ready_for_review"
     assert _ids(_tasks(LEAD, L, "c14")["open"]) == ["c14-S01-22"]
@@ -323,6 +321,66 @@ def test_the_team_lead_opens_a_case_before_its_release_to_answer_a_failed_lookup
     assert sales.get("/api/cases/c14").status_code == 200
 
 
+def _queue(email: str, role: StaffRole, **kwargs: object) -> dict:
+    res = client_for(email, role, **kwargs).get("/api/queue", params={"role": role.value})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _row(queue: dict, case_id: str) -> dict:
+    return next(c for c in queue["cases"] if c["id"] == case_id)
+
+
+def _tab(queue: dict, tab_id: str) -> list[str]:
+    return next(t["caseIds"] for t in queue["tabs"] if t["id"] == tab_id)
+
+
+def test_the_team_leads_dashboard_lists_a_case_with_a_failed_lookup_until_it_is_answered() -> None:
+    """A case before its release is not the Team Lead's to see, until it has a task for them."""
+    assert "c14" not in _tab(_queue(LEAD, L), "team_overview")
+    values = {
+        k: "x"
+        for k in ("legal_name", "address", "primary_contact_email", "specialty", "location_count")
+    }
+    assert _answer(SALES, SALES_ROLE, "c14", "c14-S01-11", answer="corrected", values=values)
+    queue = _queue(LEAD, L)
+    assert "c14" in _tab(queue, "team_overview")
+    row = _row(queue, "c14")
+    assert row["status"] == "ready_for_review" and row["actions"] == []
+    assert row["nextAction"] == {"label": "Respond to a task", "ownerLabel": "You", "mine": True}
+    # Answered: nothing of the Team Lead's is open on it, so it leaves their dashboard.
+    assert _answer(LEAD, L, "c14", "c14-S01-22", answer="retry").status_code == 200
+    assert "c14" not in _tab(_queue(LEAD, L), "team_overview")
+    # A case that waits for Sales with nothing for the Team Lead is never listed.
+    assert "c12" not in _tab(_queue(LEAD, L), "team_overview")
+
+
+def test_mdms_dashboard_lists_a_case_with_the_shell_account_to_create() -> None:
+    queue = _queue(MDM, MDM_ROLE)
+    assert "c01" in _tab(queue, "mdm_queue")
+    assert _row(queue, "c01")["nextAction"]["label"] == "Respond to a task"
+    # A case handed to MDM keeps its own next action.
+    assert _row(queue, "c06")["nextAction"]["label"] != "Respond to a task"
+    assert _answer(MDM, MDM_ROLE, "c01", "c01-S02-10", answer="created").status_code == 200
+    assert "c01" not in _tab(_queue(MDM, MDM_ROLE), "mdm_queue")
+
+
+def test_a_case_with_a_task_is_listed_only_inside_the_callers_tenants() -> None:
+    assert _queue(MDM, MDM_ROLE, tenants=(SES,))["cases"] == []
+    assert _queue(MDM, MDM_ROLE, tenants=())["cases"] == []
+
+
+def test_a_specialist_and_sales_get_no_case_from_a_task() -> None:
+    """Their dashboards list their own cases only, whatever tasks their role has elsewhere."""
+    specialist = _queue(SPECIALIST, S)
+    assert all(
+        c["owner"] and c["owner"]["id"] == "stf-sam"
+        for c in specialist["cases"]
+        if c["id"] in _tab(specialist, "my_queue")
+    )
+    assert "c13" not in _tab(specialist, "my_queue")  # no owner, with Specialist tasks on it
+
+
 def test_the_team_lead_does_not_open_a_case_before_release_that_has_no_task_for_them() -> None:
     # c12 waits for Sales' review and nothing failed: no task of the Team Lead's, so no case.
     res = client_for(LEAD, L).get("/api/cases/c12", params={"role": L.value})
@@ -331,8 +389,6 @@ def test_the_team_lead_does_not_open_a_case_before_release_that_has_no_task_for_
 
 def test_mdm_opens_a_case_to_create_the_shell_account_before_it_is_handed_to_mdm() -> None:
     mdm = client_for(MDM, MDM_ROLE)
-    queue = mdm.get("/api/queue", params={"role": MDM_ROLE.value}).json()
-    assert "c01" not in {c["id"] for c in queue["cases"]}
     assert mdm.get("/api/cases/c01", params={"role": MDM_ROLE.value}).status_code == 200
     body = _tasks(MDM, MDM_ROLE, "c01")
     assert _ids(body["open"]) == ["c01-S02-10"] and body["open"][0]["canAnswer"] is True

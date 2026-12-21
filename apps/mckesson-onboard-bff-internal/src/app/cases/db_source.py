@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -351,6 +351,9 @@ class DbCaseSource:
         case = await self._case(case_id)
         opened = datetime.now(UTC).date() - timedelta(days=case.days_in_queue)
         return CaseExtras(created_on=opened)
+
+    async def task_cases(self, role: StaffRole) -> Collection[str]:
+        return frozenset()  # no tasks in the database yet
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
         await self._case(case_id)  # an unknown case has no Tasks page, not an empty one

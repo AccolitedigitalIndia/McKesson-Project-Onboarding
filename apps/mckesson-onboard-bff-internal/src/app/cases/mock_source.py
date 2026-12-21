@@ -17,7 +17,7 @@ import copy
 import dataclasses
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -530,6 +530,13 @@ class MockCaseSource:
 
     def _open_tasks(self, case: CaseRecord) -> list[TaskRecord]:
         return [t for t in self._all_tasks(case) if t.status in _OPEN]
+
+    async def task_cases(self, role: StaffRole) -> Collection[str]:
+        return frozenset(
+            c.id
+            for c in self._cases
+            if not is_closed(c) and any(t.role == role.value for t in self._open_tasks(c))
+        )
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
         return self._all_tasks(self._find(case_id))

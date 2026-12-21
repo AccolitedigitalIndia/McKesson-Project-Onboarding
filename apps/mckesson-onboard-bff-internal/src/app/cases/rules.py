@@ -133,6 +133,17 @@ BROAD_TABS: frozenset[QueueTab] = frozenset(
 BROAD_VIEW_PERMISSIONS: frozenset[str] = frozenset({"queue.view_team", "case.view_cross_team"})
 
 
+# The tab that also lists the cases a role reaches through a task (a case in none of its tabs
+# that has an open task for the role): the Onboarding Team Lead's failed lookup on a case before
+# its release, the MDM Specialist's shell account on a case not yet handed to MDM. The case page
+# opens for them (`routes/cases.py`, `_through_a_task`); this is where they find it.
+TASK_TAB: dict[StaffRole, QueueTab] = {
+    StaffRole.onboarding_team_lead: QueueTab.team_overview,
+    StaffRole.mdm_specialist: QueueTab.mdm_queue,
+}
+TASK_NEXT_ACTION = "Respond to a task"
+
+
 def role_tabs(role: StaffRole, permissions: Collection[str]) -> tuple[QueueTab, ...]:
     """The tabs of `role` that a caller holding `permissions` may see, in the role's order."""
     broad = not BROAD_VIEW_PERMISSIONS.isdisjoint(permissions)
@@ -298,6 +309,8 @@ class _Ctx:
     permissions: frozenset[str]
     # The Onboarding Specialists the caller can see: who a case may be assigned to.
     specialists: tuple[StaffRecord, ...] = ()
+    # The cases listed only because they have an open task for the role (`TASK_TAB`).
+    task_only: frozenset[str] = frozenset()
 
     def owner_name(self, c: CaseRecord) -> str:
         return self.names.get(c.owner_id or "", "Unassigned")
@@ -348,6 +361,9 @@ def _specialist_next(c: CaseRecord, ctx: _Ctx) -> str:
 def next_action(c: CaseRecord, ctx: _Ctx) -> NextAction:
     role, me = ctx.role, ctx.me
     you = NextAction(label="", owner_label="You", mine=True)
+    # Listed for its task alone: the task is what there is to do.
+    if c.id in ctx.task_only:
+        return you.model_copy(update={"label": TASK_NEXT_ACTION})
 
     if role is StaffRole.onboarding_specialist:
         mine = c.owner_id == me.id
@@ -575,18 +591,29 @@ def build_queue(
     permissions: Collection[str],
     now: datetime | None = None,
     stale_after_minutes: int = 60,
+    task_cases: Collection[str] = (),
 ) -> RoleQueueResponse:
+    """`task_cases`: the ids of the cases that have an open task for the role (the source says
+    which). Those in none of the role's tabs are added to the role's `TASK_TAB`."""
     now = now or datetime.now(UTC)
-    ctx = queue_context(role, me, staff, permissions)
     tabs: list[QueueTabView] = []
     shown: dict[str, CaseRecord] = {}
     allowed = role_tabs(role, permissions)
     sees_team = not BROAD_VIEW_PERMISSIONS.isdisjoint(permissions)
+    listed = {c.id for tab in allowed for c in tab_cases(tab, cases, me)}
+    by_task = [
+        c
+        for c in cases
+        if c.id in task_cases and c.id not in listed and not is_closed(c) and TASK_TAB.get(role)
+    ]
+    ctx = queue_context(role, me, staff, permissions, task_only=[c.id for c in by_task])
     for tab in allowed:
         if tab is QueueTab.incoming:
             tabs.append(QueueTabView(id=tab, case_ids=[i.id for i in incoming]))
             continue
         selected = tab_cases(tab, cases, me)
+        if tab is TASK_TAB.get(role):
+            selected = [*selected, *by_task]
         tabs.append(QueueTabView(id=tab, case_ids=[c.id for c in selected]))
         for c in selected:
             shown.setdefault(c.id, c)
@@ -652,6 +679,7 @@ def queue_context(
     me: StaffRecord,
     staff: Sequence[StaffRecord],
     permissions: Collection[str],
+    task_only: Collection[str] = (),
 ) -> _Ctx:
     return _Ctx(
         role=role,
@@ -659,4 +687,5 @@ def queue_context(
         names={s.id: s.name for s in staff},
         permissions=frozenset(permissions),
         specialists=tuple(s for s in staff if StaffRole.onboarding_specialist in s.roles),
+        task_only=frozenset(task_only),
     )
