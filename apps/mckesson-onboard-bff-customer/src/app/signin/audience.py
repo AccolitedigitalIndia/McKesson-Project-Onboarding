@@ -44,7 +44,8 @@ async def completion_refusal(config: SigninConfig, email: str) -> str | None:
     ``audience_lookup_failed`` when the database was asked and could not answer. The person is
     refused the same way in both cases. One database lookup, shared by both answers.
     """
-    kind = await onboard_users.user_kind(email)
+    with onboard_users.authenticated_lookup():  # may use the slots reserved for completion
+        kind = await onboard_users.user_kind(email)
     if kind == "unknown":
         return AUDIENCE_LOOKUP_FAILED
     if _is_staff(config, email, kind, refuse_when_unknown=True):

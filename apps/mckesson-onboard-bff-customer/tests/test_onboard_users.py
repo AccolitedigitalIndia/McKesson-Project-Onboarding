@@ -138,3 +138,41 @@ async def test_a_busy_lookup_pool_answers_unknown_without_waiting(
     assert await asyncio.wait_for(onboard_users.user_kind("a@example.com"), 1) == "unknown"
     assert await onboard_users.has_active_account("a@example.com") is None
     assert fake.queries == 0
+
+
+async def test_sign_in_completion_may_use_the_reserved_slots_when_the_shared_ones_are_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    fake = _with_rows(monkeypatch, [("external", True)])
+    onboard_users._shared.set(None)
+    monkeypatch.setattr(onboard_users, "_LOOKUP_SLOTS", asyncio.Semaphore(0))  # shared: full
+    monkeypatch.setattr(onboard_users, "_RESERVED_SLOTS", asyncio.Semaphore(1))
+
+    with onboard_users.authenticated_lookup():
+        assert await onboard_users.user_kind("a@example.com") == "external"
+    assert await onboard_users.user_kind("a@example.com") == "unknown"  # a start is still shed
+    assert fake.queries == 1
+
+
+async def test_completion_is_shed_too_once_the_reserved_slots_are_also_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    _with_rows(monkeypatch, [("external", True)])
+    onboard_users._shared.set(None)
+    monkeypatch.setattr(onboard_users, "_LOOKUP_SLOTS", asyncio.Semaphore(0))
+    monkeypatch.setattr(onboard_users, "_RESERVED_SLOTS", asyncio.Semaphore(0))
+
+    with onboard_users.authenticated_lookup():
+        assert await onboard_users.user_kind("a@example.com") == "unknown"
+
+
+async def test_the_authenticated_flag_does_not_leak_out_of_its_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with onboard_users.authenticated_lookup():
+        assert onboard_users._authenticated.get() is True
+    assert onboard_users._authenticated.get() is False

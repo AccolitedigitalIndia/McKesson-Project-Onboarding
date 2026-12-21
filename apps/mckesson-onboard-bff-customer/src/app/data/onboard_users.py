@@ -19,6 +19,8 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal, NamedTuple
 
@@ -205,11 +207,28 @@ KIND_LOOKUP_TIMEOUT_SECONDS = 2.0
 
 # The most lookups in flight at once in this process. Sign-in start is anonymous, so a slow database
 # plus many callers (each under its own rate limit) could otherwise take every pooled connection
-# and queue the authenticated traffic behind them. Over the cap a lookup does not wait: it answers
-# "could not tell" at once, which every caller already handles (completion refuses, start falls
-# back to the staff-domain list), so an overload fails closed.
-LOOKUP_MAX_CONCURRENT = 10
+# (the engine allows 10: 5 plus 5 overflow) and queue the authenticated traffic behind them. Over
+# the cap a lookup does not wait: it answers "could not tell" at once, which every caller already
+# handles (completion refuses, start falls back to the staff-domain list), so an overload fails
+# closed. Anonymous callers stop at LOOKUP_MAX_CONCURRENT; sign-in completion (someone who has just
+# authenticated) may also use LOOKUP_RESERVED_FOR_COMPLETION more, so a flood of starts cannot
+# crowd it out. Together they stay under the pool, leaving connections for everything else.
+LOOKUP_MAX_CONCURRENT = 6
+LOOKUP_RESERVED_FOR_COMPLETION = 2
 _LOOKUP_SLOTS = asyncio.Semaphore(LOOKUP_MAX_CONCURRENT)
+_RESERVED_SLOTS = asyncio.Semaphore(LOOKUP_RESERVED_FOR_COMPLETION)
+_authenticated: ContextVar[bool] = ContextVar("onboard_user_lookup_authenticated", default=False)
+
+
+@contextmanager
+def authenticated_lookup() -> Iterator[None]:
+    """Lookups made inside this block are for someone who has already authenticated (sign-in
+    completion): when the shared slots are full they may use the reserved ones."""
+    token = _authenticated.set(True)
+    try:
+        yield
+    finally:
+        _authenticated.reset(token)
 
 
 class _Found(NamedTuple):
@@ -233,12 +252,20 @@ async def _lookup(email: str) -> _Found | None:
     shared = _shared.get()
     if shared is not None and email in shared:
         return shared[email]
-    if _LOOKUP_SLOTS.locked():
-        logger.warning("onboard_user_lookup_shed", max_concurrent=LOOKUP_MAX_CONCURRENT)
-        return None
+    slots = _LOOKUP_SLOTS
+    if slots.locked():
+        if _authenticated.get() and not _RESERVED_SLOTS.locked():
+            slots = _RESERVED_SLOTS
+        else:
+            logger.warning(
+                "onboard_user_lookup_shed",
+                max_concurrent=LOOKUP_MAX_CONCURRENT,
+                authenticated=_authenticated.get(),
+            )
+            return None
     started = time.perf_counter()
     try:
-        async with _LOOKUP_SLOTS:
+        async with slots:
             async with asyncio.timeout(KIND_LOOKUP_TIMEOUT_SECONDS):
                 async with get_sessionmaker()() as session:
                     rows = (await session.execute(_KINDS_BY_EMAIL, {"email": email})).all()

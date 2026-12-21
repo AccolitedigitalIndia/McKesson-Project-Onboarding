@@ -158,3 +158,20 @@ async def test_completion_asks_the_database_once(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(onboard_users, "user_kind", user_kind)
     await completion_refusal(_config(), "a@clinic.example")
     assert len(calls) == 1
+
+
+async def test_completion_looks_up_as_an_authenticated_caller_and_start_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[bool] = []
+
+    async def user_kind(email: str) -> str | None:
+        seen.append(onboard_users._authenticated.get())
+        return "external"
+
+    monkeypatch.setattr(onboard_users, "user_kind", user_kind)
+
+    await completion_refusal(_config(), "someone@clinic.example")
+    await is_staff_signin(_config(), "someone@clinic.example")
+
+    assert seen == [True, False]
