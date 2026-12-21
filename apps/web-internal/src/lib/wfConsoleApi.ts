@@ -369,6 +369,8 @@ export function useInbox(onboardingId: string | null) {
   const base = useConsoleKey();
   return useQuery({
     queryKey: [...base, "inbox", onboardingId] as const,
+    // the Inbox is never asked for every case: without a chosen onboarding it asks for nothing
+    enabled: onboardingId !== null,
     queryFn: () =>
       send(
         withQuery(WF_CONSOLE_PATHS.inbox, { onboarding_id: onboardingId ?? undefined }),

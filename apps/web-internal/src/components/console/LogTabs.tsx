@@ -16,13 +16,15 @@ function OnlyThis({
   checked,
   onChange,
   disabled,
+  title,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled: boolean;
+  title?: string;
 }) {
   return (
-    <label className="text-sm">
+    <label className="text-sm" title={title}>
       <input
         type="checkbox"
         checked={checked}
@@ -38,21 +40,27 @@ function OnlyThis({
 export function InboxTab({ selectedId }: { selectedId: string }) {
   const queryClient = useQueryClient();
   const consoleKey = useConsoleKey();
-  const [only, setOnly] = useState(true);
-  const inbox = useInbox(only && selectedId ? selectedId : null);
+  // A hard limit: the Inbox shows only the chosen onboarding's events, never all of them.
+  const inbox = useInbox(selectedId || null);
   return (
     <div>
       <div className="mb-3 flex items-center gap-3">
         <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
-        <OnlyThis checked={only} onChange={setOnly} disabled={!selectedId} />
+        <OnlyThis
+          checked
+          onChange={() => undefined}
+          disabled
+          title="Fixed: the Inbox shows only the selected case's events"
+        />
       </div>
-      {inbox.isError ? <Problem>{errorText(inbox.error)}</Problem> : null}
-      {inbox.isPending ? <Muted>Loading...</Muted> : null}
-      {inbox.data ? (
+      {!selectedId ? <Muted>Pick a workflow in the Workflows tab.</Muted> : null}
+      {selectedId && inbox.isError ? <Problem>{errorText(inbox.error)}</Problem> : null}
+      {selectedId && inbox.isPending ? <Muted>Loading...</Muted> : null}
+      {selectedId && inbox.data ? (
         <DataTable
-          head={["Received", "Event", "Action", "Status", "Attempts", "Onboarding", "Error"]}
+          head={["Received", "Event", "Action", "Status", "Attempts", "Error"]}
           rows={inbox.data.map((i) => ({
             key: i.inbox_uid,
             cells: [
@@ -71,7 +79,6 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
               ),
               i.status,
               i.attempts,
-              i.opportunity_id ?? "",
               i.last_error ?? "",
             ],
           }))}
