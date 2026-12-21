@@ -288,6 +288,41 @@ async def test_a_role_whose_only_permission_is_inactive_cannot_be_assigned(
     assert refused.status_code == 422 and refused.json()["code"] == "role_has_no_permissions"
 
 
+async def test_a_deactivated_role_cannot_be_assigned_even_with_an_active_permission(
+    client: httpx.AsyncClient,
+) -> None:
+    """Sign-in reads permissions only through active roles, so a deactivated role grants nothing
+    however many active permissions it is mapped to: giving it to staff is refused the same way,
+    and nothing is saved."""
+    staff, group = await new_staff(client), await new_usable_group(client)
+    deactivated = await client.patch(f"/auth-groups/{group['uid']}", json={"is_active": False})
+    assert deactivated.status_code == 200 and deactivated.json()["is_active"] is False
+
+    refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+
+    assert refused.status_code == 422 and refused.json()["code"] == "role_has_no_permissions"
+    assert (await client.get("/user-groups", params={"user_uid": staff})).json()["total"] == 0
+
+
+async def test_a_revoked_assignment_is_not_switched_back_on_for_a_deactivated_role(
+    client: httpx.AsyncClient,
+) -> None:
+    """The same rule covers switching a revoked assignment back on, and the refusal leaves it
+    revoked."""
+    staff, group = await new_staff(client), await new_usable_group(client)
+    payload = {"user_uid": staff, "group_uid": group["uid"]}
+    given = await client.post("/user-groups", json=payload)
+    assert given.status_code == 201, given.text
+    assert (await client.delete(f"/user-groups/{given.json()['uid']}")).status_code == 204
+    await client.patch(f"/auth-groups/{group['uid']}", json={"is_active": False})
+
+    refused = await client.post("/user-groups", json=payload)
+
+    assert refused.status_code == 422 and refused.json()["code"] == "role_has_no_permissions"
+    kept = (await client.get(f"/user-groups/{given.json()['uid']}")).json()
+    assert kept["is_active"] is False  # still revoked
+
+
 async def test_a_revoked_assignment_is_not_switched_back_on_for_a_role_that_lost_its_permissions(
     client: httpx.AsyncClient,
 ) -> None:

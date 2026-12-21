@@ -389,27 +389,30 @@ class AccessRepository:
         return row
 
     async def group_holds_active_permission(self, group_uid: uuid.UUID) -> bool:
-        """True if the role is mapped to at least one active permission. An inactive permission,
-        or a mapping that was removed (deactivated, not deleted), grants nothing, so it does not
-        count.
+        """True if the role is active and mapped to at least one active permission. A deactivated
+        role, an inactive permission, or a mapping that was removed (deactivated, not deleted)
+        grants nothing, so it does not count: sign-in reads permissions only through active roles,
+        mappings and permissions (``mckesson_db.access``), and this must agree with it.
 
-        The row found is locked ``FOR SHARE`` (the mapping and its permission) until the caller's
-        transaction ends. A plain read would see the last committed state, so an edit committing
-        between this check and the caller's commit (the last mapping removed, the permission
-        deactivated) would leave a role that grants nothing assigned. With the lock, an edit that
-        is already under way makes this wait for it and see the result, and one that comes later
-        waits for the assignment to commit. Call it inside the transaction that saves the
-        assignment, as ``assign`` does."""
+        The row found is locked ``FOR SHARE`` (the role, the mapping and its permission) until the
+        caller's transaction ends. A plain read would see the last committed state, so an edit
+        committing between this check and the caller's commit (the last mapping removed, the
+        permission or the role deactivated) would leave a role that grants nothing assigned. With
+        the lock, an edit that is already under way makes this wait for it and see the result, and
+        one that comes later waits for the assignment to commit. Call it inside the transaction
+        that saves the assignment, as ``assign`` does."""
         found = await self._session.scalar(
             select(AuthGroupPermission.group_uid)
             .join(AuthPermission, AuthPermission.uid == AuthGroupPermission.permission_uid)
+            .join(AuthGroup, AuthGroup.uid == AuthGroupPermission.group_uid)
             .where(
                 AuthGroupPermission.group_uid == group_uid,
                 AuthGroupPermission.is_active.is_(True),
                 AuthPermission.is_active.is_(True),
+                AuthGroup.is_active.is_(True),
             )
             .limit(1)
-            .with_for_update(read=True, of=(AuthGroupPermission, AuthPermission))
+            .with_for_update(read=True, of=(AuthGroupPermission, AuthPermission, AuthGroup))
         )
         return found is not None
 
