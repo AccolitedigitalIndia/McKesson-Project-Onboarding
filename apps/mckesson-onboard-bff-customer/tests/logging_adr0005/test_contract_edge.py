@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+from enum import Enum
 from typing import Any
 
 import pytest
@@ -99,8 +100,10 @@ def test_an_alias_bound_in_the_context_still_becomes_the_standard_name(
 
 
 def test_resolve_explicit_aliases_leaves_other_keys_alone() -> None:
-    event = {"event": "x", "_record": object(), "_from_structlog": False, "queue": "q"}
-    assert resolve_explicit_aliases(None, "info", dict(event)) == event
+    record = object()
+    event = {"event": "x", "_record": record, "_from_structlog": False, "queue": "q"}
+    out = resolve_explicit_aliases(None, "info", dict(event))
+    assert out["_record"] is record and out["queue"] == "q" and set(out) == set(event)
     out = resolve_explicit_aliases(None, "info", {"event": "x", "tenant_uid": None})
     assert out == {"event": "x", "tenant_uid": None}  # a None alias is left for shape_contract
 
@@ -228,8 +231,97 @@ def test_a_failure_while_measuring_gives_the_summary_not_an_exception(
 
     monkeypatch.setattr("mckesson_logging.contract.json.dumps", boom)
     out = limit_attributes({"a": 1})
-    assert out["truncated"] is True and out["keys"] == ["<unrenderable>"]
+    assert out["truncated"] is True and out["keys"] == ["a"]  # the key names are still listed
+    assert out["error"] == "RuntimeError" and "dump failed" not in str(out)
     assert isinstance(out["original_bytes"], int)
+
+
+def test_a_too_big_summary_has_no_error_field() -> None:
+    out = limit_attributes({"a": "x" * (MAX_ATTRIBUTES_BYTES + 1)})
+    assert out["truncated"] is True and out["keys"] == ["a"] and "error" not in out
+
+
+def test_keys_that_cannot_be_listed_fall_back_to_the_marker() -> None:
+    assert limit_attributes(_BadItems(a=1))["keys"] == ["<unrenderable>"]
+
+
+class _BadItems(dict):  # type: ignore[type-arg]
+    def keys(self) -> Any:
+        raise ValueError("keys")
+
+    def items(self) -> Any:
+        raise ValueError("items")
+
+    def __iter__(self) -> Any:
+        raise ValueError("iter")
+
+
+def test_a_dict_subclass_that_raises_in_attributes_does_not_raise() -> None:
+    out = shape_contract(None, "i", {"event": "x", "attributes": _BadItems(a=1)})
+    assert out["attributes"] == {"value": "{'a': 1}"}
+
+
+def test_a_dict_subclass_that_raises_under_http_does_not_raise() -> None:
+    out = shape_contract(
+        None, "i", {"event": "x", "method": "G", "attributes": {"http": _BadItems(a=1)}}
+    )
+    assert out["attributes"]["http"] == {"value": "{'a': 1}"}
+    assert out["attributes"]["http_request"] == {"method": "G"}
+
+
+def test_a_dict_subclass_that_raises_still_writes_a_line(log_output: io.StringIO) -> None:
+    get_logger("t").info("thing_done", attributes=_BadItems(a=1))
+    get_logger("t").info("other_done", attributes={"http": _BadItems(a=1)}, method="G")
+    assert _last(log_output, "thing_done")["attributes"] == {"value": "{'a': 1}"}
+    assert _last(log_output, "other_done")["attributes"]["http_request"] == {"method": "G"}
+
+
+def test_a_nested_dict_subclass_that_raises_gives_the_summary(log_output: io.StringIO) -> None:
+    get_logger("t").info("thing_done", deep=_BadItems(a=1), ok=1)
+    attributes = _last(log_output, "thing_done")["attributes"]
+    assert attributes["truncated"] is True and attributes["error"] == "ValueError"
+    assert attributes["keys"] == ["deep", "ok"]
+
+
+def test_an_enum_field_whose_value_attribute_raises_does_not_raise() -> None:
+    class Weird(Enum):
+        A = "x"
+
+        @property
+        def value(self) -> Any:  # type: ignore[override]
+            raise RuntimeError("no value")
+
+    out = _shape(category=Weird.A)
+    assert "category" not in out and "category_invalid" in out["attributes"]
+
+
+def test_a_set_is_written_in_a_stable_order() -> None:
+    assert limit_attributes({"s": {"b", "c", "a"}}) == {"s": ["a", "b", "c"]}
+    assert limit_attributes({"s": {3, 1, "a"}}) == {"s": [1, 3, "a"]}  # mixed types: no TypeError
+
+
+def test_the_first_alias_in_table_order_is_used(log_output: io.StringIO) -> None:
+    get_logger("t").info("thing_done", customer_id="B", tenant_uid="A")
+    line = _last(log_output, "thing_done")
+    assert line["tenant_id"] == "A"  # tenant_uid comes before customer_id in the table
+    assert line["attributes"] == {"customer_id": "B"}
+
+
+def test_a_failing_log_call_in_timed_call_is_reported_once_on_stderr(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mckesson_logging.calls._failure_reported", False)
+
+    class Broken:
+        def info(self, *_a: Any, **_k: Any) -> None:
+            raise KeyError("secret@example.com")
+
+    for _ in range(2):
+        with timed_call(Broken(), "thing_done", target_system="okta"):
+            pass
+    err = capsys.readouterr().err
+    assert err.count("mckesson_logging: a log call failed (KeyError)") == 1
+    assert "secret" not in err and "further failures are not reported" in err
 
 
 def test_attributes_that_is_not_a_dict_is_kept_under_value() -> None:

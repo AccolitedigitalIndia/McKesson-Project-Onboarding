@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,6 +11,8 @@ from typing import Any
 import structlog
 
 from mckesson_logging.contract import Category, Outcome
+
+_failure_reported = False  # one stderr line per process when a log call from here fails
 
 
 @contextmanager
@@ -23,6 +26,21 @@ def log_context(**fields: object) -> Iterator[None]:
     bound = {k: v for k, v in fields.items() if v is not None}
     with structlog.contextvars.bound_contextvars(**bound):
         yield
+
+
+def _report_failure_once(exc: Exception) -> None:
+    """Say once on stderr that a log call failed: the exception type only, never its message."""
+    global _failure_reported
+    if _failure_reported:
+        return
+    _failure_reported = True
+    try:
+        sys.stderr.write(
+            f"mckesson_logging: a log call failed ({type(exc).__name__}); "
+            "further failures are not reported\n"
+        )
+    except Exception:  # stderr closed or broken: nothing left to do
+        pass
 
 
 @contextmanager
@@ -73,8 +91,8 @@ def timed_call(
             entry["call_event"] = entry.pop("event")
         try:
             getattr(logger, level)(event, **entry)
-        except Exception:  # a logging failure must never replace the caller's exception
-            pass
+        except Exception as exc:  # a logging failure must never replace the caller's exception
+            _report_failure_once(exc)
 
     try:
         yield extra

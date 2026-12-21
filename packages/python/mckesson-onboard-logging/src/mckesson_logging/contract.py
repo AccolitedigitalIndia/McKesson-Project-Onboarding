@@ -183,7 +183,13 @@ def _limit(value: Any, depth: int, budget: _Budget) -> Any:
         if depth >= MAX_ATTRIBUTES_DEPTH:
             return _DEPTH_MARKER
         items: list[Any] = []
-        for v in value:
+        elements: Any = value
+        if isinstance(value, set | frozenset):  # a stable order, so a line is the same each time
+            try:
+                elements = sorted(value, key=_safe_str)
+            except Exception:  # an element whose hash or str misbehaves: iteration order
+                elements = value
+        for v in elements:
             budget.spend(2)
             items.append(_limit(v, depth + 1, budget))
         return items
@@ -209,41 +215,59 @@ def _limit(value: Any, depth: int, budget: _Budget) -> Any:
     return _safe_str(value)[:_OBJECT_CHARS]
 
 
+def _copy_mapping(given: Any) -> dict[str, Any] | None:
+    """A plain-dict copy of a caller's mapping, or None when copying it raises.
+
+    A dict subclass can raise from ``keys()``, ``items()`` or ``__iter__``: logging must not.
+    """
+    try:
+        return dict(given.items())
+    except Exception:
+        return None
+
+
+def _unreadable(given: Any) -> dict[str, Any]:
+    """What is written in place of a mapping that cannot be copied: its cut ``str()``."""
+    return {"value": _safe_str(given)[:_OBJECT_CHARS]}
+
+
 def limit_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
     """Cap depth and size. Too big: keep only the key names and say so (the values may be large).
 
     The walk stops once the cap is passed, so ``original_bytes`` of the summary is then a lower
     bound (what was measured when it stopped), always above ``MAX_ATTRIBUTES_BYTES``. Whatever
-    goes wrong while measuring (an object that cannot be rendered) gives the summary too: this
-    function never raises.
+    goes wrong while measuring (an object that cannot be rendered) gives the summary too, with
+    ``error`` set to the exception type name (never its message): this function never raises.
     """
     budget = _Budget(MAX_ATTRIBUTES_BYTES)
-    keys_known = True
+    error: str | None = None
     try:
         limited = _limit(attributes, 0, budget)
         # The walk counts raw lengths; the dump is the real size (escapes, non-ASCII, quotes)
         size = len(json.dumps(limited, default=str, allow_nan=False))
     except _TooBig:
         size = MAX_ATTRIBUTES_BYTES + 1 - budget.left  # the measured part, a lower bound
-    except Exception:  # an unrenderable object, a circular reference, ...
-        size = max(MAX_ATTRIBUTES_BYTES - budget.left, 1)
-        keys_known = False
+    except Exception as exc:  # an unrenderable object, a circular reference, ...
+        size = max(MAX_ATTRIBUTES_BYTES - budget.left, 1)  # a lower bound, like above
+        error = type(exc).__name__
     else:
         if size <= MAX_ATTRIBUTES_BYTES:
             return limited  # type: ignore[no-any-return]
     keys = ["<unrenderable>"]
-    if keys_known:
-        try:
-            keys = sorted(_safe_str(k) for k in islice(attributes, 50))
-        except Exception:
-            pass
-    return {"truncated": True, "original_bytes": size, "keys": keys}
+    try:
+        keys = sorted(_safe_str(k) for k in islice(attributes, 50))
+    except Exception:
+        pass
+    summary: dict[str, Any] = {"truncated": True, "original_bytes": size, "keys": keys}
+    if error is not None:
+        summary["error"] = error
+    return summary
 
 
 def _enum_value(field: str, value: Any) -> str | None:
     """The canonical value of an enum field, or None when it is not in the closed list."""
-    raw = value.value if isinstance(value, Enum) else value
     try:
+        raw = value.value if isinstance(value, Enum) else value
         return str(_ENUM_FIELDS[field](raw).value)
     except Exception:  # not on the list (ValueError), or a value whose repr raises
         return None
@@ -256,7 +280,8 @@ def resolve_explicit_aliases(
 
     It runs before the context is merged, so it sees only what the call itself passed. An explicit
     ``tenant_uid=`` / ``customer_id=`` / ``onboarding_case_uid=`` is renamed to its standard name
-    (so it beats a value bound by ``log_context``, like an explicit ``tenant_id=`` does) unless the
+    (so it beats a value bound by ``log_context``, like an explicit ``tenant_id=`` does: it
+    replaces the bound canonical value, and that context value is not kept anywhere) unless the
     call also passed the standard name: then ``shape_contract`` keeps the standard name and moves
     the alias under ``attributes``. Aliases that come from the context are left to
     ``shape_contract``.
@@ -278,7 +303,8 @@ def shape_contract(_logger: Any, _method: str, event_dict: dict[str, Any]) -> di
     given = event_dict.pop("attributes", None)
     attributes: dict[str, Any] = {}
     if isinstance(given, dict):
-        attributes.update(given)
+        copied = _copy_mapping(given)
+        attributes.update(copied if copied is not None else _unreadable(given))
     elif given is not None:
         attributes["value"] = given
 
@@ -325,7 +351,12 @@ def shape_contract(_logger: Any, _method: str, event_dict: dict[str, Any]) -> di
             attributes["http"] = request_fields
         elif isinstance(existing, dict):
             # A new dict: the caller's own ``http`` object is never changed. Its keys win.
-            attributes["http"] = {**request_fields, **existing}
+            copied_http = _copy_mapping(existing)
+            if copied_http is None:  # unreadable: keep the request fields flat, as below
+                attributes["http"] = _unreadable(existing)
+                attributes["http_request"] = request_fields
+            else:
+                attributes["http"] = {**request_fields, **copied_http}
         else:
             # The caller used ``http`` for something else: keep both, the request fields flat under
             # ``http_request`` so none of them is dropped.

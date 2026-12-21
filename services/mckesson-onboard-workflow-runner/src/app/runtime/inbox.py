@@ -173,6 +173,14 @@ def worst_outage(
     return worst[0], worst[2]
 
 
+def _gave_up_outcome(gave_up: int, event_uids: list[uuid.UUID]) -> str:
+    """``failure`` when an event ran out of attempts; ``retry`` when events were recorded and
+    will be tried again; ``skipped`` when there were no events: nothing recorded or retried."""
+    if gave_up:
+        return "failure"
+    return "retry" if event_uids else "skipped"
+
+
 async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = None) -> ScanResult:
     """Scan the inbox: evaluate every due onboarding once, then return.
 
@@ -252,7 +260,7 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
                     (log.error if gave_up else log.warning)(
                         "inbox_outage_gave_up",
                         category="job",
-                        outcome="failure" if gave_up else "retry",
+                        outcome=_gave_up_outcome(gave_up, event_uids),
                         onboarding_case_uid=str(case_uid),
                         events=len(events),
                         outage_age_seconds=outage_gave_up_age,
@@ -261,7 +269,7 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
                 (log.error if gave_up else log.warning)(
                     "onboarding_evaluation_failed",
                     category="job",
-                    outcome="failure" if gave_up else "retry",
+                    outcome=_gave_up_outcome(gave_up, event_uids),
                     onboarding_case_uid=str(case_uid),
                     events=len(events),
                     error_type=type(exc).__name__,

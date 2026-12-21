@@ -204,8 +204,9 @@ class InvitationClient:
     ) -> InvitationServiceError:
         # Retryable failures are recoverable (the executor tries again): a warning. A permanent
         # one needs attention: an error, logged once more by the executor when it gives up.
-        # ``already_member`` is a success when the sender is repeating its first call (the lost
-        # 202 case, ``executor/senders/invite.py``): a warning that is skipped, never an alert.
+        # ``already_member`` is logged WARNING/skipped here: skipped when the caller is repeating
+        # its first call (the lost 202 case, ``executor/senders/invite.py``); on a first call the
+        # caller treats it as a refusal and logs the failure itself.
         already_member = code == ALREADY_MEMBER
         emit = log.warning if retryable or already_member else log.error
         if already_member:

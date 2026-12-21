@@ -121,9 +121,11 @@ top level stays the same for the SIEM and the dashboards.
   cap bounds the work as well as the output: measuring stops at the first overrun and only the key names are kept,
   with `original_bytes` as a lower bound. Keys are coerced to strings (two keys that collide, `1` and `"1"`, are
   written as `"1"` and `"1_2"`). `NaN` and `inf` are written as strings, an int of more than about 3,600 digits as
-  `"<int of N digits>"`, any other object as its `str()` cut at 256 characters, a set as a list. Logging never
-  raises: a value that cannot be rendered becomes `"<TypeName>"`, and a failed measurement gives the summary with
-  `keys=["<unrenderable>"]`. Keep the type of a key stable, namespace
+  `"<int of N digits>"`, any other object as its `str()` cut at 256 characters, a set as a list sorted by the
+  `str()` of its members. Logging never raises: a value that cannot be rendered becomes `"<TypeName>"`; a mapping
+  that cannot be copied is written as `{"value": "<str cut at 256>"}` (under `attributes.http` the request fields
+  then go to `attributes.http_request`); a failed measurement gives the summary `truncated`, `original_bytes` (a
+  lower bound), `keys` (the first 50) and `error` (the exception type name). Keep the type of a key stable, namespace
   domain data (`workflow.step`), never put bodies, tokens or personal data in it. `method`, `path` and `status_code`
   go under `attributes.http` (a caller's own non-dict `http` stays as it is and these go under
   `attributes.http_request`). A key used by several services or needed for an alert is promoted into the envelope
@@ -145,7 +147,7 @@ top level stays the same for the SIEM and the dashboards.
 target_system=..., retry_count=..., will_retry=...)` writes one outbound-call line with outcome, `duration_ms`
   and `retry_count` at the right level and re-raises; its own keys override the caller's, a cancelled call
   logs a `warning` with `outcome=failure`, and a failure of the logger itself never replaces the caller's
-  exception. No call site uses it yet: the runner's outbound lines set the same fields by hand.
+  exception: it is reported once per process on stderr (the exception type name only) and then ignored. No call site uses it yet: the runner's outbound lines set the same fields by hand.
 - **Not in this contract:** the audit trail (a separate task), the AI-call record (a separate ADR), and the SIEM
   feed (AC6 of MPL-1183: deferred until the log format is agreed).
 - **Known follow-up:** 30 older call sites (21 in the bff-customer sign-in and Okta code, 7 in the
