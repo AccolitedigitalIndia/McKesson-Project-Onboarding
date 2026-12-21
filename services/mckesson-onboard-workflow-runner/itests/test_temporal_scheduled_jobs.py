@@ -14,17 +14,20 @@ internet, start one yourself and give its address in ``TEMPORAL_TEST_ADDRESS``:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+import pytest
 import pytest_asyncio
 from mckesson_db import normalize_url
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
+from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 
 from app.config import Settings
@@ -44,7 +47,9 @@ async def temporal() -> AsyncIterator[Client]:
         try:
             yield client
         finally:
-            await client.get_schedule_handle(SCHEDULE_ID).delete()
+            # not found when the test failed before it was created: do not hide the real failure
+            with contextlib.suppress(RPCError):
+                await client.get_schedule_handle(SCHEDULE_ID).delete()
         return
     async with await WorkflowEnvironment.start_local(
         dev_server_existing_path=os.environ.get("TEMPORAL_CLI_PATH")
@@ -142,7 +147,8 @@ async def test_a_failing_job_fails_the_tick_and_is_recorded(engine: AsyncEngine)
     async with temporal() as client:
         async with build_worker(client, settings, activities.all()):
             await ensure_job_schedules(client, settings)
-            await client.get_schedule_handle(SCHEDULE_ID).trigger()
+            handle = client.get_schedule_handle(SCHEDULE_ID)
+            await handle.trigger()
 
             async def recorded() -> bool:
                 async with sessions() as db:
@@ -154,6 +160,32 @@ async def test_a_failing_job_fails_the_tick_and_is_recorded(engine: AsyncEngine)
 
             await _until(recorded)
 
+            # the tick itself ends failed in Temporal, with the activity's error type
+            async def started() -> bool:
+                return bool((await handle.describe()).info.recent_actions)
+
+            await _until(started)
+            action = (await handle.describe()).info.recent_actions[-1].action
+            with pytest.raises(WorkflowFailureError) as failed:
+                await client.get_workflow_handle(action.workflow_id).result()  # type: ignore[attr-defined]
+            assert failed.value.cause.cause.type == "JobFailed"  # type: ignore[union-attr]
+
     async with sessions() as db:
         error_type = await db.scalar(text("SELECT error_type FROM onboard.job_run"))
     assert error_type == "JobConfigError"
+
+
+async def test_switching_jobs_off_removes_the_schedule() -> None:
+    on = _settings()
+    off = Settings(
+        database_url=on.database_url, temporal_task_queue=on.temporal_task_queue
+    )  # scheduled_jobs_enabled is off by default
+    async with temporal() as client:
+        await ensure_job_schedules(client, on)
+        await client.get_schedule_handle(SCHEDULE_ID).describe()  # it exists
+
+        await ensure_job_schedules(client, off)
+
+        with pytest.raises(RPCError) as gone:
+            await client.get_schedule_handle(SCHEDULE_ID).describe()
+        assert gone.value.status == RPCStatusCode.NOT_FOUND

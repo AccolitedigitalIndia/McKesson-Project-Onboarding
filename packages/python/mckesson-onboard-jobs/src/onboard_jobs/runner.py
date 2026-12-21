@@ -7,19 +7,24 @@ Temporal activity ``run_scheduled_job`` (started by a Temporal Schedule) and the
 
 A run is written when it starts and closed when it ends. A job that raises is recorded as failed
 (the exception class only; the trace goes to the log) and the next scheduled run starts normally.
-A run found still ``running`` at the next start was cut off (a killed pod): it is closed as failed
-with ``error_type = 'abandoned'``. That is safe because the schedule never runs a job twice at once
-(the Temporal Schedule's overlap policy is ``SKIP``); a caller that can overlap runs, such as a run
-by hand during a scheduled one, would close the other's row as abandoned.
+A run that is cancelled (the activity timed out or the worker is stopping) is recorded as failed
+with ``error_type = 'cancelled'`` and the cancellation goes on.
+
+A run found still ``running`` at the next start that began more than ``STALE_AFTER`` ago was cut
+off (a killed pod): it is closed as failed with ``error_type = 'abandoned'``. A younger one may be
+alive (a run by hand next to a scheduled one) and is left alone. Closing a run only changes a row
+that is still ``running``, so a run that was closed as abandoned and then finishes late does not
+overwrite that: it logs ``job_run_lost``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from mckesson_db.constants import JobStatus
 from mckesson_db.models import JobRun
@@ -33,6 +38,10 @@ SessionFactory = async_sessionmaker[AsyncSession]
 Clock = Callable[[], datetime]
 
 ABANDONED = "abandoned"
+CANCELLED = "cancelled"
+# A run still ``running`` after this long was cut off. It must be longer than the longest a run can
+# last (the Temporal activity gives a job 14 minutes).
+STALE_AFTER = timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -71,7 +80,11 @@ async def _start(factory: SessionFactory, name: str, now: datetime) -> uuid.UUID
     async with factory() as db:
         cut_off = await db.execute(
             update(JobRun)
-            .where(JobRun.job_name == name, JobRun.status == JobStatus.RUNNING)
+            .where(
+                JobRun.job_name == name,
+                JobRun.status == JobStatus.RUNNING,
+                JobRun.started_at < now - STALE_AFTER,
+            )
             .values(status=JobStatus.FAILED, finished_at=now, error_type=ABANDONED)
             .returning(JobRun.uid)
         )
@@ -88,25 +101,37 @@ async def _start(factory: SessionFactory, name: str, now: datetime) -> uuid.UUID
 
 async def _finish(
     factory: SessionFactory,
+    name: str,
     run_uid: uuid.UUID,
     *,
     status: JobStatus,
     finished_at: datetime,
     error_type: str | None = None,
     result: Mapping[str, int] | None = None,
-) -> None:
-    async with factory() as db:
-        await db.execute(
-            update(JobRun)
-            .where(JobRun.uid == run_uid)
-            .values(
-                status=status,
-                finished_at=finished_at,
-                error_type=error_type,
-                result=dict(result) if result is not None else None,
+) -> bool:
+    """Close the run. Only a row that is still ``running`` changes; returns whether one did."""
+    try:
+        async with factory() as db:
+            closed = await db.execute(
+                update(JobRun)
+                .where(JobRun.uid == run_uid, JobRun.status == JobStatus.RUNNING)
+                .values(
+                    status=status,
+                    finished_at=finished_at,
+                    error_type=error_type,
+                    result=dict(result) if result is not None else None,
+                )
+                .returning(JobRun.uid)
             )
-        )
-        await db.commit()
+            changed = closed.first() is not None
+            await db.commit()
+    except Exception:
+        # the job may have written its rows already: say which run could not be closed
+        log.exception("job_run_unrecorded", job=name, run_id=str(run_uid), outcome="unrecorded")
+        raise
+    if not changed:
+        log.warning("job_run_lost", job=name, run_id=str(run_uid), outcome="lost")
+    return changed
 
 
 async def run_job(
@@ -120,10 +145,32 @@ async def run_job(
     """Run ``job``, record the run, and return how it ended. Never raises for a failing job."""
     started = time.monotonic()
     now = clock()
-    run_uid = await _start(factory, name, now)
+    try:
+        run_uid = await _start(factory, name, now)
+    except Exception:
+        log.exception("job_run_start_failed", job=name, outcome="failed")
+        raise
     log.info("job_run_started", job=name, run_id=str(run_uid), outcome="started")
     try:
         result = await job(JobContext(factory=factory, run_uid=run_uid, now=now, env=env))
+    except asyncio.CancelledError:
+        # the activity timed out or the worker is stopping: close the row (shielded, this task is
+        # being cancelled) and let the cancellation go on
+        log.warning(
+            "job_run_cancelled", job=name, run_id=str(run_uid), duration_ms=_ms(started),
+            outcome="cancelled",
+        )  # fmt: skip
+        await asyncio.shield(
+            _finish(
+                factory,
+                name,
+                run_uid,
+                status=JobStatus.FAILED,
+                finished_at=clock(),
+                error_type=CANCELLED,
+            )  # fmt: skip
+        )
+        raise
     except Exception as error:  # a scheduled job: record it and fail the run, never swallow it
         error_type = type(error).__name__
         log.exception(
@@ -135,16 +182,20 @@ async def run_job(
             outcome="failed",
         )
         await _finish(
-            factory, run_uid, status=JobStatus.FAILED, finished_at=clock(), error_type=error_type
-        )
+            factory, name, run_uid,
+            status=JobStatus.FAILED, finished_at=clock(), error_type=error_type,
+        )  # fmt: skip
         return RunOutcome(run_uid, JobStatus.FAILED, error_type=error_type)
-    await _finish(factory, run_uid, status=JobStatus.SUCCEEDED, finished_at=clock(), result=result)
+    await _finish(
+        factory, name, run_uid, status=JobStatus.SUCCEEDED, finished_at=clock(), result=result
+    )
+    # the counts go under one key: a job's own key must never clash with a log field
     log.info(
         "job_run_succeeded",
         job=name,
         run_id=str(run_uid),
         duration_ms=_ms(started),
         outcome="ok",
-        **result,
+        counts=dict(result),
     )
     return RunOutcome(run_uid, JobStatus.SUCCEEDED, result=result)

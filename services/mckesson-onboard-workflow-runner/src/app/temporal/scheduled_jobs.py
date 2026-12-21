@@ -1,18 +1,24 @@
 """The Temporal Schedules of the scheduled jobs (packages/python/mckesson-onboard-jobs).
 
 A Schedule starts ``ScheduledJobWorkflow`` on a cron; the workflow runs the job through the
-``run_scheduled_job`` activity. The runner makes sure each Schedule exists when its worker starts
-(``ensure_job_schedules``), so a deployment needs no extra step.
+``run_scheduled_job`` activity. The runner makes sure each Schedule is as the settings say each time
+its worker connects to Temporal (``ensure_job_schedules``), so a deployment needs no extra step.
 
-* A Schedule that exists is brought up to date (cron, workflow, overlap rule) and keeps whatever
-  was done to it in the Temporal UI: a paused Schedule stays paused across restarts and deploys.
-* ``SKIP`` overlap: a tick that finds the previous run still going is dropped, the same guarantee
-  the job runner relies on to tell a cut-off run from a running one.
-* Failing to create a Schedule is logged and does not stop the worker: the cases come first.
+* ``SCHEDULED_JOBS_ENABLED=true``: the Schedule exists. One that exists is brought up to date (cron,
+  workflow, overlap rule) and keeps whatever was done to its state in the Temporal UI: a paused
+  Schedule stays paused across restarts and deploys. Edits to its cron or action in the UI do not
+  survive: the settings win.
+* ``SCHEDULED_JOBS_ENABLED=false``: the Schedule is deleted if it exists (and nothing is done when
+  it does not), so the flag is a real off switch. Turning it on again creates a new one.
+* ``SKIP`` overlap: a tick that finds the previous run still going is dropped.
+* Each call to the server has a time limit, and a failure is logged and does not stop the worker:
+  the cases come first. That is why this catches ``Exception``: a bug here must not keep the
+  worker from starting (``CancelledError`` is not an ``Exception`` and still goes through).
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 
@@ -28,6 +34,7 @@ from temporalio.client import (
     ScheduleUpdate,
     ScheduleUpdateInput,
 )
+from temporalio.service import RPCError, RPCStatusCode
 
 from app.config import Settings
 from app.temporal.workflows import ScheduledJobWorkflow
@@ -35,6 +42,8 @@ from app.temporal.workflows import ScheduledJobWorkflow
 log = get_logger(__name__)
 
 TIME_ZONE = "UTC"
+# One call to the server (create, update or delete) may take this long: the worker waits for it.
+SCHEDULE_CALL_TIMEOUT_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -49,11 +58,14 @@ class JobSchedule:
         return f"job-{self.job.replace('_', '-')}"
 
 
-def job_schedules(settings: Settings) -> list[JobSchedule]:
-    """The Schedules this runner keeps: none unless scheduled jobs are switched on."""
-    if not settings.scheduled_jobs_enabled:
-        return []
+def all_job_schedules(settings: Settings) -> list[JobSchedule]:
+    """Every Schedule this runner owns, switched on or not."""
     return [JobSchedule("inactive_users", settings.inactive_users_cron)]
+
+
+def job_schedules(settings: Settings) -> list[JobSchedule]:
+    """The Schedules that should exist: none unless scheduled jobs are switched on."""
+    return all_job_schedules(settings) if settings.scheduled_jobs_enabled else []
 
 
 def build_schedule(wanted: JobSchedule, settings: Settings) -> Schedule:
@@ -71,15 +83,16 @@ def build_schedule(wanted: JobSchedule, settings: Settings) -> Schedule:
 
 async def _ensure(client: Client, wanted: JobSchedule, settings: Settings) -> str:
     """Create the Schedule, or update the one that exists. Returns ``created`` or ``updated``."""
-    schedule = build_schedule(wanted, settings)
     try:
-        await client.create_schedule(wanted.schedule_id, schedule)
+        await client.create_schedule(wanted.schedule_id, build_schedule(wanted, settings))
         return "created"
     except ScheduleAlreadyRunningError:
         pass
 
     def update(current: ScheduleUpdateInput) -> ScheduleUpdate:
-        # keep ``state`` (paused or not, the note, remaining actions): a person's choice in the UI
+        # built here, not outside: the SDK may call this again after a conflicting update.
+        # ``state`` (paused or not, the note, remaining actions) is a person's choice in the UI
+        schedule = build_schedule(wanted, settings)
         schedule.state = current.description.schedule.state
         return ScheduleUpdate(schedule=schedule)
 
@@ -87,12 +100,33 @@ async def _ensure(client: Client, wanted: JobSchedule, settings: Settings) -> st
     return "updated"
 
 
-async def ensure_job_schedules(client: Client, settings: Settings) -> None:
-    """Make every Schedule in ``job_schedules`` exist. Never raises: a failure is logged."""
-    for wanted in job_schedules(settings):
+async def _remove(client: Client, wanted: JobSchedule) -> str:
+    """Delete the Schedule if it exists. Returns ``removed`` or ``absent``."""
+    try:
+        await client.get_schedule_handle(wanted.schedule_id).delete()
+    except RPCError as error:
+        if error.status == RPCStatusCode.NOT_FOUND:
+            return "absent"
+        raise
+    return "removed"
+
+
+async def ensure_job_schedules(
+    client: Client,
+    settings: Settings,
+    *,
+    timeout: float = SCHEDULE_CALL_TIMEOUT_SECONDS,
+) -> None:
+    """Make every Schedule as the settings say. Never raises: a failure is logged."""
+    wanted_now = {schedule.schedule_id for schedule in job_schedules(settings)}
+    for wanted in all_job_schedules(settings):
         began = time.monotonic()
         try:
-            outcome = await _ensure(client, wanted, settings)
+            async with asyncio.timeout(timeout):
+                if wanted.schedule_id in wanted_now:
+                    outcome = await _ensure(client, wanted, settings)
+                else:
+                    outcome = await _remove(client, wanted)
         except Exception:
             log.error(
                 "job_schedule_failed",

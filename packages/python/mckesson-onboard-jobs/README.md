@@ -39,23 +39,35 @@ is the live query behind the same idea (active users only); the job's rows are t
 
 | Variable             | Needed by           | Meaning                                                              |
 | -------------------- | ------------------- | -------------------------------------------------------------------- |
-| `DATABASE_URL`       | every job           | the PostgreSQL database (the CronJob reads it from `bff-customer-env`) |
+| `DATABASE_URL`       | every job           | the PostgreSQL database (the runner's own `DATABASE_URL`) |
 | `INACTIVE_USER_DAYS` | `inactive_users`    | days without a sign-in; change it in the runner's values (`values-workflow-temporal-dev.yaml`) |
+| `INACTIVE_REPORT_KEEP_DAYS` | `inactive_users` | how long the report rows of earlier runs are kept (default 30); older ones are deleted at the start of the next run |
 
 ## What a run records
 
 `onboard.job_run`: `job_name`, `status` (`running` → `succeeded` or `failed`), `started_at`, `finished_at`,
-`error_type`, `result` (counts, e.g. `{"days": 90, "listed": 12}`).
+`error_type`, `result` (counts, e.g. `{"days": 90, "listed": 12, "pruned": 0}`).
 
 - A failure stores the exception **class** only. A message can carry personal data; the trace is in the log
   (`job_run_failed`).
 - A failed run does not stop the next one: the next scheduled time runs the job again. It is not retried in a loop.
-- A run found still `running` at the next start was cut off (a killed pod): it is closed as `failed` with
-  `error_type = 'abandoned'`. This relies on one job never running twice at once: the Schedule's overlap policy is
-  `SKIP`. A run by hand at the same time would be closed as abandoned by the next one.
+- A run cancelled (the activity timed out, or the worker is stopping) is recorded as `failed` with
+  `error_type = 'cancelled'`, and the cancellation goes on.
+- A run still `running` at the next start that began **more than an hour ago** was cut off (a killed pod): it is closed
+  as `failed` with `error_type = 'abandoned'`. A younger one may be alive (a run by hand next to a scheduled one) and is
+  left alone. Closing a run only changes a row that is still `running`: a run closed as abandoned that then finishes late
+  does not overwrite that (it logs `job_run_lost`).
+- If the run cannot be closed (the database went away after the job wrote its rows) the error is raised and logged as
+  `job_run_unrecorded` with the run id; the row stays `running` until the next start closes it.
+- The report keeps its size bounded: at the start of a run, the rows of runs older than `INACTIVE_REPORT_KEEP_DAYS` go.
+  The `job_run` rows stay (a few rows a day). The `INSERT ... SELECT` has its own 10-minute statement timeout (the
+  runner's connection stops a statement after 30 seconds) and scans `onboard.user` without an index on the dates:
+  fine for a nightly run; add an index if the table grows by orders of magnitude.
 
-Log events (ADR-0005): `job_run_started`, `job_run_succeeded`, `job_run_failed`, `job_run_abandoned`,
-`job_not_found`, `job_not_configured`, `job_run_not_recorded`. No user data is logged; the report rows are written by
+Log events (ADR-0005): `job_run_started`, `job_run_succeeded` (the counts under `counts`), `job_run_failed`,
+`job_run_cancelled`, `job_run_abandoned`, `job_run_lost`, `job_run_unrecorded`, `job_run_start_failed`,
+`job_not_found`, `job_not_configured`, `job_run_not_recorded`; in the runner `scheduled_job_unknown`,
+`scheduled_job_timed_out`, `job_schedule_ensured`, `job_schedule_failed`. No user data is logged; the report rows are written by
 one `INSERT ... SELECT` inside the database.
 
 ## Add a job
@@ -64,8 +76,8 @@ one `INSERT ... SELECT` inside the database.
    `ctx.now` is the run's start, `ctx.env` the settings, `ctx.run_uid` the run). Return counts only.
 2. One line in `registry.py`.
 3. Read its settings from `ctx.env` and raise `JobConfigError` when one is missing: the run is then recorded as failed.
-4. A line in `job_schedules` (`services/mckesson-onboard-workflow-runner/src/app/temporal/scheduled_jobs.py`) with its
-   cron and a setting for it, and a test in `itests/`.
+4. A line in `all_job_schedules` (`services/mckesson-onboard-workflow-runner/src/app/temporal/scheduled_jobs.py`) with
+   its cron and a setting for it, and a test in `itests/`.
 
 ## Scheduling: Temporal (the workflow runner)
 
@@ -74,20 +86,28 @@ The jobs run in the workflow runner's worker (ADR-0010, `infra/devops/docs/tempo
 
 | Piece                                            | What it does                                                                                       |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `scheduled_jobs.py` `ensure_job_schedules`       | at worker start, creates the Schedule `job-inactive-users` (or updates it, keeping a pause made in the UI) |
+| `scheduled_jobs.py` `ensure_job_schedules`       | each time the worker connects: creates the Schedule `job-inactive-users`, or updates it keeping a pause made in the UI, or deletes it when jobs are off |
 | `workflows.py` `ScheduledJobWorkflow`            | one run of one job: calls the activity with the job's name, one try, fails when the job fails      |
-| `job_activities.py` `run_scheduled_job`          | calls `onboard_jobs.runner.run_job`: the run is recorded in `onboard.job_run` exactly as by hand   |
+| `job_activities.py` `run_scheduled_job`          | calls `onboard_jobs.runner.run_job` within a 14-minute budget: the run is recorded in `onboard.job_run` exactly as by hand |
 
 - **Off unless switched on**: `SCHEDULED_JOBS_ENABLED=true` on the runner (set in `values-workflow-temporal-dev.yaml`),
-  with `INACTIVE_USERS_CRON` (UTC, default `0 2 * * *`: **once a day at 02:00 UTC**, decided with the team) and
-  `INACTIVE_USER_DAYS`. Needs the `JOBS_0001` migration.
+  with `INACTIVE_USERS_CRON` (UTC, five fields, checked when the runner starts; default `0 2 * * *`: **once a day at
+  02:00 UTC**, decided with the team) and `INACTIVE_USER_DAYS`. Needs the `JOBS_0001` migration.
+  **`false` is a real off switch**: the runner deletes the Schedule if it exists (and registers no job activity, so a
+  Schedule made by hand would only fail its ticks). Turning it on again creates a new one.
 - **Overlap policy `SKIP`**: a tick that finds the job still running is dropped.
 - **One try per tick**: Temporal does not retry a failed job inside a tick. The failure is in `job_run` and in the
   Temporal UI (the workflow `job-inactive-users-<time>` fails); the next tick runs the job again (AC2).
 - **Pause / run now**: in the Temporal UI (`/temporal` on the staff host), Schedules > `job-inactive-users`. A paused
-  Schedule stays paused across runner restarts and deploys.
-- **Failing to create the Schedule** (server permissions, a bad cron) is logged as `job_schedule_failed` and does not
-  stop the worker: the cases come first. Look for that line if no Schedule appears.
+  Schedule stays paused across runner restarts and deploys. An edit to its cron or action in the UI does **not** survive
+  the next connect: the settings win.
+- **A job that runs too long**: the activity gives the job 14 minutes and then cancels it, which records the run as
+  `failed` / `cancelled` and fails the tick (`JobTimeout`). The workflow's own limit (15 minutes) is longer on purpose:
+  a Python activity without a heartbeat is not stopped by it.
+- **Failing to create the Schedule** (server permissions, a server that does not answer within 30 seconds) is logged as
+  `job_schedule_failed` and does not stop the worker: the cases come first. Look for that line if no Schedule appears.
+- **Rolling the runner back** to an image without `ScheduledJobWorkflow`: the Schedule stays in Temporal and its ticks
+  start a workflow the old worker cannot run. Pause or delete `job-inactive-users` in the Temporal UI first.
 - **`job_run` stays the record** that staff read for "did it run, did it fail": Temporal's history is for operators, and
   is not kept as long.
 
@@ -101,7 +121,7 @@ worker; the job code does not change.
   report is read from the table.
 - Deactivating from the report (AC5) is user-service `DELETE /users/{uid}` and exists; the screen's button does not.
 - Switching the job on in QA and production (it is on in dev only).
-- Retention of old `job_run` / report rows (`retention_days` is on both tables, unset).
+- Retention of old `job_run` rows (a few a day; the report rows are pruned, see above).
 
 ## Tests
 

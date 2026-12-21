@@ -457,6 +457,11 @@ def get_settings() -> Settings:
             "INVITATION_SERVICE_URL is required when the executor is on and WORKER_ADAPTERS is "
             "off, outside ENVIRONMENT=local: the invitation would otherwise be a mock"
         )
+    scheduled_jobs = _flag("SCHEDULED_JOBS_ENABLED")
+    jobs_cron = _text("INACTIVE_USERS_CRON", "0 2 * * *")
+    if scheduled_jobs and len(jobs_cron.split()) != 5:
+        # a cron the server would refuse is found at start, not as one log line at the first connect
+        raise RuntimeError("INACTIVE_USERS_CRON must be a cron of five fields, e.g. 0 2 * * *")
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
@@ -502,6 +507,6 @@ def get_settings() -> Settings:
         temporal_tls_cert_file=os.environ.get("TEMPORAL_TLS_CERT_FILE", "").strip(),
         temporal_tls_key_file=os.environ.get("TEMPORAL_TLS_KEY_FILE", "").strip(),
         temporal_api_key=os.environ.get("TEMPORAL_API_KEY", "").strip(),
-        scheduled_jobs_enabled=_flag("SCHEDULED_JOBS_ENABLED"),
-        inactive_users_cron=_text("INACTIVE_USERS_CRON", "0 2 * * *"),
+        scheduled_jobs_enabled=scheduled_jobs,
+        inactive_users_cron=jobs_cron,
     )

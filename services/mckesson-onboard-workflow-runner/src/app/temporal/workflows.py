@@ -23,6 +23,7 @@ with workflow.unsafe.imports_passed_through():
         EVALUATE_ACTIVITY,
         EXECUTE_ACTIVITY,
         EXECUTE_TIMEOUT_SECONDS,
+        JOB_TIMEOUT_SECONDS,
         RUN_JOB_ACTIVITY,
         WAKE_SIGNAL,
         EvaluationResult,
@@ -72,7 +73,7 @@ class HelloWorkflow:
 # A scheduled job (packages/python/mckesson-onboard-jobs): one try per tick. A job that fails is
 # recorded in onboard.job_run by the job runner and the next tick runs it again; retrying inside a
 # tick would only start a second run row for the same failure.
-JOB_TIMEOUT = timedelta(minutes=15)
+JOB_TIMEOUT = timedelta(seconds=JOB_TIMEOUT_SECONDS)
 JOB_RETRY = RetryPolicy(maximum_attempts=1)
 
 

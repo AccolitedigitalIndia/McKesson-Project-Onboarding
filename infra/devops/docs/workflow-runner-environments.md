@@ -266,3 +266,20 @@ Origin check bff-internal runs for every non-public route (`require_same_origin`
 
 TODO (not a guard today): add a `guards.yaml` check that `internalIngress.wfRunner` and `WF_RUNNER_UI` are set together;
 nothing stops one without the other in a new environment.
+
+## Scheduled jobs on the runner (MPL-1172)
+
+The runner's Temporal worker can keep a Schedule for each scheduled job (`packages/python/mckesson-onboard-jobs/README.md`).
+Today there is one: `job-inactive-users` (the users with no sign-in for `INACTIVE_USER_DAYS` days, into `onboard.inactive_user_report_item`).
+
+| Setting                    | dev                              | QA, stage, prod              |
+| -------------------------- | -------------------------------- | ---------------------------- |
+| `SCHEDULED_JOBS_ENABLED`   | `"true"` (`values-workflow-temporal-dev.yaml`) | not set: off, nothing is created |
+| `INACTIVE_USERS_CRON`      | `"0 2 * * *"` (UTC, five fields) | not needed                   |
+| `INACTIVE_USER_DAYS`       | `"90"`                           | not needed                   |
+
+- Needs the `JOBS_0001` migration, which also needs the runner's database login to be able to write the two new
+  `onboard` tables (it is the login of the shared dev database; confirm it for any other environment before switching on).
+- Switching it off (`false`) deletes the Schedule on the next connect; a Schedule paused in the Temporal UI stays paused.
+- **Before rolling the runner back** to an image without the job, pause or delete `job-inactive-users` in the Temporal UI:
+  its ticks would start a workflow the old worker cannot run.

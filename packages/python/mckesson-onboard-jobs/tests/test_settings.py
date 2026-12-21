@@ -27,3 +27,18 @@ def test_a_limit_that_is_not_a_whole_number_is_refused(value: str) -> None:
 def test_a_limit_below_one_is_refused(value: str) -> None:
     with pytest.raises(JobConfigError, match="at least 1"):
         inactive_days({"INACTIVE_USER_DAYS": value})
+
+
+def test_the_report_is_kept_30_days_unless_a_setting_says_otherwise() -> None:
+    from onboard_jobs.settings import report_keep_days
+
+    assert report_keep_days({}) == 30
+    assert report_keep_days({"INACTIVE_REPORT_KEEP_DAYS": "7"}) == 7
+
+
+@pytest.mark.parametrize("value", ["abc", "0", "-1"])
+def test_a_bad_report_retention_is_refused(value: str) -> None:
+    from onboard_jobs.settings import report_keep_days
+
+    with pytest.raises(JobConfigError):
+        report_keep_days({"INACTIVE_REPORT_KEEP_DAYS": value})

@@ -10,6 +10,7 @@ with the real migrations of ``packages/python/mckesson-onboard-db``.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 
@@ -19,7 +20,7 @@ from mckesson_db.models import JobRun
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from onboard_jobs.runner import ABANDONED, JobContext, run_job
+from onboard_jobs.runner import ABANDONED, CANCELLED, JobContext, run_job
 
 pytestmark = pytest.mark.integration
 
@@ -112,3 +113,84 @@ async def test_another_jobs_running_row_is_left_alone(factory: Factory) -> None:
 
     (other,) = await runs(factory, "other")
     assert other.status == "running" and other.finished_at is None
+
+
+async def test_a_run_that_is_still_young_is_not_taken_for_dead(factory: Factory) -> None:
+    # a run by hand next to a scheduled one: the other row may be alive, so it is left alone
+    async with factory() as db:
+        await db.execute(
+            text(
+                "INSERT INTO onboard.job_run (job_name, status, started_at) "
+                "VALUES ('job', 'running', :started)"
+            ),
+            {"started": T0 - timedelta(minutes=5)},
+        )
+        await db.commit()
+
+    await run_job(factory, "job", counted, {}, clock=clock)
+
+    young, fresh = await runs(factory, "job")
+    assert (young.status, young.finished_at) == ("running", None)
+    assert fresh.status == "succeeded"
+
+
+async def test_a_run_closed_as_abandoned_is_not_overwritten_when_it_finishes_late(
+    factory: Factory,
+) -> None:
+    async def slow(ctx: JobContext) -> Mapping[str, int]:
+        # while this run is "running", the next start (two hours later) closes it as abandoned
+        await run_job(factory, "job", counted, {}, clock=lambda: T0 + timedelta(hours=2))
+        return {"listed": 1}
+
+    outcome = await run_job(factory, "job", slow, {}, clock=clock)
+
+    assert outcome.status is JobStatus.SUCCEEDED  # the job itself did succeed
+    first, second = await runs(factory, "job")
+    assert (first.status, first.error_type) == (
+        "failed",
+        ABANDONED,
+    )  # and the row keeps the closure
+    assert second.status == "succeeded"
+
+
+async def test_a_cancelled_run_is_recorded_and_the_cancellation_goes_on(factory: Factory) -> None:
+    async def forever(ctx: JobContext) -> Mapping[str, int]:
+        await asyncio.sleep(60)
+        return {}
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.5):
+            await run_job(factory, "job", forever, {}, clock=clock)
+
+    (run,) = await runs(factory, "job")
+    assert (run.status, run.error_type, run.finished_at) == ("failed", CANCELLED, T0)
+
+
+async def test_a_result_key_that_clashes_with_a_log_field_does_not_crash_a_finished_run(
+    factory: Factory,
+) -> None:
+    async def clashing(ctx: JobContext) -> Mapping[str, int]:
+        return {"job": 1, "outcome": 2, "event": 3}
+
+    outcome = await run_job(factory, "job", clashing, {}, clock=clock)
+
+    assert outcome.status is JobStatus.SUCCEEDED
+    (run,) = await runs(factory, "job")
+    assert (run.status, run.result) == ("succeeded", {"job": 1, "outcome": 2, "event": 3})
+
+
+async def test_a_run_that_cannot_be_closed_raises_and_stays_running(factory: Factory) -> None:
+    uses = 0
+
+    def failing_on_the_second_use() -> AsyncSession:
+        nonlocal uses
+        uses += 1
+        if uses == 2:  # the first is the start, the second the close
+            raise ConnectionError("database went away")
+        return factory()
+
+    with pytest.raises(ConnectionError):
+        await run_job(failing_on_the_second_use, "job", counted, {}, clock=clock)  # type: ignore[arg-type]
+
+    (run,) = await runs(factory, "job")
+    assert run.status == "running"

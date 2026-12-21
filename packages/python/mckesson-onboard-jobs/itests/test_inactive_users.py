@@ -74,7 +74,7 @@ async def test_a_user_who_has_not_signed_in_for_91_days_is_listed(factory: Facto
     rows = await listed(factory)
     assert set(rows) == {stale}
     assert recent not in rows
-    assert outcome.result == {"days": 90, "listed": 1}
+    assert outcome.result == {"days": 90, "listed": 1, "pruned": 0}
 
 
 async def test_each_row_has_the_last_sign_in_state_and_days(factory: Factory) -> None:
@@ -130,7 +130,7 @@ async def test_a_deactivated_or_unapproved_user_is_not_listed(factory: Factory) 
     outcome = await run(factory, NINETY)
 
     assert await listed(factory) == {}
-    assert outcome.result == {"days": 90, "listed": 0}
+    assert outcome.result == {"days": 90, "listed": 0, "pruned": 0}
 
 
 async def test_the_limit_is_a_setting(factory: Factory) -> None:
@@ -140,7 +140,7 @@ async def test_the_limit_is_a_setting(factory: Factory) -> None:
     assert uid not in await listed(factory)
 
     outcome = await run(factory, {"INACTIVE_USER_DAYS": "30"})
-    assert outcome.result == {"days": 30, "listed": 1}
+    assert outcome.result == {"days": 30, "listed": 1, "pruned": 0}
     assert uid in await listed(factory)
 
 
@@ -173,3 +173,33 @@ async def listed_by_run(factory: Factory, run_uid: uuid.UUID) -> set[uuid.UUID]:
             )
         )
         return set(rows)
+
+
+async def test_reports_of_old_runs_are_deleted_and_recent_ones_are_kept(factory: Factory) -> None:
+    uid = await make_user(factory, "stale@example.com", last_login=ago(200))
+    keep_a_year = {**NINETY, "INACTIVE_REPORT_KEEP_DAYS": "365"}  # so the set-up runs prune nothing
+    old = await run_job(
+        factory, inactive_users.NAME, inactive_users.run, keep_a_year, clock=lambda: ago(45)
+    )
+    recent = await run_job(
+        factory, inactive_users.NAME, inactive_users.run, keep_a_year, clock=lambda: ago(10)
+    )
+    assert uid in await listed_by_run(factory, old.run_uid)
+
+    outcome = await run(factory, NINETY)  # the default keeps 30 days: the run of 45 days ago goes
+
+    assert outcome.result is not None and outcome.result["pruned"] == 1
+    assert await listed_by_run(factory, old.run_uid) == set()
+    assert uid in await listed_by_run(factory, recent.run_uid)
+    assert uid in await listed_by_run(factory, outcome.run_uid)
+
+
+async def test_the_report_keeps_a_setting_for_how_long(factory: Factory) -> None:
+    await make_user(factory, "stale@example.com", last_login=ago(120))
+    old = await run_job(
+        factory, inactive_users.NAME, inactive_users.run, NINETY, clock=lambda: ago(10)
+    )
+
+    await run(factory, {**NINETY, "INACTIVE_REPORT_KEEP_DAYS": "5"})
+
+    assert await listed_by_run(factory, old.run_uid) == set()
