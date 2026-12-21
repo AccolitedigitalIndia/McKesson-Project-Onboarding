@@ -36,14 +36,17 @@ export function useCaseDetail(caseId: string, role: StaffRole | null) {
   const client = useQueryClient();
   return useQuery<CaseDetailResponse, QueueApiError>({
     queryKey: caseKeys.detail(caseId, role),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const path = buildPath(API_PATHS.staffCase, { caseId });
       const detail = await getJson(role ? withRole(path, role) : path, (v) =>
         CaseDetailResponseSchema.parse(v),
       );
       // Opened with no role named: the page then names the role the server chose in the address.
       // Keep this answer under that role too, so the page does not go back to loading.
-      if (!role) client.setQueryData(caseKeys.detail(caseId, detail.role), detail);
+      // Not once the query was cancelled (the cache is cleared on sign-out and on a 401): an
+      // answer that arrives late must not put the last person's case back in the cache.
+      if (!role && !signal.aborted)
+        client.setQueryData(caseKeys.detail(caseId, detail.role), detail);
       return detail;
     },
     retry,

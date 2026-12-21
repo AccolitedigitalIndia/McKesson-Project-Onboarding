@@ -844,7 +844,8 @@ def build_case_detail(
         notices=notices(case, role, me, owner),
         next_step=step,
         waiting=waiting(case, row),
-        attention=attention(case, role, owner, step is not None),
+        # A task that is the next step is its own item on the page: no other item is marked.
+        attention=attention(case, role, owner, step is not None and not task_next),
         function_progress=function_progress(case, role),
         # Sales follows progress; the milestones are the working teams'.
         handoff=(

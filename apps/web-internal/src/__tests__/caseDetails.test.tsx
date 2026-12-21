@@ -8,6 +8,7 @@ import { CASE, OVERVIEW } from "../content/caseCopy";
 import fixture from "../features/case/__tests__/caseDetail.fixture.json";
 import { rememberQueue, resetReturn } from "../features/queue/returnTo";
 import { forgetAccess } from "../lib/access";
+import { caseKeys } from "../lib/caseApi";
 import { queryClient } from "../lib/queryClient";
 import { routeTree } from "../router";
 
@@ -218,6 +219,23 @@ describe("Case Details", () => {
     expect(back?.getAttribute("href")).toBe("/internal/dashboard/onboarding-team-lead?q=lake");
     // And it reads the same whichever tab that was.
     expect(back?.textContent).toBe("My Queue");
+  });
+
+  it("does not put a case back in the cache when its answer arrives after sign-out", async () => {
+    // The first, roleless request is still on its way when the cache is cleared (sign-out).
+    let answer: (r: Response) => void = () => {};
+    let asked = 0;
+    caseResponse = () =>
+      asked++ === 0
+        ? new Promise<Response>((resolve) => (answer = resolve))
+        : new Promise<Response>(() => {});
+    await renderAt("/internal/cases/c05");
+    queryClient.clear();
+    await act(async () => answer(json(fixture.specialist)));
+    for (let i = 0; i < 5; i++) await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(
+      queryClient.getQueryData(caseKeys.detail("c05", "onboarding.specialist")),
+    ).toBeUndefined();
   });
 
   it("does not take a role from the dashboard that was open before", async () => {

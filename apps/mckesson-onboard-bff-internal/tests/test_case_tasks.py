@@ -313,6 +313,11 @@ def test_the_team_lead_opens_a_case_before_its_release_to_answer_a_failed_lookup
     lead = client_for(LEAD, L)
     detail = lead.get("/api/cases/c14", params={"role": L.value})
     assert detail.status_code == 200 and detail.json()["case"]["status"] == "ready_for_review"
+    # The task is the next step, on its own: the case's other items (it has no owner yet) are
+    # listed, and none of them is marked as the next step in its place.
+    body = detail.json()
+    assert body["nextStep"] == {"title": "Respond to a task", "text": None, "hasTask": True}
+    assert body["attention"] and not any(a["next"] for a in body["attention"])
     assert _ids(_tasks(LEAD, L, "c14")["open"]) == ["c14-S01-22"]
     assert _answer(LEAD, L, "c14", "c14-S01-22", answer="retry").status_code == 200
     # Still theirs to read once answered (it once had their task), and Sales has the review.
