@@ -296,6 +296,13 @@ any other waiting case gets a plain review with nothing that differs.
 - **Notification ids** are `role:case:kind`, so a condition that clears and comes back shows
   as already read. A real source should give each occurrence its own id.
 
+## Deploy
+
+The MPL-1064 and MPL-1078 behaviours (hold, resume, cancel, task answers, the case view detail,
+assign and release answering with the owner) need `CASE_SOURCE=db` on the staff API and the
+workflow runner in Temporal mode. With the mock source or a local-mode runner they cannot be
+tested end to end.
+
 ## Plugging in real data
 
 1. Write a class with the methods of `CaseSource` (`source.py`). It returns the plain records of

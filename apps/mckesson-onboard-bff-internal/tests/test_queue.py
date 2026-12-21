@@ -249,7 +249,7 @@ def test_team_lead_assigns_an_owner() -> None:
     url = "/api/cases/c13/assign"
     res = client.post(url, json={"ownerId": "stf-avery"})
     assert res.status_code == 200
-    assert res.json() == {"caseId": "c13"}
+    assert res.json() == {"caseId": "c13", "ownerId": "stf-avery"}
     after = case(client.get("/api/queue").json(), "c13")
     assert after["owner"]["name"] == "Avery Chen"
     assert after["reassigned"] is False
@@ -275,7 +275,9 @@ def test_sales_releases_a_reviewed_case() -> None:
     client = client_for(SALES, StaffRole.bd_sales_ae)
     started = client.post("/api/cases/c01/release")  # already in progress
     assert (started.status_code, started.json()["detail"]) == (409, "not_allowed_now")
-    assert client.post("/api/cases/c12/release").status_code == 200
+    released = client.post("/api/cases/c12/release")
+    assert released.status_code == 200
+    assert released.json() == {"caseId": "c12", "ownerId": None}
     queue = client.get("/api/queue").json()
     assert "c12" not in tab(queue, "start_onboarding")
     assert "c12" in tab(queue, "pending")

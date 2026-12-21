@@ -1249,6 +1249,8 @@ class CaseActionResult(BaseModel):
     model_config = _CAMEL
 
     case_id: str
+    # Set by assign and release: the case's owner after the change (None = no owner).
+    owner_id: str | None = None
 
 
 class StaffNotification(BaseModel):

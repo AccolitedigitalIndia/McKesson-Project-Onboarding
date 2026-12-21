@@ -259,7 +259,7 @@ async def assign_owner(
     case, me = await _checked_case(action, case_id, staff, source)
     started = time.perf_counter()
     try:
-        await source.assign_owner(case.id, body.owner_id, actor_id=me.id)
+        updated = await source.assign_owner(case.id, body.owner_id, actor_id=me.id)
     except (CaseNotFoundError, CaseActionRefusedError) as exc:
         raise _refused(staff, action, case_id, exc) from None
     log.info(
@@ -271,7 +271,7 @@ async def assign_owner(
         source=source.name,
         duration_ms=_ms(started),
     )
-    return CaseActionResult(case_id=case.id)
+    return CaseActionResult(case_id=case.id, owner_id=updated.owner_id)
 
 
 @router.post("/cases/{case_id}/release", response_model=CaseActionResult)
@@ -281,7 +281,7 @@ async def release_case(case_id: str, staff: Staff, source: Source) -> CaseAction
     case, me = await _checked_case(action, case_id, staff, source)
     started = time.perf_counter()
     try:
-        await source.release(case.id, actor_id=me.id)
+        updated = await source.release(case.id, actor_id=me.id)
     except (CaseNotFoundError, CaseActionRefusedError) as exc:
         raise _refused(staff, action, case_id, exc) from None
     log.info(
@@ -292,7 +292,7 @@ async def release_case(case_id: str, staff: Staff, source: Source) -> CaseAction
         source=source.name,
         duration_ms=_ms(started),
     )
-    return CaseActionResult(case_id=case.id)
+    return CaseActionResult(case_id=case.id, owner_id=updated.owner_id)
 
 
 # ── notifications ─────────────────────────────────────────────────────────────────────────────
