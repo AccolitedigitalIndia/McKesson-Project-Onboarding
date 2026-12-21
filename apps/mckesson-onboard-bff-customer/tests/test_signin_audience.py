@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 from app.data import onboard_users
-from app.signin.audience import is_staff_signin
+from app.signin.audience import (
+    AUDIENCE_LOOKUP_FAILED,
+    STAFF_IDENTITY,
+    completion_refusal,
+    is_staff_signin,
+)
 from app.signin.config import EnumerationMode, SigninConfig
 
 STAFF_DOMAIN = "mckesson.example"
@@ -110,3 +115,46 @@ async def test_refuse_when_unknown_does_not_change_a_known_customer(
 ) -> None:
     _kind(monkeypatch, "external")
     assert not await is_staff_signin(_config(), "partner@clinic.example", refuse_when_unknown=True)
+
+
+# --- completion_refusal: refused either way, but the reason says which ---------------------------
+
+
+async def test_completion_names_a_failed_lookup_apart_from_a_staff_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _kind(monkeypatch, "unknown")
+    assert await completion_refusal(_config(), "someone@clinic.example") == AUDIENCE_LOOKUP_FAILED
+
+
+async def test_completion_names_a_staff_user_as_a_staff_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _kind(monkeypatch, "internal")
+    config = _config(mode=EnumerationMode.GENERIC)
+    assert await completion_refusal(config, "contractor@other.example") == STAFF_IDENTITY
+
+
+async def test_completion_lets_a_customer_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    _kind(monkeypatch, "external")
+    assert await completion_refusal(_config(), f"partner@{STAFF_DOMAIN}") is None
+
+
+async def test_completion_with_no_row_falls_back_to_the_domain_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _kind(monkeypatch, None)
+    assert await completion_refusal(_config(), f"someone@{STAFF_DOMAIN}") == STAFF_IDENTITY
+    assert await completion_refusal(_config(), "someone@clinic.example") is None
+
+
+async def test_completion_asks_the_database_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    async def user_kind(email: str) -> str | None:
+        calls.append(email)
+        return "internal"
+
+    monkeypatch.setattr(onboard_users, "user_kind", user_kind)
+    await completion_refusal(_config(), "a@clinic.example")
+    assert len(calls) == 1

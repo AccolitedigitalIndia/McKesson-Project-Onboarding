@@ -27,6 +27,38 @@ async def is_staff_signin(
     if not config.staff_signin_url and not refuse_when_unknown:
         return False  # nowhere to send staff (a redirect decision; completion still refuses)
     kind = await onboard_users.user_kind(email)
+    return _is_staff(config, email, kind, refuse_when_unknown=refuse_when_unknown)
+
+
+# The `stage` logged when a finished customer sign-in is refused (see `completion_refusal`).
+STAFF_IDENTITY = "staff_identity"
+AUDIENCE_LOOKUP_FAILED = "audience_lookup_failed"
+
+
+async def completion_refusal(config: SigninConfig, email: str) -> str | None:
+    """Why a finished customer sign-in must be refused for this address, or None to let it in.
+
+    Same decision as ``is_staff_signin(refuse_when_unknown=True)``, with the reason kept apart so
+    a log never blames a staff identity for a database outage: ``staff_identity`` when this is
+    staff (or an address the domain list names, with no row to say otherwise), and
+    ``audience_lookup_failed`` when the database was asked and could not answer. The person is
+    refused the same way in both cases. One database lookup, shared by both answers.
+    """
+    kind = await onboard_users.user_kind(email)
+    if kind == "unknown":
+        return AUDIENCE_LOOKUP_FAILED
+    if _is_staff(config, email, kind, refuse_when_unknown=True):
+        return STAFF_IDENTITY
+    return None
+
+
+def _is_staff(
+    config: SigninConfig,
+    email: str,
+    kind: str | None,
+    *,
+    refuse_when_unknown: bool,
+) -> bool:
     if kind == "unknown":
         return True if refuse_when_unknown else config.is_staff_email(email)
     if kind == "internal":

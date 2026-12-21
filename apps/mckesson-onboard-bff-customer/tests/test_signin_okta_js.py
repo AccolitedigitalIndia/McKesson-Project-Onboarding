@@ -1168,5 +1168,7 @@ def test_complete_refuses_when_the_database_cannot_say_who_this_is(
     resp = complete(client, state)
 
     assert resp.json()["step"] == "failed"
-    assert "staff_identity" in caplog.text
+    # refused like staff, but the log says the lookup failed: an outage is not a staff identity
+    assert "audience_lookup_failed" in caplog.text
+    assert "staff_identity" not in caplog.text
     assert COOKIE not in client.cookies

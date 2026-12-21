@@ -39,7 +39,7 @@ import httpx
 from app.data import onboard_users
 from app.limiter import limiter
 from app.logging import get_logger
-from app.signin.audience import is_staff_signin
+from app.signin.audience import completion_refusal, is_staff_signin
 from app.signin.audit import audit, email_fingerprint
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import SignedInIdentity
@@ -311,9 +311,10 @@ async def complete(
     elif not activation and token_email != txn.email:
         # Someone else's code (or a swapped verifier): not who this attempt started for.
         rejection = "identity_mismatch"
-    elif await is_staff_signin(config, token_email, refuse_when_unknown=True):
-        # staff, or the database could not say who this is: refused either way
-        rejection = "staff_identity"
+    else:
+        # staff, or the database could not say who this is: refused either way, but the logged
+        # stage says which, so an outage is not read as a staff problem
+        rejection = await completion_refusal(config, token_email)
     if rejection is not None:
         result = failed(response, settings, signin, txn_id, ValueError(rejection), rejection)
         logger.error(
