@@ -538,6 +538,12 @@ jobs:
       # What a green pipeline does not prove (the post-deploy-check skill, automated): every deployment rolled out, no pod
       # crash-looping, every synced secret has every key, no service-to-service refusal in the logs, a skipped workflow
       # release reported. Read-only; a failure here fails the run (and rolls back, where rollback_on_failure is set).
+      # A synced secret can come back without a key a release added (see the mode's header in releases.sh): fix it here, so
+      # the check below is a check and not the first sign of it.
+      - name: Repair synced secrets that lack a key
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" repair-synced-secrets
+
       - name: Post-deploy check
         if: steps.current.outputs.deploy == 'true'
         run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" post-check
