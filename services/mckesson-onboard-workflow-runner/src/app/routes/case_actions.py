@@ -5,8 +5,11 @@
 * ``hold``, ``resume`` and ``cancel`` raise ``command_center.onboarding.held``, ``.resumed`` and
   ``.cancelled`` through the same door as every event (``accept_event``): the event records the
   request (a ``case_status`` decision) and the controller applies it, writes the status history and
-  the reason. Hold and cancel need a reason code of their scope (``config.reason_code``).
+  the reason. Hold and cancel need a reason code of their scope (``config.reason_code``). Resume
+  takes no note (422 ``note_not_allowed``): its event keeps none, so it would be lost.
 * ``answer_task`` is ``POST /tasks/{task_id}/approve`` (``approve_task``) for a task of this case.
+  A task of a closed case (cancelled or complete, counting a cancel already accepted) is not
+  answered: 409 ``case_closed``.
 
 404: no such case, or one the caller may not open (``app.visibility``), the same answer. 403: the
 caller lacks the code of the action (``case.hold`` for hold and resume, ``case.cancel`` for cancel,
@@ -14,7 +17,9 @@ one of ``ACT`` for a task answer). 409: the case is not in a status the action a
 status checked is the one the case will have once the requests already accepted are applied (a
 request waits for the controller): so the second of two clicks is a 409. The case row is locked
 for the check, so two clicks at once are taken one after the other. A refused action writes
-nothing. After the action is committed the case's workflow is woken.
+nothing. After the action is committed the case's workflow is woken. A client that repeats a
+status action after losing the response gets a 409, because the action already applied: the
+status check under the row lock is what makes the door safe to repeat.
 """
 
 from __future__ import annotations
@@ -153,6 +158,23 @@ async def _locked_status(session: AsyncSession, case_id: uuid.UUID) -> str:
     return effective_status(str(status), wanted)
 
 
+async def _status_of(session: AsyncSession, case_id: uuid.UUID) -> str:
+    """The case's status once its accepted request is applied (``effective_status``), unlocked:
+    one read, for the task answer."""
+    found = (
+        await session.execute(
+            text(
+                "SELECT c.status, (SELECT d.outcome FROM runtime.onboarding_case_decision d "
+                "WHERE d.onboarding_case_uid = c.uid AND d.kind = :k "
+                "AND d.onboarding_case_account_uid IS NULL AND d.is_current) "
+                "FROM runtime.onboarding_case c WHERE c.uid = :c"
+            ),
+            {"c": case_id, "k": KIND},
+        )
+    ).one()
+    return effective_status(str(found[0]), found[1])
+
+
 def _status_refusal(action: str, status: str) -> tuple[str, str] | None:
     if action == "hold" and status != "active":
         return "case_not_active", f"Only an active case can be held; this one is {status}"
@@ -204,6 +226,9 @@ async def _change_status(
     person: Actor | None,
 ) -> None:
     action = body.action
+    if action == "resume" and body.note is not None:
+        message = "A resume takes no note"
+        raise _refuse(422, "note_not_allowed", message, action, case_id, person)
     repo = IntakeRepository(session)
     reason_scope = REASON_SCOPE_OF.get(action)
     if reason_scope is not None:
@@ -256,6 +281,10 @@ async def _answer_task(
         raise _refuse(
             422, "task_not_of_case", "The task is not one of this case", action, case_id, person
         )
+    status = await _status_of(session, case_id)
+    if status in CLOSED:
+        message = f"The case is {status}: its tasks are not answered"
+        raise _refuse(409, "case_closed", message, action, case_id, person)
     try:
         answer = ApproveIn(
             actor=person.name if person is not None and person.name else "local_runner",

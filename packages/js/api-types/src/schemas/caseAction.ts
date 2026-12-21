@@ -9,7 +9,8 @@ const note = z.string().max(1000).optional();
 
 export const CaseDoorInputSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("hold"), reason, note }),
-  z.object({ action: z.literal("resume"), note }),
+  // a resume takes no reason and no note: the runner refuses a note (422 `note_not_allowed`)
+  z.object({ action: z.literal("resume") }).strict(),
   z.object({ action: z.literal("cancel"), reason, note }),
   z.object({
     action: z.literal("answer_task"),

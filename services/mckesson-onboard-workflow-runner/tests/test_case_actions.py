@@ -68,6 +68,9 @@ async def test_a_refused_task_answer_logs_who_asked(monkeypatch: pytest.MonkeyPa
         def scalar_one_or_none(self) -> uuid.UUID:
             return case_id
 
+        def one(self) -> tuple[str, None]:
+            return ("active", None)
+
     class _Session:
         async def execute(self, *args: Any, **kwargs: Any) -> _Result:
             return _Result()
@@ -90,3 +93,68 @@ async def test_a_refused_task_answer_logs_who_asked(monkeypatch: pytest.MonkeyPa
     assert line["reason"] == "task_closed"
     assert line["user_id"] == str(me)
     assert line["task_id"] == str(task_id)
+
+
+class _NoWrites:
+    """A session that refuses to be used: the action must be refused before any database work."""
+
+    async def execute(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("nothing may be read or written")
+
+    async def commit(self) -> None:
+        raise AssertionError("nothing may be written")
+
+
+async def test_a_resume_with_a_note_is_refused_and_writes_nothing() -> None:
+    """The resume event keeps no note: one sent would be lost, so it is refused (422)."""
+    body = case_actions.CaseActionIn(action="resume", note="back from vacation")
+    with capture_logs() as logs, pytest.raises(ApiError) as refused:
+        await case_actions._change_status(
+            uuid.uuid4(),
+            body,
+            object(),  # type: ignore[arg-type]
+            _NoWrites(),  # type: ignore[arg-type]
+            None,
+        )
+    assert (refused.value.status_code, refused.value.code) == (422, "note_not_allowed")
+    [line] = [x for x in logs if x["event"] == "case_action_refused"]
+    assert line["reason"] == "note_not_allowed" and line["action"] == "resume"
+
+
+@pytest.mark.parametrize(
+    ("status", "wanted"),
+    [("cancelled", None), ("complete", None), ("active", "cancelled"), ("on_hold", "cancelled")],
+)
+async def test_a_task_of_a_closed_case_is_not_answered(
+    monkeypatch: pytest.MonkeyPatch, status: str, wanted: str | None
+) -> None:
+    """Cancelled or complete, or a cancel accepted and not applied yet: 409 ``case_closed``, and
+    ``approve_task`` is not called."""
+    case_id, task_id = uuid.uuid4(), uuid.uuid4()
+
+    class _Result:
+        def scalar_one_or_none(self) -> uuid.UUID:
+            return case_id
+
+        def one(self) -> tuple[str, str | None]:
+            return (status, wanted)
+
+    class _Session:
+        async def execute(self, *args: Any, **kwargs: Any) -> _Result:
+            return _Result()
+
+    async def never(**kwargs: Any) -> None:
+        raise AssertionError("approve_task must not be called")
+
+    monkeypatch.setattr(case_actions, "approve_task", never)
+    body = case_actions.CaseActionIn(action="answer_task", task_id=task_id, answer="ok")
+    with pytest.raises(ApiError) as refused:
+        await case_actions._answer_task(
+            case_id,
+            body,
+            object(),  # type: ignore[arg-type]
+            _Session(),  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            None,
+        )
+    assert (refused.value.status_code, refused.value.code) == (409, "case_closed")

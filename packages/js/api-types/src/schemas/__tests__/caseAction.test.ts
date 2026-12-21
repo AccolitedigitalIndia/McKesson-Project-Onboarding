@@ -23,6 +23,10 @@ describe("case action schemas", () => {
     expect(CaseDoorInputSchema.parse({ action: "resume" }).action).toBe("resume");
   });
 
+  it("refuses a resume with a note (the runner would not keep it)", () => {
+    expect(() => CaseDoorInputSchema.parse({ action: "resume", note: "back" })).toThrow();
+  });
+
   it("refuses answer_task without task_id", () => {
     expect(() => CaseDoorInputSchema.parse({ action: "answer_task", answer: "ok" })).toThrow();
   });

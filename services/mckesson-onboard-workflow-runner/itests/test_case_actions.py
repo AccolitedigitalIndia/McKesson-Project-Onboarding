@@ -92,6 +92,11 @@ async def test_hold_then_resume_changes_the_case_status(
         await evaluate(db, case)
         assert await status(db, case) == "on_hold"
 
+        # a resume keeps no note: one sent is refused, not lost
+        noted = await act(lead, case, "resume", note="back")
+        assert noted.status_code == 422 and code(noted) == "note_not_allowed"
+        assert await status(db, case) == "on_hold"
+
         resumed = await act(lead, case, "resume")
         assert resumed.status_code == 200, resumed.text
         await evaluate(db, case)
@@ -118,6 +123,53 @@ async def test_cancel_ends_the_case_with_its_reason_and_note(
         resumed = await act(lead, case, "resume")
         assert resumed.status_code == 409 and code(resumed) == "case_not_on_hold"
     assert await history(db, case) == [("active", "cancelled", "not_eligible", "out of area")]
+
+
+async def _tasks(db: AsyncConnection, case: str) -> dict[str, str]:  # noqa: F811
+    found = await rows(
+        db, f"SELECT uid::text, status FROM runtime.task WHERE onboarding_case_uid = '{case}'"
+    )
+    return {str(r[0]): str(r[1]) for r in found}
+
+
+async def test_a_cancel_cancels_the_open_tasks_and_deletes_nothing(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """MPL-1064 AC7: once the controller applies the cancel, every open task of the case is
+    ``cancelled`` and no task row is deleted. A task is not answered once the cancel is accepted,
+    even before it is applied (409 ``case_closed``)."""
+    case = await started_case(client, db, "1064-act-9")
+    scope = await owning_tenant(db, case)
+    first = await make_task(db, case, event_type=None)
+    second = await make_task(db, case, event_type=None)
+    before = await _tasks(db, case)
+    assert before[first] == before[second] == "open"
+    async with person(db, ONBOARDING_LEAD, scope) as lead:
+        cancelled = await act(lead, case, "cancel", reason="not_eligible")
+        assert cancelled.status_code == 200, cancelled.text
+        pending = await act(lead, case, "answer_task", task_id=first)
+        assert pending.status_code == 409 and code(pending) == "case_closed"
+        await evaluate(db, case)
+        assert await status(db, case) == "cancelled"
+        applied = await act(lead, case, "answer_task", task_id=second)
+        assert applied.status_code == 409 and code(applied) == "case_closed"
+    after = await _tasks(db, case)
+    assert after.keys() == before.keys(), "no task row was deleted"
+    for uid, was in before.items():
+        if was in ("open", "in_progress"):
+            assert after[uid] == "cancelled", uid
+        else:
+            assert after[uid] == was, uid
+    assert (
+        await one(
+            db,
+            "SELECT count(*) FROM runtime.task "
+            f"WHERE onboarding_case_uid = '{case}' AND status = 'cancelled' "
+            "AND cancelled_at IS NULL",
+        )
+        == 0
+    ), "a cancelled task carries when it was cancelled"
 
 
 async def test_a_second_hold_is_refused(
