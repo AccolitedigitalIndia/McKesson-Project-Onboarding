@@ -10,7 +10,6 @@ import {
   Problem,
   Tag,
   errorText,
-  when,
   when24,
 } from "./consoleParts";
 
@@ -119,8 +118,8 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
 export function OutboxTab({ selectedId }: { selectedId: string }) {
   const queryClient = useQueryClient();
   const consoleKey = useConsoleKey();
-  const [only, setOnly] = useState(true);
-  const outbox = useOutbox(only && selectedId ? selectedId : null);
+  // A hard limit, as in the Inbox: only the chosen onboarding's actions, never all of them.
+  const outbox = useOutbox(selectedId || null);
   const retry = useRetryAction();
   const [retried, setRetried] = useState<Record<string, string>>({});
 
@@ -139,32 +138,27 @@ export function OutboxTab({ selectedId }: { selectedId: string }) {
         <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
-        <OnlyThis checked={only} onChange={setOnly} disabled={!selectedId} />
+        <OnlyThis
+          checked
+          onChange={() => undefined}
+          disabled
+          title="Fixed: the Outbox shows only the selected case's actions"
+        />
       </div>
-      {outbox.isError ? <Problem>{errorText(outbox.error)}</Problem> : null}
-      {outbox.isPending ? <Muted>Loading...</Muted> : null}
-      {outbox.data ? (
+      {!selectedId ? <Muted>Pick a workflow in the Workflows tab.</Muted> : null}
+      {selectedId && outbox.isError ? <Problem>{errorText(outbox.error)}</Problem> : null}
+      {selectedId && outbox.isPending ? <Muted>Loading...</Muted> : null}
+      {selectedId && outbox.data ? (
         <DataTable
           highlight
-          head={[
-            "Queued",
-            "Onboarding",
-            "Step",
-            "Type",
-            "Action",
-            "Goes to",
-            "Status",
-            "Attempts",
-            "Error",
-            "Sent",
-            "",
-          ]}
+          head={["Queued", "Step", "Type", "Action", "Goes to", "Status", "Error", "Sent", ""]}
           rows={outbox.data.map((a) => ({
             key: a.action_id,
             mock: a.mock !== null,
             cells: [
-              when(a.created_at),
-              a.opportunity_id,
+              <span key="q" className="whitespace-nowrap text-xs">
+                {when24(a.created_at)}
+              </span>,
               a.step ?? "",
               a.action_type,
               <span key="w">
@@ -172,9 +166,10 @@ export function OutboxTab({ selectedId }: { selectedId: string }) {
               </span>,
               a.goes_to ?? "",
               a.status,
-              a.attempts,
-              a.error ?? "",
-              when(a.sent_at),
+              a.error ? <ErrorPopup key="x" text={a.error} /> : "",
+              <span key="s" className="whitespace-nowrap text-xs">
+                {when24(a.sent_at)}
+              </span>,
               a.status === "dead_letter" ? (
                 <span key="r">
                   <ConsoleButton
