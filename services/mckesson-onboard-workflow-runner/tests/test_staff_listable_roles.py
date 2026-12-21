@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.routes.staff import listable
+from app.roles import known_task_role, listable
 
 
 @pytest.mark.parametrize(
@@ -26,3 +26,12 @@ def test_the_roles_a_picker_needs_are_listable(role: str) -> None:
 @pytest.mark.parametrize("role", ["portal.admin", "system.wf_runner", "credit.admin", "", "x"])
 def test_administrative_and_unknown_roles_are_not(role: str) -> None:
     assert not listable(role)
+
+
+@pytest.mark.parametrize("role", ["portal.admin", "simulated_systems", "credit.team_lead"])
+def test_a_task_may_be_addressed_to_these_roles(role: str) -> None:
+    assert known_task_role(role)
+
+
+def test_a_mistyped_role_is_unknown() -> None:
+    assert not known_task_role("credit.speicalist")

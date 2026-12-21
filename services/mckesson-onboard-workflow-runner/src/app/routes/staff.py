@@ -14,7 +14,6 @@ from typing import Annotated
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query
 from mckesson_db.access import TenantScope
-from mckesson_db.departments import DEPARTMENTS, specialist_role, team_lead_role
 from mckesson_logging import get_logger
 from pydantic import BaseModel
 
@@ -23,25 +22,10 @@ from app.deps import needs_any, required_scope
 from app.errors import ApiError
 from app.permissions import VIEW
 from app.repository.staff import StaffRepository
+from app.roles import listable
 
 log = get_logger(__name__)
 router = APIRouter(tags=["staff"])
-
-
-# The roles a task owner picker may list (review RUN-10): the roles a workflow names as an owner,
-# the department leads and specialists, sales, and the customer-contact roles. Never
-# ``portal.admin`` or a ``system.*`` role: a person who may only view cases cannot list who
-# administers the system.
-LISTABLE_ROLES: frozenset[str] = frozenset(
-    {"onboarding.specialist", "onboarding.team_lead", "bd.sales_ae", "primary", "secondary"}
-    | {specialist_role(d) for d in DEPARTMENTS}
-    | {team_lead_role(d) for d in DEPARTMENTS}
-)
-LISTABLE_PREFIXES = ("external.",)
-
-
-def listable(role: str) -> bool:
-    return role in LISTABLE_ROLES or role.startswith(LISTABLE_PREFIXES)
 
 
 class StaffOut(BaseModel):
