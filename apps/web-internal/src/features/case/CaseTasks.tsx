@@ -93,7 +93,10 @@ export function CaseTasks({ detail }: { detail: CaseDetailResponse }) {
     setDrawer(null);
   };
 
-  if (!query.data) {
+  // Refused or gone on a refresh: the tasks loaded before are not this person's to see any more,
+  // so they are taken down with their buttons (any other failure keeps them, with a warning).
+  const lost = query.error?.status === 403 || query.error?.status === 404;
+  if (!query.data || lost) {
     if (query.error) {
       return (
         <div className="flex flex-col items-start gap-4">

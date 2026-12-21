@@ -241,7 +241,7 @@ def lookup_failed_fact(system: str) -> str:
     return f"{system}_failed"
 
 
-_LOOKUP_TASK = {"lexisnexis": "S01-20", "hibcc": "S01-21", "npi": "S01-22"}
+LOOKUP_TASK = {"lexisnexis": "S01-20", "hibcc": "S01-21", "npi": "S01-22"}
 
 
 def _task(
@@ -320,11 +320,11 @@ def raised_tasks(
 
     if not _released(case):
         if _live(case):
-            failed = next((s for s in _LOOKUP_TASK if lookup_failed_fact(s) in facts), None)
+            failed = next((s for s in LOOKUP_TASK if lookup_failed_fact(s) in facts), None)
             if MANDATORY_MISSING in facts:
                 open_("S01-11")
             elif failed:
-                open_(_LOOKUP_TASK[failed])
+                open_(LOOKUP_TASK[failed])
             else:
                 open_("S01-30")
         return out

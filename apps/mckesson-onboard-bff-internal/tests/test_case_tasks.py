@@ -171,6 +171,21 @@ async def test_mandatory_fields_then_a_failed_lookup_then_review() -> None:
     assert _ids(_tasks(SALES, SALES_ROLE, "c14")["open"]) == ["c14-S01-30"]
 
 
+async def test_answering_one_failed_lookup_leaves_the_other_one_open(
+    source: MockCaseSource,
+) -> None:
+    """Two lookups failed: retrying (or ignoring) the first clears only that one. The second
+    gets its own task, and the Sales review waits for it."""
+    source._facts["c14"] = {"lexisnexis_failed", "npi_failed"}
+    first = next(t for t in await source.tasks("c14") if t.status == "open")
+    assert first.key == "S01-20"
+    await source.answer_task("c14", first.id, answer="retry", actor_id="stf-lee")
+    assert source._facts["c14"] == {"npi_failed"}
+    assert [t.key for t in await source.tasks("c14") if t.status == "open"] == ["S01-22"]
+    await source.answer_task("c14", "c14-S01-22", answer="ignore", actor_id="stf-lee")
+    assert [t.key for t in await source.tasks("c14") if t.status == "open"] == ["S01-30"]
+
+
 def test_a_task_of_another_role_cannot_be_answered() -> None:
     res = _answer(LEAD, L, "c13", "c13-S02-8", answer="resend")
     assert res.status_code == 403

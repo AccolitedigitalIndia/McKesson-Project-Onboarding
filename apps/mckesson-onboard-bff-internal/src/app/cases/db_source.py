@@ -328,14 +328,19 @@ class DbCaseSource:
     # yet. The page opens with what the queue row gives, lists no task and offers nothing to act
     # on, rather than failing: the dashboard links to it.
 
-    async def case_extras(self, case_id: str) -> CaseExtras:
+    async def _case(self, case_id: str) -> CaseRecord:
         case = next((c for c in await self.cases() if c.id == case_id), None)
         if case is None:
             raise CaseNotFoundError(case_id)
+        return case
+
+    async def case_extras(self, case_id: str) -> CaseExtras:
+        case = await self._case(case_id)
         opened = datetime.now(UTC).date() - timedelta(days=case.days_in_queue)
         return CaseExtras(created_on=opened)
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
+        await self._case(case_id)  # an unknown case has no Tasks page, not an empty one
         return ()
 
     async def answer_task(

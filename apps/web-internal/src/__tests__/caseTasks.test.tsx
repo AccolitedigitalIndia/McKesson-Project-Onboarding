@@ -286,6 +286,21 @@ describe("Case Details tasks", () => {
     expect(button(`${TASKS.answer}: ${ownerTask.title}`)).toBeUndefined();
   });
 
+  it.each([403, 404])(
+    "takes the tasks down when a refresh answers %i: they are no longer the viewer's to see",
+    async (status) => {
+      await renderTasks();
+      expect(button(`${TASKS.answer}: ${engineTask.title}`)).toBeDefined();
+      tasksReply = () => json({ detail: "nope" }, status);
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: ["staff", "case", "c05"] });
+      });
+      await settle();
+      expect(container.textContent).not.toContain(engineTask.title);
+      expect(button(`${TASKS.answer}: ${engineTask.title}`)).toBeUndefined();
+    },
+  );
+
   it("says when the tasks could not be loaded, and tries again", async () => {
     tasksReply = () => json({ error: { code: "x", message: "x", reference: "REF-9" } }, 404);
     await renderTasks();

@@ -25,6 +25,7 @@ from typing import Any
 from app.cases.mock_tasks import (
     CANCELLED,
     ENGINE_TASKS,
+    LOOKUP_TASK,
     MANDATORY_MISSING,
     SHELL_CREATED,
     is_closed,
@@ -604,9 +605,11 @@ class MockCaseSource:
         ):
             facts.discard(MANDATORY_MISSING)  # "run the lookups again" leaves nothing to clear
         elif event in ("onboard.setup.restarted", "adapters.lookup.responded"):
-            # The mock's lookups succeed when retried; ignoring one lets the case go on.
-            for system in ("lexisnexis", "hibcc", "npi"):
-                facts.discard(lookup_failed_fact(system))
+            # The mock's lookup succeeds when retried; ignoring it lets the case go on. Only the
+            # lookup this task is about: another one that failed keeps its own task.
+            for system, key in LOOKUP_TASK.items():
+                if key == task.key:
+                    facts.discard(lookup_failed_fact(system))
         elif event == "command_center.invitation.resend_requested":
             if case.access.account is AccountState.provisioning_failed:
                 case.access.account = AccountState.not_activated

@@ -255,7 +255,20 @@ describe("Case Details", () => {
     expect(caseCalls()).toEqual([]);
   });
 
-  it("takes the case down when a refresh says it is gone, and starts clean on another case", async () => {
+  it("takes the case down at once when a refresh is refused", async () => {
+    await renderAt("/internal/cases/c05?role=onboarding-specialist");
+    expect(container.textContent).toContain(fixture.specialist.case.practice);
+    // The role is no longer the person's: a 403 on refresh.
+    caseResponse = () => json({ detail: "not_allowed" }, 403);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["staff", "case"] });
+    });
+    for (let i = 0; i < 5; i++) await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(container.textContent).not.toContain(fixture.specialist.case.practice);
+    expect(container.querySelector('a[href^="mailto:"]')).toBeNull();
+  });
+
+  it("takes the case down when a refresh says it is gone", async () => {
     await renderAt("/internal/cases/c05?role=onboarding-specialist");
     expect(container.textContent).toContain(fixture.specialist.case.practice);
     // The person lost sight of the case (its tenant, its role, the queue): a 404 on refresh.

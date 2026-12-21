@@ -242,10 +242,11 @@ function CasePage({ caseId }: { caseId: string }) {
     if (forbidden) void navigate({ to: "/access-denied" });
   }, [forbidden, navigate]);
 
-  // Gone on a refresh (404): the person may no longer see the case (it left their role's queue,
-  // or their access changed), so what was loaded before is taken down too.
+  // Gone (404) or refused (403) on a refresh: the person may no longer see the case (it left
+  // their role's queue, or their access changed), so what was loaded before is taken down at
+  // once, before the access-denied screen arrives.
   const gone = query.error?.status === 404;
-  if (!detail || gone) {
+  if (!detail || gone || forbidden) {
     const error = query.error;
     const loading = !error || forbidden;
     return (
