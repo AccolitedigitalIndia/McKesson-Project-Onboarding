@@ -82,15 +82,11 @@ def _failure_redirect(
     )
 
 
-def build_auth_router(
-    login_event: str = "login", *, role_pending_redirect: bool = False
-) -> APIRouter:
+def build_auth_router(login_event: str = "login") -> APIRouter:
     """Routes under /auth. `login_event` names the log line written on a successful login.
 
-    `role_pending_redirect` (the staff BFF): a sign-in refused because the person holds no role yet
-    creates no session and sends the browser to the "role being set up" page
-    (`Settings.pending_url`) instead of the failure screen. Any other refusal keeps the generic
-    failure screen and its support reference."""
+    A refused sign-in (no role included) creates no session and sends the browser to the generic
+    failure screen with a support reference; a no-role refusal carries the opaque `R01` tag."""
     auth_router = APIRouter(prefix="/auth", tags=["auth"])
 
     @auth_router.get("/login")
@@ -199,10 +195,6 @@ def build_auth_router(
         try:
             session_id = await backend.login(claims, tokens, dpop_key=dpop_key)
         except LoginRefused as e:
-            if role_pending_redirect and str(e) == REFUSED_NO_ROLE:
-                # No session was created: the page only tells them what happens next.
-                logger.info("login_role_pending")
-                return RedirectResponse(settings.pending_url, status_code=302)
             # The backend logged why; the browser only gets the failure screen and a reference.
             tag = NO_ROLE_TAG if str(e) == REFUSED_NO_ROLE else None
             return _failure_redirect(settings, "login_refused", tag=tag, refusal=str(e))

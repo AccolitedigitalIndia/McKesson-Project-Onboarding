@@ -7,6 +7,13 @@ say about it. The rule is the rate limiter's: take the Nth entry from the right 
 send, so they are never taken. A header shorter than N, or an entry that is not an IP address,
 falls back to the connection's own peer. Only a valid IP address is ever returned: free text from
 a header cannot reach the log.
+
+A client may send ``X-Forwarded-For`` more than once, and a proxy appends to the **last** line, so
+every line is joined (in order) before the entries are counted from the right: reading only the
+first line would let the client choose the address. The value is trustworthy only when
+``TRUSTED_PROXY_COUNT`` equals the number of proxies actually in front of this process; with no
+proxy in front, a direct caller can write the entry that is taken, so the address is unverified.
+The rate limiter (``app.limiter``) uses this same function, so the two cannot drift.
 """
 
 from __future__ import annotations
@@ -38,7 +45,7 @@ def client_ip(
 ) -> str | None:
     """The caller's IP address, or None when none is known (never a made-up one)."""
     hops = trusted_proxy_count() if trusted_proxies is None else max(1, trusted_proxies)
-    forwarded = headers.get("x-forwarded-for")
+    forwarded = ",".join(headers.getlist("x-forwarded-for"))
     if forwarded:
         parts = [p.strip() for p in forwarded.split(",") if p.strip()]
         if len(parts) >= hops:

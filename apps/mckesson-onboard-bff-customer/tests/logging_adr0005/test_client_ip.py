@@ -53,6 +53,18 @@ def test_a_header_shorter_than_the_proxy_count_falls_back_to_the_peer() -> None:
     assert client_ip(headers, PEER, trusted_proxies=2) == "203.0.113.7"
 
 
+def test_a_second_header_line_is_the_one_the_proxy_appended() -> None:
+    # A client may send X-Forwarded-For itself; the proxy appends to the LAST line. Reading only
+    # the first line would log the address the client chose.
+    headers = Headers(
+        raw=[
+            (b"x-forwarded-for", b"6.6.6.6"),  # sent by the client
+            (b"x-forwarded-for", b"192.0.2.44"),  # appended by the proxy
+        ]
+    )
+    assert client_ip(headers, PEER, trusted_proxies=1) == "192.0.2.44"
+
+
 def test_free_text_in_the_header_is_dropped_not_logged() -> None:
     headers = _headers(x_forwarded_for="198.51.100.9, admin\nforged log line")
     assert client_ip(headers, PEER, trusted_proxies=1) == "203.0.113.7"

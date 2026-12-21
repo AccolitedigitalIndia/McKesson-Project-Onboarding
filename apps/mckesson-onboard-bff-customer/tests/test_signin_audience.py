@@ -64,6 +64,32 @@ async def test_in_generic_mode_the_database_never_says_staff_for_an_unlisted_dom
     assert await is_staff_signin(config, f"staff@{STAFF_DOMAIN}") is True
 
 
+async def test_at_completion_generic_mode_still_refuses_a_staff_user_on_an_unlisted_domain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # After authentication there is nothing to hide: a staff member must never get a customer
+    # session because their domain is not on STAFF_EMAIL_DOMAINS.
+    _kind(monkeypatch, "internal")
+    config = _config(mode=EnumerationMode.GENERIC)
+    assert await is_staff_signin(config, "contractor@other.example", refuse_when_unknown=True)
+
+
+async def test_at_completion_a_staff_user_is_refused_without_a_staff_sign_in_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _kind(monkeypatch, "internal")
+    config = _config(staff_signin_url="")
+    assert await is_staff_signin(config, f"a@{STAFF_DOMAIN}", refuse_when_unknown=True)
+
+
+async def test_at_completion_a_customer_is_not_refused_without_a_staff_sign_in_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _kind(monkeypatch, "external")
+    config = _config(staff_signin_url="")
+    assert not await is_staff_signin(config, "partner@clinic.example", refuse_when_unknown=True)
+
+
 async def test_a_database_that_cannot_answer_falls_back_to_the_domain_list(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -40,7 +40,6 @@ describe("postPasswordLogin", () => {
       ok: false,
       status: 401,
       reference: "MCK-AUTH-12345",
-      rolePending: false,
     });
   });
 
@@ -65,23 +64,6 @@ describe("postPasswordLogin", () => {
     expect(result).toMatchObject({ ok: false, status: 401, reference: undefined });
   });
 
-  it("knows the role-being-set-up answer, and only that exact one", async () => {
-    answer(403, { detail: "role_pending" });
-    expect(await postPasswordLogin("a@example.com", "x")).toMatchObject({ rolePending: true });
-
-    answer(403, { detail: "Origin not allowed" });
-    expect(await postPasswordLogin("a@example.com", "x")).toMatchObject({
-      status: 403,
-      rolePending: false,
-    });
-  });
-
-  it("knows role_pending only on a 403", async () => {
-    answer(401, { detail: "role_pending" });
-
-    expect(await postPasswordLogin("a@example.com", "x")).toMatchObject({ rolePending: false });
-  });
-
   it("copes with an error that has no JSON body", async () => {
     answer(502);
 
@@ -89,7 +71,6 @@ describe("postPasswordLogin", () => {
       ok: false,
       status: 502,
       reference: undefined,
-      rolePending: false,
     });
   });
 });

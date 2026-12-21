@@ -196,12 +196,11 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       expect(hidden.tabIndex).toBe(-1);
     });
 
-    it("shows the generic message with the reference on a 403 role_pending (no navigation)", async () => {
+    it("shows the generic message with the reference on any other refusal (403, no navigation)", async () => {
       loginCall.mockResolvedValue({
         ok: false,
         status: 403,
         reference: "MCK-AUTH-12345",
-        rolePending: true,
       });
       await enterEmail("a@example.com", HAS_PASSWORD);
       await waitFor(() => expect(field("password")).toBeTruthy());
@@ -235,7 +234,6 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
         ok: false,
         status: 401,
         reference: "MCK-AUTH-12345",
-        rolePending: false,
       });
       await enterEmail("a@example.com", HAS_PASSWORD);
       await waitFor(() => expect(field("password")).toBeTruthy());
@@ -387,7 +385,7 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
 
     it("keeps no secret on the way back to the setup after the password was set and the sign-in failed", async () => {
       setupCall.mockResolvedValue({ ok: true });
-      loginCall.mockResolvedValue({ ok: false, status: 401, rolePending: false });
+      loginCall.mockResolvedValue({ ok: false, status: 401 });
       await toSetup();
       fillSetup();
       submitForm();
@@ -448,7 +446,7 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
 
     it("goes to the password step when the password was set but the sign-in failed", async () => {
       setupCall.mockResolvedValue({ ok: true });
-      loginCall.mockResolvedValue({ ok: false, status: 401, rolePending: false });
+      loginCall.mockResolvedValue({ ok: false, status: 401 });
       await toSetup();
       fillSetup();
       submitForm();
