@@ -26,6 +26,18 @@ resource "azurerm_storage_account" "this" {
     virtual_network_subnet_ids = var.allowed_subnet_ids
   }
 
+  dynamic "blob_properties" {
+    for_each = var.soft_delete_days > 0 ? [var.soft_delete_days] : []
+    content {
+      delete_retention_policy {
+        days = blob_properties.value
+      }
+      container_delete_retention_policy {
+        days = blob_properties.value
+      }
+    }
+  }
+
   lifecycle {
     prevent_destroy = true
   }

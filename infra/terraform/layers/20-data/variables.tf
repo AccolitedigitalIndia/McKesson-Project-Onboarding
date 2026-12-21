@@ -94,6 +94,7 @@ variable "storage_archive" {
     allowed_ip_ranges         = optional(list(string), [])
     allowed_subnets           = optional(list(string), [])
     containers                = optional(list(string), [])
+    soft_delete_days          = optional(number, 0)
     lifecycle_rules = optional(list(object({
       name              = string
       prefix            = string

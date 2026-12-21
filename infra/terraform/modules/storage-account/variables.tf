@@ -54,6 +54,17 @@ variable "containers" {
   default     = []
 }
 
+variable "soft_delete_days" {
+  description = "Days a deleted or overwritten blob, and a deleted container, can be restored (account-wide). 0 leaves soft delete unmanaged."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.soft_delete_days >= 0 && var.soft_delete_days <= 365
+    error_message = "soft_delete_days must be between 0 and 365."
+  }
+}
+
 variable "lifecycle_rules" {
   description = "Blob lifecycle rules: blobs under prefix (container/path/) move to the cold tier after cold_after_days and are deleted after delete_after_days (0 = never). Setting any rule creates the account's one management policy, which replaces a policy made by hand."
   type = list(object({

@@ -53,7 +53,12 @@ storage_archive = {
   allowed_subnets   = []
   # 3-party-api-logs: the archive of third-party API calls (workflow-runner, ADR-0011 D8). Review the plan first:
   # the list above was not read, so confirm it only creates this container.
-  containers = ["3-party-api-logs"]
+  # mckesson-customer-documents: customer documents uploaded during onboarding. Created by hand in the portal on
+  # 2026-12-21, so the first apply must import it (layers/20-data/imports.tf, import_existing) rather than create it.
+  containers = ["3-party-api-logs", "mckesson-customer-documents"]
+
+  # Soft delete for blobs and containers, account-wide (so the 3-party archive gets it too). Azure's default is 7 days.
+  soft_delete_days = 7
 
   # Retention of the archive (ADR-0011 D8): hot 30 days, then cold, deleted after 7 years. This is the only place the
   # numbers are set: the app has no retention settings, it writes to the hot tier.

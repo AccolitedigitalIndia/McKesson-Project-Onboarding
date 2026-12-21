@@ -42,7 +42,12 @@ storage_archive = {
 
   # No app in QA uses a container yet. invitation-service's Okta archive needs one
   # (OKTA_ARCHIVE_CONTAINER) when it is deployed here.
-  containers = ["3-party-api-logs"] # the archive of third-party API calls (workflow-runner, ADR-0011 D8)
+  # 3-party-api-logs: the archive of third-party API calls (workflow-runner, ADR-0011 D8).
+  # mckesson-customer-documents: customer documents uploaded during onboarding (bff-customer, MPL-1277). Path: <tenant>/<case>/<document>.
+  containers = ["3-party-api-logs", "mckesson-customer-documents"]
+
+  # Soft delete for blobs and containers, account-wide. Same as dev.
+  soft_delete_days = 7
 
   # Retention of the archive (ADR-0011 D8): hot 30 days, then cold, deleted after 7 years. This is the only place the
   # numbers are set: the app has no retention settings, it writes to the hot tier.

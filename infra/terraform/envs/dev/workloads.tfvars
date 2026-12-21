@@ -12,6 +12,12 @@ workloads = {
     namespace       = "bounteous-mack-onboard-dev"
     service_account = "bff-customer"
     key_vault       = "secrets_user"
+
+    # Customer documents (MPL-1277), path <tenant>/<case>/<document>. The container was made by hand in dev and is
+    # listed in data.tfvars (storage_archive.containers); the role assignment on it is made by hand until dev is imported.
+    storage_containers = {
+      "mckesson-customer-documents" = "blob_contributor"
+    }
   }
 
   # The staff API. Reads its secrets from the vault (database, Okta, session keys, its key at the worker).

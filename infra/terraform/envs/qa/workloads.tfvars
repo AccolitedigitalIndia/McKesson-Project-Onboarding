@@ -9,6 +9,11 @@ workloads = {
     namespace       = "bounteous-mack-onboard-qa"
     service_account = "bff-customer"
     key_vault       = "secrets_user"
+
+    # Customer documents (MPL-1277). The container is created in data.tfvars (storage_archive.containers).
+    storage_containers = {
+      "mckesson-customer-documents" = "blob_contributor"
+    }
   }
 
   user-service = {
