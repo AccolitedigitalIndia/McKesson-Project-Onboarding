@@ -62,3 +62,25 @@ async def test_in_generic_mode_the_database_never_says_staff_for_an_unlisted_dom
     config = _config(mode=EnumerationMode.GENERIC)
     assert await is_staff_signin(config, "contractor@other.example") is False
     assert await is_staff_signin(config, f"staff@{STAFF_DOMAIN}") is True
+
+
+async def test_a_database_that_cannot_answer_falls_back_to_the_domain_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _kind(monkeypatch, "unknown")
+    assert await is_staff_signin(_config(), f"someone@{STAFF_DOMAIN}") is True
+    assert await is_staff_signin(_config(), "someone@clinic.example") is False
+
+
+async def test_refuse_when_unknown_counts_an_unverifiable_address_as_staff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _kind(monkeypatch, "unknown")
+    assert await is_staff_signin(_config(), "someone@clinic.example", refuse_when_unknown=True)
+
+
+async def test_refuse_when_unknown_does_not_change_a_known_customer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _kind(monkeypatch, "external")
+    assert not await is_staff_signin(_config(), "partner@clinic.example", refuse_when_unknown=True)

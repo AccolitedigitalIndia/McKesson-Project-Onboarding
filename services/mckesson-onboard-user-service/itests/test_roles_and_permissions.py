@@ -288,6 +288,29 @@ async def test_a_role_whose_only_permission_is_inactive_cannot_be_assigned(
     assert refused.status_code == 422 and refused.json()["code"] == "role_has_no_permissions"
 
 
+async def test_a_revoked_assignment_is_not_switched_back_on_for_a_role_that_lost_its_permissions(
+    client: httpx.AsyncClient,
+) -> None:
+    """The permission rule also covers switching a revoked assignment back on, and the refusal
+    leaves it revoked."""
+    staff, group = await new_staff(client), await new_group(client)
+    perm = await new_permission(client)
+    url = f"/auth-groups/{group['uid']}/permissions"
+    await client.post(url, json={"permission_uid": perm["uid"]})
+    payload = {"user_uid": staff, "group_uid": group["uid"]}
+    given = await client.post("/user-groups", json=payload)
+    assert given.status_code == 201, given.text
+    assert (await client.delete(f"/user-groups/{given.json()['uid']}")).status_code == 204
+    assert (
+        await client.delete(f"{url}/{perm['uid']}")
+    ).status_code == 204  # the role holds nothing
+
+    refused = await client.post("/user-groups", json=payload)
+
+    assert refused.status_code == 422 and refused.json()["code"] == "role_has_no_permissions"
+    assert (await client.get("/user-groups", params={"user_uid": staff})).json()["total"] == 0
+
+
 async def test_the_same_role_is_assigned_once_it_carries_a_permission(
     client: httpx.AsyncClient,
 ) -> None:

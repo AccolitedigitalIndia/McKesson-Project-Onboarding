@@ -348,7 +348,7 @@ class AccessRepository:
                 "role_not_for_staff",
                 "That role is for customer contacts and cannot be given to staff",
             )
-        staff_role = role_type != RoleType.EXTERNAL
+        staff_role = role_type == RoleType.INTERNAL  # an unknown role is left to the database
         earlier = await self._session.scalar(
             select(UserGroup)
             .where(
@@ -389,12 +389,17 @@ class AccessRepository:
         return row
 
     async def group_holds_active_permission(self, group_uid: uuid.UUID) -> bool:
-        """True if the role is mapped to at least one active permission. An inactive permission
-        grants nothing, so it does not count."""
+        """True if the role is mapped to at least one active permission. An inactive permission,
+        or a mapping that was removed (deactivated, not deleted), grants nothing, so it does not
+        count."""
         found = await self._session.scalar(
             select(AuthGroupPermission.group_uid)
             .join(AuthPermission, AuthPermission.uid == AuthGroupPermission.permission_uid)
-            .where(AuthGroupPermission.group_uid == group_uid, AuthPermission.is_active.is_(True))
+            .where(
+                AuthGroupPermission.group_uid == group_uid,
+                AuthGroupPermission.is_active.is_(True),
+                AuthPermission.is_active.is_(True),
+            )
             .limit(1)
         )
         return found is not None

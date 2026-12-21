@@ -12,8 +12,9 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
   `OIDC_AUDIENCE` (the access token is verified at sign-in); the BFF refuses to start without them.
 - **Staff are pre-provisioned.** An administrator creates the person (an internal `onboard.user`
   row) and gives them a role; this BFF never creates one. A sign-in that matches no single existing
-  internal user is refused; one with no role yet gets no session and lands on
-  `STAFF_PENDING_URL` (default `<WEB_ORIGIN>/role-pending`).
+  internal user is refused; one with no role yet gets no session and is refused like any other
+  failure: they land on the failure page with a reference (`MCK-AUTH-R01-nnnnn`, the `R01` tag
+  marks a no-role refusal in the log). `STAFF_PENDING_URL` is no longer used for this.
 - **Every route declares what it needs** (`@public`, `@authenticated`, `@requires(...)` from
   `authz_core`); one shared interceptor reads the person's permissions from the database on every
   call, so a role an administrator removes stops working at once. The service does not start with
@@ -65,8 +66,8 @@ SELECT u.uid, g.uid, '00000000-0000-0000-0000-000000010000'
  WHERE u.email = 'admin@mckesson.example' AND g.group_name = 'portal.admin';
 ```
 
-A person with a row and no role sees the "role being set up" screen; one with no row is refused
-(403) and never created. The tests need no Okta: they create sessions directly (in memory, or in the
+A person with a row and no role gets no session and the plain failure page with a reference; one
+with no row is refused (403) and never created. The tests need no Okta: they create sessions directly (in memory, or in the
 database through a fake Okta), see `testing/support.py` and `testing/db_fixtures.py`.
 
 ### Command Center case data

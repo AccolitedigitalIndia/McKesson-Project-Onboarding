@@ -16,6 +16,7 @@ and swallowed. The statements are plain SQL against the shared `onboard` schema 
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from typing import Literal
@@ -232,27 +233,35 @@ _KINDS_BY_EMAIL = text(
 )
 
 
-async def user_kind(email: str) -> Literal["internal", "external"] | None:
+# The most a sign-in request waits for the kind lookup: a database that hangs must not hold every
+# anonymous sign-in start for the connection pool's 30 s.
+KIND_LOOKUP_TIMEOUT_SECONDS = 2.0
+
+
+async def user_kind(email: str) -> Literal["internal", "external", "unknown"] | None:
     """What `onboard.user` says this address is: `internal` (staff) or `external` (a customer
     contact, in any status, activated or not). A person is never both; if a data error gives both,
     staff wins and a warning is logged (never the address).
 
-    None when no row matches, and when it cannot tell (no database, or a database error): the
-    caller falls back to the staff-domain list.
+    None when no row matches or there is no database to ask. ``"unknown"`` when the database was
+    asked and could not answer (an error, or no answer within ``KIND_LOOKUP_TIMEOUT_SECONDS``): the
+    caller decides; most fall back to the staff-domain list, sign-in completion refuses.
     """
     if not is_db_enabled() or not email:
         return None
     started = time.perf_counter()
     try:
-        async with get_sessionmaker()() as session:
-            kinds = {row[0] for row in (await session.execute(_KINDS_BY_EMAIL, {"email": email}))}
-    except Exception as e:  # best effort; the domain rule still answers
+        async with asyncio.timeout(KIND_LOOKUP_TIMEOUT_SECONDS):
+            async with get_sessionmaker()() as session:
+                result = await session.execute(_KINDS_BY_EMAIL, {"email": email})
+                kinds = {row[0] for row in result}
+    except Exception as e:  # the caller decides what "cannot tell" means
         logger.warning(
             "onboard_user_lookup_failed",
             error=type(e).__name__,
             duration_ms=round((time.perf_counter() - started) * 1000),
         )
-        return None
+        return "unknown"
     if len(kinds) > 1:
         logger.warning("onboard_user_kind_ambiguous")
     kind: Literal["internal", "external"] | None = (

@@ -136,8 +136,8 @@ Staff never use the customer password and code screens.
    person to their staff row by **verified email** (ID token, else `/userinfo`), loads
    their permissions from the database and creates the session (`onboard.user_session`,
    cookie `bff_internal_session`). It then lands on 1.4 "Setting up your workspace…" and
-   the Command Center (1.5). A person with no role yet gets no session and lands on the
-   "role being set up" page (1.7, `STAFF_PENDING_URL`).
+   the Command Center (1.5). A person with no role yet gets no session and is refused like any other failure
+   (the failure page with a reference, `MCK-AUTH-R01-nnnnn`; there is no separate page).
 6. Any callback failure (IdP error, bad state, token or ID-token problem) lands on
    1.10 with a support reference. So does a sign-in that matches no staff row, or a
    staff row that is not active. The reason is logged against that reference; the
@@ -383,7 +383,7 @@ Phase 2 additions:
 | App          | Variable                                                                | Notes                                                                    |
 | ------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | bff-customer | `STAFF_EMAIL_DOMAINS`, `STAFF_SIGNIN_URL`                               | Staff domain discovery; off unless both are set (TBC domains)            |
-| bff-internal | `STAFF_PENDING_URL`                                                     | Where a sign-in with no role lands (default `<web origin>/role-pending`) |
+| bff-internal | `STAFF_PENDING_URL`                                                     | No longer used: a sign-in with no role is a plain refusal with a reference                 |
 | bff-internal | `LOGIN_FAILURE_URL`                                                     | 1.10 lives in the customer app: `<customer app>/login/error?who=staff`   |
 | both BFFs    | `SESSION_WARNING_SECONDS`                                               | 1.9a lead time (default 300)                                             |
 | bff-internal | `SIGNIN_GATEWAY=mock`, `CUSTOMER_SIGNIN_URL`                            | LOCAL DEV ONLY mock McKesson sign-in                                     |

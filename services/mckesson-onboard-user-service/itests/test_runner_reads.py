@@ -10,7 +10,7 @@ from mckesson_db import INTERNAL_TENANT_UID, PROVIDER_SOLUTIONS_TENANT_UID
 
 from app.callers import WORKFLOW_RUNNER
 from itests.test_create_get import external
-from itests.test_roles_and_permissions import new_usable_group, new_staff
+from itests.test_roles_and_permissions import new_staff, new_usable_group
 from testing.helpers import TEST_SERVICE_TOKENS
 
 NewTenant = Callable[..., Awaitable[str]]

@@ -346,7 +346,8 @@ async def identify(
     if await is_staff_signin(config, email):
         # Staff never use these screens: hand off to the staff app, which signs
         # them in through McKesson's identity provider (separate Okta org).
-        # This works even when the customer gateway is unavailable.
+        # This works even when the customer gateway is unavailable. A database that cannot answer
+        # (an error or a 2 s timeout) falls back to the staff-domain list.
         audit("signin_staff_redirect", email_fp=fingerprint)
         return _step(SigninStep.STAFF, redirect_to=staff_redirect_target(config, email))
     # Customer steps need the identity provider (503 until it is configured).

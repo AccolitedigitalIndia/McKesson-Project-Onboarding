@@ -311,7 +311,8 @@ async def complete(
     elif not activation and token_email != txn.email:
         # Someone else's code (or a swapped verifier): not who this attempt started for.
         rejection = "identity_mismatch"
-    elif await is_staff_signin(config, token_email):
+    elif await is_staff_signin(config, token_email, refuse_when_unknown=True):
+        # staff, or the database could not say who this is: refused either way
         rejection = "staff_identity"
     if rejection is not None:
         result = failed(response, settings, signin, txn_id, ValueError(rejection), rejection)

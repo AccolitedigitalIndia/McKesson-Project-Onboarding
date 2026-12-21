@@ -1156,3 +1156,17 @@ def test_complete_with_an_identity_the_database_says_is_staff_is_rejected(
     assert resp.json()["step"] == "failed"
     assert "staff_identity" in caplog.text
     assert COOKIE not in client.cookies
+
+
+def test_complete_refuses_when_the_database_cannot_say_who_this_is(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    state = start(client)["state"]
+    _kind(monkeypatch, "unknown")  # a database error or timeout at the one step that rejects staff
+
+    resp = complete(client, state)
+
+    assert resp.json()["step"] == "failed"
+    assert "staff_identity" in caplog.text
+    assert COOKIE not in client.cookies
