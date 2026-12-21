@@ -86,7 +86,8 @@ redacted in logs.
   trusted route to anyone holding one shared secret, so a copy taken from the invitation service could
   delete a user or grant a role. Now `USER_SERVICE_TOKENS` holds one key per caller, the key says who
   is calling, and each route names the services it admits (`@trusted_service_for`; the interceptor
-  answers 403 `service_not_allowed`, one `access_denied` line with the service name, never the key).
+  answers 403 `service_not_allowed`, one `access_denied` line with the calling service's name (under `attributes.service`: the envelope `service`
+  is the service that wrote the line), never the key).
   `bff-customer` reaches only the bounce route, `invitation-service` the four routes it calls,
   `bff-internal` the role, permission and access routes and the user routes nobody else needs (the
   destructive ones). A bare `@trusted_service` still means "any trusted service" (the invitation

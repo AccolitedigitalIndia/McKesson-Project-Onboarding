@@ -145,7 +145,8 @@ top level stays the same for the SIEM and the dashboards.
 - **Reserved fields:** `service`, `env`, `filename`, `lineno` and `func_name` passed as keyword arguments would
   overwrite what describes the emitting service and call site, so `reserve_identity_fields` (first in the processor
   chain) writes them under `attributes` with the same name: an MCP outbound-call line passing
-  `service=<downstream>` no longer claims to be that service. `version` stays settable by a startup line.
+  `service=<downstream>` no longer claims to be that service, and the authz-core `service_not_allowed` line
+  carries the caller's name under `attributes.service`. `version` stays settable by a startup line.
 - **Helpers:** `log_context(onboarding_id=..., tenant_id=...)` binds the case to every line of a unit of work that
   is not an HTTP request: the runner's outbox and scheduler bind the case and the tenant, the inbox binds the case
   only (its claim carries no tenant), and `evaluate_case` binds nothing. `timed_call(log, event,
