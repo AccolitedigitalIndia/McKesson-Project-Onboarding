@@ -95,8 +95,10 @@ async def test_a_refused_answer_never_stops_the_failure_being_recorded(
     monkeypatch.setattr(outbox, "accept_event", refuse)
     monkeypatch.setattr(outbox, "IntakeRepository", lambda session: object())
     answered = await outbox._raise_failure_answer(
-        _Session(), _item("hibcc.lookup"), _services("simulated")
-    )  # type: ignore[arg-type]
+        _Session(),  # type: ignore[arg-type]
+        _item("hibcc.lookup"),
+        _services("simulated"),
+    )
     assert not answered, "a refused answer is no answer: the executor tells the Team Lead itself"
 
 
@@ -115,6 +117,8 @@ async def test_a_duplicate_or_ignored_answer_is_not_a_new_answer(
     monkeypatch.setattr(outbox, "accept_event", duplicate)
     monkeypatch.setattr(outbox, "IntakeRepository", lambda session: object())
     answered = await outbox._raise_failure_answer(
-        _Session(), _item("hibcc.lookup"), _services("simulated")
-    )  # type: ignore[arg-type]
+        _Session(),  # type: ignore[arg-type]
+        _item("hibcc.lookup"),
+        _services("simulated"),
+    )
     assert not answered
