@@ -96,6 +96,7 @@ ENVELOPE_FIELDS = frozenset(
         "trace_id",
         "span_id",
         "request_id",
+        "client_ip",  # where the request came from (see ``client_ip`` in middleware.py)
         "onboarding_id",  # the case reference
         "tenant_id",  # the tenant the work is for
         # actor

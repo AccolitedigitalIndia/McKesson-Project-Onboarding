@@ -13,6 +13,8 @@ Correlation ID: the W3C ``traceparent`` trace_id when the caller sent one, else 
 
 from __future__ import annotations
 
+import ipaddress
+import os
 import re
 import time
 import uuid
@@ -36,6 +38,53 @@ TRACE_RESPONSE_HEADER = "traceresponse"
 _REQUEST_ID_RE = re.compile(r"^[a-zA-Z0-9\-_]{1,64}$")
 # W3C traceparent: version-traceid-parentid-flags. All-zero trace/parent IDs are invalid.
 _TRACEPARENT_RE = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
+
+
+def _trusted_proxies() -> int:
+    """How many proxies between the internet and this process append to ``X-Forwarded-For``.
+
+    ``TRUSTED_PROXY_COUNT`` (default 1, never less than 1): the same setting and rule as the rate
+    limiters (``bff-customer`` ``limiter.py``, session-login ``rate_limit.py``).
+    """
+    try:
+        return max(1, int(os.getenv("TRUSTED_PROXY_COUNT", "1")))
+    except ValueError:
+        return 1
+
+
+def _parse_ip(text: str) -> str | None:
+    """``text`` as an IP address in canonical form, or None. Accepts ``a.b.c.d:port`` and
+    ``[v6]:port`` (some proxies append the source port). Anything else is refused: the value
+    comes from a header, and only a real address may reach a log line."""
+    candidate = text.strip()
+    if candidate.startswith("[") and "]" in candidate:  # [v6] or [v6]:port
+        candidate = candidate[1 : candidate.index("]")]
+    elif candidate.count(":") == 1:  # v4:port (a bare v6 has more than one colon)
+        candidate = candidate.split(":", 1)[0]
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
+
+
+def client_ip(headers: Headers, scope: Scope, trusted_proxies: int = 1) -> str | None:
+    """Where a request came from: the entry the trusted proxy appended to ``X-Forwarded-For``
+    (the ``trusted_proxies``-th from the right, so a client cannot choose it), else the TCP peer.
+
+    None when there is no address that parses. An entry that does not parse is not replaced by
+    another one from the header (they are client-chosen); only the TCP peer is the fallback.
+    """
+    forwarded = headers.get("x-forwarded-for")
+    if forwarded:
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if len(parts) >= trusted_proxies:
+            address = _parse_ip(parts[-trusted_proxies])
+            if address is not None:
+                return address
+    peer = scope.get("client")
+    if peer and peer[0]:
+        return _parse_ip(str(peer[0]))
+    return None
 
 
 def _request_outcome(status_code: int) -> Outcome:
@@ -101,6 +150,7 @@ class CorrelationMiddleware:
     def __init__(self, app: ASGIApp, quiet_paths: Iterable[str] = ("/health", "/healthz")) -> None:
         self.app = app
         self._quiet_paths = frozenset(quiet_paths)
+        self._trusted_proxies = _trusted_proxies()
         # Resolved lazily-safe: structlog loggers are proxies, configure_logging() may run later.
         self._logger = get_logger(__name__)
 
@@ -109,7 +159,8 @@ class CorrelationMiddleware:
             await self.app(scope, receive, send)
             return
 
-        request_id, trace_id = resolve_correlation(Headers(scope=scope))
+        headers = Headers(scope=scope)
+        request_id, trace_id = resolve_correlation(headers)
         context = {
             "request_id": request_id,
             "method": scope["method"],
@@ -117,6 +168,9 @@ class CorrelationMiddleware:
         }
         if trace_id:
             context["trace_id"] = trace_id
+        origin = client_ip(headers, scope, self._trusted_proxies)
+        if origin:
+            context["client_ip"] = origin  # on every line of this request, like request_id
         bind_request_context(**context)
         scope.setdefault("state", {})["request_id"] = request_id
         user_context: dict[str, object] = {}

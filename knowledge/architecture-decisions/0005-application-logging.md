@@ -97,15 +97,15 @@ object with a **fixed envelope** and at most one open object, `attributes`. A se
 package to log a new field: any field that is not in the envelope is written under `attributes`, so the
 top level stays the same for the SIEM and the dashboards.
 
-| Group           | Envelope fields                                                                                                 |
-| --------------- | --------------------------------------------------------------------------------------------------------------- |
-| Identity        | `timestamp`, `level`, `service`, `env`, `version`, `logger`                                                     |
-| What happened   | `event`, `category`, `outcome`                                                                                  |
-| Correlation     | `trace_id`, `span_id`, `request_id`, `onboarding_id` (the case reference), `tenant_id` (a customer is a tenant) |
-| Actor           | `idp_user_id`, `user_id`, `actor_type` (`user`, `service`, `system`)                                            |
-| Call and result | `duration_ms`, `retry_count`, `target_system`, `error_code`, `error_type`, `exception`, `stack`                 |
-| Call site       | `filename`, `lineno`, `func_name` (added by structlog)                                                          |
-| Contract        | `log_schema_version` (now `1`), `attributes`                                                                    |
+| Group           | Envelope fields                                                                                                                                            |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity        | `timestamp`, `level`, `service`, `env`, `version`, `logger`                                                                                                |
+| What happened   | `event`, `category`, `outcome`                                                                                                                             |
+| Correlation     | `trace_id`, `span_id`, `request_id`, `client_ip` (where the request came from), `onboarding_id` (the case reference), `tenant_id` (a customer is a tenant) |
+| Actor           | `idp_user_id`, `user_id`, `actor_type` (`user`, `service`, `system`)                                                                                       |
+| Call and result | `duration_ms`, `retry_count`, `target_system`, `error_code`, `error_type`, `exception`, `stack`                                                            |
+| Call site       | `filename`, `lineno`, `func_name` (added by structlog)                                                                                                     |
+| Contract        | `log_schema_version` (now `1`), `attributes`                                                                                                               |
 
 - **`category`** (closed list): `request`, `security`, `business`, `domain_event`, `integration`, `data`, `job`,
   `system`, `error` (unhandled exceptions only; a failed call is its own category at level `error`).
@@ -263,6 +263,15 @@ Context goes in fields, never interpolated into the event string.
 Credentials, tokens, API keys, full request or response bodies, PHI/PII (names, emails, addresses,
 license numbers, DEA/NPI values). Use identifiers and references. Prefer an **allowlist** of loggable
 fields over blocklist redaction for request data.
+
+**One deliberate exception: `client_ip`.** To know where a request came from, `CorrelationMiddleware` binds the
+client's IP address once per request, so every line of that request carries it (including `access_denied`,
+`request_completed` and `unhandled_exception`). It is the entry the trusted proxy appended to `X-Forwarded-For`
+(`TRUSTED_PROXY_COUNT`, default 1, the rule the rate limiters use), else the TCP peer; it is parsed as an IP
+address and written in canonical form, so a client cannot put other text into a log line, and nothing is logged
+when there is no valid address. An IP address is personal data in many regimes: treat the logs as holding it
+(retention and access: open question 5). It is not masked, and the trace spans carry the peer address as well
+(`net.peer.ip`) once span export is switched on.
 
 ### Frontend
 
