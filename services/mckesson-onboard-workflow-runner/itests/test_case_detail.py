@@ -168,6 +168,26 @@ async def test_a_hold_shows_its_reason_and_note(
     assert found["status_note"] == "called twice"
 
 
+@pytest.mark.usefixtures("hibcc_has_a_hin")
+async def test_a_cancel_not_applied_yet_does_not_lend_its_reason_to_the_hold(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """The cancel is accepted (the current decision) but the controller has not applied it: the
+    case is still on hold, and the cancel's reason is not shown as the hold's."""
+    case = await to_review(client, db, "1078-hold-2")
+    scope = await owning_tenant(db, case)
+    async with lead_client(db, ONBOARDING_LEAD, scope) as lead:
+        held = await act(lead, case, "hold", reason="awaiting_customer")
+        assert held.status_code == 200, held.text
+        await settle(db, case)
+        cancelled = await act(lead, case, "cancel", reason="not_eligible")
+        assert cancelled.status_code == 200, cancelled.text
+        found = await detail(lead, case)
+    assert found["status"] == "on_hold"
+    assert found["status_reason"] is None
+
+
 async def test_a_department_view_has_no_detail(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811

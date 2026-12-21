@@ -17,6 +17,7 @@ from app.case_detail import (
     notes_query,
     pick_hin,
     readiness,
+    reason_of,
     safe_by,
 )
 from app.repository.identifiers import IdentifierRow
@@ -173,3 +174,22 @@ def test_the_notes_are_only_of_tasks_the_viewer_may_see() -> None:
     assert params["me"] == _ME
     nobody = Viewer(uid=None, roles=frozenset(), scope=tenant_scope([]))
     assert "AND FALSE" in notes_query(_CASE, nobody)[0]
+
+
+# ------------------------------------------------------------------------------ status reason
+@pytest.mark.parametrize(
+    ("to_status", "has_reason", "decided", "expected"),
+    [
+        ("on_hold", True, "on_hold", "awaiting_customer"),  # the hold's own decision
+        ("cancelled", True, "cancelled", "awaiting_customer"),
+        # a cancel accepted while the case is on hold, not applied yet: not the hold's reason
+        ("on_hold", True, "cancelled", None),
+        ("on_hold", True, None, None),  # no current decision
+        ("on_hold", False, "on_hold", None),  # the move kept no reason
+    ],
+)
+def test_the_status_reason_is_the_decision_that_asked_for_the_status(
+    to_status: str, has_reason: bool, decided: str | None, expected: str | None
+) -> None:
+    found = reason_of(to_status, has_reason=has_reason, decided=decided, key="awaiting_customer")
+    assert found == expected

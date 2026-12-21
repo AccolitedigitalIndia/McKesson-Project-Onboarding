@@ -205,13 +205,14 @@ async def _status_reason(
     """The reason code key and the note of the move to the case's current status, when that is a
     hold or a cancel. The history row keeps the reason as a ``config.reason_code`` uid (the
     configurator's); its key is the one the current ``case_status`` decision recorded, the one the
-    move was made from (``repository/writes.py``)."""
+    move was made from (``repository/writes.py``), but only while that decision asks for this
+    status (``reason_of``)."""
     if status not in _WITH_REASON:
         return None, None
     row = (
         await session.execute(
             text(
-                "SELECT h.note, h.reason_code_uid IS NOT NULL, d.details ->> 'reason' "
+                "SELECT h.note, h.reason_code_uid IS NOT NULL, d.details ->> 'reason', d.outcome "
                 "FROM runtime.onboarding_status_history h "
                 "LEFT JOIN runtime.onboarding_case_decision d "
                 "ON d.onboarding_case_uid = h.onboarding_case_uid AND d.kind = 'case_status' "
@@ -224,7 +225,19 @@ async def _status_reason(
     ).first()
     if row is None:
         return None, None
-    return (row[2] if row[1] else None), row[0]
+    return reason_of(status, has_reason=bool(row[1]), decided=row[3], key=row[2]), row[0]
+
+
+def reason_of(
+    to_status: str, *, has_reason: bool, decided: str | None, key: str | None
+) -> str | None:
+    """The reason key of the move to ``to_status``: the current decision's key, only when that
+    decision is the one that asked for this status (``decided == to_status``). A newer request not
+    applied yet (a cancel accepted while the case is on hold) has its own reason, not this move's:
+    then None, never the other request's key."""
+    if not has_reason or decided != to_status:
+        return None
+    return key
 
 
 def notes_query(case_uid: uuid.UUID, viewer: Viewer) -> tuple[str, dict[str, Any]]:
