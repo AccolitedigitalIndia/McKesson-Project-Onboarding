@@ -496,7 +496,10 @@ describe("the Outbox tab", () => {
 describe("the Start tab", () => {
   it("fires the start event with the form's values and opens the new onboarding", async () => {
     const started: string[] = [];
+    // the customer type is chosen at random: 0.99 picks the last one, independent_pharmacy
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
     await render(<StartTab onStarted={(id) => started.push(id)} />);
+    random.mockRestore();
     expect(container.textContent).toContain("salesforce.opportunity.secure_voc");
 
     await press("Fire start event");

@@ -185,13 +185,26 @@ async def _accounts(repo: ViewRepository, case_uid: uuid.UUID) -> list[AccountOu
 
 
 async def list_workflows(
-    repo: ViewRepository, *, trashed: bool = False, scope: TenantScope
+    repo: ViewRepository,
+    directory: UserDirectory | None = None,
+    *,
+    trashed: bool = False,
+    scope: TenantScope,
 ) -> list[WorkflowItem]:
+    rows = await repo.active_workflows(trashed=trashed, scope=scope)
+    names: dict[uuid.UUID, str] = {}
+    try:  # one call for the page; the list still works without the names
+        found = await (directory or current_identity()).tenants({w.tenant_uid for w in rows})
+        names = {uid: t.name for uid, t in found.items()}
+    except ApiError as exc:
+        log.warning("workflow_names_unavailable", status_code=exc.status_code)
     return [
         WorkflowItem(
             onboarding_id=w.uid,
             opportunity_id=w.opportunity_id,
-            label=f"{w.opportunity_id} ({w.customer_type}, started {w.started_at:%Y-%m-%d %H:%M})"
+            customer_name=names.get(w.tenant_uid),
+            label=(f"{names[w.tenant_uid]} | " if w.tenant_uid in names else "")
+            + f"{w.opportunity_id} ({w.customer_type}, started {w.started_at:%Y-%m-%d %H:%M})"
             + ("" if w.status == "active" else f" [{w.status}]")
             + (" [trash]" if w.trashed_at else ""),
             status=w.status,
@@ -201,7 +214,7 @@ async def list_workflows(
             version_no=w.version_no,
             trashed=w.trashed_at is not None,
         )
-        for w in await repo.active_workflows(trashed=trashed, scope=scope)
+        for w in rows
     ]
 
 

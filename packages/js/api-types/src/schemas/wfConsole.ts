@@ -14,6 +14,7 @@ export const WfWorkflowItemSchema = z.object({
   onboarding_id: z.string(),
   opportunity_id: z.string(),
   label: z.string(),
+  customer_name: z.string().nullable().default(null),
   status: z.string(),
   started_at: DateTime,
   customer_type: z.string(),

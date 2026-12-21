@@ -13,6 +13,8 @@ class WorkflowItem(BaseModel):
     onboarding_id: uuid.UUID
     opportunity_id: str
     label: str
+    # The customer's name (the user-service's), for the search box; None when it could not be read.
+    customer_name: str | None = None
     status: str
     started_at: datetime
     customer_type: str
