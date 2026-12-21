@@ -21,7 +21,8 @@ USER, GROUP, TENANT = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
 def repository(user_type: str | None, role_type: str | None) -> tuple[AccessRepository, MagicMock]:
     session = MagicMock()
-    session.scalar = AsyncMock(side_effect=[user_type, role_type])
+    # the user's type, the role's type, then an earlier revoked assignment (none)
+    session.scalar = AsyncMock(side_effect=[user_type, role_type, None])
     session.flush = AsyncMock()
     session.commit = AsyncMock()
     return AccessRepository(session), session
