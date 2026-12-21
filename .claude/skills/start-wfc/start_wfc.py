@@ -161,6 +161,10 @@ def pid_alive(pid: int) -> bool:
 
 def stop() -> None:
     started = json.loads(PIDS.read_text()) if PIDS.exists() else {}
+    try:
+        times = json.loads(STARTS.read_text()) if STARTS.exists() else {}
+    except (OSError, ValueError):
+        times = {}
     for name, pid in started.items():
         if name == "runner":
             continue
@@ -171,7 +175,7 @@ def stop() -> None:
             print(f"{name} ({pid}): not running, entry dropped")
             continue
         # The pid is ours only if the process was created before the script launched it (a reused pid is newer).
-        launched = json.loads(STARTS.read_text()).get(name) if STARTS.exists() else None
+        launched = times.get(name)  # None for an entry from before the start times were recorded: image check only
         made = created_at(pid)
         reused = launched is not None and made is not None and made > launched + 5
         if not own_image(image) or reused:
