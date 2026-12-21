@@ -140,6 +140,8 @@ class TaskOut(BaseModel):
     task_type: str | None = None
     unassigned_alert_count: int = 0
     unassigned_alert_at: datetime | None = None
+    # the note written when the task was completed (an override reason, a cancel's words)
+    note: str | None = None
 
 
 class ApproveIn(BaseModel):
@@ -265,6 +267,7 @@ def _out(
         task_type=t.task_type,
         unassigned_alert_count=t.unassigned_alert_count,
         unassigned_alert_at=t.unassigned_alert_at,
+        note=t.completion_note,
     )
 
 

@@ -68,6 +68,8 @@ class TaskRow:
     task_type: str | None = None
     unassigned_alert_count: int = 0
     unassigned_alert_at: datetime | None = None
+    # what the person (or the system) wrote when completing the task: an override reason, a cancel
+    completion_note: str | None = None
 
 
 _SELECT = (
@@ -76,7 +78,7 @@ _SELECT = (
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
     "t.completion_event_data, t.outbox_action_uid, c.owning_tenant_uid, t.for_role, "
     "t.for_user_type, t.answers, t.for_user_uid, NULL, t.task_type, "
-    "t.unassigned_alert_count, t.unassigned_alert_at FROM runtime.task t "
+    "t.unassigned_alert_count, t.unassigned_alert_at, t.completion_note FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
 )
@@ -139,6 +141,7 @@ def _row(r: Any, step_code: str | None, for_user_name: str | None = None) -> Tas
         task_type=r[24],
         unassigned_alert_count=r[25] or 0,
         unassigned_alert_at=r[26],
+        completion_note=r[27],
     )
 
 
