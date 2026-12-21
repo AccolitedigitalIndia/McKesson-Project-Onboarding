@@ -331,9 +331,9 @@ class AccessRepository:
 
         A staff role that carries no active permission is refused too
         (``RoleHasNoPermissionsError``), after those checks and before the commit, switching back
-        on included: the person would hold a role that grants nothing, and could not sign in. A customer-contact (external)
-        role is exempt: contacts do not sign in to the staff app, and their team roles carry no
-        permission."""
+        on included: the person would hold a role that grants nothing, and could not sign in. A
+        customer-contact (external) role is exempt: contacts do not sign in to the staff app, and
+        their team roles carry no permission."""
         user_type = await self._session.scalar(select(User.user_type).where(User.uid == user_uid))
         role_type = await self._session.scalar(
             select(AuthGroup.role_type).where(AuthGroup.uid == group_uid)
