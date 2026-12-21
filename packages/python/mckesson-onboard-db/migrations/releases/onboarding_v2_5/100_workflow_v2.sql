@@ -118,7 +118,7 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.intake.classified', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['classified', 'error']::text[],
    'The intake form data classifier sorted the answers by data group (each team gets its part). Raised by the classifier (a mock for now).'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'adapters.contact_email.checked', 'adapters', NULL, '$.onboarding_id', '$.result', ARRAY['valid', 'invalid', 'free_domain', 'error']::text[],
-   'The contact email check answered before the release: valid, invalid or free_domain (the reason is in the result). Raised by the check (a real adapter).'),
+   'The contact email check answered before the release: valid, invalid or free_domain (the reason is in the result). Raised by the check (a real adapter).')
 ON CONFLICT (event_type) DO NOTHING;
 
 -- ---------------------------------------------------------------- the events of flow v2.2 (the team intakes, the functions, DocuSign)
