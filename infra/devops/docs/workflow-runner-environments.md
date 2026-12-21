@@ -237,29 +237,25 @@ retry loads only version 4 (its release folder is self-contained).
 
 ## QA today
 
-**The stack is held back in QA.** `qa.conf` and `values-staff-qa.yaml` are as before #131 (staff and rules only), because
-a QA deploy with the stack failed in Prepare (no configurator identity yet) and the staff pods would fail on the missing Key Vault
-secrets. The values files below are kept. When steps 1 to 4 are done, restore the entries in one pull request: add the four releases and
-the `TEMPORAL_*` settings to `qa.conf` and the `/wfr`, `/temporal`, `WF_RUNNER_UI`, runner and configurator settings to
-`values-staff-qa.yaml` (see #131 for the exact lines).
-
-The QA files describe this target (`environments/qa.conf`): `onboarding-configurator` (`values-configurator-qa.yaml`),
+QA has the full stack in code (`environments/qa.conf`): `onboarding-configurator` (`values-configurator-qa.yaml`),
 `onboarding-workflow` (`values-workflow-qa.yaml` + `values-workflow-temporal-qa.yaml`), `onboarding-staff` and
 `onboarding-rules`, and a Temporal server in namespace `onboard-qa` (`TEMPORAL_*` in `qa.conf`, `values-temporal-server-qa.yaml`).
 `values-staff-qa.yaml` routes `/wfr` and `/temporal` and sets `WF_RUNNER_UI`, `WORKFLOW_RUNNER_URL/TOKEN` and
-`CONFIGURATOR_SERVICE_URL/TOKEN`. **Do not add these entries again.** Nothing in Azure is created by the pull request. Before the
-first QA deploy that carries it, someone with access does, in this order:
+`CONFIGURATOR_SERVICE_URL/TOKEN`. **Do not add these entries again.**
 
-1. Apply `30-cluster` for QA (creates `id-configurator-service-qa`). Put its client ID in `values-configurator-qa.yaml`
-   in the two places marked `CLIENT_ID of id-configurator-service-qa` and delete the markers. Until then the QA deploy stops in
-   *Prepare* (a guard in `deploy.yml` refuses a leftover marker) before anything changes; the chart also refuses a zero client ID.
-   The CI render (`RENDER_ALLOW_PLACEHOLDERS=true`) tolerates it so the pull request can be checked.
-2. Key Vault `kv-mckesson-onboard-qa`, random values, never in the repo: `qa-configurator-service-tokens`,
-   `qa-configurator-service-user-service-token`, `qa-workflow-runner-configurator-token`, `qa-staff-configurator-token`,
-   `qa-workflow-runner-tokens`, `qa-workflow-runner-user-service-token`, `qa-staff-workflow-runner-token`.
-3. Add the `configurator-service` and `workflow-runner` entries to `qa-user-service-tokens`; restart user-service.
-4. Temporal database: Postgres role `temporal`, databases `temporal` and `temporal_visibility`, and the Kubernetes secret
-   `temporal-db` (`temporal-db.sh`, `jobs/temporal-db-setup.yaml`).
+Prepared by hand in QA on 2026-12-21 (the Terraform state account was not reachable from the laptop, so no `terraform apply` ran):
+
+1. Identity `id-configurator-service-qa` (client ID in `values-configurator-qa.yaml`), federated credential
+   `bounteous-mack-onboard-qa-configurator-service` and `Key Vault Secrets User` on `kv-mckesson-onboard-qa`, created with `az` under the
+   names `workloads.tfvars` gives them. **Before the next `terraform apply` of `30-cluster` for QA, import the three resources**
+   (`azurerm_user_assigned_identity`, `azurerm_federated_identity_credential`, `azurerm_role_assignment` of the `configurator-service`
+   workload), or the apply fails with "already exists".
+2. Key Vault secrets (random values): `qa-configurator-service-tokens`, `qa-configurator-service-user-service-token`,
+   `qa-workflow-runner-configurator-token`, `qa-staff-configurator-token`, `qa-workflow-runner-tokens`,
+   `qa-workflow-runner-user-service-token`, `qa-staff-workflow-runner-token`.
+3. `qa-user-service-tokens` gained `configurator-service` and `workflow-runner` (user-service reads it at start: restart it once).
+4. Temporal database: role `temporal`, databases `temporal` and `temporal_visibility`, secret `temporal-db`
+   (`jobs/temporal-db-setup.yaml`; QA's PostgreSQL has no Entra admin, so the job signs in with the server login).
 5. After the deploy: run the workflow seed job and create the Admin user, as in dev.
 
 **State-changing requests on the staff host (`/workflow`, `/wfr`, `/api`).** These routes are authenticated by the session cookie, which
