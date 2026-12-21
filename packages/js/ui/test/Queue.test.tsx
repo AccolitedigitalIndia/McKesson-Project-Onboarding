@@ -3,9 +3,9 @@
 // Behaviour of the work-queue components: Tabs, Toggletip, DataTable, Drawer, RadioList,
 // SegmentedControl and FilterChip.
 
-import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { placeToggletip } from "../src/Toggletip";
 import {
   DataTable,
@@ -287,46 +287,32 @@ describe("Toggletip placement", () => {
   });
 });
 
-// A mouse "hovers"; jsdom's events do not carry `pointerType`, so it is set by hand.
-function mouse(el: Element, type: "pointerOver" | "pointerOut") {
-  const event = createEvent[type](el);
-  Object.defineProperty(event, "pointerType", { value: "mouse" });
-  fireEvent(el, event);
-}
 const visibleNote = () => document.querySelector("[aria-hidden='true'].fixed");
 
-describe("Toggletip hover", () => {
-  afterEach(() => vi.useRealTimers());
-
-  it("opens on hover and stays open while the pointer is over the note (WCAG 1.4.13)", () => {
-    vi.useFakeTimers();
+describe("Toggletip opens on click only", () => {
+  it("does not open on hover, and a second click closes it and clears aria-expanded", () => {
     render(<Toggletip text="Note" />);
     const button = screen.getByRole("button", { name: "More information" });
-    mouse(button, "pointerOver");
-    expect(visibleNote()).toBeTruthy();
-    // Off the button and across the gap to the note, inside the grace period.
-    mouse(button, "pointerOut");
-    act(() => vi.advanceTimersByTime(100));
-    mouse(visibleNote()!, "pointerOver");
-    act(() => vi.advanceTimersByTime(1000));
-    expect(visibleNote()).toBeTruthy();
-    // Away from both: it closes after the delay, not before.
-    mouse(visibleNote()!, "pointerOut");
-    act(() => vi.advanceTimersByTime(100));
-    expect(visibleNote()).toBeTruthy();
-    act(() => vi.advanceTimersByTime(200));
+    fireEvent.pointerOver(button);
+    fireEvent.mouseEnter(button);
     expect(visibleNote()).toBeNull();
+    fireEvent.click(button);
+    expect(visibleNote()).toBeTruthy();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(button);
+    expect(visibleNote()).toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("closes on Escape at once, and a hover alone does not mark the button expanded", () => {
+  it("closes on Escape and on a click elsewhere", () => {
     render(<Toggletip text="Note" />);
     const button = screen.getByRole("button", { name: "More information" });
-    mouse(button, "pointerOver");
-    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(button);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(visibleNote()).toBeNull();
     fireEvent.click(button);
-    expect(button.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.pointerDown(document.body);
+    expect(visibleNote()).toBeNull();
   });
 });
 

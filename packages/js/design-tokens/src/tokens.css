@@ -603,6 +603,9 @@
   --table-icon-warning: var(--pill-amber-icon);
   --table-icon-success: var(--pill-teal-icon);
   /* An open row (2340:19822): Blue · 10 with a Light Blue · 40 outline, a white toggle */
+  /* A link in a table row (the owner). Link Blue is 4.5:1 on white but 4.0:1 on a Blue 10 row,
+     short of 4.5:1 for 12px text; McKesson Blue 100 is 7.4:1 and 6.6:1. */
+  --table-link-fg: var(--color-mck-mckesson-blue-100);
   --table-expanded-bg: var(--color-mck-blue-10);
   --table-expanded-border: var(--color-mck-blue-40);
   --table-expanded-toggle-bg: var(--icon-button-hover-tint-on-blue);
@@ -681,7 +684,9 @@
   --segmented-track-bg: var(--color-mck-white);
   --segmented-track-border: var(--color-mck-blue-60);
   --segmented-fg: var(--color-mck-navy-80);
-  --segmented-hover-bg: var(--icon-button-hover-tint); /* Blue · 5, under the option being pointed at */
+  --segmented-hover-bg: var(
+    --icon-button-hover-tint
+  ); /* Blue · 5, under the option being pointed at */
   --segmented-selected-bg: var(--color-mck-blue-100);
   --segmented-selected-fg: var(--color-mck-white);
   /* On the blue hero (the switch between a user's roles) */
@@ -720,8 +725,9 @@
 
   /* Check box and radio button states (design system "Checkbox" 7566:1558, "Radio button"
      7628:41): a grey halo and darker outline on hover, Error Red, faint when disabled, a 1px
-     Navy outline set off the control on focus */
-  --field-border-hover: var(--color-mck-gray-80);
+     Navy outline set off the control on focus. The hover outline has its own token: text
+     fields and code boxes keep --field-border-hover (Gray 100, declared above). */
+  --field-control-border-hover: var(--color-mck-gray-80);
   --field-hover-halo: var(--color-mck-gray-10);
   --field-error: var(--color-mck-red-100);
   --field-disabled: var(--color-mck-navy-20);

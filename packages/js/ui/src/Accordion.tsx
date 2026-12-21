@@ -145,7 +145,7 @@ export function Checkbox({
           aria-invalid={error || undefined}
           className={cx(
             "size-(--checkbox-size) rounded-(--checkbox-radius) border-(--checkbox-border) peer m-0 cursor-pointer appearance-none border-[0.5px] bg-white transition-shadow",
-            "enabled:not-checked:not-aria-invalid:hover:border-(--field-border-hover) enabled:hover:shadow-[0_0_0_3px_var(--field-hover-halo)]",
+            "enabled:not-checked:not-aria-invalid:hover:border-(--field-control-border-hover) enabled:hover:shadow-[0_0_0_3px_var(--field-hover-halo)]",
             "checked:bg-(--checkbox-checked-bg) checked:border-(--checkbox-checked-bg) checked:border",
             "aria-invalid:border-(--field-error) aria-invalid:border",
             "disabled:border-(--field-disabled) disabled:cursor-not-allowed",

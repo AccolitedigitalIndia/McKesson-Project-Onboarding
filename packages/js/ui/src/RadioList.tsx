@@ -69,7 +69,7 @@ export function RadioList<T extends string>({
               aria-invalid={error || undefined}
               className={cx(
                 "border-(--radio-border) m-0 grid size-6 shrink-0 cursor-pointer appearance-none place-items-center rounded-full border transition-shadow",
-                "enabled:not-checked:not-aria-invalid:hover:border-(--field-border-hover) enabled:hover:shadow-[0_0_0_3px_var(--field-hover-halo)]",
+                "enabled:not-checked:not-aria-invalid:hover:border-(--field-control-border-hover) enabled:hover:shadow-[0_0_0_3px_var(--field-hover-halo)]",
                 "checked:border-(--color-mck-blue-100) checked:border-[1.5px]",
                 "checked:after:bg-(--color-mck-blue-100) checked:after:size-3 checked:after:rounded-full checked:after:content-['']",
                 "aria-invalid:border-(--field-error) aria-invalid:border-[1.5px]",

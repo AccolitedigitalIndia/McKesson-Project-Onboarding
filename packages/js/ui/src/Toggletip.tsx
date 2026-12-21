@@ -1,26 +1,16 @@
 // Author: Mehzabeen Malik
 //
-// Toggletip: an info button whose short note shows when the pointer rests on the button, and
-// also when it is clicked or tapped (so it works by touch and keyboard). The note sits in a live
-// region next to the button, so screen readers read it when it opens; Escape, a second click or
-// a click elsewhere closes it. The note stays open while the pointer is over it (WCAG 1.4.13: content
-// that shows on hover must be hoverable, dismissible and persistent); it closes a moment after the
-// pointer leaves both the button and the note, so crossing the gap between them does not close it. It is placed with `position: fixed` from the button's position,
-// so a scrolling table cannot clip it: under the button, left edge on the button's left edge (or
-// right edge on its right edge when there is no room to the right), or above the button when
-// there is no room under it and there is room above. White with a Light Blue 0.5px stroke on
-// light backgrounds, McKesson Blue (logo blue, #005A8C) with a White · 40% stroke on dark ones
-// (`tone="onDark"`); 12px padding, 12px corners. Values from the --toggletip-* tokens. Also used for the "+2" more-issues button.
+// Toggletip: an info button whose short note opens when the button is clicked or tapped (so it
+// works by mouse, touch and keyboard). The note sits in a live region next to the button, so
+// screen readers read it when it opens; Escape, a second click or a click elsewhere closes it.
+// It is placed with `position: fixed` from the button's position, so a scrolling table cannot
+// clip it: under the button, left edge on the button's left edge (or right edge on its right edge
+// when there is no room to the right), or above the button when there is no room under it and
+// there is room above. White with a Light Blue 0.5px stroke on light backgrounds, McKesson Blue
+// (logo blue, #005A8C) with a White · 40% stroke on dark ones (`tone="onDark"`); 12px padding,
+// 12px corners. Values from the --toggletip-* tokens. Also used for the "+2" more-issues button.
 
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cx } from "./cx";
 import { InfoGlyph } from "./glyphs";
 
@@ -36,7 +26,6 @@ export interface ToggletipProps {
   className?: string;
 }
 
-const CLOSE_DELAY_MS = 200; // how long the pointer may be away from the button and the note
 const GAP = 8; // between the button and the note, and between the note and the viewport's edge
 
 /** Where the note goes (viewport coordinates): its left edge on the button's left edge, or its
@@ -65,28 +54,7 @@ export function Toggletip({
   tone = "default",
   className,
 }: ToggletipProps) {
-  const [pinned, setPinned] = useState(false);
-  const [hovered, setHovered] = useState(false);
-  const open = pinned || hovered;
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const cancelClose = () => clearTimeout(closeTimer.current);
-  const setOpen = (v: boolean) => {
-    cancelClose();
-    setPinned(v);
-    if (!v) setHovered(false);
-  };
-  // Only a mouse "hovers"; a tap also fires pointer events and must not stick the note open.
-  const hoverIn = (e: ReactPointerEvent) => {
-    if (e.pointerType !== "mouse") return;
-    cancelClose();
-    setHovered(true);
-  };
-  const hoverOut = (e: ReactPointerEvent) => {
-    if (e.pointerType !== "mouse") return;
-    cancelClose();
-    closeTimer.current = setTimeout(() => setHovered(false), CLOSE_DELAY_MS);
-  };
-  useEffect(() => cancelClose, []);
+  const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const note = useRef<HTMLSpanElement>(null);
@@ -135,12 +103,8 @@ export function Toggletip({
         ref={button}
         type="button"
         aria-label={label}
-        // What the button's own state is: pressed open, not just hovered (the note is announced
-        // by the live region below either way).
-        aria-expanded={pinned}
-        onClick={() => setPinned((v) => !v)}
-        onPointerEnter={hoverIn}
-        onPointerLeave={hoverOut}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
         className={cx(
           "inline-flex cursor-pointer items-center justify-center rounded-full",
           "focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-2",
@@ -161,8 +125,6 @@ export function Toggletip({
           ref={note}
           id={id}
           aria-hidden="true"
-          onPointerEnter={hoverIn}
-          onPointerLeave={hoverOut}
           style={pos ? { top: pos.top, left: pos.left } : { visibility: "hidden" }}
           className={cx(
             "rounded-(--toggletip-radius) w-(--toggletip-width) fixed z-50 whitespace-pre-line border-[0.5px] p-3 text-left text-xs font-normal normal-case leading-[18px] tracking-normal shadow-lg",

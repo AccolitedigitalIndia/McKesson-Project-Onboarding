@@ -179,7 +179,7 @@ export const PauseIcon = materialIcon(
   "M520-200v-560h240v560H520Zm-320 0v-560h240v560H200Zm400-80h80v-400h-80v400Zm-320 0h80v-400h-80v400Zm0-400v400-400Zm320 0v400-400Z",
 );
 
-/** "pause", filled: the On Hold status tag. */
+/** "pause", filled: the SLA paused status tag. */
 export const PauseFilledIcon = materialIcon(
   "PauseFilled",
   "M520-200v-560h240v560H520Zm-320 0v-560h240v560H200Z",

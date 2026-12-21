@@ -18,15 +18,11 @@ import { rowCallToAction, type CaseActionHandlers } from "./CaseActions";
 // case; the fields are the role's own table columns, two to a row. A case with an action of
 // its own ("Start Onboarding", "Pick up") has it under the fields.
 
-/** A card shows six fields on three rows, in this order (Figma "Card View", 2577:45198). Tenure
- * ("age") is the one left out when a role's table has more.
- *
- * Note for a new role: a card never shows more than six fields. Tenure goes first; if the table
- * still has more than six after that, the ones not named in CARD_ORDER come last and are the
- * ones dropped. Add a new column's key to CARD_ORDER to keep it on the card. */
+/** The order the known fields take on a card (Figma "Card View", 2577:45198). Every column a
+ * role's table has is shown, so a card never drops a field the role works from (Tenure,
+ * Stage, Manufacturer packets, Data package). A column not named here comes after these, in
+ * the order the table has it. */
 const CARD_ORDER = ["priority", "goLive", "sla", "progress", "blocker", "next"];
-const CARD_FIELD_LIMIT = 6;
-const FIRST_TO_DROP = "age";
 
 /** Fields whose value is a pill, a badge or a bar: 8px under the label. */
 const ROOMY = new Set(["priority", "sla", "progress"]);
@@ -43,16 +39,15 @@ function caseValue(col: DataTableColumn<QueueCase>, c: QueueCase): ReactNode {
   return col.cell(c);
 }
 
-/** The columns a card shows: the table's, less the practice (the heading) and, past six, tenure;
- * the known ones in card order, any other after them as the table has them. */
+/** The columns a card shows: the table's, less the practice (the heading); the known ones in
+ * card order, any other after them as the table has them. */
 function cardColumns<T>(columns: DataTableColumn<T>[]): DataTableColumn<T>[] {
-  let shown = columns.filter((col) => col.key !== "practice");
-  if (shown.length > CARD_FIELD_LIMIT) shown = shown.filter((col) => col.key !== FIRST_TO_DROP);
+  const shown = columns.filter((col) => col.key !== "practice");
   const rank = (col: DataTableColumn<T>) => {
     const at = CARD_ORDER.indexOf(col.key);
     return at < 0 ? CARD_ORDER.length + shown.indexOf(col) : at;
   };
-  return [...shown].sort((a, b) => rank(a) - rank(b)).slice(0, CARD_FIELD_LIMIT);
+  return [...shown].sort((a, b) => rank(a) - rank(b));
 }
 
 function fieldsOf<T>(

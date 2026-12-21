@@ -11,6 +11,7 @@ import {
   DataTable,
   EmptyState,
   Skeleton,
+  TabDescription,
   Tabs,
   tabId,
   PageGutter,
@@ -298,7 +299,8 @@ function RoleQueuePage() {
   const pageRows = rows.slice(from - 1, to);
   const pageIncoming = incoming.slice(from - 1, to);
   const noun = tab.noun ?? "cases";
-  const hasAlerts = !!query.data?.source.stale || refreshFailed || !!notice;
+  const staleShown = !!query.data?.source.stale;
+  const hasAlerts = staleShown || refreshFailed || !!notice;
 
   return (
     <AppPage>
@@ -319,7 +321,7 @@ function RoleQueuePage() {
 
         <PageGutter ref={panel} className="scroll-mt-4 pb-20">
           {/* Alerts sit right under the hero, above the tabs and filters: 48px from the hero, 32px between each block below. */}
-          <div className={hasAlerts ? "mt-12 flex flex-col gap-6" : undefined}>
+          <div className={hasAlerts ? "mt-12" : undefined}>
             {query.data?.source.stale && (
               <Alert
                 type="warning"
@@ -335,20 +337,27 @@ function RoleQueuePage() {
             )}
 
             {refreshFailed && (
-              <Alert
-                type="warning"
-                title={QUEUE.refreshFailed}
-                actions={
-                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retry}</TextButton>
-                }
-              />
+              <div className={staleShown ? "mt-6" : undefined}>
+                <Alert
+                  type="warning"
+                  title={QUEUE.refreshFailed}
+                  actions={
+                    <TextButton onClick={() => void query.refetch()}>{QUEUE.retry}</TextButton>
+                  }
+                />
+              </div>
             )}
 
-            <div aria-live="polite" className="empty:hidden">
+            {/* Always in the page, so a screen reader announces a notice added to it. The 24px
+                between alerts sits on the alert, not on the region, which stays empty (no height)
+                until a notice arrives. */}
+            <div aria-live="polite">
               {notice && (
-                <Alert type={notice.type} title={notice.text}>
-                  <TextButton onClick={() => setNotice(null)}>{ACTIONS.dismiss}</TextButton>
-                </Alert>
+                <div className={staleShown || refreshFailed ? "mt-6" : undefined}>
+                  <Alert type={notice.type} title={notice.text}>
+                    <TextButton onClick={() => setNotice(null)}>{ACTIONS.dismiss}</TextButton>
+                  </Alert>
+                </div>
               )}
             </div>
           </div>
@@ -394,6 +403,8 @@ function RoleQueuePage() {
             }
             aria-label={visibleTabs.length > 1 ? undefined : TAB_LABELS[tab.id]}
           >
+            {tab.description && <TabDescription>{tab.description}</TabDescription>}
+
             <div className="mt-8">
               <QueueToolbar
                 filters={filters}

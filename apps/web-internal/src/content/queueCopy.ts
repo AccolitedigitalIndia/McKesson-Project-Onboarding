@@ -49,7 +49,7 @@ export const COLUMNS = {
   progress: "Progress",
   status: "Status",
   statusInfo: "Whether the case is on pace for its go-live date.",
-  slaPaused: "On Hold",
+  slaPaused: "SLA paused",
   age: "Tenure",
   ageInfo: "How long the case has been with its current team.",
   timeWith: (fn: string) => `Time with ${fn}`,
@@ -87,6 +87,7 @@ export const COLUMNS = {
   assignOwner: (practice: string) => `Assign owner: ${practice}`,
   changeOwner: (owner: string, practice: string) => `Change owner, currently ${owner}: ${practice}`,
   unassigned: "Unassigned",
+  reassignedTag: "Reassigned to Team Lead",
   creditDeclined: "Credit declined",
   waitingSub: (owner: string, waiting: string) => `${owner} · waiting on ${waiting}`,
 } as const;

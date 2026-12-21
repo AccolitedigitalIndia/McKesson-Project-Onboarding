@@ -11,16 +11,24 @@ import {
   CellText,
   CheckIcon,
   CountTag,
+  DescriptionIcon,
   EditGlyph,
+  Pill,
   PriorityBadge,
   ProgressBar,
   type ProgressTone,
   RowLink,
+  ShippingIcon,
   StatusBadge,
+  Tag,
+  TaskAltIcon,
+  TextButton,
   Toggletip,
   WarningIcon,
   type DataTableColumn,
+  type IconProps,
 } from "@mckesson/ui";
+import type { ComponentType } from "react";
 import { COLUMNS } from "../../content/queueCopy";
 import { blockerText, ownerName } from "./filters";
 import { days, daysFromToday, fullMoney, isoDate, money } from "./format";
@@ -38,7 +46,7 @@ export interface ColumnContext {
   onAssign: (c: QueueCase) => void;
 }
 
-/** Status (On Track / At Risk / Overdue), the outcome of an archived case, or "On Hold" when the
+/** Status (On Track / At Risk / Overdue), the outcome of an archived case, or "SLA paused" when the
  * clock is stopped for the viewer's role (for example Credit waiting on Onboarding). */
 export function HealthBadge({ c }: { c: QueueCase }) {
   // One width for every status, so the badges line up down the column: the width of the widest
@@ -161,23 +169,36 @@ function ProgressCell({ c }: { c: QueueCase }) {
 }
 
 /** The owner as a link with the edit mark (Figma "UI – Dashboard", 2577:39701): the owner's name,
- * or "Assign" while there is none, in S Medium Link Blue; it opens the assign dialog. Someone who
- * can't assign sees the name as plain text. */
+ * or "Assign" while there is none, in S Medium; it opens the assign dialog. A TextButton, with
+ * its colour set to --table-link-fg: Link Blue is under 4.5:1 on a hovered or expanded row.
+ * Someone who can't assign sees the name as plain text. */
 function OwnerActionCell({ c, onAssign }: { c: QueueCase; onAssign: (c: QueueCase) => void }) {
   const can = c.actions.includes("assign_owner");
-  if (!can) return <>{c.owner ? c.owner.name : COLUMNS.unassigned}</>;
-  return (
-    <button
-      type="button"
+  // A case sent back to the Team Lead with no owner yet keeps its tag under the Assign link, so a
+  // Team Lead sees at a glance which unassigned cases came back to them.
+  const reassigned = !c.owner && c.reassigned && <Tag size="sm">{COLUMNS.reassignedTag}</Tag>;
+  const name = can ? (
+    <TextButton
       onClick={() => onAssign(c)}
       aria-label={
         c.owner ? COLUMNS.changeOwner(c.owner.name, c.practice) : COLUMNS.assignOwner(c.practice)
       }
-      className="text-(--link-fg) rounded-(--link-focus-radius) focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-(--focus-ring-offset) focus-visible:outline-(--link-focus-ring) inline-flex cursor-pointer items-center gap-1 text-left text-xs font-medium leading-4 hover:underline"
+      className="type-body-s text-left [--link-fg:var(--table-link-fg)]"
     >
       {c.owner ? c.owner.name : COLUMNS.assign}
       <EditGlyph />
-    </button>
+    </TextButton>
+  ) : c.owner ? (
+    c.owner.name
+  ) : (
+    COLUMNS.unassigned
+  );
+  if (!reassigned) return <>{name}</>;
+  return (
+    <span className="flex flex-col items-start gap-1">
+      {name}
+      {reassigned}
+    </span>
   );
 }
 
@@ -191,35 +212,39 @@ function StageCell({ c }: { c: QueueCase }) {
   );
 }
 
-const PACKET_ORDER: PacketStatus[] = ["not_sent", "sent", "received", "completed"];
+const PACKET_ICON: Record<PacketStatus, ComponentType<IconProps>> = {
+  not_sent: DescriptionIcon,
+  sent: ShippingIcon,
+  received: TaskAltIcon,
+  completed: TaskAltIcon,
+};
 
-/** The packet that needs attention first ("Pfizer: Sent", Figma 2577:45368), then a count tag for
- * the others, whose toggletip lists every packet with its status. */
+/** One pill per status, so the spread stays visible: the first manufacturer of each status, and a
+ * count tag whose toggletip names the rest. */
 function PacketsCell({ c }: { c: QueueCase }) {
   if (!c.packets.length) return <CellText tone="muted">–</CellText>;
-  const line = (p: QueueCase["packets"][number]) =>
-    `${p.manufacturer}: ${PACKET_STATUS_LABELS[p.status]}`;
-  const ordered = [...c.packets].sort(
-    (a, b) => PACKET_ORDER.indexOf(a.status) - PACKET_ORDER.indexOf(b.status),
-  );
-  const more = ordered.length - 1;
+  const groups = (["not_sent", "sent", "received", "completed"] as const)
+    .map((s) => [s, c.packets.filter((p) => p.status === s).map((p) => p.manufacturer)] as const)
+    .filter(([, names]) => names.length);
   return (
-    <CellText className="block pr-2">
-      <TextWithTag
-        text={line(ordered[0]!)}
-        tagKey={more}
-        tag={
-          more > 0 && (
+    <span className="flex flex-wrap gap-1">
+      {groups.map(([status, names]) => (
+        <span key={status} className="inline-flex items-center gap-0.5">
+          <Pill tone="gray" icon={PACKET_ICON[status]}>
+            {names[0]}
+            <span className="sr-only">: {PACKET_STATUS_LABELS[status]}</span>
+          </Pill>
+          {names.length > 1 && (
             <Toggletip
-              text={ordered.map(line).join("\n")}
-              label={`${more} more ${more === 1 ? "packet" : "packets"}`}
+              text={`${PACKET_STATUS_LABELS[status]}: ${names.join(", ")}`}
+              label={`${names.length - 1} more ${PACKET_STATUS_LABELS[status].toLowerCase()}`}
             >
-              <CountTag active>+{more}</CountTag>
+              <CountTag active>+{names.length - 1}</CountTag>
             </Toggletip>
-          )
-        }
-      />
-    </CellText>
+          )}
+        </span>
+      ))}
+    </span>
   );
 }
 
