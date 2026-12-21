@@ -7,6 +7,8 @@ existing one, by calling the user-service's HTTP API:
 * `POST /users` (status `invited`) — create the external user. The user-service enforces the rules
   (the tenant must be a customer tenant; one external user per email) and answers 422 / 409.
 * `POST /users/{uid}/tenants` — give an existing user one more customer tenant (no invitation).
+* `POST /users/{uid}/invite` — a contact the onboarding recorded as `pending_approval` is being
+  invited for the first time: it becomes `invited`.
 * `DELETE /users/{uid}/invitation-bounce` — forget a bounced invitation email (a new one was sent).
 * `GET  /ready` — is the user-service (and its database) up? Used by this service's `/health`.
 
@@ -223,6 +225,20 @@ class UserServiceClient:
             f"User service returned HTTP {response.status_code}",
             status_code=response.status_code,
             code=code,
+        )
+
+    async def mark_invited(self, user_uid: uuid.UUID) -> UserRecord:
+        """Move a `pending_approval` user to `invited` (idempotent: an invited one stays so).
+
+        Raises `UserServiceError` (code `not_pending_approval`, 409) for an active or disabled user.
+        """
+        response = await self._send("POST", f"/users/{user_uid}/invite")
+        if response.status_code == 200:
+            return UserRecord.model_validate(response.json())
+        raise UserServiceError(
+            f"User service returned HTTP {response.status_code}",
+            status_code=response.status_code,
+            code=self._code(response),
         )
 
     async def record_okta_details(

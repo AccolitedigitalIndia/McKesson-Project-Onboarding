@@ -51,7 +51,22 @@ storage_archive = {
   network_bypass    = ["AzureServices"]
   allowed_ip_ranges = []
   allowed_subnets   = []
-  containers        = []
+  # 3-party-api-logs: the archive of third-party API calls (workflow-runner, ADR-0011 D8). Review the plan first:
+  # the list above was not read, so confirm it only creates this container.
+  containers = ["3-party-api-logs"]
+
+  # Retention of the archive (ADR-0011 D8): hot 30 days, then cold, deleted after 7 years. This is the only place the
+  # numbers are set: the app has no retention settings, it writes to the hot tier.
+  # This creates the account's management policy: the plan must show no existing policy being replaced.
+  lifecycle_rules = [
+    {
+      name              = "integration-audit-retention"
+      prefix            = "3-party-api-logs/exchanges/"
+      cold_after_days   = 30
+      cold_tier         = "cold"
+      delete_after_days = 2555
+    }
+  ]
 }
 
 communication = {

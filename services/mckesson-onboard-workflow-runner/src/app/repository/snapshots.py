@@ -4,6 +4,11 @@ A published snapshot never changes, so a parsed snapshot is cached by its hash: 
 each time (one small query, and it is compared with the stored snapshot), the JSON and the parse
 only when that hash has not been seen. The cache holds a few entries (one per published version in
 use).
+
+This is not a second copy of what ``config_client`` keeps: that one holds the raw JSON answer of the
+service, this one the PARSED model built from it (``parse_snapshot`` validates and indexes the
+whole definition, too much to repeat on every evaluation). Both are keyed by an immutable snapshot,
+so neither can go stale.
 """
 
 from __future__ import annotations

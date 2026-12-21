@@ -18,6 +18,7 @@ from typing import Any, TypeVar
 from pydantic import ValidationError
 
 from app.adapters.base import AdapterOperation
+from app.adapters.live import LiveAdapters
 from app.executor.base import PermanentFailure
 
 Op = TypeVar("Op", bound=AdapterOperation)
@@ -26,18 +27,43 @@ Op = TypeVar("Op", bound=AdapterOperation)
 class AdapterFactory:
     def __init__(self) -> None:
         self._registry: dict[str, tuple[type[AdapterOperation], Any]] = {}
+        self._live: set[str] = set()
         # ``manual``: an operation that makes a decision raises a human task instead of calling
-        # its (simulated) system. See ``HumanTask`` in base.py.
+        # its (simulated) system. See ``HumanTask`` in base.py. A live operation calls its real
+        # system in every mode.
         self.manual = False
 
-    def register(self, operation: type[Op], client: Any) -> type[Op]:
+    def register(self, operation: type[Op], client: Any, *, live: bool = False) -> type[Op]:
         """Make this class the one that runs for its ``key``, reaching its system through
-        ``client``. An operation has one class: registering a second is a mistake."""
+        ``client``. An operation has one class: registering a second is a mistake. ``live``: the
+        client calls the real system."""
         if operation.key in self._registry:
             existing = self._registry[operation.key][0].__name__
             raise ValueError(f"{operation.key} already has an operation: {existing}")
         self._registry[operation.key] = (operation, client)
+        if live:
+            self._live.add(operation.key)
         return operation
+
+    @property
+    def live_operations(self) -> frozenset[str]:
+        return frozenset(self._live)
+
+    def is_live(self, key: str) -> bool:
+        """Whether the operation calls its real system (and so is never answered by a person)."""
+        return key in self._live
+
+    def failure_answer(self, key: str) -> tuple[str, str] | None:
+        """``(event type, field)`` of the answer that says this operation failed, or None when the
+        workflow does not model its failure. Read from the class: the inputs are not needed."""
+        found = self._registry.get(key)
+        if found is None:
+            return None
+        operation = found[0]
+        field = operation.failed_field()
+        if operation.response_event is None or field is None:
+            return None
+        return operation.response_event, field
 
     @property
     def operations(self) -> frozenset[str]:
@@ -64,13 +90,17 @@ class AdapterFactory:
         return operation(checked, client)
 
 
-def default_adapters(mode: str) -> AdapterFactory:
+def default_adapters(mode: str, live: LiveAdapters | None = None) -> AdapterFactory:
     """The adapters for a mode. ``off``: none, so every ``call_adapter`` row waits. ``simulated``:
-    the lookups, answered by a simulation (for development: no real system is called)."""
-    # TODO(adapter): a ``live`` mode with the real clients (LexisNexis, HIBCC, NPI), and the other
+    the lookups, answered by a simulation (for development: no real system is called).
+
+    ``live``: the systems that are called for real, whatever the mode (the NPI registry so far).
+    Each replaces its simulated operation; the rest follow ``mode``."""
+    # TODO(adapter): real clients for LexisNexis and HIBCC (the NPI registry is live), and the other
     # operation the snapshot names that has no class at all: okta.create_user_and_invite. Its rows
     # wait, ``pending``. (The Salesforce account number request, the DocuSign sends and the value
     # check are simulated.)
+    live = live or LiveAdapters()
     factory = AdapterFactory()
     # The onboarding's own entities (S01) are real in every mode, ``off`` too: they write our own
     # records, not an outside system's, and the onboarding cannot start without them.
@@ -80,6 +110,10 @@ def default_adapters(mode: str) -> AdapterFactory:
     entities = InProcessOnboardService()
     for entity_operation in ENTITY_OPERATIONS:
         factory.register(entity_operation, entities)
+    if live.npi is not None:
+        from app.adapters.npi.operation import NpiRegistryLookup
+
+        factory.register(NpiRegistryLookup, live.npi, live=True)
     if mode in ("simulated", "manual"):
         # ``manual`` registers the same operations; the executor then raises a human task for each
         # one that makes a decision, instead of letting the simulation answer (see HumanTask)
@@ -101,14 +135,23 @@ def default_adapters(mode: str) -> AdapterFactory:
             SimulatedRequestClient,
             UnlockAccount,
         )
+        from app.adapters.signatures import SignatureCheck, SimulatedSignatureClient
         from app.adapters.simulated import SimulatedLookupClient, SimulatedScoreClient
         from app.adapters.values import CheckValue, SimulatedValueClient
 
         client = SimulatedLookupClient()
-        for operation in (LexisNexisLookup, HibccLookup, HibccRequestHin, NpiLookup):
+        lookups: tuple[type[AdapterOperation], ...] = (
+            LexisNexisLookup,
+            HibccLookup,
+            HibccRequestHin,
+        )
+        if live.npi is None:
+            lookups += (NpiLookup,)
+        for operation in lookups:
             factory.register(operation, client)
         factory.register(ScoreAugmentation, SimulatedScoreClient())
         factory.register(DocumentCheck, SimulatedDocumentClient())
+        factory.register(SignatureCheck, SimulatedSignatureClient())
         factory.register(IntakeClassify, SimulatedClassifierClient())
         factory.register(CheckValue, SimulatedValueClient())
         for request in (

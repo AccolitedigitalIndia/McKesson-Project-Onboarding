@@ -19,6 +19,8 @@ from temporalio.contrib.opentelemetry import TracingInterceptor
 from temporalio.service import RPCError, RPCStatusCode
 
 from app.config import Settings
+from app.config_client import current as current_catalog
+from app.identity import current as current_identity
 from app.temporal.models import WAKE_SIGNAL, CaseLabels, workflow_id
 from app.temporal.workflows import OnboardingWorkflow
 
@@ -117,29 +119,33 @@ async def load_labels(
             row = (
                 await session.execute(
                     text(
-                        "SELECT t.name, t.tenant_code, c.opportunity_id, ct.customer_type_key, "
-                        "v.version_no, c.status FROM runtime.onboarding_case c "
-                        "JOIN onboard.tenant t ON t.uid = c.tenant_uid "
-                        "JOIN config.customer_type ct ON ct.uid = c.customer_type_uid "
-                        "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
+                        "SELECT c.tenant_uid, c.opportunity_id, c.customer_type_uid, "
+                        "c.workflow_version_uid, c.status FROM runtime.onboarding_case c "
                         "WHERE c.uid = :c"
                     ),
                     {"c": uuid.UUID(case_uid)},
                 )
             ).first()
+        if row is None:
+            return None
+        # the tenant is the user-service's, the customer type and the version the
+        # configurator-service's: the runner reads neither schema
+        tenants = await current_identity().tenants([row[0]])
+        types = await current_catalog().customer_types([row[2]])
+        versions = await current_catalog().versions([row[3]])
+        if row[0] not in tenants or row[2] not in types or row[3] not in versions:
+            return None
     except Exception as exc:
         log.warning("case_labels_unreadable", case_uid=case_uid, error_type=type(exc).__name__)
         return None
-    if row is None:
-        return None
     return CaseLabels(
         case_id=case_uid,
-        customer_name=str(row[0]),
-        tenant_code=str(row[1]),
-        opportunity_id=str(row[2]),
-        customer_type=str(row[3]),
-        workflow_version=int(row[4]),
-        status=str(row[5]),
+        customer_name=tenants[row[0]].name,
+        tenant_code=tenants[row[0]].code,
+        opportunity_id=str(row[1]),
+        customer_type=types[row[2]].key,
+        workflow_version=versions[row[3]].version_no,
+        status=str(row[4]),
     )
 
 

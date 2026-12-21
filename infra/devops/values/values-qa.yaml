@@ -30,6 +30,9 @@ bffCustomer:
     OKTA_ADMIN_DPOP_ENABLED: "true" # must equal the API Services app's "Require DPoP header" setting
     ACS_SENDER_ADDRESS: REPLACE-ME # the Azure Communication Services sender address (Terraform output)
     USER_SERVICE_URL: http://user-service:8003
+    # A bounced invitation is passed on to the workflow runner (needs the `bff-customer` entry in its
+    # tokens). The app refuses to start outside local without WORKFLOW_RUNNER_URL and WORKFLOW_RUNNER_TOKEN.
+    WORKFLOW_RUNNER_URL: http://workflow-runner:8004
     OKTA_ARCHIVE_ENABLED: "false"
     OKTA_ARCHIVE_BLOB_TIER: Cold
     OKTA_ARCHIVE_MASK_PII: "true"
@@ -58,6 +61,7 @@ keyVault:
     - { objectName: qa-acs-connection-string, envName: ACS_CONNECTION_STRING }
     - { objectName: qa-okta-event-hook-secret, envName: OKTA_EVENT_HOOK_SECRET }
     - { objectName: qa-user-service-token, envName: USER_SERVICE_TOKEN }
+    - { objectName: qa-customer-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
     - { objectName: qa-session-refresh-token-keys, envName: SESSION_REFRESH_TOKEN_KEYS }
     - { objectName: qa-service-token-private-key-pem, envName: SERVICE_TOKEN_PRIVATE_KEY_PEM }
     - { objectName: qa-service-token-kid, envName: SERVICE_TOKEN_KID }
@@ -70,6 +74,7 @@ services:
     workloadIdentityClientId: REPLACE-ME # id-user-service-<env>
     secrets:
       - { objectName: qa-database-url, envName: DATABASE_URL }
+      # One key per caller, JSON, including "workflow-runner": <qa-workflow-runner-user-service-token> and "configurator-service": <qa-configurator-service-user-service-token>
       - { objectName: qa-user-service-tokens, envName: USER_SERVICE_TOKENS }
   invitation-service:
     enabled: true

@@ -23,6 +23,9 @@ is a class here, and ``ActionFactory`` builds the right one for a configured row
 
 ``restart_step``       a new run of a step, so its actions run again, ``{"step": "S01"}``
 
+``complete_tasks``     closes a step's open tasks (by title) once the documents are in order,
+                       ``{"step": "S09", "title": "...", "require_signed": ["w_9"]}``
+
 To add a kind of action: add it to ``EventActionType`` (and the table's CHECK), write a class that
 sets ``action_type`` and ``params_model`` and implements ``execute``, and list it in
 ``default_factory``.
@@ -42,6 +45,7 @@ from app.runtime.actions.records import (
     RecordValues,
 )
 from app.runtime.actions.restart import RestartStep
+from app.runtime.actions.tasks import CompleteTasks
 from app.runtime.actions.tenant import CreateTenant, CreateUser
 
 __all__ = [
@@ -49,6 +53,7 @@ __all__ = [
     "ActionFactory",
     "AddExternalRef",
     "AssignOwner",
+    "CompleteTasks",
     "Context",
     "CreateAccount",
     "CreateOnboarding",
@@ -81,5 +86,6 @@ def default_factory() -> ActionFactory:
             AddExternalRef,
             RestartStep,
             AssignOwner,
+            CompleteTasks,
         ]
     )

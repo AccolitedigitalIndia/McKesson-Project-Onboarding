@@ -193,6 +193,32 @@ def test_a_task_may_carry_an_open_question() -> None:
             parse_snapshot(raw)
 
 
+def test_a_task_may_ask_to_be_given_round_robin_to_the_people_of_a_role() -> None:
+    params = {"title": "Do it", "assign_round_robin": "onboarding.specialist"}
+    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
+    assert planned.payload["assign_round_robin"] == "onboarding.specialist"
+    (plain,) = plan(snapshot_with(action("create_task", 1, {"title": "Do it"}, queue="q")))
+    assert "assign_round_robin" not in plain.payload  # left out: addressed to the role only
+    for bad in (3, "", "Onboarding Specialist"):
+        raw = snapshot_with(action("create_task", 1, {"assign_round_robin": bad}, queue="q"))
+        with pytest.raises(SnapshotError) as caught:
+            parse_snapshot(raw)
+        assert any("assign_round_robin" in p for p in caught.value.problems), bad
+
+
+def test_a_task_may_ask_for_the_case_owner_to_be_picked_by_the_system() -> None:
+    params = {"title": "Assign", "auto_assign_owner": "onboarding.specialist"}
+    (planned,) = plan(snapshot_with(action("create_task", 1, params, queue="q")))
+    assert planned.payload["auto_assign_owner"] == "onboarding.specialist"
+    (plain,) = plan(snapshot_with(action("create_task", 1, {"title": "Assign"}, queue="q")))
+    assert "auto_assign_owner" not in plain.payload
+    for bad in (3, "", "Onboarding Specialist"):
+        raw = snapshot_with(action("create_task", 1, {"auto_assign_owner": bad}, queue="q"))
+        with pytest.raises(SnapshotError) as caught:
+            parse_snapshot(raw)
+        assert any("auto_assign_owner" in p for p in caught.value.problems), bad
+
+
 def test_a_task_for_a_person_carries_the_role_and_the_kind_of_user() -> None:
     internal = {"role": "onboarding.specialist", "user_type": "internal"}
     external = {"role": "primary", "user_type": "external"}
@@ -320,6 +346,14 @@ def test_numbers_and_dates_become_json_values() -> None:
             {"inputs": {"legal_name": {"field": "legal_name"}}, "only_if": {"fact": 3}},
             "only_if",
         ),
+        (
+            {"inputs": {"legal_name": {"field": "legal_name"}}, "once": "yes"},
+            "once is true or false",
+        ),
+        (
+            {"inputs": {"legal_name": {"field": "legal_name"}}, "once": True},
+            "once is true or false, on an on_event action",  # this one is on_start
+        ),
     ],
 )
 def test_a_mistake_in_the_params_is_found_when_the_snapshot_is_read(
@@ -408,3 +442,55 @@ def test_generation_of_sends_a_task_again_for_each_version_of_a_decision() -> No
 
     assert keys(1) == keys(1)
     assert keys(1) != keys(2), "a restart is a new version of the decision: asked again"
+
+
+def test_once_sends_a_call_once_for_the_case_and_not_again_for_each_run_of_the_step() -> None:
+    def send(*, once: bool) -> dict[str, Any]:
+        params: dict[str, Any] = {"inputs": {}, "when": {"event_seen": "e.start"}}
+        if once:
+            params["once"] = True
+        call = action("call_adapter", 1, params, adapter_operation="x.y")
+        call["fires_when"] = "on_event"
+        return call
+
+    def key(run_no: int, *, once: bool) -> str:
+        snapshot = parse_snapshot(snapshot_with(send(once=once)))
+        ctx = EvalContext(snapshot, STATE, NoRules())
+        (planned,) = plan_actions(snapshot.step("S02"), ctx, run_no=run_no, fires_when="on_event")
+        return planned.idempotency_key
+
+    assert key(1, once=True) == key(2, once=True), "a restart does not send it again"
+    assert key(1, once=False) != key(2, once=False), "without once, each run sends"
+    assert key(1, once=True) != key(1, once=False)
+
+
+def test_once_keeps_one_key_when_the_case_data_and_the_run_change_after_the_first_send() -> None:
+    """The product decision for the signing packets (S42, S45): pre-filled once for the case,
+    whatever changes after (a corrected field, a re-review, a restart)."""
+    call = action(
+        "call_adapter",
+        1,
+        {
+            "inputs": {"legal_name": {"field": "legal_name"}},
+            "when": {"event_seen": "e.start"},
+            "once": True,
+        },
+        adapter_operation="x.y",
+    )
+    call["fires_when"] = "on_event"
+    snapshot = parse_snapshot(snapshot_with(call))
+
+    def key(state: OnboardingState, run_no: int) -> str:
+        ctx = EvalContext(snapshot, state, NoRules())
+        (planned,) = plan_actions(snapshot.step("S02"), ctx, run_no=run_no, fires_when="on_event")
+        return planned.idempotency_key
+
+    corrected = OnboardingState(
+        values={**STATE.values, "legal_name": "Patel Eye Associates"},
+        attributes=STATE.attributes,
+        events_seen=STATE.events_seen,
+    )
+    first = key(STATE, 1)
+    assert ":once:" in first
+    assert key(corrected, 1) == first, "a corrected input does not queue a second send"
+    assert key(corrected, 4) == first, "nor does a later run of the step"

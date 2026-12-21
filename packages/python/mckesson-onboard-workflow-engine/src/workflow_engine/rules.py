@@ -33,7 +33,7 @@ class NoRules:
     examples), evaluates it against ``state`` (the onboarding's values, identifiers, decisions and
     documents), and returns the real answer. Then pass it in place of ``NoRules`` where the
     controller is called (``app/runtime/evaluation.py``) and where the Workflow Runner derives the
-    steps (``app/testui/service.py``). Also decide whether to record which rules were asked and
+    steps (``app/console/service.py``). Also decide whether to record which rules were asked and
     what they answered in ``runtime.evaluation_log`` (it keeps only the final facts today).
     """
 

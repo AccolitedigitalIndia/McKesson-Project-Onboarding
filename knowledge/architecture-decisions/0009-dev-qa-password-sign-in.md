@@ -56,7 +56,7 @@ exception.
    - The Helm chart refuses to render the flag when `global.environment` is not `dev` or `qa`.
    - The Alembic revisions `PWLOGIN_0001` (table) and `PWLOGIN_0002` (users) act **only** when `ENVIRONMENT` is `dev` or
      `qa`; elsewhere (unset included) `upgrade()` and `downgrade()` do nothing and log
-     `migration_skipped_not_dev_qa`. Production records the revision as applied and has no table.
+     `migration_skipped_environment_or_host`. Production records the revision as applied and has no table.
      Both migrate Jobs therefore pass `ENVIRONMENT` (`jobs/db-migrate.yaml` through `run-job.sh`,
      and the chart's hook Job from `global.environment`). `alembic check` without it reports the
      missing table, which is expected outside dev and qa.
@@ -133,6 +133,32 @@ exception.
   the list of people can be probed one address at a time, at the per-client rate above. Accepted for test
   accounts in dev and qa.
 - Logs carry ids and reason codes, never the email, the password or the hash (ADR-0005).
+
+## Amendment: a developer's own machine (`ENVIRONMENT=local`)
+
+The sign-in, its migrations (`PWLOGIN_0001` to `0004`) and the console role (`WFRUNNER_0001`) are also allowed with `ENVIRONMENT=local`, so a developer
+can test the staff app and the Workflow Test Console on a local database with the same people and the same `/login/ba` page as dev and QA.
+`ALLOWED_ENVIRONMENTS` is `("local", "dev", "qa")` in the app (`session_login.password_login`) and in each of those revisions. Everything else is
+unchanged: production, stage and an unset `ENVIRONMENT` still refuse the flag at boot and the migrations still do nothing there. `local` was already
+the environment that trusts developer-only switches (the in-process login, the runner), so no deployed environment is affected; a deployment with
+`ENVIRONMENT=local` would be a misconfiguration that already opens those other doors.
+
+- **The `local` seed runs only against a local database host.** A developer's `DATABASE_URL` can point at any
+  database, and the revisions create people with shared test passwords and give `portal.admin` and
+  `system.wf_runner` their permissions. So in `local` each of the five revisions also checks the host of its
+  own connection (`runs_here(host=...)`, read from the Alembic bind, never logged): it must be `localhost`,
+  `127.0.0.1`, `::1` or `postgres.mckesson.svc.cluster.local` (the Postgres Service of the local kind cluster, `infra/k8s/local`).
+  Any other host, or none (a Unix socket), makes the revision do nothing and say so in the log. `dev` and `qa` are
+  unchanged (they act whatever the host), and so are production, stage and an unset `ENVIRONMENT` (nothing happens).
+- **An existing local database.** A local database that already ran these revisions before `local` was allowed
+  recorded them as applied no-ops, so it has no `onboard.user_credential` and none of the people. Downgrade to the
+  revision before `PWLOGIN_0001` (`RULE_0001`) and upgrade again, or recreate the database (the `reset-local-db`
+  skill does it). The same applies if a revision was skipped because the host was not local.
+- **The committed hashes are for throwaway local databases only.** The argon2id hashes of the shared test password
+  (`PWLOGIN_0004`) and of the first administrator's answers (`PWLOGIN_0002`) are in the repository, so anyone can
+  recover the passwords. They are valid on a database you can drop, never on a shared one; the host check above is
+  what keeps `local` from writing them into one by mistake. The chart (`_helpers.tpl`) and the CI job
+  "password login refused in prod" refuse `PASSWORD_LOGIN` for every `global.environment` except dev and qa, `local` and `stage` included.
 
 ## 4. Removal
 

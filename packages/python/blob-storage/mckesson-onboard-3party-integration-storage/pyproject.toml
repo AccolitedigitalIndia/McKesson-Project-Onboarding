@@ -1,0 +1,61 @@
+[project]
+name = "mckesson-onboard-3party-integration-storage"
+version = "0.1.0"
+description = "Writes the request and response of every third-party API call to Azure Blob cold storage (ADR-0011 D8): the sink for integration-core's exchange records"
+requires-python = ">=3.11,<4.0"
+dependencies = [
+  "azure-storage-blob>=12.24",
+  "azure-identity>=1.16",
+  "httpx>=0.28",
+  "aiohttp>=3.9",  # the async Azure SDK clients need it
+  "structlog>=24.0",
+  "starlette>=0.40",
+  "opentelemetry-api>=1.27",
+  "opentelemetry-sdk>=1.27",
+]
+
+[tool.poetry]
+packages = [{ include = "integration_storage", from = "src" }]
+
+# integration_core (packages/python/mckesson-onboard-3party-integration-core) is on the path, not installed, as for
+# mckesson_logging: the host app has both. Its dependency (httpx) is declared above so tests run.
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.0"
+pytest-asyncio = ">=0.25"
+ruff = ">=0.9"
+mypy = ">=1.14"
+
+[tool.pytest.ini_options]
+pythonpath = [
+  "src",
+  "../../mckesson-onboard-3party-integration-core/src",
+  "../../mckesson-onboard-logging/src",
+]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["integration_storage"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src:../../mckesson-onboard-3party-integration-core/src"
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["mckesson_logging", "mckesson_logging.*", "azure.*"]
+ignore_missing_imports = true
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
