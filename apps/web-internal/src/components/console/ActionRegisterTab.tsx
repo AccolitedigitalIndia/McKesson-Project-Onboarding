@@ -61,8 +61,7 @@ export function ActionRegisterTab({
             {queued.some((a) => a.mock) ? (
               <div className="mb-2 rounded bg-red-100 p-2 text-sm">
                 <b>Light red rows involve a mock. </b>
-                The action is simulated, or a task stands in for an outside system that is not
-                connected. Hover the tag to see why.
+                Simulated, or standing in for an unconnected outside system. Hover the tag for why.
               </div>
             ) : null}
             <DataTable

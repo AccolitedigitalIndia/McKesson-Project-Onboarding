@@ -141,8 +141,8 @@ function StepsCard({
       </Muted>
       {instances.some((s) => s.mocks.length > 0) ? (
         <div className="my-1 rounded bg-red-100 p-1 text-sm">
-          <b>Light red rows involve a mock. </b>The step has an action that is simulated or stands
-          in for an outside system that is not connected. Hover the tag to see which, and why.
+          <b>Light red rows involve a mock. </b>Simulated, or standing in for an unconnected outside
+          system. Hover the tag for why.
         </div>
       ) : null}
       <DataTable
