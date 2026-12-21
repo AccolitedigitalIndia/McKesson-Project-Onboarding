@@ -23,71 +23,83 @@ export function WorkflowsTab({
   const [showTrashed, setShowTrashed] = useState(false);
   const list = useWorkflows(showTrashed);
   const items = list.data;
-  // Search: the options whose label has every word typed (case ignored); the chosen one stays.
-  const [search, setSearch] = useState("");
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = (items ?? []).filter(
-    (w) =>
-      w.onboarding_id === selectedId || words.every((word) => w.label.toLowerCase().includes(word)),
+  // The picker is a search box with its matches listed below it. Nothing is chosen at first; the
+  // chosen workflow's label stays in the box. ``query`` is what is being typed (null: not typing).
+  const [query, setQuery] = useState<string | null>(null);
+  const chosen = (items ?? []).find((w) => w.onboarding_id === selectedId);
+  const words = (query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (items ?? []).filter((w) =>
+    words.every((word) => w.label.toLowerCase().includes(word)),
   );
+  const open = words.length > 0;
 
-  // Nothing chosen, or the chosen one left the list (trashed, or the database was reset): the first.
+  function choose(id: string) {
+    onSelect(id);
+    setQuery(null); // the label of the chosen one stays in the box
+  }
+
+  // The chosen one left the list (trashed, or the database was reset): nothing is chosen.
   useEffect(() => {
-    if (!items) return;
-    if (!items.some((w) => w.onboarding_id === selectedId)) onSelect(items[0]?.onboarding_id ?? "");
+    if (items && selectedId && !items.some((w) => w.onboarding_id === selectedId)) onSelect("");
   }, [items, selectedId, onSelect]);
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-3">
+      <div className="relative mb-3 flex flex-wrap items-center gap-3">
         <label htmlFor="console-pick" className="font-semibold">
           Active workflow
         </label>
-        <input
-          type="search"
-          value={search}
-          onChange={(event) => {
-            const value = event.target.value;
-            setSearch(value);
-            // exactly one workflow matches: it is chosen
-            const typed = value.toLowerCase().split(/\s+/).filter(Boolean);
-            const found = (items ?? []).filter((w) =>
-              typed.every((word) => w.label.toLowerCase().includes(word)),
-            );
-            if (typed.length && found.length === 1) onSelect(found[0]!.onboarding_id);
-          }}
-          placeholder="Search workflows"
-          aria-label="Search workflows"
-          className={inputClass + " w-56"}
-        />
-        <select
-          id="console-pick"
-          value={selectedId}
-          // while searching, the matches are shown as a list, not hidden in a closed dropdown
-          size={words.length ? Math.min(8, shown.length + 1) : undefined}
-          onChange={(event) => onSelect(event.target.value)}
-          className={inputClass + " min-w-80"}
-        >
-          <option value="">
-            {list.isPending
-              ? "(loading)"
-              : items?.length
-                ? words.length && shown.length === 0
-                  ? "(no workflow matches)"
-                  : "- choose a workflow -"
-                : "(no workflows)"}
-          </option>
-          {shown.map((w) => (
-            <option key={w.onboarding_id} value={w.onboarding_id}>
-              {w.label}
-            </option>
-          ))}
-        </select>
-        {words.length && items ? (
-          <span className="text-slate-80 text-sm">
-            {shown.length} of {items.length}
-          </span>
-        ) : null}
+        <div className="relative">
+          <input
+            id="console-pick"
+            type="search"
+            role="combobox"
+            aria-expanded={open}
+            aria-controls="console-pick-list"
+            aria-autocomplete="list"
+            autoComplete="off"
+            value={query ?? chosen?.label ?? ""}
+            placeholder={
+              list.isPending
+                ? "(loading)"
+                : items?.length
+                  ? "Type a customer name or opportunity id"
+                  : "(no workflows)"
+            }
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setQuery(null);
+              if (event.key === "Enter" && open && matches[0]) choose(matches[0].onboarding_id);
+            }}
+            className={inputClass + " w-96"}
+          />
+          {open ? (
+            <ul
+              id="console-pick-list"
+              role="listbox"
+              className="border-slate-40 absolute z-10 mt-1 max-h-72 w-96 overflow-auto rounded border bg-white shadow"
+            >
+              {matches.length === 0 ? (
+                <li className="text-slate-80 px-2 py-1 text-sm">(no workflow matches)</li>
+              ) : (
+                matches.map((w) => (
+                  <li
+                    key={w.onboarding_id}
+                    role="option"
+                    aria-selected={w.onboarding_id === selectedId}
+                    onMouseDown={(event) => {
+                      event.preventDefault(); // keep the box focused; the choice is made here
+                      choose(w.onboarding_id);
+                    }}
+                    className="hover:bg-slate-10 cursor-pointer px-2 py-1 text-sm"
+                  >
+                    {w.label}
+                  </li>
+                ))
+              )}
+            </ul>
+          ) : null}
+        </div>
         <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>

@@ -318,20 +318,34 @@ async function type(el: HTMLInputElement | HTMLTextAreaElement, text: string) {
 const posted = (suffix: string) =>
   calls.filter((c) => c.method === "POST" && c.url.endsWith(suffix));
 
-function Workflows() {
-  const [selectedId, setSelectedId] = useState("");
+function Workflows({ initial = "o1" }: { initial?: string }) {
+  const [selectedId, setSelectedId] = useState(initial);
   return <WorkflowsTab selectedId={selectedId} onSelect={setSelectedId} />;
 }
 
 describe("the Workflows tab", () => {
-  it("lists the onboardings, opens the first and shows where it stands", async () => {
-    await render(<Workflows />);
+  it("starts empty, lists the matches below what is typed, and opens the one picked", async () => {
+    await render(<Workflows initial="" />);
 
-    const options = [...container.querySelectorAll("#console-pick option")].map(
-      (o) => o.textContent,
+    const box = container.querySelector("#console-pick") as HTMLInputElement;
+    expect(box.value).toBe("");
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect(container.textContent).not.toContain("Case state");
+
+    await type(box, "006-1111");
+    const options = [...container.querySelectorAll('[role="option"]')].map((o) => o.textContent);
+    expect(options).toEqual([WORKFLOWS[0]!.label]);
+
+    await act(async () => {
+      container
+        .querySelector('[role="option"]')!
+        .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    await quiet();
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect((container.querySelector("#console-pick") as HTMLInputElement).value).toBe(
+      WORKFLOWS[0]!.label,
     );
-    expect(options).toEqual(["- choose a workflow -", WORKFLOWS[0]!.label, WORKFLOWS[1]!.label]);
-    expect((container.querySelector("#console-pick") as HTMLSelectElement).value).toBe("o1");
     expect(container.textContent).toContain("Case state");
     expect(container.textContent).toContain("Provider Solutions");
     expect(container.textContent).toContain("ON SVOC");
