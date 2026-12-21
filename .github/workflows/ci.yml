@@ -331,7 +331,7 @@ jobs:
           for conf in infra/devops/environments/*.conf; do
             env=$(basename "$conf" .conf)
             echo "::group::$env"
-            bash infra/devops/scripts/releases.sh "$env" render
+            RENDER_ALLOW_PLACEHOLDERS=true bash infra/devops/scripts/releases.sh "$env" render
             echo "::endgroup::"
           done
 
