@@ -44,7 +44,11 @@ export function ActionRegisterTab({
   if (detail.isError) return <Problem>{errorText(detail.error)}</Problem>;
 
   const d = detail.data;
-  const queued = d.actions_queued.filter((a) => shown(selected, a.step));
+  // A cancelled action (never sent, or its task cancelled) is not listed: it did nothing.
+  const live = d.actions_queued.filter(
+    (a) => a.status !== "cancelled" && !a.progress.toLowerCase().includes("cancelled"),
+  );
+  const queued = live.filter((a) => shown(selected, a.step));
   return (
     <div>
       <div className="flex flex-wrap items-center gap-3">
@@ -52,7 +56,7 @@ export function ActionRegisterTab({
         <Muted>The steps chosen in the Workflows tab filter this list.</Muted>
       </div>
       <Card title="Action Register">
-        {d.actions_queued.length === 0 ? (
+        {live.length === 0 ? (
           <Muted>No action has been created yet.</Muted>
         ) : queued.length === 0 ? (
           <Muted>No action for the selected steps.</Muted>

@@ -144,6 +144,8 @@ async def salesforce_id_check(
 def progress_of(o: OutboxRow) -> str:
     """What has happened to an action, in words. The delivery status alone says little: it is
     ``done`` as soon as the action is handed over, while the task it created may still be open."""
+    if o.status == "cancelled":
+        return "cancelled"  # the case ended, or a restarted step cancelled it, before it was sent
     if o.status == "pending":
         return "waiting to be sent"
     if o.status == "processing":
