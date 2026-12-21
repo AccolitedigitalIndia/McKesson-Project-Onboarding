@@ -194,9 +194,11 @@ function StepsCard({
 
 function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
   const move = useMoveTime();
+  // A cancelled event (a restarted step cancelled it before it was due) did nothing: not listed.
+  const events = detail.scheduled_events.filter((t) => t.status !== "cancelled");
   return (
     <Card title="Scheduled events">
-      {detail.scheduled_events.length === 0 ? (
+      {events.length === 0 ? (
         <Muted>
           No event is scheduled. A step schedules one when it asks for a reminder or an expiry, and
           an SLA clock schedules a warning and a breach when it starts.
@@ -209,17 +211,13 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
           </Muted>
           <DataTable
             head={["Event", "Scheduled by", "Due", "Status"]}
-            rows={detail.scheduled_events.map((t, index) => ({
+            rows={events.map((t, index) => ({
               key: `${t.event_type}-${index}`,
               cells: [
                 <EventTag key="e" type={t.event_type} />,
                 t.scheduled_by ?? "",
                 when(t.due_at),
-                t.status === "delivered"
-                  ? `arrived ${when(t.delivered_at)}`
-                  : t.status === "cancelled"
-                    ? "cancelled"
-                    : "waiting",
+                t.status === "delivered" ? `arrived ${when(t.delivered_at)}` : "waiting",
               ],
             }))}
           />
