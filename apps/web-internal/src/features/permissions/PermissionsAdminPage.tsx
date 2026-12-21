@@ -1,6 +1,6 @@
 import type { AdminPermission, AdminRole } from "@mckesson/api-types";
 import { Alert, Button, TextButton, TextField } from "@mckesson/ui";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { PERMISSIONS_ADMIN as T } from "../../content/permissionsCopy";
 import {
   RoleAdminError,
@@ -16,12 +16,18 @@ import {
 
 const SELECT_CLASS = "border-slate-20 rounded-md border bg-white px-3 py-2 text-sm";
 
+// The permission an administrator must never lose through this page: without it nobody can open
+// the admin pages or their proxy again (only a migration could give it back).
+const LOCKOUT_CODE = "roles.manage";
+const ADMIN_ROLE = "portal.admin";
+
 type Notice = { type: "success" | "error"; text: string };
 
 function messageFor(error: unknown): string {
   if (!(error instanceof RoleAdminError)) return T.failed;
   if (error.code && Object.hasOwn(T.errors, error.code)) return T.errors[error.code]!;
-  if (error.status === 401 || error.status === 403) return T.forbidden;
+  if (error.status === 401) return T.signedOut;
+  if (error.status === 403) return T.forbidden;
   if (error.status === 502 || error.status === 503) return T.unavailable;
   return T.failed;
 }
@@ -69,8 +75,10 @@ function PermissionList({ permissions }: { permissions: AdminPermission[] }) {
                 <td className="py-2 pr-4 font-mono">{p.code}</td>
                 <td className="py-2 pr-4">{p.description ?? ""}</td>
                 <td className="py-2">
+                  <span className="mr-3">{p.is_active ? T.statusActive : T.statusInactive}</span>
                   <TextButton
-                    disabled={setActive.isPending}
+                    aria-label={`${p.code}: ${p.is_active ? T.switchOff : T.switchOn}`}
+                    disabled={setActive.isPending || (p.is_active && p.code === LOCKOUT_CODE)}
                     onClick={() => {
                       setNotice(null);
                       setActive.mutate(
@@ -79,9 +87,7 @@ function PermissionList({ permissions }: { permissions: AdminPermission[] }) {
                       );
                     }}
                   >
-                    {p.is_active
-                      ? `${T.colActive}: ${T.switchOff}`
-                      : `${T.inactiveNote}: ${T.switchOn}`}
+                    {p.is_active ? T.switchOff : T.switchOn}
                   </TextButton>
                 </td>
               </tr>
@@ -101,7 +107,7 @@ function AddPermission() {
   const onAdd = () => {
     setNotice(null);
     create.mutate(
-      { code: code.trim(), description: description.trim() },
+      { code: code.trim().toLowerCase(), description: description.trim() },
       {
         onSuccess: () => {
           setCode("");
@@ -144,6 +150,83 @@ function AddPermission() {
   );
 }
 
+function RoleEditor({
+  role,
+  permissions,
+  carriedUids,
+}: {
+  role: AdminRole;
+  permissions: AdminPermission[];
+  carriedUids: string[];
+}) {
+  const save = useSaveRolePermissions();
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(carriedUids));
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const server = useMemo(() => new Set(carriedUids), [carriedUids]);
+  const dirty = selected.size !== server.size || [...selected].some((uid) => !server.has(uid));
+
+  const toggle = (uid: string) => {
+    const next = new Set(selected);
+    if (next.has(uid)) next.delete(uid);
+    else next.add(uid);
+    setSelected(next);
+    setNotice(null);
+  };
+  // An inactive permission the role carries on the server stays listed (so it can be taken away
+  // and put back before saving); inactive ones it does not carry are not offered.
+  const offered = permissions.filter((p) => p.is_active || server.has(p.uid));
+  return (
+    <div className="mt-3">
+      <ul className="grid gap-1 sm:grid-cols-2">
+        {offered.map((p) => {
+          const locked = role.group_name === ADMIN_ROLE && p.code === LOCKOUT_CODE;
+          return (
+            <li key={p.uid}>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={selected.has(p.uid)}
+                  disabled={locked}
+                  onChange={() => toggle(p.uid)}
+                />
+                <span>
+                  <span className="font-mono">{p.code}</span>
+                  {p.is_active ? "" : ` (${T.inactiveNote})`}
+                  {locked ? ` (${T.lockedNote})` : ""}
+                  {p.description ? <span className="text-slate-80"> – {p.description}</span> : null}
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <p role="status" className="text-slate-80 mt-3 text-sm">
+        {T.carried(selected.size, offered.length)}
+        {dirty ? ` · ${T.unsaved}` : ""}
+      </p>
+      {notice ? <Alert type={notice.type}>{notice.text}</Alert> : null}
+      <div className="mt-3">
+        <Button
+          disabled={save.isPending || !dirty}
+          onClick={() => {
+            setNotice(null);
+            save.mutate(
+              { roleUid: role.uid, permissionUids: [...selected] },
+              {
+                onSuccess: () => setNotice({ type: "success", text: T.saved }),
+                onError: (e) => setNotice({ type: "error", text: messageFor(e) }),
+              },
+            );
+          }}
+        >
+          {T.save}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function RolePermissions({
   roles,
   permissions,
@@ -152,40 +235,12 @@ function RolePermissions({
   permissions: AdminPermission[];
 }) {
   const [roleUid, setRoleUid] = useState("");
-  const carried = useRolePermissions(roleUid === "" ? null : roleUid);
-  const save = useSaveRolePermissions();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [dirty, setDirty] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
-
-  // Start from what the server says whenever the role (or its saved list) changes, unless the
-  // admin has edited since: that work is not replaced.
-  const serverKey = useMemo(
-    () =>
-      carried.data
-        ? carried.data.items
-            .map((i) => i.permission_uid)
-            .sort()
-            .join(",")
-        : null,
+  const role = roles.find((r) => r.uid === roleUid) ?? null;
+  const carried = useRolePermissions(role ? role.uid : null);
+  const carriedUids = useMemo(
+    () => (carried.data ? carried.data.items.map((i) => i.permission_uid) : []),
     [carried.data],
   );
-  useEffect(() => {
-    if (dirty || !carried.data) return;
-    setSelected(new Set(carried.data.items.map((i) => i.permission_uid)));
-  }, [roleUid, serverKey]);
-
-  const toggle = (uid: string) => {
-    const next = new Set(selected);
-    if (next.has(uid)) next.delete(uid);
-    else next.add(uid);
-    setSelected(next);
-    setDirty(true);
-    setNotice(null);
-  };
-  // An inactive permission a role still carries stays listed (so it can be taken away); inactive
-  // ones the role does not carry are not offered.
-  const offered = permissions.filter((p) => p.is_active || selected.has(p.uid));
   return (
     <section aria-labelledby="perm-role" className="mt-8">
       <h2 id="perm-role" className="text-lg font-semibold">
@@ -198,77 +253,31 @@ function RolePermissions({
         id="perm-role-pick"
         className={SELECT_CLASS}
         value={roleUid}
-        onChange={(e) => {
-          setRoleUid(e.target.value);
-          setDirty(false);
-          setNotice(null);
-        }}
+        onChange={(e) => setRoleUid(e.target.value)}
       >
         <option value="">{T.rolePlaceholder}</option>
         {roles.map((r) => (
           <option key={r.uid} value={r.uid}>
             {r.group_name}
+            {r.role_type === "external" ? ` (${T.externalNote})` : ""}
             {r.is_active ? "" : ` (${T.inactiveNote})`}
           </option>
         ))}
       </select>
-      {roleUid !== "" && carried.isPending ? (
+      {role && carried.isPending ? (
         <p role="status" className="text-slate-80 mt-3 text-sm">
           {T.loading}
         </p>
       ) : null}
-      {roleUid !== "" && carried.isError ? (
-        <Alert type="error">{messageFor(carried.error)}</Alert>
-      ) : null}
-      {roleUid !== "" && carried.data ? (
-        <div className="mt-3">
-          <ul className="grid gap-1 sm:grid-cols-2">
-            {offered.map((p) => (
-              <li key={p.uid}>
-                <label className="flex items-start gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    className="mt-1"
-                    checked={selected.has(p.uid)}
-                    onChange={() => toggle(p.uid)}
-                  />
-                  <span>
-                    <span className="font-mono">{p.code}</span>
-                    {p.is_active ? "" : ` (${T.inactiveNote})`}
-                    {p.description ? (
-                      <span className="text-slate-80"> – {p.description}</span>
-                    ) : null}
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          <p role="status" className="text-slate-80 mt-3 text-sm">
-            {T.carried(selected.size, offered.length)}
-            {dirty ? ` · ${T.unsaved}` : ""}
-          </p>
-          {notice ? <Alert type={notice.type}>{notice.text}</Alert> : null}
-          <div className="mt-3">
-            <Button
-              disabled={save.isPending || !dirty}
-              onClick={() => {
-                setNotice(null);
-                save.mutate(
-                  { roleUid, permissionUids: [...selected] },
-                  {
-                    onSuccess: () => {
-                      setDirty(false);
-                      setNotice({ type: "success", text: T.saved });
-                    },
-                    onError: (e) => setNotice({ type: "error", text: messageFor(e) }),
-                  },
-                );
-              }}
-            >
-              {T.save}
-            </Button>
-          </div>
-        </div>
+      {role && carried.isError ? <Alert type="error">{messageFor(carried.error)}</Alert> : null}
+      {role && carried.data ? (
+        // Keyed by role and by what the server holds: a role change or a reload starts afresh.
+        <RoleEditor
+          key={`${role.uid}:${[...carriedUids].sort().join(",")}`}
+          role={role}
+          permissions={permissions}
+          carriedUids={carriedUids}
+        />
       ) : null}
     </section>
   );

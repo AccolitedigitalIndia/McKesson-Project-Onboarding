@@ -100,4 +100,60 @@ describe("PermissionsAdminPage", () => {
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
     expect(JSON.parse(String(put?.[1]?.body)).permission_uids.sort()).toEqual(["p1", "p2"]);
   });
+
+  it("switches a permission off with a PATCH and names the permission on the button", async () => {
+    const fetchMock = mount((url, init) => {
+      if (init?.method === "PATCH") return json(200, perm("p1", "queue.view_own", false));
+      if (url.startsWith("/api/admin/access/auth-permissions"))
+        return json(200, { items: permissions, total: 3 });
+      return json(200, { items: [role], total: 1 });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: `queue.view_own: ${T.switchOff}` }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([, i]) => i?.method === "PATCH")).toBe(true),
+    );
+    const patch = fetchMock.mock.calls.find(([, i]) => i?.method === "PATCH");
+    expect(String(patch?.[0])).toBe("/api/admin/access/auth-permissions/p1");
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ is_active: false });
+  });
+
+  it("keeps an inactive permission the role carries listed after it is unticked, and keeps the ticks when a save fails", async () => {
+    mount((url, init) => {
+      if (url === "/api/admin/access/auth-groups/r1/permissions" && init?.method === "PUT")
+        return json(403, { code: "forbidden" });
+      if (url === "/api/admin/access/auth-groups/r1/permissions")
+        return json(200, { items: [{ uid: "m3", group_uid: "r1", permission_uid: "p3" }] });
+      if (url.startsWith("/api/admin/access/auth-permissions"))
+        return json(200, { items: permissions, total: 3 });
+      return json(200, { items: [role], total: 1 });
+    });
+    await screen.findByText("task.reassign");
+    fireEvent.change(screen.getByLabelText(T.roleLabel), { target: { value: "r1" } });
+    const old = await screen.findByRole("checkbox", { name: /old\.one/ });
+    await waitFor(() => expect((old as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(old);
+    expect(screen.getByRole("checkbox", { name: /old\.one/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: T.save }));
+    expect(await screen.findByText(T.forbidden)).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: /old\.one/ }) as HTMLInputElement).checked).toBe(
+      false,
+    );
+    expect(screen.getByText(new RegExp(T.unsaved))).toBeTruthy();
+  });
+
+  it("does not let roles.manage be taken from the administrator role or switched off", async () => {
+    const admin = { ...role, uid: "r9", group_name: "portal.admin" };
+    mount((url) => {
+      if (url === "/api/admin/access/auth-groups/r9/permissions")
+        return json(200, { items: [{ uid: "m1", group_uid: "r9", permission_uid: "p7" }] });
+      if (url.startsWith("/api/admin/access/auth-permissions"))
+        return json(200, { items: [perm("p7", "roles.manage")], total: 1 });
+      return json(200, { items: [admin], total: 1 });
+    });
+    const off = await screen.findByRole("button", { name: `roles.manage: ${T.switchOff}` });
+    expect((off as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(T.roleLabel), { target: { value: "r9" } });
+    const box = await screen.findByRole("checkbox", { name: /roles\.manage/ });
+    expect((box as HTMLInputElement).disabled).toBe(true);
+  });
 });
