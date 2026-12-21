@@ -14,14 +14,14 @@ author or date column, so the downgrade cannot tell a mapping this migration mad
 administrator made before it: it removes both codes from the role (``case.release`` stays).
 
 Revision ID: SALES_0001
-Revises: WFR_0005
+Revises: SOFTDEL_0001
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "SALES_0001"
-down_revision = "WFR_0005"
+down_revision = "SOFTDEL_0001"
 branch_labels = None
 depends_on = None
 
