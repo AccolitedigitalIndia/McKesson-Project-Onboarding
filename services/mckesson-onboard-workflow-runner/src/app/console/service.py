@@ -688,6 +688,7 @@ async def list_inbox(
                 describe_recorded(a, i.values_sent, i.identifiers_sent)
                 for a in catalog.get(i.event_type, [])
             ],
+            steps=list(i.steps),
             action_codes=list(
                 dict.fromkeys(str(a["action_type"]) for a in catalog.get(i.event_type, []))
             ),

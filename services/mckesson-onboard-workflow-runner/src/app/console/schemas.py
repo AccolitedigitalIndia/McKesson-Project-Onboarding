@@ -263,3 +263,5 @@ class InboxItem(BaseModel):
     # what the worker does with the event, in words (for a tooltip) and as the action codes
     actions: list[str] = Field(default_factory=list)
     action_codes: list[str] = Field(default_factory=list)
+    # the steps whose actions the controller decided on because of the event
+    steps: list[str] = Field(default_factory=list)
