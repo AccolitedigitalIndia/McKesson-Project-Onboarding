@@ -16,6 +16,8 @@ This review finds what in the code, infrastructure and delivery process must be 
 - **SOC 2 / HITRUST CSF / NIST 800-53** expectations for access, audit, change and vulnerability management.
 - **State privacy law** (CCPA/CPRA) and **Section 508 / WCAG 2.1 AA** accessibility.
 
+**For the platform team:** the findings that are Terraform, Helm, GitHub Actions or running-service work are pulled out, with tasks and an order of work, in [healthcare-compliance-devops-sre.md](healthcare-compliance-devops-sre.md).
+
 ## Scope and method
 
 - First pass on `dev` at `27f8009f` (2026-12-17): application code (both BFFs, every service, the shared Python and JS packages), database models and migrations, Terraform (`infra/terraform`, dev and QA only; there is no production environment in Terraform yet), the Helm chart and values, Dockerfiles, nginx config and GitHub Actions workflows.
@@ -180,7 +182,7 @@ Findings in the code that landed between `27f8009f` and `fd00b2ec`.
 
 ## Production readiness checklist
 
-The **Prod config** items, so they are not lost before production Terraform exists:
+The **Prod config** items, so they are not lost before production Terraform exists (the module work behind them is in [healthcare-compliance-devops-sre.md](healthcare-compliance-devops-sre.md)):
 
 - [ ] Log retention 6+ years (or immutable archive); kube-audit and activity-log export; alert rules (I6)
 - [ ] Postgres: General Purpose SKU, zone-redundant HA, 35-day backups, geo backups, long-term vault, Entra-only sign-in (I7)
