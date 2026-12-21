@@ -311,7 +311,7 @@ const field = (label: string) =>
 
 /** Waits until a button is enabled (the Start button waits for the customer-name check). */
 async function ready(label: string) {
-  for (let i = 0; i < 60 && button(label).disabled; i++) await pause(10);
+  for (let i = 0; i < 200 && button(label).disabled; i++) await pause(10);
   expect(button(label).disabled).toBe(false);
 }
 

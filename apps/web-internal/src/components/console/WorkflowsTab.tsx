@@ -121,7 +121,7 @@ export function WorkflowsTab({
                       "hover:bg-slate-10 cursor-pointer px-2 py-1 text-sm" +
                       (index === active
                         ? " bg-slate-10 border-l-4 border-l-sky-700 font-medium"
-                        : "")
+                        : " border-l-4 border-l-transparent")
                     }
                   >
                     {pickText(w)}

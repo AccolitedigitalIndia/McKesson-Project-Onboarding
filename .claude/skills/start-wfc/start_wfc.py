@@ -23,6 +23,7 @@ keys, not secrets.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import shutil
@@ -40,6 +41,7 @@ from reset_local_db import assert_local_database  # noqa: E402
 REPO = next(p for p in Path(__file__).resolve().parents if (p / "pnpm-workspace.yaml").exists())
 LOGS = REPO / "logs"
 PIDS = LOGS / "wfc-pids.json"
+STARTS = LOGS / "wfc-pid-starts.json"  # name -> epoch seconds when the script launched it
 ENV_FILE = REPO / "apps" / "mckesson-onboard-bff-internal" / ".env"
 RUNNER = REPO / "services" / "mckesson-onboard-workflow-runner"
 
@@ -129,14 +131,28 @@ def image_of(pid: int) -> str | None:
         ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True
     ).stdout
     for line in out.splitlines():
-        cols = [c.strip('"') for c in line.split('","')]
-        if len(cols) > 1 and cols[1].strip('"') == str(pid):
-            return cols[0].strip('"').lower()
+        cols = next(csv.reader([line]), [])
+        if len(cols) > 1 and cols[1] == str(pid):
+            return cols[0].lower()
     return None
+
+
+def created_at(pid: int) -> float | None:
+    """When the process with this pid was created (epoch seconds), or None when it cannot be read."""
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         f"[DateTimeOffset]::new((Get-Process -Id {pid}).StartTime).ToUnixTimeSeconds()"],
+        capture_output=True, text=True,
+    ).stdout.strip()
+    return float(out) if out.isdigit() else None
 
 
 # What this script starts (the first process of each tree); anything else on a recorded pid is a reused pid.
 OWN_IMAGES = ("python", "node", "temporal", "poetry", "pnpm", "cmd", "powershell", "pwsh")
+
+
+def own_image(image: str) -> bool:
+    return image.removesuffix(".exe") in OWN_IMAGES
 
 
 def pid_alive(pid: int) -> bool:
@@ -154,7 +170,11 @@ def stop() -> None:
         if image is None:
             print(f"{name} ({pid}): not running, entry dropped")
             continue
-        if not image.startswith(OWN_IMAGES):
+        # The pid is ours only if the process was created before the script launched it (a reused pid is newer).
+        launched = json.loads(STARTS.read_text()).get(name) if STARTS.exists() else None
+        made = created_at(pid)
+        reused = launched is not None and made is not None and made > launched + 5
+        if not own_image(image) or reused:
             print(f"{name} ({pid}): the pid now belongs to another program ({image}), left alone, entry dropped")
             continue
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
@@ -164,6 +184,7 @@ def stop() -> None:
             ["powershell", "-NoProfile", "-File", str(RUNNER / "scripts" / "dev-stop.ps1")], cwd=RUNNER
         )
     PIDS.unlink(missing_ok=True)
+    STARTS.unlink(missing_ok=True)
     print("done: only what this script started was stopped")
 
 
@@ -201,6 +222,9 @@ def main() -> None:
         print(f"starting {name} on {port} ...")
         started[name] = spawn(name, cmd, cwd, env)
         PIDS.write_text(json.dumps(started))
+        times = json.loads(STARTS.read_text()) if STARTS.exists() else {}
+        times[name] = time.time()
+        STARTS.write_text(json.dumps(times))
         ok = wait_for(name, port, path, wait)
         report.append((name, port, "up" if ok else "NOT UP, see logs/wfc-" + name + ".log"))
 
