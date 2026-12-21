@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
+from audit_core import audited
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import RoleType
@@ -47,6 +48,28 @@ log = get_logger(__name__)
 
 Actor = Annotated[uuid.UUID | None, Depends(get_actor_uid)]
 Service = Annotated[AccessService, Depends(get_access_service)]
+
+
+# MPL-1184: who gained or lost a role or a permission is on record (ids only, no personal data).
+async def load_assignment(service: AccessService, uid: uuid.UUID) -> object | None:
+    """A role assignment as it is now (its row, active or not)."""
+    return await service.get_assignment(uid)
+
+
+def load_created(result: object) -> object:
+    """The row a create route has just made (the route's return value)."""
+    return result
+
+
+async def load_role_permissions(service: AccessService, uid: uuid.UUID) -> dict[str, object] | None:
+    """The permissions a role holds now, as a sorted list of permission ids."""
+    rows = await service.list_group_permissions(uid)
+    if rows is None:
+        return None
+    held = sorted(str(r.permission_uid) for r in rows)  # the query keeps the active mappings only
+    return {"uid": str(uid), "permission_uids": held}
+
+
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0)]
 
@@ -196,6 +219,7 @@ async def list_group_permissions(uid: uuid.UUID, service: Service) -> object:
 
 @groups_router.put("/{uid}/permissions", response_model=GroupPermissionList)
 @trusted_service_for(BFF_INTERNAL)
+@audited(entity="role_permissions", action="update", load=load_role_permissions)
 async def set_group_permissions(
     uid: uuid.UUID, body: GroupPermissionSet, service: Service, actor: Actor
 ) -> object:
@@ -211,6 +235,7 @@ async def set_group_permissions(
 
 @groups_router.post("/{uid}/permissions", status_code=201, response_model=GroupPermissionOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(entity="role_permissions", action="update", load=load_role_permissions)
 async def add_group_permission(
     uid: uuid.UUID, body: GroupPermissionCreate, service: Service, actor: Actor
 ) -> object:
@@ -225,6 +250,7 @@ async def add_group_permission(
 
 @groups_router.delete("/{uid}/permissions/{permission_uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
+@audited(entity="role_permissions", action="update", load=load_role_permissions)
 async def remove_group_permission(
     uid: uuid.UUID, permission_uid: uuid.UUID, service: Service, actor: Actor
 ) -> Response:
@@ -241,6 +267,7 @@ user_groups_router = APIRouter(prefix="/user-groups", tags=["role assignments"])
 
 @user_groups_router.post("", status_code=201, response_model=UserGroupOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(entity="user_group", action="create", load=load_created, tenant_uid="tenant_uid")
 async def assign_role(
     body: UserGroupCreate, service: Service, actor: Actor, response: Response
 ) -> object:
@@ -301,6 +328,7 @@ async def get_assignment(uid: uuid.UUID, service: Service) -> object:
 
 @user_groups_router.delete("/{uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
+@audited(entity="user_group", action="status_change", load=load_assignment, tenant_uid="tenant_uid")
 async def revoke_role(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
     """Deactivates the assignment; the row is kept. 404 if there is no active one."""
     if not await service.revoke(uid, actor):

@@ -13,6 +13,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
@@ -96,3 +97,19 @@ def _service_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("USER_SERVICE_TOKEN", "u" * 24)
     monkeypatch.setenv("CONFIGURATOR_SERVICE_URL", "http://configurator-service:8010/")
     monkeypatch.setenv("CONFIGURATOR_SERVICE_TOKEN", "c" * 24)
+
+
+@pytest.fixture(autouse=True)
+def audit_records(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The audit records the audited routes wrote (MPL-1184). A unit test (tests/) has no database,
+    so the writer is replaced by a list; an integration test (itests/) writes the real table."""
+    from audit_core import decorator
+
+    records: list[Any] = []
+    if "itests" not in request.node.nodeid.replace("\\", "/"):
+
+        async def record(factory: object, audit_record: Any) -> None:
+            records.append(audit_record)
+
+        monkeypatch.setattr(decorator, "write_record", record)
+    return records

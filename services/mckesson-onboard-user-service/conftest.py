@@ -118,3 +118,19 @@ def logs() -> Iterator[list[dict[str, Any]]]:
     """The structured log entries emitted while a test runs (``structlog.testing``)."""
     with capture_logs() as captured:
         yield captured
+
+
+@pytest.fixture(autouse=True)
+def audit_records(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The audit records the audited routes wrote (MPL-1184). A unit test (tests/) has no database,
+    so the writer is replaced by a list; an integration test (itests/) writes the real table."""
+    from audit_core import decorator
+
+    records: list[Any] = []
+    if "itests" not in request.node.nodeid.replace("\\", "/"):
+
+        async def record(factory: object, audit_record: Any) -> None:
+            records.append(audit_record)
+
+        monkeypatch.setattr(decorator, "write_record", record)
+    return records
