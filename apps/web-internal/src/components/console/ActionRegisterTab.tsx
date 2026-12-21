@@ -84,7 +84,11 @@ export function ActionRegisterTab({
                     {a.description}
                   </span>,
                   a.goes_to ?? "",
-                  <span key="progress" title={`delivery status: ${a.status}`}>
+                  <span
+                    key="progress"
+                    title={`delivery status: ${a.status}`}
+                    className="whitespace-nowrap text-xs"
+                  >
                     {a.progress || a.status}
                     {a.status === "dead_letter" && a.error ? (
                       <>
