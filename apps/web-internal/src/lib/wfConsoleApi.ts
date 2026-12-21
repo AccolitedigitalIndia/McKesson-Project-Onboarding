@@ -315,19 +315,15 @@ export function useSalesforceIdCheck(id: string) {
   });
 }
 
-/** Whether another customer already has this name (the start form's duplicate check). `code` is
- * the customer code the start would use: a tenant with that code is the customer itself. */
-export function useCustomerNameCheck(name: string, code?: string) {
+/** Whether any customer already has this name (the start form's duplicate check). */
+export function useCustomerNameCheck(name: string) {
   const value = name.trim();
   const base = useConsoleKey();
   return useQuery({
-    queryKey: [...base, "customer-name", value, code ?? ""],
+    queryKey: [...base, "customer-name", value],
     enabled: value !== "",
     queryFn: () =>
-      send(
-        withQuery(WF_CONSOLE_PATHS.customerName, { name: value, code }),
-        WfCustomerNameCheckSchema,
-      ),
+      send(withQuery(WF_CONSOLE_PATHS.customerName, { name: value }), WfCustomerNameCheckSchema),
     retry: false,
   });
 }

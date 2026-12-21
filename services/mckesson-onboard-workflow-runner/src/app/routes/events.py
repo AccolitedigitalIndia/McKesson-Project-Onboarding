@@ -50,7 +50,10 @@ async def _refuse_taken_name(repo: IntakeRepository, body: EventIn) -> None:
     name."""
     if body.tenant is None:
         return
-    found = await repo.identity.tenants_named(body.tenant.name)
+    name = body.tenant.name.strip()
+    if not name:
+        return  # a blank name is the schema's problem, not a lookup
+    found = await repo.identity.tenants_named(name)
     if not found:
         return
     account = body.tenant.salesforce_account_id
@@ -63,7 +66,11 @@ async def _refuse_taken_name(repo: IntakeRepository, body: EventIn) -> None:
         tenant_code_for(body.subject.opportunity_id) if body.subject.opportunity_id else None
     )
     if any(t.uid != own and t.code != code for t in found):
-        log.warning("customer_name_refused", reason="customer_name_taken")
+        log.warning(
+            "customer_name_refused",
+            reason="customer_name_taken",
+            opportunity_id=body.subject.opportunity_id,
+        )
         raise ApiError(409, "customer_name_taken", "A customer with this name already exists")
 
 

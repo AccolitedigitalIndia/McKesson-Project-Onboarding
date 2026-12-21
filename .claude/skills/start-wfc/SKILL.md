@@ -22,7 +22,7 @@ python .claude/skills/start-wfc/start_wfc.py --stop                   # stop wha
 | Sign-in | email + password at `/login/ba` (`PASSWORD_LOGIN=true`) | mock staff sign-in: `http://localhost:5174/auth/login?login_hint=admin@mckesson.example` (`SIGNIN_GATEWAY=mock`) |
 | Sessions | database (`SESSION_BACKEND=db`) | in memory |
 | Dashboard cases | the database (`CASE_SOURCE=db`, as in dev) | mock cases (`CASE_SOURCE=mock`) |
-| Needs | `reset-local-db` first (creates the sign-in users and permissions) | a database with the schema; the script gives the mock administrator a database row (`seed_wfc_admin.py`) so the console works |
+| Needs | `reset-local-db` first (creates the sign-in users and permissions) | `reset-local-db` too (role `portal.admin`, McKesson tenant); the script then gives the mock administrator a database row (`seed_wfc_admin.py`), before anything starts, and stops if they are missing |
 
 Both run with `ENVIRONMENT=local` (the developer-only switches of the services). The profile only decides the bff-internal settings above; a service that is already running is left alone, so to change profile stop bff-internal first (or `--stop`) and start again.
 
@@ -37,7 +37,9 @@ It starts, in order, each only if its port is free (a port already in use is rep
 | bff-internal | 8001 | `PASSWORD_LOGIN=true`, `SESSION_BACKEND=db`, `WF_RUNNER_UI=true`; its `.env` is not edited, the process environment overrides it |
 | web-internal | 5174 | Vite |
 
-Before the first start it also seeds the mock administrator in the database (see Rules).
+Before the first start it refuses a database host that is not this machine (only the host is printed), and for `local_mock` seeds the mock administrator (see Rules). Profile `local` sets `SIGNIN_GATEWAY` empty so a `mock` left in the bff-internal `.env` cannot win.
+
+`--stop` ends a recorded process only if it is still alive and its port still listens; otherwise it leaves it alone and drops the entry.
 
 Then sign in at `http://localhost:5174/login/ba` (email + password, the same sign-in as dev and QA) and open `http://localhost:5174/internal/admin/console`.
 

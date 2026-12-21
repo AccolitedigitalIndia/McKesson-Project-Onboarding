@@ -2,6 +2,9 @@ import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { REFRESH_AGAIN_MS, useConsoleKey } from "../../lib/wfConsoleApi";
 
+/** The longest the screen stays frozen: a call that hangs must not lock the page for good. */
+const MAX_FREEZE_MS = 15_000;
+
 /** Freezes the console (a spinner over the whole page) from the moment the person does an action
  *  until the action has been answered and the screen has refreshed itself, including the second
  *  refresh the page makes a moment later (the controller takes a while to answer an event). */
@@ -28,6 +31,13 @@ export function BusyOverlay() {
   useEffect(() => {
     if (frozen && settled && mutating === 0 && fetching === 0) setFrozen(false);
   }, [frozen, settled, mutating, fetching]);
+
+  // Never frozen for longer than MAX_FREEZE_MS, whatever is still loading.
+  useEffect(() => {
+    if (!frozen) return;
+    const timer = setTimeout(() => setFrozen(false), MAX_FREEZE_MS);
+    return () => clearTimeout(timer);
+  }, [frozen]);
 
   if (!frozen) return null;
   return (

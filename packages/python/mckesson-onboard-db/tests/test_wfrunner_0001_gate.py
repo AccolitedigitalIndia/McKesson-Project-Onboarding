@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,6 +15,12 @@ _FILE = (
     / "versions"
     / "WFRUNNER_0001_wf_runner_role.py"
 )
+
+
+class _Conn(str):
+    """A stand-in connection: equal to "conn", and it answers the host of its URL (a local one)."""
+
+    engine = SimpleNamespace(url=SimpleNamespace(host="localhost"))
 
 
 def _load() -> ModuleType:
@@ -30,7 +36,7 @@ def test_it_creates_the_role_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, valu
     monkeypatch.setenv("ENVIRONMENT", value)
     module: Any = _load()
     seen: list[Any] = []
-    module.op = type("Op", (), {"get_bind": staticmethod(lambda: "conn")})
+    module.op = type("Op", (), {"get_bind": staticmethod(lambda: _Conn("conn"))})
     module.create_role = lambda bind: seen.append(bind)
     module.upgrade()
     assert seen == ["conn"]
@@ -68,7 +74,7 @@ def test_the_downgrade_removes_the_role_in_dev_and_qa(
     monkeypatch.setenv("ENVIRONMENT", value)
     module: Any = _load()
     seen: list[Any] = []
-    module.op = type("Op", (), {"get_bind": staticmethod(lambda: "conn")})
+    module.op = type("Op", (), {"get_bind": staticmethod(lambda: _Conn("conn"))})
     module.remove_role = lambda bind: seen.append(bind)
     module.downgrade()
     assert seen == ["conn"]

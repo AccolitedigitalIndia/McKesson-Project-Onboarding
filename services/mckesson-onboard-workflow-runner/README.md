@@ -415,13 +415,25 @@ must not be used twice, and the person starting an onboarding needs to know that
 answer is a bare "taken": no name, no opportunity, no count, and the same for an id held by a customer with no
 onboarding the caller can see. Anything else about it is shown only to a caller whose tenants own the case.
 
-**A second deliberate exception, the same kind (ADR-0008).** `GET /customer-name?name=&code=` answers
-`{"name", "taken"}`: whether another customer already has that name (case and spaces ignored; a tenant with
-`code` is the customer itself, not another). The person starting an onboarding needs to know before they send
-the event. Only the bare fact leaves the tenant: no tenant, code or count. The same rule is enforced on a
-person's start event (not a system event such as Salesforce): a name another customer has is refused, 409
-`customer_name_taken`, before any tenant is made. The names come from the user-service
-(`GET /tenants/by-name`).
+**A second deliberate exception, the same kind (ADR-0008).** `GET /customer-name?name=` answers
+`{"name", "taken"}`: whether any customer has that name (case and edge spaces ignored; a blank name is 422
+`name_required`). The person starting an onboarding needs to know before they send the event. Only the bare
+`taken` boolean leaves the tenant, and only for a NAME: there is no `code` parameter (it would let a caller probe
+which codes exist), and no tenant, code or count is returned. The same rule is enforced on a person's start event
+(not a system event such as Salesforce): a name another customer has is refused, 409 `customer_name_taken`, before
+any tenant is made; the event's own customer (the tenant of its Salesforce Account, or the one with its code) is
+not another. The names come from the user-service (`GET /tenants/by-name`, truncated at 5).
+
+- **Best effort, not a guarantee.** Two simultaneous starts with the same new name can both pass the check:
+  there is no unique index. OPEN DECISION: a partial unique index on `lower(btrim(name))` of the external tenants
+  needs the existing duplicates (e.g. repeated "Patel Ophthalmology") cleaned up first.
+- **Deploy order.** While a roll is under way, a new runner next to an old user-service gets 422 from
+  `/tenants/by-name`, which it answers as 503 `identity_unavailable`, to a person's start event and to
+  `/customer-name`, until the user-service is updated: retry. System (Salesforce) events do not call it. Roll the
+  user-service back together with the runner.
+- **Test data.** A start that reuses an existing customer name under a new opportunity is now refused, 409
+  `customer_name_taken`: change the name (or use the same Salesforce Account id to add an onboarding to the same
+  customer).
 
 `GET /workflows` also returns each case's `customer_name` (one user-service call for the page; the list still
 loads, without names, if the user-service cannot be reached), and `GET /inbox` returns, besides `actions`,

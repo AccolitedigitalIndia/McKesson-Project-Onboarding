@@ -189,10 +189,6 @@ export function defaultValuesJson(contactEmail: string, legalName: string): stri
   );
 }
 
-export function randomOpportunityId(): string {
-  return `006-${Math.floor(1000 + Math.random() * 9000)}`;
-}
-
 const SF_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
 
 /** A candidate Salesforce Account id: 001 and 15 letters and digits. */

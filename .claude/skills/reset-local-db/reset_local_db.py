@@ -8,7 +8,8 @@ apps/mckesson-onboard-bff-internal/.env. It is read inside this process only: it
 printed, written or passed anywhere but to the database driver and the two child processes
 below. Only the host, port and database name are printed.
 
-Refuses: a host that is not this machine, a database name without "dev" or "local" in it,
+Refuses: a host that is not this machine, a database name other than exactly `mckasson_dev` (unless
+`--confirm-name <name>` repeats the name: a port-forward to the shared dev database also lands on localhost),
 and a run without --yes.
 Steps: terminate every connection, DROP DATABASE, CREATE DATABASE, `alembic upgrade head`,
 `scripts/dev_db.py seed`, then the proposed permission matrix for the roles that hold nothing.
@@ -41,6 +42,17 @@ def database_url() -> str:
     if not url:
         sys.exit(f"DATABASE_URL is not set and {ENV_FILE.name} has none.")
     return url
+
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def assert_local_database(url: str) -> str:
+    """Exit unless the database host is this machine. Returns the host; the URL is never printed."""
+    host = urlsplit(url.replace("postgresql+asyncpg://", "postgresql://", 1)).hostname or ""
+    if host not in LOCAL_HOSTS:
+        sys.exit(f"database host '{host}' is not this machine: refusing.")
+    return host
 
 
 async def recreate(url: str, name: str) -> None:
@@ -102,15 +114,24 @@ def main() -> None:
     parser.add_argument(
         "--matrix-only", action="store_true", help="only apply the proposed permission matrix"
     )
+    parser.add_argument(
+        "--confirm-name",
+        default="",
+        help="allow a database name other than mckasson_dev: repeat the exact name",
+    )
     args = parser.parse_args()
     url = database_url()
     parts = urlsplit(url.replace("postgresql+asyncpg://", "postgresql://", 1))
     host, port, name = parts.hostname or "", parts.port or 5432, parts.path.lstrip("/")
     target = f"{host}:{port}/{name}"
-    if host not in ("localhost", "127.0.0.1", "::1"):
-        sys.exit(f"{target} is not on this machine: refusing.")
-    if not re.fullmatch(r"[A-Za-z0-9_]+", name) or not re.search(r"dev|local", name):
-        sys.exit(f"database '{name}' needs dev or local in its name: refusing.")
+    assert_local_database(url)
+    if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+        sys.exit(f"database '{name}' is not a plain name: refusing.")
+    if name != "mckasson_dev" and args.confirm_name != name:
+        sys.exit(
+            f"database '{name}' is not mckasson_dev: refusing. A port-forward to a shared database also "
+            f"appears as localhost; if '{name}' really is yours, repeat --confirm-name {name}."
+        )
     if args.matrix_only:
         print(f"applying the proposed permission matrix to {target}")
         asyncio.run(apply_matrix(url))

@@ -5,6 +5,8 @@ Run from anywhere: `python .claude/skills/start-wfc/start_wfc.py [--profile loca
 Profiles (what the staff API runs with; both keep ENVIRONMENT=local for the developer-only switches):
   local       (default) the same as dev and QA: email + password sign-in (/login/ba), sessions and cases in the
               database (SESSION_BACKEND=db, CASE_SOURCE=db). Needs reset-local-db first (it creates the users).
+              Both profiles refuse a database host that is not this machine, and local_mock needs reset-local-db too
+              (the portal.admin role and the McKesson tenant): it is checked before anything starts.
   local_mock  no real sign-in and no database cases: the mock staff sign-in (SIGNIN_GATEWAY=mock, in-memory
               sessions) and the mock cases. The mock administrator gets a database row so the console works.
 
@@ -32,6 +34,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reset-local-db"))
+from reset_local_db import assert_local_database  # noqa: E402
+
 REPO = next(p for p in Path(__file__).resolve().parents if (p / "pnpm-workspace.yaml").exists())
 LOGS = REPO / "logs"
 PIDS = LOGS / "wfc-pids.json"
@@ -39,6 +44,15 @@ ENV_FILE = REPO / "apps" / "mckesson-onboard-bff-internal" / ".env"
 RUNNER = REPO / "services" / "mckesson-onboard-workflow-runner"
 
 # Local development keys. Each caller has its own (a service refuses a list with a repeated key).
+# Port each started process must still listen on before --stop ends it (the runner has its own stop script)
+PORTS = {
+    "temporal": 7233,
+    "user-service": 8003,
+    "configurator-service": 8010,
+    "bff-internal": 8001,
+    "web-internal": 5174,
+}
+
 K_RUNNER_USER = "dev-runner-user-service-0123456789"  # also dev-start.ps1's default
 K_CONF_USER = "dev-configurator-user-service-0123456789"
 K_BFF_USER = "dev-bff-internal-user-service-0123456789"
@@ -109,10 +123,22 @@ def temporal_exe() -> str | None:
     return None
 
 
+def pid_alive(pid: int) -> bool:
+    out = subprocess.run(
+        ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True
+    ).stdout
+    return f'"{pid}"' in out
+
+
 def stop() -> None:
     started = json.loads(PIDS.read_text()) if PIDS.exists() else {}
     for name, pid in started.items():
         if name == "runner":
+            continue
+        # A recorded pid can be dead, or reused by an unrelated program after a reboot: end it only if it is alive
+        # and the port this script started it on is still listening.
+        if not pid_alive(pid) or not listening(PORTS.get(name, 0)):
+            print(f"{name} ({pid}): no longer running as started, left alone, entry dropped")
             continue
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
         print(f"stopped {name} ({pid})")
@@ -136,9 +162,18 @@ def main() -> None:
         return
 
     url = database_url()
+    host = assert_local_database(url)  # before anything starts; only the host is printed
+    print(f"database host: {host}")
     base = {**os.environ, "DATABASE_URL": url}
     poetry = shutil.which("poetry") or "poetry"
     pnpm = shutil.which("pnpm.cmd") or shutil.which("pnpm") or "pnpm"
+    if args.profile == "local_mock":
+        # first, so a database without the portal.admin role / McKesson tenant (not reset yet) fails before any start
+        print("local_mock: seeding the mock administrator (needs reset-local-db to have run) ...")
+        subprocess.run(
+            [poetry, "run", "python", str(Path(__file__).with_name("seed_wfc_admin.py"))],
+            check=True, env=base, cwd=RUNNER,
+        )
     started: dict[str, int] = json.loads(PIDS.read_text()) if PIDS.exists() else {}
     report: list[tuple[str, int, str]] = []
 
@@ -210,15 +245,10 @@ def main() -> None:
             "CASE_MOCK_PERSONAS": "true",
             "COOKIE_SECURE": "false",
         }
-        # the mock people live in bff-internal's memory, but the runner and configurator ask user-service (the
-        # database) what a person may do: the mock administrator needs a row and permissions there
-        subprocess.run(
-            [poetry, "run", "python", str(Path(__file__).with_name("seed_wfc_admin.py"))],
-            check=True, env=base, cwd=RUNNER,
-        )
     else:
         profile_env = {
             "SESSION_BACKEND": "db",
+            "SIGNIN_GATEWAY": "",  # a SIGNIN_GATEWAY=mock left in the .env must not win over the password sign-in
             "PASSWORD_LOGIN": "true",
             "CASE_SOURCE": "db",
             "CASE_MOCK_PERSONAS": "false",

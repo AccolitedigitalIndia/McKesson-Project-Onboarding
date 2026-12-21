@@ -14,7 +14,7 @@ user in it is lost.
 
 ## Rules
 
-- **Local only.** The script refuses a host that is not this machine and a database whose name lacks `dev` or `local`.
+- **Local only.** The script refuses a host that is not this machine and any database not named exactly `mckasson_dev`. A port-forward to the shared dev database (`kubectl port-forward`, a tunnel) ALSO appears as `localhost:5432/mckasson_dev`, so close every forward first; `--confirm-name <name>` (repeating the exact name) is the only way to reset another name.
 - **The password stays out of everything.** The URL is read from `DATABASE_URL`, else from the `DATABASE_URL` line of
   `apps/mckesson-onboard-bff-internal/.env`, inside the script. Never print it, write it to a file or put it in an answer
   (host, port and database name only). If neither exists, ask the user to set `DATABASE_URL` in the shell.

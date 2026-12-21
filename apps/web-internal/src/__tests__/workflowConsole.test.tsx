@@ -19,6 +19,7 @@ const WORKFLOWS = [
   {
     onboarding_id: "o1",
     opportunity_id: "006-1111",
+    customer_name: "Patel Ophthalmology",
     label: "006-1111 (independent_pharmacy, started today)",
     status: "in_progress",
     started_at: "2026-01-01T10:00:00Z",
@@ -244,6 +245,12 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
       onboardings: 0,
     });
   }
+  if (path === `${CONSOLE}/customer-name`) {
+    const name = params.get("name") ?? "";
+    expect(params.has("code")).toBe(false); // the server answers for any customer with the name
+    if (name === "Broken Co") return json(500, { error: { message: "down" } });
+    return json(200, { name, taken: name === "Taken Co" });
+  }
   if (path === `${CONSOLE}/tenant-code`) {
     return json(200, {
       opportunity_id: params.get("opportunity_id"),
@@ -332,9 +339,11 @@ describe("the Workflows tab", () => {
     expect(container.querySelector('[role="listbox"]')).toBeNull();
     expect(container.textContent).not.toContain("Case state");
 
-    await type(box, "006-1111");
+    const shown = `Patel Ophthalmology | ${WORKFLOWS[0]!.label}`;
+    await type(box, "patel 006-1111"); // the customer name and the label are both searched
     const options = [...container.querySelectorAll('[role="option"]')].map((o) => o.textContent);
-    expect(options).toEqual([WORKFLOWS[0]!.label]);
+    expect(options).toEqual([shown]);
+    expect(box.getAttribute("aria-activedescendant")).toBe("console-pick-opt-o1");
 
     await act(async () => {
       container
@@ -343,9 +352,7 @@ describe("the Workflows tab", () => {
     });
     await quiet();
     expect(container.querySelector('[role="listbox"]')).toBeNull();
-    expect((container.querySelector("#console-pick") as HTMLInputElement).value).toBe(
-      WORKFLOWS[0]!.label,
-    );
+    expect((container.querySelector("#console-pick") as HTMLInputElement).value).toBe(shown);
     expect(container.textContent).toContain("Case state");
     expect(container.textContent).toContain("Provider Solutions");
     expect(container.textContent).toContain("ON SVOC");
@@ -531,6 +538,25 @@ describe("the Start tab", () => {
     ).toBe("001_PATEL_OPHTHALMOLOGY");
     expect(started).toEqual(["o2"]);
     expect(container.textContent).toContain("accepted: onboarding created");
+  });
+
+  it("does not fire while the name is taken, or when the name check failed", async () => {
+    await render(<StartTab onStarted={() => {}} />);
+    const name = [...container.querySelectorAll("label")]
+      .find((l) => l.textContent?.startsWith("Customer name"))!
+      .querySelector("input")!;
+    await type(name, "Taken Co");
+    await pause(400);
+    await quiet();
+    expect(container.textContent).toContain("A customer with this name already exists");
+    expect(button("Fire start event").disabled).toBe(true);
+
+    await type(name, "Broken Co");
+    await pause(400);
+    await quiet();
+    expect(container.textContent).toContain("Could not check the customer name");
+    expect(button("Fire start event").disabled).toBe(true);
+    expect(posted("/events")).toHaveLength(0);
   });
 
   it("refuses to fire without the organization NPI, and says why", async () => {

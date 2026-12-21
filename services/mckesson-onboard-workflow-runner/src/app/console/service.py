@@ -60,16 +60,17 @@ async def _tenant_name(directory: UserDirectory, tenant_uid: uuid.UUID) -> str:
     return found[tenant_uid].name if tenant_uid in found else str(tenant_uid)
 
 
-async def customer_name_taken(
-    name: str, code: str | None, directory: UserDirectory | None = None
-) -> bool:
-    """Whether another customer already has this name (case and spaces ignored).
+async def customer_name_taken(name: str, directory: UserDirectory | None = None) -> bool:
+    """Whether any customer tenant has this name (case and edge spaces ignored).
 
-    A tenant whose code is ``code`` is the customer itself (a repeat of its own start), not
-    another. Like the Salesforce id check, a DELIBERATE exception to ADR-0008: a name in use must
-    be refused before the event is sent, so only the bare "taken" leaves the tenant."""
-    found = await (directory or current_identity()).tenants_named(name)
-    return any(t.code != code for t in found)
+    Like the Salesforce id check, a DELIBERATE exception to ADR-0008: a name in use must be
+    refused before the event is sent, so only the bare "taken" leaves the tenant. There is no code
+    parameter: a caller could use it to probe which codes exist. The server-side refusal of the
+    start event (``routes/events.py``) knows the event's own customer and exempts it."""
+    name = name.strip()
+    if not name:
+        return False
+    return bool(await (directory or current_identity()).tenants_named(name))
 
 
 async def salesforce_id_check(
@@ -205,8 +206,7 @@ async def list_workflows(
             onboarding_id=w.uid,
             opportunity_id=w.opportunity_id,
             customer_name=names.get(w.tenant_uid),
-            label=(f"{names[w.tenant_uid]} | " if w.tenant_uid in names else "")
-            + f"{w.opportunity_id} ({w.customer_type}, started {w.started_at:%Y-%m-%d %H:%M})"
+            label=f"{w.opportunity_id} ({w.customer_type}, started {w.started_at:%Y-%m-%d %H:%M})"
             + ("" if w.status == "active" else f" [{w.status}]")
             + (" [trash]" if w.trashed_at else ""),
             status=w.status,

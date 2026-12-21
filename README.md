@@ -185,10 +185,10 @@ Two ready-made profiles start every service the console needs (Temporal, user-se
 | Sign-in | Email + password at `http://localhost:5174/login/ba` (`PASSWORD_LOGIN=true`, ADR-0009) | Mock staff sign-in: `http://localhost:5174/auth/login?login_hint=admin@mckesson.example` |
 | Sessions | In the database (`SESSION_BACKEND=db`) | In memory |
 | Dashboard cases | From your database (`CASE_SOURCE=db`) | Mock cases (`CASE_SOURCE=mock`) |
-| Needs first | `reset-local-db` (creates the sign-in users and their permissions) | A database with the schema; the script gives the mock administrator a database row |
+| Needs first | `reset-local-db` (creates the sign-in users and their permissions) | `reset-local-db` too (the `portal.admin` role and the McKesson tenant); the script then gives the mock administrator a database row, and stops before starting anything if they are missing |
 
 ```bash
-# one-time: a clean local database (drops and recreates mckesson_dev, migrates, seeds, publishes the workflow)
+# one-time: a clean local database (drops and recreates the database named exactly `mckasson_dev` on this machine, migrates, seeds, publishes the workflow)
 cd services/mckesson-onboard-workflow-runner
 poetry run python ../../.claude/skills/reset-local-db/reset_local_db.py --yes
 cd ../..
@@ -198,7 +198,8 @@ python .claude/skills/start-wfc/start_wfc.py --profile local_mock   # profile lo
 python .claude/skills/start-wfc/start_wfc.py --stop                 # stop what the script started
 ```
 
-- Prerequisites: the Temporal CLI (`winget install Temporal.TemporalCLI`), a local PostgreSQL with `DATABASE_URL` set (in the environment or in `apps/mckesson-onboard-bff-internal/.env`), and `poetry install` done for the Python projects. The scripts never print or write the database URL.
+- Prerequisites: the Temporal CLI (`winget install Temporal.TemporalCLI`), a local PostgreSQL with `DATABASE_URL` set (in the environment or in `apps/mckesson-onboard-bff-internal/.env`), and `poetry install` done for the Python projects. The scripts never print or write the database URL, and refuse a database host that is not this machine (and a reset of any database not named `mckasson_dev`, unless `--confirm-name <name>` repeats the name: a port-forward to a shared database also looks like localhost, so close it first).
+- An existing local database must be recreated with `reset-local-db`: the `PWLOGIN_*` and `WFRUNNER_0001` revisions were edited to also run with `ENVIRONMENT=local`, and a database already at head never re-runs them.
 - `local` users: `sree_admin@mck.com` chooses a password on first sign-in (date of birth and two security answers); the `mckesson_<team>_<role>@mck.com` test users, including `mckesson_admin@mck.com` (`portal.admin`), have the shared dev/QA test password.
 - `local_mock`: only `admin@mckesson.example` can open the console; other mock users sign in but get 403 there.
 - The console is at `http://localhost:5174/internal/admin/console`. The workflow runner always listens on port 8004.

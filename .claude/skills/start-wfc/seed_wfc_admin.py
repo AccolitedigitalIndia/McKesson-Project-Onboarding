@@ -15,10 +15,9 @@ import asyncio
 import sys
 import uuid
 from pathlib import Path
-from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reset-local-db"))
-from reset_local_db import database_url  # noqa: E402
+from reset_local_db import assert_local_database, database_url  # noqa: E402
 
 EMAIL = "admin@mckesson.example"
 ROLE = "portal.admin"
@@ -73,9 +72,7 @@ async def seed(url: str) -> None:
 
 def main() -> None:
     url = database_url()
-    host = urlsplit(url.replace("postgresql+asyncpg://", "postgresql://", 1)).hostname or ""
-    if host not in ("localhost", "127.0.0.1", "::1"):
-        sys.exit("not a local database: refusing.")
+    assert_local_database(url)
     asyncio.run(seed(url))
     print(f"mock administrator {EMAIL} is a database user with {ROLE} ({', '.join(PERMISSIONS)})")
 

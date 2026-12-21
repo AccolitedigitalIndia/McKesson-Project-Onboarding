@@ -97,13 +97,9 @@ function Field({
       <span className="text-slate-80 inline-flex items-center gap-1">
         {label}
         {hint ? (
-          <span
-            role="img"
-            tabIndex={0}
-            title={hint}
-            aria-label={hint}
-            className="text-slate-60 inline-flex cursor-help"
-          >
+          // The hint is a mouse tooltip only (touch and keyboard get none): it stays out of the
+          // accessible name of the input, which the whole <label> would otherwise carry.
+          <span aria-hidden="true" title={hint} className="text-slate-60 inline-flex cursor-help">
             <InfoIcon size={16} />
           </span>
         ) : null}
@@ -119,6 +115,8 @@ function Field({
 }
 
 const NAME_TAKEN = "A customer with this name already exists. Choose a different name.";
+const NAME_CHECK_FAILED = "Could not check the customer name. Try again.";
+const NAME_CHECKING = "Checking the customer name...";
 
 // The form plus one stable id per child site (parallel to `sites`): a row keeps its React identity,
 // and so its focus and its debounced Salesforce note, when a row above it is removed.
@@ -215,7 +213,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
   }, [ownCode, form.customerName]);
   const shown = useTenantCode(opportunity, form.customerCode.trim() || undefined).data;
 
-  const opportunityHint = shown
+  const codeHint = shown
     ? `${ownCode ? "Your own customer code" : "Customer code made from the customer name"} | simulated HIBCC: ${
         shown.simulated_hibcc_finds_a_hin
           ? "finds a HIN (odd ending)"
@@ -223,12 +221,24 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
       }`
     : undefined;
 
-  const nameCheck = useCustomerNameCheck(
-    useDebounced(form.customerName),
-    shown?.tenant_code ?? (form.customerCode.trim() || undefined),
-  );
-  const nameTaken =
-    nameCheck.data?.taken === true && nameCheck.data.name === form.customerName.trim();
+  const typedName = form.customerName.trim();
+  const debouncedName = useDebounced(form.customerName);
+  const nameCheck = useCustomerNameCheck(debouncedName);
+  // An ended session takes the person to sign in.
+  useEffect(() => {
+    if (nameCheck.error) reportUnauthorized(nameCheck.error);
+  }, [nameCheck.error, reportUnauthorized]);
+  const nameTaken = nameCheck.data?.taken === true && nameCheck.data.name === typedName;
+  // Start waits until the check has answered for the name as it is now (the server decides anyway).
+  const nameUnsettled =
+    typedName !== "" &&
+    !nameTaken &&
+    (debouncedName.trim() !== typedName ||
+      nameCheck.isFetching ||
+      nameCheck.isPending ||
+      (nameCheck.isSuccess && nameCheck.data.name !== typedName));
+  const nameCheckFailed = typedName !== "" && nameCheck.isError && !nameUnsettled;
+  const nameBlocked = nameTaken || nameUnsettled || nameCheckFailed;
 
   const startType = options.data?.event_type ?? null;
   const built = useMemo<{ event?: object; error?: string }>(() => {
@@ -241,7 +251,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
 
   function afterStart(accepted: WfEventAccepted) {
     setMessage(
-      `${accepted.status}${accepted.started ? ": onboarding created" : ": nothing new (same opportunity)"}`,
+      `${accepted.status}${accepted.started ? ": onboarding created" : ": nothing new (same opportunity)"}. The same customer name gives the same ids: change the customer name for another onboarding.`,
     );
     setOwnCode(false);
     setOwnOpp(false);
@@ -253,6 +263,8 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
   async function fire() {
     if (!built.event) return setMessage(built.error ?? null);
     if (nameTaken) return setMessage(NAME_TAKEN);
+    if (nameCheckFailed) return setMessage(NAME_CHECK_FAILED);
+    if (nameUnsettled) return setMessage(NAME_CHECKING);
     try {
       afterStart(await send.mutateAsync(built.event));
     } catch (error) {
@@ -307,7 +319,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
         change them to use your own.
       </Muted>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
-        <Field label="Opportunity id" hint={opportunityHint}>
+        <Field label="Opportunity id">
           <input
             value={form.opportunityId}
             onChange={(event) => {
@@ -336,7 +348,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
         <Field
           label="Customer name"
           hint="The customer's name, shown as Customer name on the case in the staff app. It must be unique: another customer cannot have the same name (case and spaces ignored)."
-          error={nameTaken ? NAME_TAKEN : null}
+          error={nameTaken ? NAME_TAKEN : nameCheckFailed ? NAME_CHECK_FAILED : null}
         >
           <input
             value={form.customerName}
@@ -345,7 +357,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
             className={inputClass + (nameTaken ? " border-error-text" : "")}
           />
         </Field>
-        <Field label="Customer code">
+        <Field label="Customer code" hint={codeHint}>
           <input
             value={form.customerCode}
             placeholder="made from the customer name"
@@ -443,7 +455,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <ConsoleButton onClick={() => void addSite()}>+ Add a child site</ConsoleButton>
-        <ConsoleButton primary disabled={send.isPending || nameTaken} onClick={() => void fire()}>
+        <ConsoleButton primary disabled={send.isPending || nameBlocked} onClick={() => void fire()}>
           Fire start event
         </ConsoleButton>
         {startType ? <EventTag type={startType} /> : null}

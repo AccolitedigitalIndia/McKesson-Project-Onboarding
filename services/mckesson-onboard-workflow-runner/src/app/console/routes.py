@@ -175,13 +175,14 @@ async def salesforce_id(
 @trusted_service_for(BFF_INTERNAL)
 async def customer_name(
     name: Annotated[str, Query(min_length=1, max_length=200)],
-    code: Annotated[str | None, Query()] = None,
 ) -> CustomerNameCheck:
-    """Whether another customer already has this name. For the start panel, so a duplicate is seen
-    before the event is fired. ``code`` is the tenant code the start would use: a tenant with that
-    code is the customer itself."""
+    """Whether a customer already has this name (case and edge spaces ignored). For the start
+    panel, so a duplicate is seen before the event is fired. Only the bare ``taken`` leaves the
+    tenant, and only for a name: there is no code to probe."""
     name = name.strip()
-    return CustomerNameCheck(name=name, taken=await service.customer_name_taken(name, code))
+    if not name:
+        raise ApiError(422, "name_required", "A customer name is required")
+    return CustomerNameCheck(name=name, taken=await service.customer_name_taken(name))
 
 
 @api.get("/tenant-code", response_model=TenantCodePreview)

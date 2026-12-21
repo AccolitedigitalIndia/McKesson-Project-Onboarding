@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,12 +20,21 @@ _FILE = (
 )
 
 
+class _Conn(str):
+    """A stand-in connection: equal to "conn", and it answers the host of its URL (a local one)."""
+
+    engine = SimpleNamespace(url=SimpleNamespace(host="localhost"))
+
+
 class _Recorder:
     def __init__(self) -> None:
         self.statements: list[str] = []
 
     def execute(self, statement: str) -> None:
         self.statements.append(statement)
+
+    def get_bind(self) -> _Conn:
+        return _Conn("conn")
 
 
 def _load(recorder: _Recorder) -> ModuleType:

@@ -2,7 +2,7 @@
 """Database migration (Alembic), not a test: creates one email + password test user for each staff
 role, all with the same password (only its argon2id hash is written here).
 
-**Runs only in the ``dev`` and ``qa`` environments**, exactly like PWLOGIN_0001/0002 (anything else,
+**Runs only in the ``dev`` and ``qa`` environments, and in ``local`` against a local database host** (loopback, or the Postgres Service of the local kind cluster), exactly like PWLOGIN_0001/0002 (anything else,
 including an unset ``ENVIRONMENT``, does nothing and says so in the log). ``PWLOGIN_SEED=off`` skips it
 (for the test suites, which need an empty database; it can switch seeding off, never on).
 
@@ -41,7 +41,10 @@ down_revision = "TASK_0004"
 branch_labels = None
 depends_on = None
 
-ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")  # local: a developer's own database (same sign-in as dev and QA)
+# local: a developer's own database (same sign-in as dev and QA), and only when the connection goes to
+# a local host: loopback, or the Postgres Service of the local kind cluster (infra/k8s/local).
+ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")
+LOCAL_DATABASE_HOSTS = ("localhost", "127.0.0.1", "::1", "postgres.mckesson.svc.cluster.local")
 
 _log = logging.getLogger("alembic.runtime.migration")
 
@@ -70,10 +73,28 @@ USERS: tuple[tuple[str, str, str, str], ...] = (
 )  # fmt: skip
 
 
-def runs_here(environ: Mapping[str, str] | None = None) -> bool:
-    """True only for ``ENVIRONMENT`` = ``dev`` or ``qa`` (case and spaces ignored)."""
+def runs_here(environ: Mapping[str, str] | None = None, host: str | None = None) -> bool:
+    """True for ``ENVIRONMENT`` = ``dev`` or ``qa``; for ``local`` only with a local database host.
+
+    Case and spaces are ignored. ``host`` is the host of the database connection. It matters only
+    for ``local``, and a missing host (a Unix socket, unknown) counts as not local.
+    """
     env = os.environ if environ is None else environ
-    return (env.get("ENVIRONMENT") or "").strip().lower() in ALLOWED_ENVIRONMENTS
+    name = (env.get("ENVIRONMENT") or "").strip().lower()
+    if name == "local":
+        return (host or "").strip().lower() in LOCAL_DATABASE_HOSTS
+    return name in ALLOWED_ENVIRONMENTS
+
+
+def _host_if_local() -> str | None:
+    """The database host, read only for ``ENVIRONMENT=local`` (the one case that depends on it).
+
+    Never logged or printed: a connection URL carries credentials.
+    """
+    if (os.environ.get("ENVIRONMENT") or "").strip().lower() != "local":
+        return None
+    bind = op.get_bind()
+    return None if bind is None else bind.engine.url.host
 
 
 def provision(
@@ -176,7 +197,7 @@ def remove(
 
 
 def upgrade() -> None:
-    if not runs_here():
+    if not runs_here(host=_host_if_local()):
         _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0004 upgrade does nothing here")
         return
     if (os.environ.get("PWLOGIN_SEED") or "").strip().lower() == "off":
@@ -187,7 +208,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if not runs_here():
+    if not runs_here(host=_host_if_local()):
         _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0004 downgrade does nothing here")
         return
     remove(op.get_bind(), USERS, PASSWORD_HASH)

@@ -4,6 +4,11 @@ import { useConsoleKey, useWorkflows } from "../../lib/wfConsoleApi";
 import { ConsoleButton, Muted, Problem, errorText, inputClass } from "./consoleParts";
 import { WorkflowDetailView } from "./WorkflowDetailView";
 
+/** What the picker shows and searches: the customer name, then the label. */
+function pickText(w: { customer_name?: string | null; label: string }): string {
+  return w.customer_name ? `${w.customer_name} | ${w.label}` : w.label;
+}
+
 /** The onboarding picker, and the chosen one's detail. The choice lives in the page: the Inbox and
  *  Outbox tabs can show only that onboarding. */
 export function WorkflowsTab({
@@ -26,12 +31,16 @@ export function WorkflowsTab({
   // The picker is a search box with its matches listed below it. Nothing is chosen at first; the
   // chosen workflow's label stays in the box. ``query`` is what is being typed (null: not typing).
   const [query, setQuery] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
   const chosen = (items ?? []).find((w) => w.onboarding_id === selectedId);
   const words = (query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (items ?? []).filter((w) =>
-    words.every((word) => w.label.toLowerCase().includes(word)),
+    words.every((word) => pickText(w).toLowerCase().includes(word)),
   );
   const open = words.length > 0;
+  const active = Math.min(activeIndex, Math.max(matches.length - 1, 0));
+  const activeId =
+    open && matches[active] ? `console-pick-opt-${matches[active].onboarding_id}` : undefined;
 
   function choose(id: string) {
     onSelect(id);
@@ -58,7 +67,8 @@ export function WorkflowsTab({
             aria-controls="console-pick-list"
             aria-autocomplete="list"
             autoComplete="off"
-            value={query ?? chosen?.label ?? ""}
+            value={query ?? (chosen ? pickText(chosen) : "")}
+            aria-activedescendant={activeId}
             placeholder={
               list.isPending
                 ? "(loading)"
@@ -66,10 +76,25 @@ export function WorkflowsTab({
                   ? "Type a customer name or opportunity id"
                   : "(no workflows)"
             }
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(0);
+            }}
+            onBlur={() => setQuery(null)}
             onKeyDown={(event) => {
               if (event.key === "Escape") setQuery(null);
-              if (event.key === "Enter" && open && matches[0]) choose(matches[0].onboarding_id);
+              if (event.key === "ArrowDown" && open) {
+                event.preventDefault();
+                setActiveIndex(Math.min(active + 1, matches.length - 1));
+              }
+              if (event.key === "ArrowUp" && open) {
+                event.preventDefault();
+                setActiveIndex(Math.max(active - 1, 0));
+              }
+              if (event.key === "Enter" && open && matches[active]) {
+                event.preventDefault();
+                choose(matches[active].onboarding_id);
+              }
             }}
             className={inputClass + " w-full"}
           />
@@ -82,18 +107,22 @@ export function WorkflowsTab({
               {matches.length === 0 ? (
                 <li className="text-slate-80 px-2 py-1 text-sm">(no workflow matches)</li>
               ) : (
-                matches.map((w) => (
+                matches.map((w, index) => (
                   <li
                     key={w.onboarding_id}
+                    id={`console-pick-opt-${w.onboarding_id}`}
                     role="option"
                     aria-selected={w.onboarding_id === selectedId}
                     onMouseDown={(event) => {
                       event.preventDefault(); // keep the box focused; the choice is made here
                       choose(w.onboarding_id);
                     }}
-                    className="hover:bg-slate-10 cursor-pointer px-2 py-1 text-sm"
+                    className={
+                      "hover:bg-slate-10 cursor-pointer px-2 py-1 text-sm" +
+                      (index === active ? " bg-slate-10" : "")
+                    }
                   >
-                    {w.label}
+                    {pickText(w)}
                   </li>
                 ))
               )}

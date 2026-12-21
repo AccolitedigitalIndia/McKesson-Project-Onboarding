@@ -143,6 +143,23 @@ unchanged: production, stage and an unset `ENVIRONMENT` still refuse the flag at
 the environment that trusts developer-only switches (the in-process login, the runner), so no deployed environment is affected; a deployment with
 `ENVIRONMENT=local` would be a misconfiguration that already opens those other doors.
 
+- **The `local` seed runs only against a local database host.** A developer's `DATABASE_URL` can point at any
+  database, and the revisions create people with shared test passwords and give `portal.admin` and
+  `system.wf_runner` their permissions. So in `local` each of the five revisions also checks the host of its
+  own connection (`runs_here(host=...)`, read from the Alembic bind, never logged): it must be `localhost`,
+  `127.0.0.1`, `::1` or `postgres.mckesson.svc.cluster.local` (the Postgres Service of the local kind cluster, `infra/k8s/local`).
+  Any other host, or none (a Unix socket), makes the revision do nothing and say so in the log. `dev` and `qa` are
+  unchanged (they act whatever the host), and so are production, stage and an unset `ENVIRONMENT` (nothing happens).
+- **An existing local database.** A local database that already ran these revisions before `local` was allowed
+  recorded them as applied no-ops, so it has no `onboard.user_credential` and none of the people. Downgrade to the
+  revision before `PWLOGIN_0001` (`RULE_0001`) and upgrade again, or recreate the database (the `reset-local-db`
+  skill does it). The same applies if a revision was skipped because the host was not local.
+- **The committed hashes are for throwaway local databases only.** The argon2id hashes of the shared test password
+  (`PWLOGIN_0004`) and of the first administrator's answers (`PWLOGIN_0002`) are in the repository, so anyone can
+  recover the passwords. They are valid on a database you can drop, never on a shared one; the host check above is
+  what keeps `local` from writing them into one by mistake. The chart (`_helpers.tpl`) and the CI job
+  "password login refused in prod" refuse `PASSWORD_LOGIN` for every `global.environment` except dev and qa, `local` and `stage` included.
+
 ## 4. Removal
 
 When the Okta limits are lifted: delete `session_login/password_login*.py` and `passwords.py`, the

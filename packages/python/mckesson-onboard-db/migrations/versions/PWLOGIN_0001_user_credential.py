@@ -5,10 +5,10 @@ onboard.user_credential: the password of a user who signs in with an email and a
 details that let the user set that password the first time (date of birth and two security
 questions with their answers).
 
-**Runs only in the ``dev`` and ``qa`` environments.** The revision is part of the one migration
+**Runs only in the ``dev`` and ``qa`` environments, and in ``local`` against a local database host** (loopback, or the Postgres Service of the local kind cluster; a ``local`` run against any other host does nothing). The revision is part of the one migration
 history everywhere (a second head would break ``alembic upgrade head`` and ``alembic check``), but
 ``upgrade()`` and ``downgrade()`` do their work only when the ``ENVIRONMENT`` variable is ``dev`` or
-``qa``. For any other value, including an unset ``ENVIRONMENT`` (which counts as production
+``qa`` (or ``local`` with a local database host). For any other value, including an unset ``ENVIRONMENT`` (which counts as production
 everywhere in this repo), they do nothing and say so in the log: production records the revision
 as applied and the table is never created there.
 
@@ -36,16 +36,37 @@ branch_labels = None
 depends_on = None
 
 # The only environments this revision acts in. Everything else, unset included, is a no-op.
-ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")  # local: a developer's own database (same sign-in as dev and QA)
+# local: a developer's own database (same sign-in as dev and QA), and only when the connection goes to
+# a local host: loopback, or the Postgres Service of the local kind cluster (infra/k8s/local).
+ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")
+LOCAL_DATABASE_HOSTS = ("localhost", "127.0.0.1", "::1", "postgres.mckesson.svc.cluster.local")
 
 # Alembic's own logger: a migration has no application logging setup (ADR-0005 covers services).
 _log = logging.getLogger("alembic.runtime.migration")
 
 
-def runs_here(environ: Mapping[str, str] | None = None) -> bool:
-    """True only for ``ENVIRONMENT`` = ``dev`` or ``qa`` (case and spaces ignored)."""
+def runs_here(environ: Mapping[str, str] | None = None, host: str | None = None) -> bool:
+    """True for ``ENVIRONMENT`` = ``dev`` or ``qa``; for ``local`` only with a local database host.
+
+    Case and spaces are ignored. ``host`` is the host of the database connection. It matters only
+    for ``local``, and a missing host (a Unix socket, unknown) counts as not local.
+    """
     env = os.environ if environ is None else environ
-    return (env.get("ENVIRONMENT") or "").strip().lower() in ALLOWED_ENVIRONMENTS
+    name = (env.get("ENVIRONMENT") or "").strip().lower()
+    if name == "local":
+        return (host or "").strip().lower() in LOCAL_DATABASE_HOSTS
+    return name in ALLOWED_ENVIRONMENTS
+
+
+def _host_if_local() -> str | None:
+    """The database host, read only for ``ENVIRONMENT=local`` (the one case that depends on it).
+
+    Never logged or printed: a connection URL carries credentials.
+    """
+    if (os.environ.get("ENVIRONMENT") or "").strip().lower() != "local":
+        return None
+    bind = op.get_bind()
+    return None if bind is None else bind.engine.url.host
 
 
 _UPGRADE = [
@@ -94,7 +115,7 @@ CREATE TABLE onboard.user_credential (
 
 
 def upgrade() -> None:
-    if not runs_here():
+    if not runs_here(host=_host_if_local()):
         _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0001 upgrade does nothing here")
         return
     for statement in _UPGRADE:
@@ -102,7 +123,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if not runs_here():
+    if not runs_here(host=_host_if_local()):
         _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0001 downgrade does nothing here")
         return
     op.execute("DROP TABLE IF EXISTS onboard.user_credential")  # takes its trigger with it
