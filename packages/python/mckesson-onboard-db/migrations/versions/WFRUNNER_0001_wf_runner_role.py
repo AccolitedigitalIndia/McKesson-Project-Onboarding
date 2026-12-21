@@ -40,7 +40,8 @@ down_revision = "WFE_0009"
 branch_labels = None
 depends_on = None
 
-ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")  # local: a developer's own database (same sign-in as dev and QA)
+# local: a developer's own database (same sign-in as dev and QA)
+ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")
 
 ROLE = "system.wf_runner"
 ROLE_TYPE = "internal"

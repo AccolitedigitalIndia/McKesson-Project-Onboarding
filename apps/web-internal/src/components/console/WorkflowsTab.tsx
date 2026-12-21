@@ -46,7 +46,16 @@ export function WorkflowsTab({
         <input
           type="search"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            setSearch(value);
+            // exactly one workflow matches: it is chosen
+            const typed = value.toLowerCase().split(/\s+/).filter(Boolean);
+            const found = (items ?? []).filter((w) =>
+              typed.every((word) => w.label.toLowerCase().includes(word)),
+            );
+            if (typed.length && found.length === 1) onSelect(found[0]!.onboarding_id);
+          }}
           placeholder="Search workflows"
           aria-label="Search workflows"
           className={inputClass + " w-56"}
@@ -54,6 +63,8 @@ export function WorkflowsTab({
         <select
           id="console-pick"
           value={selectedId}
+          // while searching, the matches are shown as a list, not hidden in a closed dropdown
+          size={words.length ? Math.min(8, shown.length + 1) : undefined}
           onChange={(event) => onSelect(event.target.value)}
           className={inputClass + " min-w-80"}
         >
