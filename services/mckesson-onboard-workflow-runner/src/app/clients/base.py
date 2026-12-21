@@ -17,6 +17,8 @@ SYSTEM_ACTOR = "ffffffff-ffff-ffff-ffff-ffffffffffff"  # who the runner acts as 
 
 # a service answering these says something about the runner's own setup, not about the event
 _OUR_FAULT = frozenset({401, 403, 408, 425, 429})
+# of those (and a 404 with no error code), the ones that say our setup is wrong, not the network
+_MISCONFIGURED = frozenset({401, 403, 404})
 
 
 def _error_code(response: httpx.Response) -> str | None:
@@ -101,7 +103,11 @@ class ServiceClient:
                 route=name,
                 status_code=response.status_code,
             )
-            raise ServiceUnavailable(self.service, f"status {response.status_code}")
+            raise ServiceUnavailable(
+                self.service,
+                f"status {response.status_code}",
+                misconfigured=response.status_code in _MISCONFIGURED,
+            )
         if response.status_code >= 400:
             self._log(name, "refused", response.status_code, started)
             raise to_api_error(response)
