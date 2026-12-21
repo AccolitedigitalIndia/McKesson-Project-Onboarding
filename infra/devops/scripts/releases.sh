@@ -12,6 +12,11 @@
 #                                      create them again from Key Vault's current keys AND values (REFRESH_DRY_RUN=true only
 #                                      prints). Run BEFORE the helm upgrades. Needs NAMESPACE, a kubeconfig, yq and jq.
 #                                      Why: see the mode below
+#   releases.sh <env> repair-synced-secrets
+#                                      a synced env secret that still lacks a key after the releases rolled out (the CSI driver
+#                                      re-creates a deleted secret for a pod that is still running, from what that pod mounted):
+#                                      delete it and restart the deployment, so the new pods create it from the current
+#                                      SecretProviderClass. Nothing when no secret lacks a key. Run before post-check.
 #   releases.sh <env> snapshot         write "<release> <revision>" for every release of the environment that is installed to
 #                                      $SNAPSHOT_FILE (read-only; run before the deploy, it is what `rollback` goes back to)
 #   releases.sh <env> post-check       the deploy works: every deployment rolled out, no pod crash-looping or failing to pull,
@@ -31,7 +36,7 @@
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-  echo "usage: $0 <env> render|services|deploy-extra|refresh-synced-secrets|snapshot|post-check|rollback|temporal-deploy|temporal-check" >&2
+  echo "usage: $0 <env> render|services|deploy-extra|refresh-synced-secrets|repair-synced-secrets|snapshot|post-check|rollback|temporal-deploy|temporal-check" >&2
   exit 2
 fi
 env=$1 mode=$2
@@ -209,6 +214,34 @@ case "$mode" in
         echo "::notice::deleting secret $secret$note: the next pod that mounts it creates it from Key Vault's current values"
         kubectl -n "$NAMESPACE" delete secret "$secret" --wait=true || status=1
       fi
+    done
+    exit $status
+    ;;
+
+  repair-synced-secrets)
+    : "${NAMESPACE:?}"
+    expected=$(mktemp)
+    trap 'rm -f "$expected"' EXIT
+    expected_secret_keys "$expected"
+    status=0
+    for secret in $(cut -d' ' -f1 "$expected" | sort -u); do
+      json=$(kubectl -n "$NAMESPACE" get secret "$secret" -o json 2>/dev/null) || continue
+      have=$(jq -r '(.data // {}) | keys[]' <<<"$json")
+      missing=""
+      while read -r key; do
+        grep -qx -- "$key" <<<"$have" || missing="$missing $key"
+      done < <(grep "^$secret " "$expected" | cut -d' ' -f2)
+      [ -n "$missing" ] || continue
+      deploy=${secret%-env}
+      if ! kubectl -n "$NAMESPACE" get deploy "$deploy" >/dev/null 2>&1; then
+        echo "::warning::synced secret $secret lacks:$missing and there is no deployment $deploy to restart"
+        status=1
+        continue
+      fi
+      echo "::notice::repairing synced secret $secret (it lacks:$missing): deleting it and restarting deploy/$deploy"
+      kubectl -n "$NAMESPACE" delete secret "$secret" --wait=true || status=1
+      kubectl -n "$NAMESPACE" rollout restart "deploy/$deploy" || status=1
+      kubectl -n "$NAMESPACE" rollout status "deploy/$deploy" --timeout=300s || status=1
     done
     exit $status
     ;;
