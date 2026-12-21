@@ -16,18 +16,28 @@ import time
 
 from mckesson_logging import get_logger
 
-from app.repository.intake import IntakeRepository
+from app.identity import current as current_identity
+from app.repository.intake import IntakeRepository, unqualified_pairs
 from app.runtime.inbox import Sessions
 
 log = get_logger(__name__)
 
 
 async def release_cases_of_lost_owners(sessions: Sessions) -> int:
-    """Release every open case whose owner no longer qualifies, in one transaction. Returns how
-    many cases were released."""
+    """Release every open case whose owner no longer qualifies. Returns how many cases were
+    released. Three steps, so that no database session is open while the user-service answers:
+    read the (owner, tenant) pairs, ask the user-service about each, then release the failing
+    pairs in one short transaction."""
     began = time.monotonic()
     async with sessions() as session:
-        released = await IntakeRepository(session).release_unqualified_owners()
+        pairs = await IntakeRepository(session).owner_case_pairs()
+    if not pairs:
+        return 0
+    lost = await unqualified_pairs(current_identity(), pairs)
+    if not lost:
+        return 0
+    async with sessions() as session:
+        released = await IntakeRepository(session).release_owners(lost)
         if not released:
             return 0
         await session.commit()

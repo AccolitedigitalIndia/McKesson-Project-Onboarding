@@ -61,6 +61,27 @@ CallerKind = Literal["system", "super_tenant", "scoped_person"]
 _OPEN_CASE = "status IN ('active', 'on_hold', 'postponed')"
 
 
+async def unqualified_pairs(
+    identity: UserDirectory, pairs: Sequence[tuple[uuid.UUID, uuid.UUID]]
+) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """The (owner, tenant) pairs whose owner may no longer own a case of that tenant: the
+    user-service's staff check, the rule ``assign_owner`` applies, so a case is never given to
+    someone it would at once be taken from. A pair the user-service cannot answer for is kept
+    (no answer is never "no longer qualifies") and the rest are still checked; one summary
+    warning per call counts them, and the next pass asks again."""
+    lost: list[tuple[uuid.UUID, uuid.UUID]] = []
+    unanswered = 0
+    for owner, tenant in pairs:
+        try:
+            if not await identity.is_staff_of_tenant(owner, tenant):
+                lost.append((owner, tenant))
+        except IdentityUnavailable:
+            unanswered += 1
+    if unanswered:
+        log.warning("owner_checks_failed", unanswered=unanswered, checked=len(pairs))
+    return lost
+
+
 @dataclass(frozen=True)
 class Definition:
     uid: uuid.UUID
@@ -655,38 +676,26 @@ class IntakeRepository:
         )
         return previous
 
-    async def release_unqualified_owners(self) -> list[ReleasedCase]:
-        """Take every open case from an owner who no longer may own it (AC8): their access was
-        removed, so the case has no owner and is the Team Lead's. The rule is the one
-        ``assign_owner`` applies (the user-service's staff check), asked once for each owner and
-        tenant pair, so a case is never given to someone it would at once be taken from. If the
-        user-service cannot answer for one owner, that owner's cases are kept and the rest are
-        still checked (the next pass asks again). Returns what was
-        released, by case; a case with a valid owner is left alone, so a second call releases
-        nothing. Does not commit."""
-        pairs = (
-            await self.session.execute(
-                text(
-                    "SELECT DISTINCT owner_user_uid, owning_tenant_uid "
-                    "FROM runtime.onboarding_case "
-                    "WHERE owner_user_uid IS NOT NULL AND owning_tenant_uid IS NOT NULL "
-                    f"AND {_OPEN_CASE}"
-                )
+    async def owner_case_pairs(self) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """The distinct (owner, tenant) pairs of the open cases that have an owner."""
+        found = await self.session.execute(
+            text(
+                "SELECT DISTINCT owner_user_uid, owning_tenant_uid "
+                "FROM runtime.onboarding_case "
+                "WHERE owner_user_uid IS NOT NULL AND owning_tenant_uid IS NOT NULL "
+                f"AND {_OPEN_CASE}"
             )
-        ).all()
+        )
+        return [(r[0], r[1]) for r in found.all()]
+
+    async def release_owners(
+        self, pairs: Sequence[tuple[uuid.UUID, uuid.UUID]]
+    ) -> list[ReleasedCase]:
+        """Take the open cases of each (owner, tenant) pair: they have no owner now, so they are
+        the Team Lead's. A case given to someone else since the pair was read keeps its new owner
+        (the owner is matched again here). Returns what was released, by case. Does not commit."""
         released: list[ReleasedCase] = []
         for owner, tenant in pairs:
-            try:
-                if await self.identity.is_staff_of_tenant(owner, tenant):
-                    continue
-            except IdentityUnavailable:
-                # no answer is never "no longer qualifies": keep this owner's cases, check the rest
-                log.warning(
-                    "owner_check_failed",
-                    owner_user_uid=str(owner),
-                    tenant_uid=str(tenant),
-                )
-                continue
             rows = await self.session.execute(
                 text(
                     "UPDATE runtime.onboarding_case SET owner_user_uid = NULL, "
@@ -698,6 +707,14 @@ class IntakeRepository:
             )
             released.extend(ReleasedCase(r[0], owner, tenant) for r in rows)
         return sorted(released, key=lambda c: c.case_uid)
+
+    async def release_unqualified_owners(self) -> list[ReleasedCase]:
+        """Take every open case from an owner who no longer may own it (AC8), in one session:
+        read the pairs, check them (``unqualified_pairs``), release the ones that fail. The
+        bridge does the same in three steps so that no database session is held open while the
+        user-service answers (``runtime/owner_release.py``). Does not commit."""
+        pairs = await self.owner_case_pairs()
+        return await self.release_owners(await unqualified_pairs(self.identity, pairs))
 
     async def add_external_ref(
         self,

@@ -19,8 +19,10 @@ TENANT = uuid.uuid4()
 class FakeSession:
     def __init__(self) -> None:
         self.commits = 0
+        self.open = False
 
     async def __aenter__(self) -> FakeSession:
+        self.open = True
         return self
 
     async def __aexit__(
@@ -29,7 +31,7 @@ class FakeSession:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        return None
+        self.open = False
 
     async def commit(self) -> None:
         self.commits += 1
@@ -42,10 +44,20 @@ def _released(count: int) -> list[ReleasedCase]:
 def _use(monkeypatch: pytest.MonkeyPatch, released: list[ReleasedCase]) -> FakeSession:
     session = FakeSession()
 
-    async def fake(self: IntakeRepository) -> list[ReleasedCase]:
+    async def pairs(self: IntakeRepository) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        return [(uuid.uuid4(), TENANT)]
+
+    async def lost(identity: Any, found: Any) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        assert not session.open, "a database session is open while the user-service answers"
+        return list(found)
+
+    async def release(self: IntakeRepository, found: Any) -> list[ReleasedCase]:
         return released
 
-    monkeypatch.setattr(IntakeRepository, "release_unqualified_owners", fake)
+    monkeypatch.setattr(IntakeRepository, "owner_case_pairs", pairs)
+    monkeypatch.setattr(IntakeRepository, "release_owners", release)
+    monkeypatch.setattr("app.runtime.owner_release.unqualified_pairs", lost)
+    monkeypatch.setattr("app.runtime.owner_release.current_identity", lambda: None)
     return session
 
 
@@ -88,6 +100,25 @@ async def test_nothing_released_commits_nothing_and_logs_no_info_event(
     assert [e for e in logs if e["log_level"] == "info"] == []
 
 
+async def test_one_summary_warning_counts_the_owners_the_user_service_failed_for() -> None:
+    from app.identity import IdentityUnavailable
+    from app.repository.intake import unqualified_pairs
+
+    keep, gone, down = (uuid.uuid4(), TENANT), (uuid.uuid4(), TENANT), (uuid.uuid4(), TENANT)
+
+    class Identity:
+        async def is_staff_of_tenant(self, user: uuid.UUID, tenant: uuid.UUID) -> bool:
+            if user == down[0]:
+                raise IdentityUnavailable("down", transient=False)
+            return user == keep[0]
+
+    with structlog.testing.capture_logs() as logs:
+        lost = await unqualified_pairs(Identity(), [keep, gone, down])  # type: ignore[arg-type]
+    assert lost == [gone]
+    warnings = [e for e in logs if e["event"] == "owner_checks_failed"]
+    assert len(warnings) == 1 and warnings[0]["unanswered"] == 1 and warnings[0]["checked"] == 3
+
+
 # ------------------------------------------------ the bridge runs the release on its own
 class _Signal:
     """Stands in for ``InboxSignal``: each wait is one pass; the bridge stops after ``passes``."""
@@ -102,7 +133,12 @@ class _Signal:
 
 
 async def _bridge_passes(
-    monkeypatch: pytest.MonkeyPatch, *, passes: int = 1, wake: Any = None, release: Any = None
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    passes: int = 1,
+    wake: Any = None,
+    release: Any = None,
+    release_every: float = 0,
 ) -> tuple[list[str], dict[str, int]]:
     """Run ``run_bridge`` for ``passes`` passes with the steps replaced; return the events it
     logged and how often each step ran."""
@@ -134,6 +170,7 @@ async def _bridge_passes(
                 None,  # type: ignore[arg-type]
                 fallback_seconds=0.01,
                 stop=stop,
+                release_every_seconds=release_every,
             ),
             timeout=5,
         )
@@ -143,6 +180,13 @@ async def _bridge_passes(
 async def test_each_bridge_pass_runs_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     _, calls = await _bridge_passes(monkeypatch, passes=3)
     assert calls == {"wake": 3, "release": 3}
+
+
+async def test_the_release_runs_at_its_own_interval_not_on_every_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, calls = await _bridge_passes(monkeypatch, passes=3, release_every=3600)
+    assert calls == {"wake": 3, "release": 1}  # the first pass only
 
 
 async def test_a_failing_wake_does_not_stop_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
