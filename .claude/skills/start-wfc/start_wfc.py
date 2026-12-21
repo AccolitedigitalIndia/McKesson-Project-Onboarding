@@ -141,6 +141,11 @@ def main() -> None:
         ok = wait_for(name, port, path, wait)
         report.append((name, port, "up" if ok else "NOT UP, see logs/wfc-" + name + ".log"))
 
+    # 0. The mock administrator needs a database row and permissions, or the console answers 403 (see the script)
+    subprocess.run(
+        [poetry, "run", "python", str(Path(__file__).with_name("seed_wfc_admin.py"))], check=True, env=base, cwd=RUNNER
+    )  # the runner's environment has asyncpg
+
     # 1. Temporal (workflows run on it)
     exe = temporal_exe()
     if exe:
@@ -177,10 +182,15 @@ def main() -> None:
         report.append(("runner", 8004, "already running (left alone)"))
     else:
         print("starting runner on 8004 ...")
-        subprocess.run(
-            ["powershell", "-NoProfile", "-File", str(RUNNER / "scripts" / "dev-start.ps1")],
-            cwd=RUNNER, env=base, check=False,
-        )
+        # Output to a file, not this script's pipe: the worker dev-start.ps1 leaves running would hold the pipe
+        # open, and whoever reads this script's output would wait for it forever.
+        LOGS.mkdir(exist_ok=True)
+        with open(LOGS / "wfc-runner-start.log", "wb") as start_log:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-File", str(RUNNER / "scripts" / "dev-start.ps1")],
+                cwd=RUNNER, env=base, check=False, stdin=subprocess.DEVNULL,
+                stdout=start_log, stderr=subprocess.STDOUT,
+            )
         started["runner"] = 0
         PIDS.write_text(json.dumps(started))
         report.append(("runner", 8004, "up" if answers(8004, "/ready") else "NOT UP, see logs/worker-dev.log"))

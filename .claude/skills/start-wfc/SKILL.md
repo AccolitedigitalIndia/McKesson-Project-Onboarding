@@ -24,6 +24,8 @@ It starts, in order, each only if its port is free (a port already in use is rep
 | bff-internal | 8001 | `SIGNIN_GATEWAY=mock`, `SESSION_BACKEND=memory`, `WF_RUNNER_UI=true`; its `.env` is not edited, the process environment overrides it |
 | web-internal | 5174 | Vite |
 
+Before the first start it also seeds the mock administrator in the database (see Rules).
+
 Then sign in at `http://localhost:5174/auth/login?login_hint=admin@mckesson.example` and open `http://localhost:5174/internal/admin/console`.
 
 ## Rules
@@ -32,5 +34,7 @@ Then sign in at `http://localhost:5174/auth/login?login_hint=admin@mckesson.exam
 - Logs: `logs/wfc-<service>.log` (runner: `logs/worker-dev.log`), git-ignored. The process ids it started are in `logs/wfc-pids.json`; `--stop` ends only those.
 - Stop only what you started. Do not run it twice at once.
 - For a clean database run the `reset-local-db` skill first (and stop the services before it).
-- The mock sign-in users live in memory in bff-internal: the console works for them, but the configurator pages ask user-service for `configurator.access` in the database, where a mock user has no row, so those can answer 403 locally.
+- The mock sign-in keeps its people in bff-internal's memory, but the runner and the configurator ask user-service (the database) what a person may do, and a local database has no such row and no role-permission mappings (those migrations run in dev and QA only). So the script first runs `seed_wfc_admin.py`, which idempotently makes the mock `admin@mckesson.example` an active internal user with role `portal.admin` and maps `roles.manage` and `configurator.access` to it (local host only). Without it every `/wfr/**` call is a 403.
+- Only `admin@mckesson.example` is seeded. Another mock user needs its own row and role the same way.
+- If the runner dies with `ModuleNotFoundError` (for example `integration_core`), its virtualenv is stale: `poetry install` in `services/mckesson-onboard-workflow-runner`, then run the skill again.
 - Lookups, document scan and check, invitations and most rules are simulated by the runner locally; say so, never present a mock result as real.
