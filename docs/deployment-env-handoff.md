@@ -26,7 +26,7 @@ Non-secret, in the values file under `bffCustomer.config`:
 | Variable | Value in a deployed environment | Who supplies it |
 |---|---|---|
 | `LOG_FORMAT` / `SERVICE_NAME` | `json` / `bff-customer` | fixed |
-| `TRUSTED_PROXY_COUNT` | `"1"` (one ingress in front) | DevOps confirms |
+| `TRUSTED_PROXY_COUNT` | `"1"` (one ingress in front today; raise to `"2"` when Front Door ships, `40-edge` in `infra/terraform/README.md`). Too low: every client shares the proxy's address; too high: a caller can pick its logged address. A service behind no ingress logs the calling pod as `client_ip` | DevOps confirms (not yet confirmed) |
 | `CORS_ORIGINS` | `https://<web host>` | DevOps (hostname) |
 | `WEB_APP_URL` | `https://<web host>`. Used in the invite email link | DevOps |
 | `WEB_ORIGIN` | `https://<web host>`. Browser origin for the CSRF check | DevOps |

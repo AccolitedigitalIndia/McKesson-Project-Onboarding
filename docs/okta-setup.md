@@ -129,6 +129,10 @@ Staff never use the customer password and code screens.
    outside that list, so an anonymous caller cannot learn that an address is a staff member's. When
    the customer sign-in finishes, an internal user is refused whatever the mode (`staff_identity`),
    so a staff member on an unlisted domain never gets a customer session.
+   Known limit: a customer contact whose address is on a listed staff domain gets the customer
+   sign-in, while an unknown or staff address on that domain goes to the staff app, so in generic
+   mode those contacts can be told apart from other addresses (sign-in start and recovery start
+   alike). A follow-up ticket covers it (PR 120).
 2. The browser goes to the staff app's `/auth/login?login_hint=<email>` (bff-internal).
 3. bff-internal starts the Okta authorization code flow (PKCE, state, nonce)
    against the **workforce app**, forwarding `login_hint`. (In production the workforce
@@ -190,8 +194,9 @@ only matters for a Bearer-token caller of bff-customer, never for a staff cookie
 - `GET /auth/session` returns the seconds left and does **not** count as activity.
   `POST /auth/session/extend` (same-origin) does count.
 - While the user is active, the web app extends the session at most once a minute.
-- `SESSION_WARNING_SECONDS` (default 300) before the idle timeout, the 1.9a warning
-  shows a countdown. Activity alone no longer extends the session; the user must choose
+- `SESSION_WARNING_SECONDS` before the idle timeout, the 1.9a warning shows a countdown. Unset, it
+  is a fifth of the idle timeout, at most 300: 60 s with the db backend's 300 s idle timeout, and
+  300 s with the in-memory login's 1800 s (`SESSION_IDLE_SECONDS`). Activity alone no longer extends the session; the user must choose
   "Stay logged in".
 - At zero the session is ended and the user lands on 1.9b "You've been signed out"
   (in the customer app, for both apps).
@@ -390,7 +395,7 @@ Phase 2 additions:
 | bff-customer | `STAFF_EMAIL_DOMAINS`, `STAFF_SIGNIN_URL`                               | Staff domain discovery; off unless both are set (TBC domains)            |
 | bff-internal | `STAFF_PENDING_URL`                                                     | No longer used: a sign-in with no role is a plain refusal with a reference                 |
 | bff-internal | `LOGIN_FAILURE_URL`                                                     | 1.10 lives in the customer app: `<customer app>/login/error?who=staff`   |
-| both BFFs    | `SESSION_WARNING_SECONDS`                                               | 1.9a lead time (default 300)                                             |
+| both BFFs    | `SESSION_WARNING_SECONDS`                                               | 1.9a lead time (a fifth of idle, max 300)                                         |
 | bff-internal | `SIGNIN_GATEWAY=mock`, `CUSTOMER_SIGNIN_URL`                            | LOCAL DEV ONLY mock McKesson sign-in                                     |
 | web-internal | `VITE_CUSTOMER_APP_URL`, `VITE_IT_SUPPORT_URL`, `VITE_REQUEST_ROLE_URL` | Links (TBC; contact links default to mckesson.com/contact-us)            |
 
