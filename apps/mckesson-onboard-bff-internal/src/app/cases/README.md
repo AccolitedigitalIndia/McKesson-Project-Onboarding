@@ -3,9 +3,14 @@
 Author: Mehzabeen Malik
 
 The My Queue dashboards read onboarding cases through one seam, `CaseSource` (`source.py`). Today
-the only implementation is `MockCaseSource` (`mock_source.py`, the fixture `mock_cases.json`, held
-in memory). When the case/workflow service or the Salesforce sync is ready, it implements the same
-Protocol and nothing else changes.
+there are two: `MockCaseSource` (`mock_source.py`, the fixture `mock_cases.json`, held in memory)
+and `DbCaseSource` (`db_source.py`, the database, selected with `CASE_SOURCE=db`, as in dev and QA).
+Both implement the same Protocol. `cases(scope)` takes the caller's tenant scope and returns only
+the cases that scope allows; the other methods take a case id and trust that the caller found the
+case through that list first. On this branch the database source opens the Case Details page from
+the queue row, shows no tasks and refuses every action with `not_supported` (the routes answer 501);
+the mock source does the whole page. An action route's refusal is one mapping: a changed state 409,
+a refusal of who (`not_your_case`) 403, `not_supported` 501, the engine's own 422.
 
 ## What is real and what is mock
 

@@ -14,6 +14,7 @@ from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SES_TENANT_UID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from structlog.testing import capture_logs
+from testing.scope import EVERYTHING
 
 PS = str(PROVIDER_SOLUTIONS_TENANT_UID)
 SES = str(SES_TENANT_UID)
@@ -153,7 +154,7 @@ async def test_assign_sets_the_owner(world: dict[str, str]) -> None:
     source = DbCaseSource()
     case = await source.assign_owner(IDS["live"], world["alice"], actor_id=world["lead"])
     assert case.owner_id == world["alice"]
-    [stored] = [c for c in await source.cases() if c.id == IDS["live"]]
+    [stored] = [c for c in await source.cases(EVERYTHING) if c.id == IDS["live"]]
     assert stored.owner_id == world["alice"]
 
 
@@ -221,9 +222,21 @@ async def test_staff_are_offered_in_every_tenant_where_they_are_specialists(
 
 
 async def test_the_rep_is_the_creator_only_when_a_sales_ae(world: dict[str, str]) -> None:
-    cases = {c.id: c for c in await DbCaseSource().cases()}
+    cases = {c.id: c for c in await DbCaseSource().cases(EVERYTHING)}
     assert cases[IDS["live"]].sales_rep_id == world["rep"]
     assert cases[IDS["system"]].sales_rep_id is None
     # The rep is a Sales AE of Provider Solutions, not of SES, which owns this case.
     assert cases[IDS["ses_case"]].sales_rep_id is None
     assert IDS["trashed"] not in cases
+
+
+async def test_the_list_holds_only_the_cases_of_the_scope(world: dict[str, str]) -> None:
+    from mckesson_db.access import tenant_scope
+
+    source = DbCaseSource()
+    ps = {c.id for c in await source.cases(tenant_scope([PROVIDER_SOLUTIONS_TENANT_UID]))}
+    assert IDS["live"] in ps and IDS["ses_case"] not in ps
+    ses = {c.id for c in await source.cases(tenant_scope([SES_TENANT_UID]))}
+    assert ses == {IDS["ses_case"]}
+    assert await source.cases(tenant_scope([])) == [], "no tenants means nothing"
+    assert IDS["ses_case"] in {c.id for c in await source.cases(EVERYTHING)}
