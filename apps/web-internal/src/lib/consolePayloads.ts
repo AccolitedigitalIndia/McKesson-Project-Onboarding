@@ -226,12 +226,21 @@ export function opportunityIdFromName(name: string): string {
   return nameWords(name).slice(0, 200);
 }
 
-/** The contact email the start form makes from a customer name: contact@ and the name's words as
- * a host name under example.com (contact@mother-mary-ka01.example.com), a domain that is never
- * delivered to and that the user service accepts. Empty for a name with no letter or digit. */
+/** The contact email the start form makes from a customer name: contact@ and the name's initials
+ * at accolite.com. A word in capitals ("KA") and a number are kept whole, any other word gives its
+ * first letter ("Mother Mary KA 01" is contact@mmka01.accolite.com). Empty for a name with no
+ * letter or digit. */
 export function contactEmailFromName(name: string): string {
-  const label = nameWords(name).toLowerCase().replace(/_/g, "-").slice(0, 63).replace(/-+$/g, "");
-  return label ? `contact@${label}.example.com` : "";
+  const initials = name
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((word) =>
+      /^[0-9]+$/.test(word) || (word.length > 1 && word === word.toUpperCase()) ? word : word[0],
+    )
+    .join("")
+    .toLowerCase()
+    .slice(0, 40);
+  return initials ? `contact@${initials}.accolite.com` : "";
 }
 
 /** The customer code the start form makes from a customer name: C_ and the name's words

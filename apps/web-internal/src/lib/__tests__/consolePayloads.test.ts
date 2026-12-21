@@ -224,8 +224,8 @@ describe("salesforceIdFromName", () => {
 });
 
 describe("contactEmailFromName", () => {
-  it("is contact@ and the words of the name under example.com", () => {
-    expect(contactEmailFromName("Mother Mary KA 01")).toBe("contact@mother-mary-ka01.example.com");
+  it("is contact@ and the initials of the name at accolite.com", () => {
+    expect(contactEmailFromName("Mother Mary KA 01")).toBe("contact@mmka01.accolite.com");
     expect(contactEmailFromName("???")).toBe("");
   });
 });

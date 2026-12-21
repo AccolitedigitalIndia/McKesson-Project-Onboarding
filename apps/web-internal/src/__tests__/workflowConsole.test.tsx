@@ -507,7 +507,7 @@ describe("the Start tab", () => {
       event_type: "salesforce.opportunity.secure_voc",
       customer_type: "independent_pharmacy",
       tenant: { name: "Patel Ophthalmology" },
-      contact: { email: "contact@patel-ophthalmology.example.com" },
+      contact: { email: "contact@po.accolite.com" },
       identifiers: { npi: "1234567893" },
       accounts: [],
     });
