@@ -116,7 +116,9 @@ Guards every case route shares (`tests/test_case_guards.py`):
   Start Onboarding and "Start onboarding" answers that task with its release (a case with no known
   rep is every Sales AE's of its tenant; after the release the releaser keeps it in Active). The
   settle-difference and change-setting actions of the review are still `not_supported`. The
-  invitation is answered by the system in dev and QA (`INVITATION_AUTO_APPROVE` on the runner).
+  invitation is answered by the system on a laptop (`dev-start.ps1` sets `INVITATION_AUTO_APPROVE`
+  on the runner). Deployed dev and QA still raise the human invitation task: set the flag in their
+  runner values to change that (it is refused outside local, dev and QA).
 - **Nothing a person writes is logged.** Notes, reasons and values never reach a log line,
   taken or refused.
 - **One copy of each rule.** `rules.py` owns "closed case" (`is_closed`), the Onboarding roles,

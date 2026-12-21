@@ -140,13 +140,25 @@ class RunnerTasks:
             raise _unavailable(503, "The workflow service is unavailable")
         return response
 
+    @staticmethod
+    def _no_tasks(route: str, response: httpx.Response) -> list[TaskRecord]:
+        """A read the runner refuses (no permission there, a scope it does not know) shows no
+        tasks: the queue and the case page still open. Only an answer is refused out loud."""
+        log.warning(
+            "upstream_read_refused",
+            target="workflow_runner",
+            route=route,
+            status=response.status_code,
+        )
+        return []
+
     async def open_tasks(self, who: Acting) -> list[TaskRecord]:
         """Every open task the person may see (the runner applies their roles and tenants)."""
         response = await self._send(
             who, "GET", "/tasks", route="tasks.list", params={"status": "open"}
         )
         if response.status_code != 200:
-            raise CaseActionRefusedError(_error_code(response))
+            return self._no_tasks("tasks.list", response)
         return [to_task_record(t) for t in response.json()]
 
     async def tasks_of(self, who: Acting, case_id: str, *, status: str | None) -> list[TaskRecord]:
@@ -156,7 +168,7 @@ class RunnerTasks:
             params["status"] = status
         response = await self._send(who, "GET", "/tasks", route="tasks.list", params=params)
         if response.status_code != 200:
-            raise CaseActionRefusedError(_error_code(response))
+            return self._no_tasks("tasks.list", response)
         return sorted((to_task_record(t) for t in response.json()), key=lambda t: t.created_at)
 
     async def answer(

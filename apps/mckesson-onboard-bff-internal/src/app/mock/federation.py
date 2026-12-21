@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import secrets
 
+from app.db.engine import get_sessionmaker, is_db_enabled
 from app.mock import users as mock_staff
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
@@ -23,7 +24,9 @@ from auth_core.session_login import (
 from auth_core.session_login.deps import SettingsDep
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from mckesson_db.constants import UserType
 from mckesson_logging import get_logger
+from session_login import identity_rows
 
 log = get_logger(__name__)
 
@@ -33,6 +36,17 @@ _DEFAULT_CUSTOMER_SIGNIN_URL = "http://localhost:5173/login"
 
 def _with_ref(url: str, reference: str) -> str:
     return f"{url}{'&' if '?' in url else '?'}ref={reference}"
+
+
+async def _active_staff_row(email: str) -> bool:
+    """LOCAL ONLY: whether exactly one active internal `onboard.user` row has this email, so a
+    staff member provisioned in the local database can sign in without a mock entry."""
+    if not is_db_enabled():
+        return False
+    uids = await identity_rows.user_uids_by_email(
+        get_sessionmaker(), email, UserType.INTERNAL.value
+    )
+    return len(uids) == 1
 
 
 def build_mock_federation_router() -> APIRouter:
@@ -48,23 +62,33 @@ def build_mock_federation_router() -> APIRouter:
             signin = os.getenv("CUSTOMER_SIGNIN_URL") or _DEFAULT_CUSTOMER_SIGNIN_URL
             return RedirectResponse(signin, status_code=302)
 
-        person = mock_staff.identity(login_hint)
-        if person is None:
+        email = login_hint.strip().lower()
+        person = mock_staff.identity(email)
+        if person is None and await _active_staff_row(email):
+            # A staff member from the local database: the session backend reads their roles
+            # (and refuses one with none), as it does for a real sign-in.
+            sub = f"staff-{email.split('@')[0]}"
+            name = email.split("@")[0]
+            role_count = -1  # unknown here; the backend reads them from the database
+        elif person is None:
             reference = new_reference()
             # The reference is what the user quotes to support; never the email.
             log.warning("login_failed", reason="unknown_mock_staff", reference=reference)
             return RedirectResponse(_with_ref(settings.failure_url, reference), status_code=302)
-        if person.is_staff and not person.roles:
+        elif person.is_staff and not person.roles:
             # As the real staff sign-in: no role, no session (STAFF_PENDING_URL).
             log.info("login_refused", reason="no_role", idp_user_id=person.sub, gateway="mock")
             return RedirectResponse(settings.pending_url, status_code=302)
+        else:
+            sub, name, email = person.sub, person.name, person.email
+            role_count = len(person.roles)
 
         backend = request.app.state.session_login.backend
         claims: dict[str, object] = {
-            "sub": person.sub,
-            "uid": person.sub,
-            "email": person.email,
-            "name": person.name,
+            "sub": sub,
+            "uid": sub,
+            "email": email,
+            "name": name,
             "groups": [],
         }
         tokens = TokenSet(
@@ -81,9 +105,7 @@ def build_mock_federation_router() -> APIRouter:
             log.warning("login_failed", reason=str(e), reference=reference, gateway="mock")
             return RedirectResponse(_with_ref(settings.failure_url, reference), status_code=302)
         # Same event as the real Okta login (auth_core), with the identity id only (no email).
-        log.info(
-            "staff_login", idp_user_id=person.sub, gateway="mock", role_count=len(person.roles)
-        )
+        log.info("staff_login", idp_user_id=sub, gateway="mock", role_count=role_count)
         response = RedirectResponse(settings.post_login_url, status_code=302)
         set_session_cookie(response, settings, session_id, max_age=backend.cookie_max_age())
         return response

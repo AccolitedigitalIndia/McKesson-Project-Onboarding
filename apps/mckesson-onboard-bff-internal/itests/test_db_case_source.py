@@ -248,6 +248,7 @@ async def _review_task(
     outcome: str | None = None,
     completed_by: str | None = None,
     event: str = "command_center.case.released",
+    answer: str = "release",
 ) -> None:
     async with engine.begin() as c:
         await c.execute(
@@ -268,7 +269,12 @@ async def _review_task(
                 "role": SALES_REP_GROUP,
                 "outcome": outcome,
                 "completed_by": completed_by,
-                "answers": json.dumps([{"status": "release", "label": "Release", "event": event}]),
+                "answers": json.dumps(
+                    [
+                        {"status": answer, "label": "Release", "event": event},
+                        {"status": "cancel", "label": "Cancel"},
+                    ]
+                ),
             },
         )
 
@@ -407,3 +413,27 @@ async def test_a_case_that_is_not_awaiting_review_has_no_review_data(
 ) -> None:
     await _value(engine, IDS["system"], world["lead"], "legal", "sales", value_text="Acme")
     assert (await DbCaseSource().case_extras(IDS["system"])).release is None
+
+
+async def test_the_release_is_found_by_its_event_whatever_the_answer_is_named(
+    engine: AsyncEngine, world: dict[str, str], review_rows: None
+) -> None:
+    await _review_task(
+        engine,
+        IDS["system"],
+        world["lead"],
+        status="done",
+        outcome="released",
+        completed_by=world["rep"],
+        answer="released",
+    )
+    [case] = [c for c in await DbCaseSource().cases() if c.id == IDS["system"]]
+    assert case.sales_rep_id == world["rep"]
+
+
+async def test_a_similar_event_name_does_not_await_a_release(
+    engine: AsyncEngine, world: dict[str, str], review_rows: None
+) -> None:
+    await _review_task(engine, IDS["live"], world["lead"], event="command_center.case.released_x")
+    [case] = [c for c in await DbCaseSource().cases() if c.id == IDS["live"]]
+    assert not case.awaiting_sales_review

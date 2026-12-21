@@ -157,3 +157,12 @@ async def test_a_runner_that_is_not_configured_is_a_503(monkeypatch: pytest.Monk
     with pytest.raises(HTTPException) as raised:
         await RunnerTasks().open_tasks(WHO)
     assert raised.value.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 404, 422])
+async def test_a_read_the_runner_refuses_shows_no_tasks_instead_of_failing(status: int) -> None:
+    """The queue and the case page ask on every load: a refused read is "no tasks"."""
+    client = _client(httpx.MockTransport(lambda r: httpx.Response(status, json={"detail": "x"})))
+    assert await client.open_tasks(WHO) == []
+    assert await client.tasks_of(WHO, CASE, status="open") == []

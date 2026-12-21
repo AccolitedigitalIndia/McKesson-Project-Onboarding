@@ -46,7 +46,7 @@ from shared_api import (
     WaitingOnParty,
     WorkFunction,
 )
-from sqlalchemy import Select, Text, cast, func, select, text, update
+from sqlalchemy import Select, func, literal_column, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = get_logger(__name__)
@@ -176,7 +176,12 @@ _AWAITING_SALES_REVIEW = (
         Task.onboarding_case_uid == OnboardingCase.uid,
         Task.for_role == SALES_REP_GROUP,
         Task.status.in_(_OPEN_TASK),
-        cast(Task.answers, Text).like(f"%{RELEASE_EVENT}%"),
+        # an answer of the task raises the release event (the JSON's structure, not its text)
+        func.jsonb_path_exists(
+            Task.answers,
+            literal_column("'$[*] ? (@.event == $e)'::jsonpath"),
+            func.jsonb_build_object("e", RELEASE_EVENT),
+        ),
     )
     .correlate(OnboardingCase)
     .exists()
@@ -190,7 +195,13 @@ _RELEASED_BY = (
         Task.onboarding_case_uid == OnboardingCase.uid,
         Task.for_role == SALES_REP_GROUP,
         Task.status == "done",
-        Task.outcome == "release",
+        # the person chose the answer that raises the release event, whatever the workflow
+        # names that answer
+        func.jsonb_path_exists(
+            Task.answers,
+            literal_column("'$[*] ? (@.event == $e && @.status == $o)'::jsonpath"),
+            func.jsonb_build_object("e", RELEASE_EVENT, "o", Task.outcome),
+        ),
     )
     .correlate(OnboardingCase)
     .order_by(Task.completed_at.desc())
