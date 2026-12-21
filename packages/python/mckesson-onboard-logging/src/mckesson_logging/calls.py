@@ -44,42 +44,42 @@ def timed_call(
     - success: INFO, ``outcome=success``.
     - failure and ``will_retry``: WARNING, ``outcome=retry`` (processing can carry on).
     - failure, no retry left: ERROR, ``outcome=failure`` with the exception (it cannot go further).
+    - cancelled (``asyncio.CancelledError`` and other non-``Exception`` errors, not
+      ``KeyboardInterrupt``/``SystemExit``): WARNING, ``outcome=failure``, ``error_type``.
+
+    The helper's own keys (``outcome``, ``duration_ms``, ``error_type``, ``category``,
+    ``retry_count``, ``target_system``, ``exc_info``) win over the same names in ``extra``.
     """
     extra: dict[str, object] = dict(fields)
     started = time.monotonic()
-    common: dict[str, Any] = {
-        "category": Category.INTEGRATION,
-        "target_system": target_system,
-        "retry_count": retry_count,
-    }
+
+    def write(level: str, **own: Any) -> None:
+        # One dict, the helper's keys last: a caller's ``outcome`` or ``retry_count`` in ``fields``
+        # or in ``extra`` cannot clash with them (a clash would be a TypeError that hides the real
+        # exception), it is overridden.
+        entry = {
+            **extra,
+            "category": Category.INTEGRATION,
+            "target_system": target_system,
+            "retry_count": retry_count,
+            "duration_ms": round((time.monotonic() - started) * 1000, 2),
+            **own,
+        }
+        if "event" in entry:  # the log call takes the event positionally; keep the value
+            entry["call_event"] = entry.pop("event")
+        getattr(logger, level)(event, **entry)
+
     try:
         yield extra
     except Exception as exc:
-        duration_ms = round((time.monotonic() - started) * 1000, 2)
         if will_retry:
-            logger.warning(
-                event,
-                outcome=Outcome.RETRY,
-                error_type=type(exc).__name__,
-                duration_ms=duration_ms,
-                **common,
-                **extra,
-            )
+            write("warning", outcome=Outcome.RETRY, error_type=type(exc).__name__)
         else:
-            logger.error(
-                event,
-                outcome=Outcome.FAILURE,
-                error_type=type(exc).__name__,
-                duration_ms=duration_ms,
-                exc_info=True,
-                **common,
-                **extra,
-            )
+            write("error", outcome=Outcome.FAILURE, error_type=type(exc).__name__, exc_info=True)
         raise
-    logger.info(
-        event,
-        outcome=Outcome.SUCCESS,
-        duration_ms=round((time.monotonic() - started) * 1000, 2),
-        **common,
-        **extra,
-    )
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as exc:  # a cancelled call (asyncio.CancelledError): leave a line
+        write("warning", outcome=Outcome.FAILURE, error_type=type(exc).__name__)
+        raise
+    write("info", outcome=Outcome.SUCCESS)

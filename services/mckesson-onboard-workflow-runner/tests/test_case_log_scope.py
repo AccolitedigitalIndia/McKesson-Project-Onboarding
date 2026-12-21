@@ -53,6 +53,31 @@ def _bound() -> object:
     return structlog.contextvars.get_contextvars().get("onboarding_id")
 
 
+def _bound_tenant() -> object:
+    return structlog.contextvars.get_contextvars().get("tenant_id")
+
+
+class _Log:
+    """A logger that records what was bound at the moment each line was written."""
+
+    def __init__(self) -> None:
+        self.lines: list[tuple[str, str, object, object]] = []
+
+    def _write(self, level: str, event: str) -> None:
+        self.lines.append((level, event, _bound(), _bound_tenant()))
+
+    def info(self, event: str, **_fields: Any) -> None:
+        self._write("info", event)
+
+    def warning(self, event: str, **_fields: Any) -> None:
+        self._write("warning", event)
+
+    def error(self, event: str, **_fields: Any) -> None:
+        self._write("error", event)
+
+    exception = error
+
+
 async def test_the_inbox_binds_the_case_while_it_evaluates_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -75,6 +100,8 @@ async def test_the_inbox_binds_the_case_while_it_evaluates_it(
     monkeypatch.setattr(inbox, "unfinished", unfinished)
     monkeypatch.setattr(inbox, "notify_pending", notify_pending)
     seen: list[object] = []
+    fake_log = _Log()
+    monkeypatch.setattr(inbox, "log", fake_log)
 
     async def handler(_session: Any, _case: uuid.UUID, _events: list[Any]) -> None:
         seen.append(_bound())
@@ -85,6 +112,9 @@ async def test_the_inbox_binds_the_case_while_it_evaluates_it(
     assert result.cases == 1
     assert seen == [str(CASE)]  # bound while the handler ran
     assert _bound() is None  # and not left behind
+    # the evaluated line is written inside the scope too; no tenant is bound in the inbox (the
+    # claim and the pending events carry none, and a query only for the log is not worth it)
+    assert fake_log.lines == [("info", "onboarding_evaluated", str(CASE), None)]
 
 
 async def test_the_scheduler_binds_the_case_while_it_raises_the_event(
@@ -96,11 +126,72 @@ async def test_the_scheduler_binds_the_case_while_it_raises_the_event(
         seen.append(_bound())
 
     monkeypatch.setattr(scheduled, "_raise", raise_event)
-    due = (uuid.uuid4(), CASE, "workflow.timer.s02_reminder.due", "dedupe-1")
+    fake_log = _Log()
+    monkeypatch.setattr(scheduled, "log", fake_log)
+    tenant = uuid.uuid4()
+    due = (uuid.uuid4(), CASE, "workflow.timer.s02_reminder.due", "dedupe-1", tenant)
     session = _Session([due])  # the due query finds one row, then nothing
 
     delivered = await scheduled.deliver_due(_sessions(session), SimpleNamespace())  # type: ignore[arg-type]
 
     assert delivered == 1
     assert seen == [str(CASE)]
-    assert _bound() is None
+    # the success line is written inside the scope: the case and the tenant are bound
+    assert fake_log.lines == [
+        ("info", "scheduled_event_delivered", str(CASE), str(tenant)),
+    ]
+    assert _bound() is None and _bound_tenant() is None
+
+
+async def test_the_scheduler_failure_line_carries_the_case_and_the_tenant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def raise_event(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("boom")
+
+    async def set_aside(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(scheduled, "_raise", raise_event)
+    monkeypatch.setattr(scheduled, "_set_aside", set_aside)
+    fake_log = _Log()
+    monkeypatch.setattr(scheduled, "log", fake_log)
+    tenant = uuid.uuid4()
+    uid = uuid.uuid4()
+    due = (uid, CASE, "workflow.timer.s02_reminder.due", "dedupe-1", tenant)
+    session = _Session([due, None])
+
+    delivered = await scheduled.deliver_due(_sessions(session), SimpleNamespace())  # type: ignore[arg-type]
+
+    assert delivered == 0
+    assert fake_log.lines == [("error", "scheduled_event_failed", str(CASE), str(tenant))]
+
+
+@pytest.mark.parametrize(("gave_up", "level"), [(0, "warning"), (2, "error")])
+async def test_the_inbox_failure_is_a_warning_while_it_will_be_retried_and_an_error_after(
+    monkeypatch: pytest.MonkeyPatch, gave_up: int, level: str
+) -> None:
+    claimed = [CASE]
+
+    async def claim_next(_s: Any, exclude: list[uuid.UUID]) -> uuid.UUID | None:
+        return claimed.pop(0) if claimed else None
+
+    async def pending_events(_s: Any, _c: uuid.UUID) -> list[Any]:
+        return []
+
+    async def record_failure(*_a: Any, **_k: Any) -> int:
+        return gave_up
+
+    monkeypatch.setattr(inbox, "claim_next", claim_next)
+    monkeypatch.setattr(inbox, "pending_events", pending_events)
+    monkeypatch.setattr(inbox, "record_failure", record_failure)
+    fake_log = _Log()
+    monkeypatch.setattr(inbox, "log", fake_log)
+
+    async def handler(_s: Any, _c: uuid.UUID, _e: list[Any]) -> None:
+        raise RuntimeError("boom")
+
+    result = await inbox.scan_inbox(_sessions(_Session([])), handler)  # type: ignore[arg-type]
+
+    assert result.failed == [CASE]
+    assert fake_log.lines == [(level, "onboarding_evaluation_failed", str(CASE), None)]

@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mckesson_logging import (
+    ENVELOPE_FIELDS,
     CorrelationMiddleware,
     clear_request_context,
     configure_logging,
@@ -52,10 +53,11 @@ def json_lines(buffer: io.StringIO) -> list[dict[str, object]]:
 
 
 def field(entry: dict[str, object], name: str) -> object:
-    """A field of a log line under the log contract: the envelope, else ``attributes``, else
-    ``attributes.http`` (where ``method``, ``path`` and ``status_code`` are written)."""
-    if name in entry:
-        return entry[name]
+    """A field of a log line under the log contract. An envelope field is read from the top level
+    only (one misplaced into ``attributes`` is not found, so a test fails on it); any other name
+    comes from ``attributes``, else ``attributes.http`` (``method``, ``path``, ``status_code``)."""
+    if name in ENVELOPE_FIELDS:
+        return entry.get(name)
     attributes = entry.get("attributes")
     if not isinstance(attributes, dict):
         return None

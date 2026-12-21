@@ -87,7 +87,7 @@ Use **open standards in application code** and **export to the customer's platfo
 ### Field schema (every log event)
 
 `timestamp` (UTC ISO-8601), `level`, `service`, `env`, `version`, `logger`, `event`,
-`trace_id`, `span_id`, `request_id`, `idp_user_id` (the immutable IdP user id: Okta `uid`, else `sub`; the value `iam.user.idp_user_id` stores), `user_id` (internal `iam.user.user_id` uuid, only once the user is resolved from the database; not yet bound), `customer_id` (where relevant; planned: `tenant_id` and `tenant_code` for external users once the customer-to-tenant mapping exists),
+`trace_id`, `span_id`, `request_id`, `idp_user_id` (the immutable IdP user id: Okta `uid`, else `sub`; the value `iam.user.idp_user_id` stores), `user_id` (internal `iam.user.user_id` uuid, only once the user is resolved from the database; not yet bound), `tenant_id` (the tenant the work is for, where relevant; a `customer_id` passed by a call site is written as `tenant_id`; `tenant_code` for external users is planned once the customer-to-tenant mapping exists),
 `duration_ms` (where relevant), plus caller-supplied fields.
 
 ### Log contract (MPL-1183)
@@ -110,22 +110,37 @@ top level stays the same for the SIEM and the dashboards.
   `system`, `error` (unhandled exceptions only; a failed call is its own category at level `error`).
 - **`outcome`** (closed list): `success`, `failure` (cannot go further, level `error`), `denied` (an access
   decision), `rejected` (input not valid or not on a list), `retry` (will be tried again, level `warning`), `skipped`.
-  A value outside a closed list is not indexed: it is kept as `attributes.<field>_invalid`, so a typo is visible.
-- **`attributes`**: a JSON object, nested values allowed, masked like every field, capped (depth 4, 8 KB; over the
-  cap only the key names are kept). Keep the type of a key stable, namespace domain data (`workflow.step`), never put
-  bodies, tokens or personal data in it. `method`, `path` and `status_code` go under `attributes.http`. A key used by
-  several services or needed for an alert is promoted into the envelope and `log_schema_version` goes up.
+  `failure` is normally an `error`; `failure` at `warning` means the operation failed but processing carries on (an
+  adapter whose answer is `error`: the answer is still raised as an event).
+  A value outside a closed list is not indexed: it is kept as `attributes.<field>_invalid` (cut to 64 characters),
+  so a typo is visible.
+- **`attributes`**: a JSON object, nested values allowed, masked like every field, capped (depth 4, 8 KB). The
+  cap bounds the work as well as the output: measuring stops at the first overrun and only the key names are kept,
+  with `original_bytes` as a lower bound. Keys are coerced to strings. Keep the type of a key stable, namespace
+  domain data (`workflow.step`), never put bodies, tokens or personal data in it. `method`, `path` and `status_code`
+  go under `attributes.http` (a caller's own non-dict `http` stays as it is and these go under
+  `attributes.http_request`). A key used by several services or needed for an alert is promoted into the envelope
+  and `log_schema_version` goes up.
 - **Aliases:** `onboarding_case_uid` is written as `onboarding_id`, and `tenant_uid` and `customer_id` as `tenant_id`
-  (a customer is a tenant, ADR-0008), so one thing has one name in every service.
+  (a customer is a tenant, ADR-0008), so one thing has one name in every service. The canonical field wins when it
+  is also present (for example from `log_context`); with several aliases the order is `tenant_uid`, then
+  `customer_id`; an alias value that is not used is kept under `attributes.<alias name>`, never dropped.
+- **Open point:** in bff-customer the value bound as `tenant_id` is the route's `customer_id` path parameter (a
+  customer slug supplied by the client), not a tenant uid. A request for another customer's id is therefore logged
+  under that id, and a join on `tenant_id` with the runner's lines (a uid) matches nothing. It becomes a real tenant
+  uid when the BFF binds the resolved tenant (the customer-to-tenant mapping is planned).
 - **Helpers:** `log_context(onboarding_id=..., tenant_id=...)` binds the case to every line of a unit of work that
-  is not an HTTP request (the runner's outbox, inbox and scheduler use it); `timed_call(log, event,
-target_system=..., retry_count=..., will_retry=...)` writes one outbound-call line with outcome, `duration_ms` and
-  `retry_count` at the right level and re-raises (AC3).
+  is not an HTTP request: the runner's outbox and scheduler bind the case and the tenant, the inbox binds the case
+  only (its claim carries no tenant), and `evaluate_case` binds nothing. `timed_call(log, event,
+target_system=..., retry_count=..., will_retry=...)` writes one outbound-call line with outcome, `duration_ms`
+  and `retry_count` at the right level and re-raises; its own keys override the caller's, and a cancelled call
+  logs a `warning` with `outcome=failure`. No call site uses it yet: the runner's outbound lines set the same
+  fields by hand.
 - **Not in this contract:** the audit trail (a separate task), the AI-call record (a separate ADR), and the SIEM
   feed (AC6 of MPL-1183: deferred until the log format is agreed).
-- **Known follow-up:** about 35 older call sites (the BFF sign-in and Okta calls, the Key Vault reads, the user
-  service) log their own `outcome=` words (`ok`, `not_found`, `sent`, ...) and `signin/audit.py` logs
-  `category="auth"`. Those values are kept as `attributes.outcome_invalid` / `category_invalid` until each site is
+- **Known follow-up:** 30 older call sites (21 in the bff-customer sign-in and Okta code, 7 in the
+  invitation-service, 2 in session-core) log their own `outcome=` words (`ok`, `not_found`, `sent`, ...) and
+  `signin/audit.py` logs `category="auth"`. Those values are kept as `attributes.outcome_invalid` / `category_invalid` until each site is
   moved to the vocabulary above (put the old word in a field such as `result`).
 
 ### Correlation (AC1)
@@ -142,7 +157,7 @@ target_system=..., retry_count=..., will_retry=...)` writes one outbound-call li
 ### Error handling (AC2)
 
 - Each backend registers a **catch-all exception handler** (via the shared module) in addition to specific handlers.
-  It logs `unhandled_exception` at `ERROR` with exception info, route, method, `idp_user_id`, `customer_id` and
+  It logs `unhandled_exception` at `ERROR` with exception info, route, method, `idp_user_id`, `tenant_id` and
   the correlation ID, then returns a standard envelope:
   `{"error": {"code": "internal_error", "message": "<plain-language text>", "reference": "<request_id>"}}`
   with HTTP 500 and the `x-request-id` header.
@@ -157,10 +172,11 @@ target_system=..., retry_count=..., will_retry=...)` writes one outbound-call li
 ### Event standard and catalog (AC3, MPL-438) — placeholder
 
 **MPL-1183 settles the list of known events:** it is `config.event_definition` (seeded by the release SQL
-under `packages/python/mckesson-onboard-db/migrations/releases/`, 70 definitions today), not a second
+under `packages/python/mckesson-onboard-db/migrations/releases/`, 104 definitions in the latest release folder), not a second
 catalog of log event names. An event the system receives or sends must be on it: the runner's door
-(`POST /events`, `accept_event`) refuses an unlisted type with a 422 and logs `event_rejected`, so does
-the executor for the events it raises itself, and `services/mckesson-onboard-workflow-runner/tests/test_event_list.py`
+(`POST /events`, `accept_event`) refuses an unlisted type with a 422 and logs `event_rejected`. The executor,
+for the events it raises itself (`executor.call.failed`, `executor.replay.succeeded`), flags an unlisted type with
+a `warning` `executor_event_not_listed` and still writes it, so a dead-letter alarm is never lost. And `services/mckesson-onboard-workflow-runner/tests/test_event_list.py`
 fails when the code names an event type that has no definition. The rest of the placeholder (KPI events,
 a catalog of log event names, CI enforcement of it) is still deferred. Questions to resolve first:
 
@@ -207,7 +223,9 @@ The test between `WARNING` and `ERROR` is one question: **can processing carry o
   `error_code`. Never a condition you expect daily and handle.
 
 One failing call can write both: `WARNING` with `outcome=retry` while it is retried, then one `ERROR`
-with `outcome=failure` when the retries run out (the outbox does this: `failed`, then `dead_letter`).
+with `outcome=failure` when the retries run out (the outbox does this: `failed`, then `dead_letter`; so does
+the inbox evaluation: `retry` until `record_failure` gives up). A crash while deciding access (the permission
+store down, a trusted-service check raising) is an `ERROR` with `outcome=failure`, not an `access_denied` at `INFO`.
 `CRITICAL` is not used.
 
 ### Naming
@@ -309,7 +327,7 @@ implementation. Adopting it in `services/example-service` (the template new serv
 | Item                                                                                                                                                                                                                                                                                                                | Status                                                                                                                                                                               |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Phase 0: shared module `packages/python/mckesson-onboard-logging` (`mckesson_logging`) used by bff-customer and bff-internal                                                                                                                                                                                        | Done                                                                                                                                                                                 |
-| idp_user_id / customer_id on error and completion log lines (scope state plus contextvar, bound in the auth dependency)                                                                                                                                                                                             | Done                                                                                                                                                                                 |
+| idp_user_id / tenant_id (written from `customer_id`) on error and completion log lines (scope state plus contextvar, bound in the auth dependency)                                                                                                                                                                  | Done                                                                                                                                                                                 |
 | Field names follow the new `iam` model (E5 user auth schema): `display_name` and `okta_login` are redacted keys; internal `user_id`, `user_type` and tenant fields are not bound yet                                                                                                                                | Partly done: they need code that resolves the user against `iam.user`. The repo `db` models still use `onboard`/`uid`/`tenant_uid` and must be moved to the new names by their owner |
 | AC1: correlation ID on every log line and every response (incl. 500 and `/health`), `X-Request-ID` exposed via CORS, `traceparent` honoured                                                                                                                                                                         | Done (bff-customer, bff-internal)                                                                                                                                                    |
 | AC2 backend: unhandled error logged as `unhandled_exception`; standard error envelope with `reference`; `ErrorEnvelope` in mckesson-onboard-shared-api and `@mckesson/api-types`                                                                                                                                    | Done                                                                                                                                                                                 |
@@ -324,7 +342,7 @@ implementation. Adopting it in `services/example-service` (the template new serv
 | Container build for bff-internal includes the shared package (repo-root context, `Dockerfile.dockerignore`); built and `/health` verified locally                                                                                                                                                                   | Done. Not wired into CI (the pipeline only builds bff-customer)                                                                                                                      |
 | `services/example-service` adopting the shared logging module and Dockerfile changes                                                                                                                                                                                                                                | Deferred (service not in use; left unchanged)                                                                                                                                        |
 | MPL-1183 log contract: envelope + `attributes`, closed `category` / `outcome` lists, level rule (warning: can carry on, error: cannot), `onboarding_id` and `tenant_id`, `log_context`, `timed_call`; `access_denied` is `info`; runner outbox, adapter call, intake, inbox and scheduler lines follow it           | Done (shared package, runner, and every `access_denied` site). Not done: the older `outcome=` / `category="auth"` call sites (see Log contract)                                      |
-| MPL-1183 event list = `config.event_definition`: unlisted events refused at the door and for executor events; test that every event type the runner names is defined                                                                                                                                                | Done. One known gap: `onboard.augmentation.scored` has no definition (no current workflow uses it; needs an Alembic revision)                                                        |
+| MPL-1183 event list = `config.event_definition`: unlisted events refused at the door, flagged and still written for the executor's own events; test that every event type the runner names is defined                                                                                                               | Done. One known gap: `onboard.augmentation.scored` has no definition (no current workflow uses it; needs an Alembic revision)                                                        |
 | MPL-1183 AC4 (Salesforce events through Kafka or IBM MQ) and AC6 (SIEM)                                                                                                                                                                                                                                             | AC4: runner README and design docs say Kafka; no consumer exists (the listener is the only intake). AC6: deferred until the log format is agreed                                     |
 | AC3 event standard and catalog (MPL-438)                                                                                                                                                                                                                                                                            | Deferred                                                                                                                                                                             |
 | AC4 health monitoring and on-call alerting                                                                                                                                                                                                                                                                          | Deferred (infra)                                                                                                                                                                     |

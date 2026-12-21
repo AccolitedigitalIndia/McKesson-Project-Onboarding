@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
-from app.config_client import ConfigUnavailable
+from app.config_client import ConfigUnavailable, EventDefinition
 from app.errors import ApiError
 from app.executor import outbox
 from app.runtime.intake import accept_event
@@ -28,7 +28,7 @@ RUNNER_SRC = Path(__file__).resolve().parents[1] / "src"
 
 # One INSERT into the list, up to its ON CONFLICT clause; a row of it starts ('<uuid>', '<uuid>',
 # '<event type>', ...: created_by, updated_by, event_type.
-_INSERT = re.compile(r"INSERT INTO config\.event_definition.*?ON CONFLICT[^;]*;", re.DOTALL)
+_INSERT_START = re.compile(r"INSERT INTO config\.event_definition\b")
 _DEFINITION_ROW = re.compile(
     r"\(\s*'[0-9a-f-]{36}',\s*'[0-9a-f-]{36}',\s*'([a-z0-9_]+(?:\.[a-z0-9_]+)+)'"
 )
@@ -46,9 +46,27 @@ def listed_event_types() -> set[str]:
     """Every event type a release seeds into config.event_definition."""
     found: set[str] = set()
     for sql in RELEASES.rglob("*.sql"):
-        for statement in _INSERT.findall(sql.read_text(encoding="utf-8")):
+        for statement in _insert_statements(sql.read_text(encoding="utf-8")):
             found.update(_DEFINITION_ROW.findall(statement))
     return found
+
+
+def _insert_statements(text: str) -> list[str]:
+    """Each ``INSERT INTO config.event_definition`` statement, up to the ``;`` that ends it (a
+    ``;`` inside a quoted string, ``''`` being an escaped quote, does not end it)."""
+    statements: list[str] = []
+    for start in _INSERT_START.finditer(text):
+        in_quote = False
+        for i in range(start.start(), len(text)):
+            char = text[i]
+            if char == "'":
+                in_quote = not in_quote  # '' flips twice: an escaped quote stays inside
+            elif char == ";" and not in_quote:
+                statements.append(text[start.start() : i])
+                break
+        else:
+            statements.append(text[start.start() :])
+    return statements
 
 
 def named_event_types() -> dict[str, str]:
@@ -56,15 +74,28 @@ def named_event_types() -> dict[str, str]:
     ``*_EVENT_TYPE`` constant. Returns each with where it is named."""
     named: dict[str, str] = {}
     for path in RUNNER_SRC.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)):
-                continue
-            if not isinstance(node.value.value, str):
-                continue
-            for target in node.targets:
-                name = target.id if isinstance(target, ast.Name) else ""
-                if name == "response_event" or name.endswith(("_EVENT", "_EVENT_TYPE")):
-                    named[node.value.value] = f"{path.name}:{name}"
+        named.update(_named_in(path.read_text(encoding="utf-8"), path.name))
+    return named
+
+
+def _named_in(source: str, where: str) -> dict[str, str]:
+    """The event types one module names: ``X_EVENT = "..."``, ``X_EVENT: str = "..."`` and
+    ``X_EVENT: Final = "..."`` alike."""
+    named: dict[str, str] = {}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        value = node.value
+        if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+            continue
+        for target in targets:
+            name = target.id if isinstance(target, ast.Name) else ""
+            if name == "response_event" or name.endswith(("_EVENT", "_EVENT_TYPE")):
+                named[value.value] = f"{where}:{name}"
     return named
 
 
@@ -72,7 +103,36 @@ def named_event_types() -> dict[str, str]:
 
 
 def test_the_list_is_read_from_the_seeds() -> None:
-    assert len(listed_event_types()) > 50  # a broken pattern would find nothing
+    listed = listed_event_types()
+    assert len(listed) > 50  # a broken parser would find nothing
+    # and not just fewer: these must be found (a statement swallowed by the one before is caught)
+    assert {
+        "executor.call.failed",
+        "executor.replay.succeeded",
+        "onboard.account.created",
+        "salesforce.opportunity.secure_voc",
+    } <= listed
+    assert any(re.fullmatch(r"milestone\.[a-z0-9_]+\.reached", e) for e in listed)
+    assert any(re.fullmatch(r"workflow\.timer\.[a-z0-9_]+\.due", e) for e in listed)
+
+
+def test_the_statement_split_ends_at_its_own_semicolon() -> None:
+    sql = (
+        "INSERT INTO config.event_definition (a) VALUES\n"
+        "('x', 'y', 'one.two', 'it''s; fine');\n"
+        "INSERT INTO config.event_definition (a) VALUES\n"
+        "('x', 'y', 'three.four', 'no conflict clause');\n"
+    )
+    first, second = _insert_statements(sql)
+    assert "one.two" in first and "three.four" not in first
+    assert "three.four" in second
+
+
+def test_annotated_constants_are_found_as_named_event_types() -> None:
+    source = (
+        'A_EVENT: str = "a.b.c"\nB_EVENT_TYPE: Final = "d.e.f"\nC_EVENT = "g.h.i"\nOTHER = "x.y"\n'
+    )
+    assert set(_named_in(source, "m.py")) == {"a.b.c", "d.e.f", "g.h.i"}
 
 
 def test_every_event_type_the_code_names_is_on_the_list() -> None:
@@ -134,14 +194,20 @@ async def test_the_door_refuses_an_unlisted_event_and_logs_it() -> None:
 
 
 class _Session:
-    """A session that counts the statements run: an event written to the inbox is one."""
+    """A session that counts the statements run: an event written to the inbox is one. It keeps
+    the parameters of each."""
 
     def __init__(self) -> None:
         self.statements = 0
+        self.params: list[dict[str, Any]] = []
 
-    async def execute(self, *_args: Any, **_kwargs: Any) -> Any:
+    async def execute(self, _statement: Any, params: dict[str, Any] | None = None) -> Any:
         self.statements += 1
+        self.params.append(params or {})
         return SimpleNamespace(scalar_one_or_none=lambda: None)
+
+    async def scalar(self, *_args: Any, **_kwargs: Any) -> int:
+        return 0  # no earlier dead letter of this row
 
 
 def _catalog(monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
@@ -163,20 +229,58 @@ def _item() -> Any:
         onboarding_case_uid=uuid.uuid4(),
         tenant_uid=uuid.uuid4(),
         action_type="call_adapter",
+        retry_count=2,
+        payload={},
     )
 
 
-async def test_an_executor_event_that_is_not_on_the_list_is_refused_not_written(
+async def test_an_executor_event_that_is_not_on_the_list_is_flagged_but_still_written(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The door answers 422 to callers; the executor's own event must not be lost, or the
+    controller is never told and the case waits."""
     _catalog(monkeypatch, None)  # the catalog answered: there is no such event
     session = _Session()
+    item = _item()
     with capture_logs() as logs:
-        await outbox._raise_event(session, _item(), "made_up.thing.happened", "dk", "text", {})  # type: ignore[arg-type]
-    assert session.statements == 0  # nothing was written to the inbox
-    [line] = [e for e in logs if e["event"] == "event_rejected"]
-    assert line["log_level"] == "error"
-    assert (line["category"], line["outcome"]) == ("domain_event", "rejected")
+        await outbox._raise_event(session, item, "made_up.thing.happened", "dk", "text", {})  # type: ignore[arg-type]
+    assert session.statements == 1  # the inbox row was written
+    assert session.params[0]["def"] is None and session.params[0]["src"] == "executor"
+    [line] = [e for e in logs if e["event"] == "executor_event_not_listed"]
+    assert line["log_level"] == "warning"
+    assert line["category"] == "domain_event" and "outcome" not in line
+    assert line["event_type"] == "made_up.thing.happened"
+    assert line["outbox_action_uid"] == str(item.uid)
+
+
+async def test_a_dead_letter_tells_the_controller_when_the_catalog_does_not_list_the_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _catalog(monkeypatch, None)
+    session = _Session()
+    await outbox._tell_the_controller(session, _item(), "ValueError")  # type: ignore[arg-type]
+    assert session.statements == 1
+    assert session.params[0]["et"] == outbox.FAILED_EVENT_TYPE == "executor.call.failed"
+    assert session.params[0]["def"] is None
+
+
+async def test_a_listed_executor_event_is_written_with_its_definition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition = EventDefinition(
+        uid=uuid.uuid4(),
+        event_type="executor.call.failed",
+        source_system="executor",
+        statuses=None,
+        description=None,
+    )
+    _catalog(monkeypatch, definition)
+    session = _Session()
+    with capture_logs() as logs:
+        await outbox._raise_event(session, _item(), "executor.call.failed", "dk", "text", {})  # type: ignore[arg-type]
+    assert session.params[0]["def"] == definition.uid
+    assert session.params[0]["src"] == "executor"
+    assert logs == []
 
 
 async def test_an_executor_event_is_still_raised_when_the_catalog_is_unreachable(

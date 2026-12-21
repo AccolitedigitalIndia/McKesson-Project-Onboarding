@@ -177,7 +177,10 @@ class InvitationClient:
             )
             log.info(
                 "invitation_service_called",
-                outcome="accepted",
+                category="integration",
+                outcome="success",
+                target_system="invitation_service",
+                result="accepted",
                 call="invite" if path == INVITATION_PATH else "resend",
                 status_code=response.status_code,
                 had_account=had_account,
@@ -201,7 +204,13 @@ class InvitationClient:
         emit = log.warning if retryable else log.error
         emit(
             "invitation_service_called",
-            outcome="failed",
+            category="integration",
+            # a retryable failure is tried again by the executor (WARNING, retry); a permanent
+            # one cannot go further (ERROR, failure). The attempt count is the executor's own
+            # (``action_send_failed``), not known here.
+            outcome="retry" if retryable else "failure",
+            target_system="invitation_service",
+            result="failed",
             error_code=code,
             retryable=retryable,
             status_code=status_code,

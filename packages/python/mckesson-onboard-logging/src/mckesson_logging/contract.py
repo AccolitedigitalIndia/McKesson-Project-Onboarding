@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 from enum import Enum, StrEnum
+from itertools import islice
 from typing import Any
 
 LOG_SCHEMA_VERSION = 1
@@ -35,6 +36,7 @@ LOG_SCHEMA_VERSION = 1
 MAX_ATTRIBUTES_BYTES = 8_192
 MAX_ATTRIBUTES_DEPTH = 4
 _DEPTH_MARKER = "[TRUNCATED: too deep]"
+_INVALID_VALUE_CHARS = 64  # a value outside a closed list is kept for debugging, not in full
 
 
 class Category(StrEnum):
@@ -125,32 +127,73 @@ _ALIASES = {
 _NAMESPACED = {"method": "http", "path": "http", "status_code": "http"}
 
 
-def _limit_depth(value: Any, depth: int) -> Any:
+class _TooBig(Exception):
+    """The attributes already passed the size cap: stop walking them."""
+
+
+class _Budget:
+    """Counts the size of what ``_limit`` has copied, so a huge value is never walked in full."""
+
+    def __init__(self, limit: int) -> None:
+        self.left = limit
+
+    def spend(self, amount: int) -> None:
+        self.left -= amount
+        if self.left < 0:
+            raise _TooBig
+
+
+def _limit(value: Any, depth: int, budget: _Budget) -> Any:
+    """A copy of ``value`` capped in depth, with keys coerced to ``str`` (JSON has no other).
+
+    The cost is bounded: every key and scalar is charged to ``budget`` before it is copied, and
+    ``_TooBig`` stops the walk as soon as the cap is passed. A string is measured, never cut: a
+    cut secret could escape the masking patterns.
+    """
     if isinstance(value, dict):
         if depth >= MAX_ATTRIBUTES_DEPTH:
             return _DEPTH_MARKER
-        return {k: _limit_depth(v, depth + 1) for k, v in value.items()}
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            key = k if isinstance(k, str) else str(k)
+            budget.spend(len(key) + 4)
+            out[key] = _limit(v, depth + 1, budget)
+        return out
     if isinstance(value, list | tuple):
         if depth >= MAX_ATTRIBUTES_DEPTH:
             return _DEPTH_MARKER
-        return [_limit_depth(v, depth + 1) for v in value]
+        items: list[Any] = []
+        for v in value:
+            budget.spend(2)
+            items.append(_limit(v, depth + 1, budget))
+        return items
+    if isinstance(value, str | bytes | bytearray):
+        budget.spend(len(value) + 2)
+    else:
+        budget.spend(8)  # a number, a bool, None; any other object is measured by the final dump
     return value
 
 
-def _size(value: Any) -> int:
-    try:
-        return len(json.dumps(value, default=str))
-    except (TypeError, ValueError):  # for example a dict with a tuple key
-        return len(str(value))
-
-
 def limit_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
-    """Cap depth and size. Too big: keep only the key names and say so (the values may be large)."""
-    limited = _limit_depth(attributes, 0)
-    size = _size(limited)
-    if size <= MAX_ATTRIBUTES_BYTES:
-        return limited  # type: ignore[no-any-return]
-    return {"truncated": True, "original_bytes": size, "keys": sorted(map(str, attributes))[:50]}
+    """Cap depth and size. Too big: keep only the key names and say so (the values may be large).
+
+    The walk stops once the cap is passed, so ``original_bytes`` of the summary is then a lower
+    bound (what was measured when it stopped), always above ``MAX_ATTRIBUTES_BYTES``.
+    """
+    budget = _Budget(MAX_ATTRIBUTES_BYTES)
+    try:
+        limited = _limit(attributes, 0, budget)
+        # The walk counts raw lengths; the dump is the real size (escapes, ``default=str`` objects)
+        size = len(json.dumps(limited, default=str))
+    except _TooBig:
+        size = MAX_ATTRIBUTES_BYTES + 1 - budget.left  # the measured part, a lower bound
+    except (TypeError, ValueError):  # for example a circular reference
+        size = MAX_ATTRIBUTES_BYTES + 1
+    else:
+        if size <= MAX_ATTRIBUTES_BYTES:
+            return limited  # type: ignore[no-any-return]
+    keys = sorted(str(k) for k in islice(attributes, 50))
+    return {"truncated": True, "original_bytes": size, "keys": keys}
 
 
 def _enum_value(field: str, value: Any) -> str | None:
@@ -176,28 +219,49 @@ def shape_contract(_logger: Any, _method: str, event_dict: dict[str, Any]) -> di
         attributes["value"] = given
 
     shaped: dict[str, Any] = {}
+    aliased: dict[str, Any] = {}
+    request_fields: dict[str, Any] = {}
     for key, value in event_dict.items():
         if key in _ALIASES:
-            if value is not None and _ALIASES[key] not in event_dict:
-                shaped[_ALIASES[key]] = value
+            if value is not None:
+                aliased[key] = value
         elif key.startswith("_"):
             shaped[key] = value
         elif key in _ENUM_FIELDS:
             canonical = _enum_value(key, value)
             if canonical is None:
-                attributes.setdefault(f"{key}_invalid", str(value))
+                attributes.setdefault(f"{key}_invalid", str(value)[:_INVALID_VALUE_CHARS])
             else:
                 shaped[key] = canonical
         elif key in ENVELOPE_FIELDS:
             shaped[key] = value
         elif key in _NAMESPACED:
-            namespace = attributes.setdefault(_NAMESPACED[key], {})
-            if isinstance(namespace, dict):
-                namespace.setdefault(key, value)
-            else:  # the caller used the namespace name for something else
-                attributes.setdefault(key, value)
+            request_fields[key] = value
         else:
             attributes.setdefault(key, value)  # a key the caller put in attributes itself wins
+
+    # A canonical field the caller gave (or a context bound) wins. Otherwise the first alias in the
+    # ``_ALIASES`` order is used. An alias value that is not used stays under its own name in
+    # ``attributes``, so no value is lost.
+    for alias, canonical_name in _ALIASES.items():
+        if alias not in aliased:
+            continue
+        if shaped.get(canonical_name) is None:
+            shaped[canonical_name] = aliased[alias]
+        else:
+            attributes.setdefault(alias, aliased[alias])
+
+    if request_fields:
+        existing = attributes.get("http")
+        if existing is None:
+            attributes["http"] = request_fields
+        elif isinstance(existing, dict):
+            # A new dict: the caller's own ``http`` object is never changed. Its keys win.
+            attributes["http"] = {**request_fields, **existing}
+        else:
+            # The caller used ``http`` for something else: keep both, the request fields flat under
+            # ``http_request`` so none of them is dropped.
+            attributes["http_request"] = request_fields
 
     shaped["log_schema_version"] = LOG_SCHEMA_VERSION
     if attributes:

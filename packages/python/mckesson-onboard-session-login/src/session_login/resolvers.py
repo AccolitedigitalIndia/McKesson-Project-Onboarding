@@ -64,9 +64,8 @@ def _deny(reason: str, path: str, method: str, status: int = 403) -> None:
     for a 403 (authenticated, not allowed), ``auth_refused`` for a 401 or 503 (no usable
     identity, or the store is down). Ids only: never the cookie, a token or an email."""
     event = "access_denied" if status == 403 else "auth_refused"
-    if (
-        status == 503
-    ):  # the store is down: processing cannot go on, so this is an error, not a denial
+    # A 503 means the store is down: processing cannot go on, so it is an error, not a denial.
+    if status == 503:
         log.error(
             event, category="security", outcome="failure", reason=reason, route=path, method=method
         )

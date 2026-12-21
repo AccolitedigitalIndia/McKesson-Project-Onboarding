@@ -651,17 +651,16 @@ async def _raise_event(
         definition = None
     else:
         if definition is None:
-            # the catalog answered and the type is not on the list (config.event_definition):
-            # refused here as at the door. (An unreachable catalog is not this: see above.)
-            log.error(
-                "event_rejected",
+            # the catalog answered and the type is not on the list (config.event_definition). The
+            # door (``accept_event``) answers 422 to callers; the executor's own event is still
+            # written (definition NULL, source "executor"): refusing it would leave the
+            # controller never told and the case waiting. Flagged, never lost.
+            log.warning(
+                "executor_event_not_listed",
                 category="domain_event",
-                outcome="rejected",
-                reason="unknown_event_type",
                 event_type=event_type,
                 outbox_action_uid=str(item.uid),
             )
-            return
     envelope = {
         "subject": {"onboarding_id": str(item.onboarding_case_uid)},
         "data": {"outbox_action_uid": str(item.uid), "action_type": item.action_type, **data},
@@ -730,6 +729,9 @@ async def execute_one(
                 count, delay = await _defer(sessions, item, error_type, note, count)
                 log.warning(
                     "action_send_deferred",
+                    category="job",
+                    outcome="retry",
+                    retry_count=item.retry_count,
                     outbox_action_uid=str(item.uid),
                     onboarding_case_uid=str(item.onboarding_case_uid),
                     action_type=item.action_type,
@@ -742,6 +744,9 @@ async def execute_one(
             if is_outage(exc):
                 log.error(
                     "action_outage_gave_up",  # counted as an attempt from now on
+                    category="job",
+                    outcome="failure",
+                    retry_count=item.retry_count,
                     outbox_action_uid=str(item.uid),
                     action_type=item.action_type,
                     error_type=error_type,

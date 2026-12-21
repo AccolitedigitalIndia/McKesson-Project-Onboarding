@@ -248,10 +248,11 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
                     # recording must never abort the scan of the other onboardings
                     log.exception("inbox_failure_record_failed", onboarding_case_uid=str(case_uid))
                     gave_up = 0
-                log.error(
+                # events that will be tried again: WARNING (retry); out of attempts: ERROR
+                (log.error if gave_up else log.warning)(
                     "onboarding_evaluation_failed",
                     category="job",
-                    outcome="failure",
+                    outcome="failure" if gave_up else "retry",
                     onboarding_case_uid=str(case_uid),
                     events=len(events),
                     error_type=type(exc).__name__,
@@ -259,16 +260,16 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
                     exc_info=not isinstance(exc, HandlerLeftWork),
                 )
                 continue
-        result.cases += 1
-        result.events += len(events)
-        log.info(
-            "onboarding_evaluated",
-            category="job",
-            outcome="success",
-            onboarding_case_uid=str(case_uid),
-            events=len(events),
-            duration_ms=round((time.monotonic() - began) * 1000, 2),
-        )
+            result.cases += 1
+            result.events += len(events)
+            log.info(
+                "onboarding_evaluated",
+                category="job",
+                outcome="success",
+                onboarding_case_uid=str(case_uid),
+                events=len(events),
+                duration_ms=round((time.monotonic() - began) * 1000, 2),
+            )
     return result
 
 
@@ -292,8 +293,11 @@ async def evaluate_case(sessions: Sessions, case_uid: uuid.UUID, handler: Handle
         except Exception as exc:
             await session.rollback()
             gave_up = await record_failure(sessions, case_uid, event_uids, type(exc).__name__)
-            log.error(
+            # events that will be tried again: WARNING (retry); out of attempts: ERROR
+            (log.error if gave_up else log.warning)(
                 "onboarding_evaluation_failed",
+                category="job",
+                outcome="failure" if gave_up else "retry",
                 onboarding_case_uid=str(case_uid),
                 events=len(events),
                 error_type=type(exc).__name__,
@@ -303,6 +307,8 @@ async def evaluate_case(sessions: Sessions, case_uid: uuid.UUID, handler: Handle
             raise
     log.info(
         "onboarding_evaluated",
+        category="job",
+        outcome="success",
         onboarding_case_uid=str(case_uid),
         events=len(events),
         duration_ms=round((time.monotonic() - began) * 1000, 2),

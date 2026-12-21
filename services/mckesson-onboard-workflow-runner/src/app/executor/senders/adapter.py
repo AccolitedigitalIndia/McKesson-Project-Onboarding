@@ -152,6 +152,10 @@ class CallAdapterSender(ActionSender):
         except IntegrationError as exc:
             log.warning(
                 "adapter_call_failed",
+                category="integration",
+                outcome="failure",  # the executor decides retry or dead letter (WARNING here)
+                target_system=operation.key.split(".")[0],
+                retry_count=ctx.item.retry_count,
                 operation=operation.key,
                 error_type=type(exc).__name__,
                 code=exc.code,
@@ -164,16 +168,24 @@ class CallAdapterSender(ActionSender):
         except TimeoutError:
             log.warning(
                 "adapter_call_timed_out",
+                category="integration",
+                outcome="failure",
+                target_system=operation.key.split(".")[0],
+                retry_count=ctx.item.retry_count,
                 operation=operation.key,
                 timeout_seconds=policy.timeout_seconds,
                 idempotent=policy.idempotent,
                 onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                duration_ms=round((time.monotonic() - began) * 1000, 2),
             )
             raise timeout_error(idempotent=policy.idempotent) from None
-        log.info(
+        # the call got an answer. An "error" answer (the system could not look the subject up)
+        # becomes an event with status=error and the flow carries on: failure at WARNING.
+        answered_error = result.outcome == "error"
+        (log.warning if answered_error else log.info)(
             "adapter_called",
             category="integration",
-            outcome="success",  # the call got an answer; what the system said is ``answer``
+            outcome="failure" if answered_error else "success",
             target_system=operation.key.split(".")[0],
             retry_count=ctx.item.retry_count,
             operation=operation.key,
