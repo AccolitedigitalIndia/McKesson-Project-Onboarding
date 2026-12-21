@@ -77,17 +77,17 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
       {selectedId && inbox.isPending ? <Muted>Loading...</Muted> : null}
       {selectedId && inbox.data ? (
         <DataTable
-          head={["Received", "Event", "Step", "Action", "Status", "Error"]}
+          head={["Received", "Step", "Event", "Action", "Status", "Error"]}
           rows={inbox.data.map((i) => ({
             key: i.inbox_uid,
             cells: [
               <span key="r" className="whitespace-nowrap text-xs">
                 {when24(i.received_at)}
               </span>,
-              <EventTag key="e" type={i.event_type} />,
               <span key="s" className="whitespace-nowrap text-xs">
                 {i.steps.join(", ")}
               </span>,
+              <EventTag key="e" type={i.event_type} />,
               i.action_codes.length > 0 ? (
                 <span key="a" className="text-xs" title={i.actions.join("\n")}>
                   {i.action_codes.join(", ")}
