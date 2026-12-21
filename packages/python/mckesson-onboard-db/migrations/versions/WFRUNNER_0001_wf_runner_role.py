@@ -79,7 +79,13 @@ def _host_if_local() -> str | None:
     if (os.environ.get("ENVIRONMENT") or "").strip().lower() != "local":
         return None
     bind = op.get_bind()
-    return None if bind is None else bind.engine.url.host
+    if bind is None:
+        return None
+    url = bind.engine.url
+    # ?host= / ?hostaddr= make the driver connect elsewhere than url.host says: not a local database
+    if "host" in url.query or "hostaddr" in url.query:
+        return None
+    return url.host
 
 
 def create_role(bind: sa.engine.Connection) -> None:
@@ -141,7 +147,7 @@ def remove_role(bind: sa.engine.Connection) -> None:
 
 def upgrade() -> None:
     if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_not_dev_qa: WFRUNNER_0001 upgrade does nothing here")
+        _log.warning("migration_skipped_environment_or_host: WFRUNNER_0001 upgrade is a no-op")
         return
     if (os.environ.get("PWLOGIN_SEED") or "").strip().lower() == "off":
         _log.warning("role_skipped: PWLOGIN_SEED=off")
@@ -152,6 +158,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_not_dev_qa: WFRUNNER_0001 downgrade does nothing here")
+        _log.warning("migration_skipped_environment_or_host: WFRUNNER_0001 downgrade is a no-op")
         return
     remove_role(op.get_bind())

@@ -64,12 +64,18 @@ def _host_if_local() -> str | None:
     if (os.environ.get("ENVIRONMENT") or "").strip().lower() != "local":
         return None
     bind = op.get_bind()
-    return None if bind is None else bind.engine.url.host
+    if bind is None:
+        return None
+    url = bind.engine.url
+    # ?host= / ?hostaddr= make the driver connect elsewhere than url.host says: not a local database
+    if "host" in url.query or "hostaddr" in url.query:
+        return None
+    return url.host
 
 
 def upgrade() -> None:
     if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0003 upgrade does nothing here")
+        _log.warning("migration_skipped_environment_or_host: PWLOGIN_0003 upgrade does nothing here")
         return
     op.execute(
         f"ALTER TABLE IF EXISTS onboard.user_credential DROP CONSTRAINT IF EXISTS {_CONSTRAINT}"
@@ -86,7 +92,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0003 downgrade does nothing here")
+        _log.warning("migration_skipped_environment_or_host: PWLOGIN_0003 downgrade does nothing here")
         return
     op.execute(
         f"ALTER TABLE IF EXISTS onboard.user_credential DROP CONSTRAINT IF EXISTS {_CONSTRAINT}"

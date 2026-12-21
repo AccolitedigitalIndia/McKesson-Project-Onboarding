@@ -66,7 +66,13 @@ def _host_if_local() -> str | None:
     if (os.environ.get("ENVIRONMENT") or "").strip().lower() != "local":
         return None
     bind = op.get_bind()
-    return None if bind is None else bind.engine.url.host
+    if bind is None:
+        return None
+    url = bind.engine.url
+    # ?host= / ?hostaddr= make the driver connect elsewhere than url.host says: not a local database
+    if "host" in url.query or "hostaddr" in url.query:
+        return None
+    return url.host
 
 
 _UPGRADE = [
@@ -116,7 +122,7 @@ CREATE TABLE onboard.user_credential (
 
 def upgrade() -> None:
     if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0001 upgrade does nothing here")
+        _log.warning("migration_skipped_environment_or_host: PWLOGIN_0001 upgrade does nothing here")
         return
     for statement in _UPGRADE:
         op.execute(statement)
@@ -124,6 +130,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0001 downgrade does nothing here")
+        _log.warning("migration_skipped_environment_or_host: PWLOGIN_0001 downgrade does nothing here")
         return
     op.execute("DROP TABLE IF EXISTS onboard.user_credential")  # takes its trigger with it

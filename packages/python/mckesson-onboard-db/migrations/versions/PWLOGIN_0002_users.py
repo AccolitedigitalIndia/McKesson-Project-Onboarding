@@ -152,7 +152,13 @@ def _host_if_local() -> str | None:
     if (os.environ.get("ENVIRONMENT") or "").strip().lower() != "local":
         return None
     bind = op.get_bind()
-    return None if bind is None else bind.engine.url.host
+    if bind is None:
+        return None
+    url = bind.engine.url
+    # ?host= / ?hostaddr= make the driver connect elsewhere than url.host says: not a local database
+    if "host" in url.query or "hostaddr" in url.query:
+        return None
+    return url.host
 
 
 _REQUIRED = ("email", "display_name", "user_type", "tenant_code", "dob_hash",
@@ -265,7 +271,7 @@ def _provision_one(bind: sa.engine.Connection, e: Mapping[str, Any]) -> None:
 
 def upgrade() -> None:
     if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0002 upgrade does nothing here")
+        _log.warning("migration_skipped_environment_or_host: PWLOGIN_0002 upgrade does nothing here")
         return
     if (os.environ.get("PWLOGIN_SEED") or "").strip().lower() == "off":
         _log.warning("users_skipped: PWLOGIN_SEED=off")
@@ -279,6 +285,6 @@ def downgrade() -> None:
     # The permission mappings this revision added are removed; people (and a password someone chose)
     # are not: removing them is not a schema change, delete the users by hand if needed.
     if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0002 downgrade does nothing here")
+        _log.warning("migration_skipped_environment_or_host: PWLOGIN_0002 downgrade does nothing here")
         return
     revoke_portal_admin_permissions(op.get_bind())

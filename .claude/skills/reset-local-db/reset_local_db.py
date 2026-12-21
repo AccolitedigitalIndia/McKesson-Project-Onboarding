@@ -25,7 +25,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 REPO = next(p for p in Path(__file__).resolve().parents if (p / "pnpm-workspace.yaml").exists())
 RUNNER = REPO / "services" / "mckesson-onboard-workflow-runner"
@@ -49,7 +49,11 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 def assert_local_database(url: str) -> str:
     """Exit unless the database host is this machine. Returns the host; the URL is never printed."""
-    host = urlsplit(url.replace("postgresql+asyncpg://", "postgresql://", 1)).hostname or ""
+    parts = urlsplit(url.replace("postgresql+asyncpg://", "postgresql://", 1))
+    host = parts.hostname or ""
+    # ?host= / ?hostaddr= make the driver connect elsewhere than the URL host says
+    if {"host", "hostaddr"} & set(parse_qs(parts.query)):
+        sys.exit("the database URL carries a host/hostaddr query parameter: refusing.")
     if host not in LOCAL_HOSTS:
         sys.exit(f"database host '{host}' is not this machine: refusing.")
     return host

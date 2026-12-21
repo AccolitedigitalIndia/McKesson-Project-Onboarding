@@ -19,7 +19,7 @@ _HASH = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA"
 class _Conn(str):
     """A stand-in connection: equal to "conn", and it answers the host of its URL (a local one)."""
 
-    engine = SimpleNamespace(url=SimpleNamespace(host="localhost"))
+    engine = SimpleNamespace(url=SimpleNamespace(host="localhost", query={}))
 
 
 def _load() -> ModuleType:

@@ -23,7 +23,7 @@ _FILE = (
 class _Conn(str):
     """A stand-in connection: equal to "conn", and it answers the host of its URL (a local one)."""
 
-    engine = SimpleNamespace(url=SimpleNamespace(host="localhost"))
+    engine = SimpleNamespace(url=SimpleNamespace(host="localhost", query={}))
 
 
 class _Recorder:

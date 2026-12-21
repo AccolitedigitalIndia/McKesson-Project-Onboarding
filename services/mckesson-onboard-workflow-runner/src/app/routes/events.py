@@ -53,6 +53,7 @@ async def _refuse_taken_name(repo: IntakeRepository, body: EventIn) -> None:
     name = body.tenant.name.strip()
     if not name:
         return  # a blank name is the schema's problem, not a lookup
+    # The answer is cut at 5 rows: any match other than the own tenant is enough to refuse.
     found = await repo.identity.tenants_named(name)
     if not found:
         return

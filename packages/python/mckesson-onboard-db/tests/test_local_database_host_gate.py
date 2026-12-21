@@ -43,8 +43,9 @@ def _load(name: str) -> Any:
     return module
 
 
-def _bind(host: str | None) -> Any:
-    return SimpleNamespace(engine=SimpleNamespace(url=SimpleNamespace(host=host)))
+def _bind(host: str | None, query: dict[str, str] | None = None) -> Any:
+    url = SimpleNamespace(host=host, query=query or {})
+    return SimpleNamespace(engine=SimpleNamespace(url=url))
 
 
 @pytest.mark.parametrize("name", _FILES)
@@ -127,3 +128,25 @@ def test_a_local_run_against_a_remote_host_creates_nothing(
     module.upgrade()
     module.downgrade()
     assert statements == []
+
+
+@pytest.mark.parametrize("name", _FILES)
+@pytest.mark.parametrize("param", ["host", "hostaddr"])
+def test_a_host_override_in_the_url_query_is_not_a_local_database(
+    monkeypatch: pytest.MonkeyPatch, name: str, param: str
+) -> None:
+    # postgresql://localhost/db?host=shared.example connects to shared.example
+    module = _load(name)
+    module.op = SimpleNamespace(get_bind=lambda: _bind("localhost", {param: "shared.example"}))
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    assert module._host_if_local() is None
+    assert module.runs_here(host=module._host_if_local()) is False
+
+
+def test_the_five_copies_of_the_gate_do_not_drift() -> None:
+    import inspect
+
+    modules = [_load(name) for name in _FILES]
+    assert len({m.LOCAL_DATABASE_HOSTS for m in modules}) == 1
+    for helper in ("runs_here", "_host_if_local"):
+        assert len({inspect.getsource(getattr(m, helper)) for m in modules}) == 1, helper

@@ -1,4 +1,4 @@
-"""Email + password sign-in for the dev and QA environments only (ADR-0009).
+"""Email + password sign-in for the local, dev and QA environments only (ADR-0009).
 
 Okta stays the identity provider everywhere. This is a second, explicit door that exists only
 where `PASSWORD_LOGIN` is on **and** `ENVIRONMENT` is `local`, `dev` or `qa`; an unset `ENVIRONMENT`
@@ -260,7 +260,7 @@ async def credential_status(
     """Is this address a user here, and has it a password? One cheap read, no hashing, no counters.
 
     The answer deliberately says whether the account exists: the page hides its button for an
-    unknown address (dev and QA only, ADR-0009). An ambiguous address counts as unknown."""
+    unknown address (local, dev and QA only, ADR-0009). An ambiguous address counts as unknown."""
     rows = (await db.execute(_STATUS, {"email": email.strip(), "user_type": only_user_type})).all()
     if len(rows) != 1:
         return CredentialStatus(False, False, None)

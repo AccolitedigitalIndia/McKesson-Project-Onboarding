@@ -56,7 +56,7 @@ exception.
    - The Helm chart refuses to render the flag when `global.environment` is not `dev` or `qa`.
    - The Alembic revisions `PWLOGIN_0001` (table) and `PWLOGIN_0002` (users) act **only** when `ENVIRONMENT` is `dev` or
      `qa`; elsewhere (unset included) `upgrade()` and `downgrade()` do nothing and log
-     `migration_skipped_not_dev_qa`. Production records the revision as applied and has no table.
+     `migration_skipped_environment_or_host`. Production records the revision as applied and has no table.
      Both migrate Jobs therefore pass `ENVIRONMENT` (`jobs/db-migrate.yaml` through `run-job.sh`,
      and the chart's hook Job from `global.environment`). `alembic check` without it reports the
      missing table, which is expected outside dev and qa.

@@ -1,5 +1,5 @@
-"""Create people from a CSV file straight in the database (dev and QA only): the way to make the
-first administrator, since the admin page needs one already.
+"""Create people from a CSV file straight in the database (local, dev and QA only): the way to make
+the first administrator, since the admin page needs one already.
 
     cd packages/python/mckesson-onboard-session-login
     ENVIRONMENT=dev DATABASE_URL=postgresql://... \

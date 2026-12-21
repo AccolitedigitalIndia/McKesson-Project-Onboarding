@@ -123,11 +123,24 @@ def temporal_exe() -> str | None:
     return None
 
 
-def pid_alive(pid: int) -> bool:
+def image_of(pid: int) -> str | None:
+    """The program name of a running pid (lower case), or None when no such process is running."""
     out = subprocess.run(
         ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True
     ).stdout
-    return f'"{pid}"' in out
+    for line in out.splitlines():
+        cols = [c.strip('"') for c in line.split('","')]
+        if len(cols) > 1 and cols[1].strip('"') == str(pid):
+            return cols[0].strip('"').lower()
+    return None
+
+
+# What this script starts (the first process of each tree); anything else on a recorded pid is a reused pid.
+OWN_IMAGES = ("python", "node", "temporal", "poetry", "pnpm", "cmd", "powershell", "pwsh")
+
+
+def pid_alive(pid: int) -> bool:
+    return image_of(pid) is not None
 
 
 def stop() -> None:
@@ -135,10 +148,14 @@ def stop() -> None:
     for name, pid in started.items():
         if name == "runner":
             continue
-        # A recorded pid can be dead, or reused by an unrelated program after a reboot: end it only if it is alive
-        # and the port this script started it on is still listening.
-        if not pid_alive(pid) or not listening(PORTS.get(name, 0)):
-            print(f"{name} ({pid}): no longer running as started, left alone, entry dropped")
+        # A recorded pid can be dead, or reused by an unrelated program after a reboot. Alive with a program
+        # this script starts: end it, also while its port is not listening yet (a slow start or a hung one).
+        image = image_of(pid)
+        if image is None:
+            print(f"{name} ({pid}): not running, entry dropped")
+            continue
+        if not image.startswith(OWN_IMAGES):
+            print(f"{name} ({pid}): the pid now belongs to another program ({image}), left alone, entry dropped")
             continue
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
         print(f"stopped {name} ({pid})")

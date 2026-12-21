@@ -14,10 +14,18 @@ export function BusyOverlay() {
   const fetching = useIsFetching({ queryKey: base });
   const [frozen, setFrozen] = useState(false);
   const [settled, setSettled] = useState(true);
+  // The cap gave up on this action: stay unfrozen until a new action starts.
+  const [gaveUp, setGaveUp] = useState(false);
+
+  // No action running any more: the next one may freeze again.
+  useEffect(() => {
+    if (mutating === 0) setGaveUp(false);
+  }, [mutating]);
 
   // An action started: freeze. It ended: wait for the second refresh to have been made.
   useEffect(() => {
     if (mutating > 0) {
+      if (gaveUp) return;
       setFrozen(true);
       setSettled(false);
       return;
@@ -25,7 +33,7 @@ export function BusyOverlay() {
     if (!frozen) return;
     const timer = setTimeout(() => setSettled(true), REFRESH_AGAIN_MS + 250);
     return () => clearTimeout(timer);
-  }, [mutating, frozen]);
+  }, [mutating, frozen, gaveUp]);
 
   // Ready: the action is over, the second refresh was made and nothing is loading any more.
   useEffect(() => {
@@ -35,7 +43,10 @@ export function BusyOverlay() {
   // Never frozen for longer than MAX_FREEZE_MS, whatever is still loading.
   useEffect(() => {
     if (!frozen) return;
-    const timer = setTimeout(() => setFrozen(false), MAX_FREEZE_MS);
+    const timer = setTimeout(() => {
+      setGaveUp(true);
+      setFrozen(false);
+    }, MAX_FREEZE_MS);
     return () => clearTimeout(timer);
   }, [frozen]);
 

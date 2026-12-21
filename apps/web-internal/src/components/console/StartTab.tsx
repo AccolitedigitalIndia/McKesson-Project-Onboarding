@@ -85,11 +85,15 @@ function Field({
   label,
   hint,
   error,
+  note,
+  action,
   children,
 }: {
   label: string;
   hint?: string;
   error?: string | null;
+  note?: string | null;
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -110,6 +114,8 @@ function Field({
           {error}
         </span>
       ) : null}
+      {note ? <span className="text-slate-60 text-xs">{note}</span> : null}
+      {action}
     </label>
   );
 }
@@ -239,6 +245,9 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
       (nameCheck.isSuccess && nameCheck.data.name !== typedName));
   const nameCheckFailed = typedName !== "" && nameCheck.isError && !nameUnsettled;
   const nameBlocked = nameTaken || nameUnsettled || nameCheckFailed;
+  // The form is deliberately stricter than the server: the server lets a repeat start of the case's
+  // own tenant (same Salesforce account or code) through, here any existing customer with this name
+  // blocks Start.
 
   const startType = options.data?.event_type ?? null;
   const built = useMemo<{ event?: object; error?: string }>(() => {
@@ -349,6 +358,18 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
           label="Customer name"
           hint="The customer's name, shown as Customer name on the case in the staff app. It must be unique: another customer cannot have the same name (case and spaces ignored)."
           error={nameTaken ? NAME_TAKEN : nameCheckFailed ? NAME_CHECK_FAILED : null}
+          note={nameUnsettled ? NAME_CHECKING : null}
+          action={
+            nameCheckFailed ? (
+              <button
+                type="button"
+                onClick={() => void nameCheck.refetch()}
+                className="text-slate-80 w-fit cursor-pointer text-xs font-semibold underline"
+              >
+                Retry
+              </button>
+            ) : null
+          }
         >
           <input
             value={form.customerName}
