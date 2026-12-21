@@ -3,9 +3,14 @@
 Author: Mehzabeen Malik
 
 The My Queue dashboards read onboarding cases through one seam, `CaseSource` (`source.py`). Today
-the only implementation is `MockCaseSource` (`mock_source.py`, the fixture `mock_cases.json`, held
-in memory). When the case/workflow service or the Salesforce sync is ready, it implements the same
-Protocol and nothing else changes.
+there are two: `MockCaseSource` (`mock_source.py`, the fixture `mock_cases.json`, held in memory)
+and `DbCaseSource` (`db_source.py`, the database, selected with `CASE_SOURCE=db`, as in dev and QA).
+Both implement the same Protocol. `cases(scope)` takes the caller's tenant scope and returns only
+the cases that scope allows; the other methods take a case id and trust that the caller found the
+case through that list first. On this branch the database source opens the Case Details page from
+the queue row, shows no tasks and refuses every action with `not_supported` (the routes answer 501);
+the mock source does the whole page. An action route's refusal is one mapping: a changed state 409,
+a refusal of who (`not_your_case`) 403, `not_supported` 501, the engine's own 422.
 
 ## What is real and what is mock
 
@@ -72,6 +77,13 @@ What the workflow design (WF v2.1, `WF_V2_Flow 10.html`) settles, and these rule
 - **MDM work is assigned automatically** to the designated MDM person (pilot), as is the work of
   Credit, GPO, Technology and Customer Success. Nobody picks it up, so the MDM queue holds only
   the cases assigned to the caller (`mdm.owner_id`), and MDM has no dashboard action.
+- **A staff member who loses access gives their open cases back** (AC8). In the real workflow
+  runner (not this mock), the inbox bridge (at start and then every 30 s) clears the owner of
+  every open case whose owner is disabled, has no active role, or is no longer a member of the
+  case's tenant (the user-service's staff check, the rule the assign task applies too)
+  (`services/mckesson-onboard-workflow-runner/src/app/runtime/owner_release.py`). An unowned case
+  is the Team Lead's, as above. The mock's `reassigned` flag and its notification are still mock:
+  nothing in the runner records "reassigned because the owner left" yet.
 
 ## Case Details
 
@@ -109,8 +121,16 @@ Guards every case route shares (`tests/test_case_guards.py`):
   cancelled at the review is refused (`review_not_open`, `not_live`). The review itself stays on
   record after the release; what Sales wrote about a setting stays with the review, not in the
   case's history.
-- **The database source** (`CASE_SOURCE=db`) opens the page with what the queue row gives: no
-  contacts, history, tasks or review yet, and nothing to act on.
+- **The database source** (`CASE_SOURCE=db`) opens the page with what the queue row gives (no
+  contacts, history or review table yet) and works the tasks through the workflow runner, as the
+  signed-in person (`runner_client.py`, `acting.py`). A live case with an open Sales review task
+  (answers include `command_center.case.released`) is `ready_for_review`: Sales finds it under
+  Start Onboarding and "Start onboarding" answers that task with its release (a case with no known
+  rep is every Sales AE's of its tenant; after the release the releaser keeps it in Active). The
+  settle-difference and change-setting actions of the review are still `not_supported`. The
+  invitation is answered by the system on a laptop (`dev-start.ps1` sets `INVITATION_AUTO_APPROVE`
+  on the runner). Deployed dev and QA still raise the human invitation task: set the flag in their
+  runner values to change that (it is refused outside local, dev and QA).
 - **Nothing a person writes is logged.** Notes, reasons and values never reach a log line,
   taken or refused.
 - **One copy of each rule.** `rules.py` owns "closed case" (`is_closed`), the Onboarding roles,

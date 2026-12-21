@@ -1,0 +1,179 @@
+"""The runner's task API as the database case source uses it (no network: `httpx.MockTransport`)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+
+import httpx
+import pytest
+from app.cases.acting import Acting
+from app.cases.runner_client import RunnerTasks, to_task_record
+from app.cases.source import CaseActionRefusedError, CaseNotFoundError
+from fastapi import HTTPException
+
+USER = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
+TENANT = uuid.UUID("00000000-0000-0000-0000-0000000000b2")
+TASK = "00000000-0000-0000-0000-0000000000c3"
+CASE = "00000000-0000-0000-0000-0000000000d4"
+WHO = Acting(USER, frozenset({TENANT}))
+
+RAW_TASK = {
+    "task_id": TASK,
+    "onboarding_id": CASE,
+    "step": "S01",
+    "role": "bd.sales_ae",
+    "user_type": "internal",
+    "title": "Sales review",
+    "status": "open",
+    "open_question": None,
+    "outcome": None,
+    "completed_by": None,
+    "completed_at": None,
+    "created_at": "2026-12-21T10:00:00+00:00",
+    "answer_options": [
+        {"status": "release", "label": "Release", "event": "command_center.case.released"},
+        {"status": "cancel", "label": "Cancel", "requires_note": True},
+    ],
+}
+
+
+@pytest.fixture(autouse=True)
+def _runner_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://runner.test")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", "a-service-key-0123456789")
+
+
+def _client(handler: httpx.MockTransport) -> RunnerTasks:
+    return RunnerTasks(httpx.AsyncClient(transport=handler))
+
+
+def test_a_runner_task_becomes_a_task_record() -> None:
+    task = to_task_record(RAW_TASK)
+    assert (task.id, task.case_id, task.role, task.step, task.status) == (
+        TASK,
+        CASE,
+        "bd.sales_ae",
+        "S01",
+        "open",
+    )
+    release, cancel = task.answers
+    assert release.event == "command_center.case.released"
+    assert cancel.requires_note is True and cancel.event is None
+
+
+@pytest.mark.asyncio
+async def test_tasks_are_asked_for_as_the_person_with_their_tenants() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=[RAW_TASK])
+
+    tasks = await _client(httpx.MockTransport(handler)).tasks_of(WHO, CASE, status="open")
+
+    assert [t.id for t in tasks] == [TASK]
+    request = seen[0]
+    assert request.url.path == "/tasks"
+    assert dict(request.url.params) == {"onboarding_id": CASE, "status": "open"}
+    assert request.headers["x-actor-uid"] == str(USER)
+    assert request.headers["x-tenant-scope"] == str(TENANT)
+    assert request.headers["x-service-token"] == "a-service-key-0123456789"
+
+
+@pytest.mark.asyncio
+async def test_an_answer_is_posted_with_the_person_as_actor() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"task": {**RAW_TASK, "status": "done"}, "event": None})
+
+    done = await _client(httpx.MockTransport(handler)).answer(
+        WHO, TASK, answer="cancel", note="why", owner_id=None
+    )
+
+    assert done.status == "done"
+    assert seen[0].url.path == f"/tasks/{TASK}/approve"
+    assert json.loads(seen[0].content) == {"actor": str(USER), "answer": "cancel", "note": "why"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "code", "reason"),
+    [(409, "task_not_open", "task_not_open"), (422, "note_required", "note_required")],
+)
+async def test_a_refusal_keeps_the_runners_code(status: int, code: str, reason: str) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"error": {"code": code, "message": "x"}})
+
+    with pytest.raises(CaseActionRefusedError) as raised:
+        await _client(httpx.MockTransport(handler)).answer(WHO, TASK, answer="cancel")
+    assert raised.value.reason == reason
+
+
+@pytest.mark.asyncio
+async def test_a_task_the_runner_does_not_show_is_not_found() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": {"code": "task_not_found", "message": "x"}})
+
+    with pytest.raises(CaseNotFoundError):
+        await _client(httpx.MockTransport(handler)).answer(WHO, TASK, answer="release")
+
+
+@pytest.mark.asyncio
+async def test_a_task_id_that_is_not_a_uuid_never_reaches_the_runner() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:  # pragma: no cover - must not be called
+        raise AssertionError("the runner was called")
+
+    with pytest.raises(CaseNotFoundError):
+        await _client(httpx.MockTransport(handler)).answer(WHO, "../x", answer="release")
+
+
+@pytest.mark.asyncio
+async def test_an_upstream_failure_is_a_503_never_an_allow() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="boom: internal text")
+
+    with pytest.raises(HTTPException) as raised:
+        await _client(httpx.MockTransport(handler)).answer(WHO, TASK, answer="release")
+    assert raised.value.status_code == 503
+    assert "boom" not in str(raised.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_runner_is_a_502() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    with pytest.raises(HTTPException) as raised:
+        await _client(httpx.MockTransport(handler)).answer(WHO, TASK, answer="release")
+    assert raised.value.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_a_runner_that_is_not_configured_is_a_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("WORKFLOW_RUNNER_URL")
+    with pytest.raises(HTTPException) as raised:
+        await RunnerTasks().answer(WHO, TASK, answer="release")
+    assert raised.value.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 404, 422])
+async def test_a_read_the_runner_refuses_shows_no_tasks_instead_of_failing(status: int) -> None:
+    """The queue and the case page ask on every load: a refused read is "no tasks"."""
+    client = _client(httpx.MockTransport(lambda r: httpx.Response(status, json={"detail": "x"})))
+    assert await client.open_tasks(WHO) == []
+    assert await client.tasks_of(WHO, CASE, status="open") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [502, 503])
+async def test_a_runner_outage_degrades_reads_but_never_an_answer(status: int) -> None:
+    client = _client(httpx.MockTransport(lambda r: httpx.Response(status, json={})))
+    assert await client.open_tasks(WHO) == []
+    assert await client.tasks_of(WHO, CASE, status="done") == []
+    with pytest.raises(HTTPException) as down:
+        await client.answer(WHO, TASK, answer="release")
+    assert down.value.status_code == 503

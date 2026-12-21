@@ -445,6 +445,15 @@ def stage(c: CaseRecord, role: StaffRole) -> CaseStage | None:
     return None
 
 
+def is_sales_rep(c: CaseRecord, me: StaffRecord) -> bool:
+    """`me` is the case's sales rep. A case whose rep the source does not know (the database has no
+    opportunity owner yet) that waits for the Sales review is every Sales AE's of its tenant: the
+    caller's tenants are checked before any rule sees the case."""
+    if c.sales_rep_id is None:
+        return c.awaiting_sales_review
+    return c.sales_rep_id == me.id
+
+
 def allowed_actions(c: CaseRecord, role: StaffRole, me: StaffRecord) -> list[CaseAction]:
     """Dashboard actions `me`, acting in `role`, may take on this case now."""
     if role is StaffRole.onboarding_team_lead and is_live(c):
@@ -452,7 +461,7 @@ def allowed_actions(c: CaseRecord, role: StaffRole, me: StaffRecord) -> list[Cas
     if (
         role is StaffRole.bd_sales_ae
         and c.status is CaseStatus.ready_for_review
-        and c.sales_rep_id == me.id
+        and is_sales_rep(c, me)
     ):
         return [CaseAction.release]
     return []
@@ -466,7 +475,7 @@ def tab_cases(tab: QueueTab, cases: Sequence[CaseRecord], me: StaffRecord) -> li
         return c.owner_id == me.id
 
     def rep(c: CaseRecord) -> bool:
-        return c.sales_rep_id == me.id
+        return is_sales_rep(c, me)
 
     selectors = {
         QueueTab.my_queue: lambda c: mine(c) and is_live(c),

@@ -127,9 +127,15 @@ class InviteUserSender(ActionSender):
         )
 
     async def send(self, ctx: SendContext) -> None:
-        if ctx.services.adapters.manual:
+        if ctx.services.adapters.manual and not ctx.services.auto_approve_invitation:
             await self._raise_human_task(ctx)
             return
+        if ctx.services.adapters.manual:
+            log.info(
+                "invitation_auto_approved",
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                tenant_uid=str(ctx.item.tenant_uid),
+            )
         client = ctx.services.invitations
         if client is None:
             # TODO(invitation): the mock, for a laptop. Nothing is sent.

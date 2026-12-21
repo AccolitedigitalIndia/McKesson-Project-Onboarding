@@ -163,7 +163,7 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
     started = time.perf_counter()
     me = await _me(source, role, staff)
     people = staff_in_scope(staff, await source.staff())
-    cases = in_scope(staff, await source.cases())
+    cases = in_scope(staff, await source.cases(staff.scope))
     incoming = in_scope(staff, await source.incoming())
     synced = await source.last_synced_at()
     # The Team Lead and MDM also find the cases that have an open task for them.
@@ -201,7 +201,7 @@ async def _checked_case(
     """The case, if the caller holds the action's role and the rules allow it right now."""
     role = queue_role(staff, ACTION_ROLE[action])
     me = await _me(source, role, staff)
-    cases = in_scope(staff, await source.cases())
+    cases = in_scope(staff, await source.cases(staff.scope))
     # Only cases of the caller's tenants, in a tab the caller may see, exist for them: anything
     # else is a 404, so a role cannot probe for other people's case ids.
     visible = visible_cases(role, cases, me, staff.permissions)
@@ -309,7 +309,7 @@ async def notifications(
         role=role,
         me=me,
         staff=staff_in_scope(staff, await source.staff()),
-        cases=in_scope(staff, await source.cases()),
+        cases=in_scope(staff, await source.cases(staff.scope)),
         permissions=staff.permissions,
         read_ids=reads.read_ids(str(staff.user_uid)),
     )

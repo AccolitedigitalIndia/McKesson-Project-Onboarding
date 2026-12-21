@@ -185,6 +185,9 @@ class CaseRecord:
     gpo: GpoInfo = field(default_factory=GpoInfo)
     mdm: MdmInfo = field(default_factory=MdmInfo)
     release_issues: int = 0  # Sales: enrichment differences to review (highlighted, not blocking)
+    # The workflow has an open Sales review task with a release answer (the database source: the
+    # case then is `ready_for_review`). With no known rep, any Sales AE of the tenant may release.
+    awaiting_sales_review: bool = False
     archived: CaseOutcome | None = None
     # When the next action on the case is due (the source says; None when nothing is dated).
     next_action_due: date | None = None

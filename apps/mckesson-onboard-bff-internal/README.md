@@ -78,7 +78,15 @@ case system: [`src/app/cases/README.md`](src/app/cases/README.md). After sign-in
 on its own dashboard address (`/internal/dashboard/<role>`), decided in the staff app from
 `GET /api/access`.
 
-### Signing in as each role locally (mock sign-in)
+### Running locally: profiles `local` and `local_mock`
+
+`python .claude/skills/start-wfc/start_wfc.py [--profile local|local_mock] [--stop]` starts every service the
+Workflow Test Console needs (see the root README). Profile `local` (the default) is the same as dev and QA: the
+email + password sign-in at `/login/ba` (`PASSWORD_LOGIN=true`, `SESSION_BACKEND=db`) and the cases from the
+database (`CASE_SOURCE=db`; `SIGNIN_GATEWAY` is set empty, so a `mock` left in `.env` does not win); run the `reset-local-db` skill first (both profiles need it). Profile `local_mock` uses the mock sign-in
+below (`SIGNIN_GATEWAY=mock`, `SESSION_BACKEND=memory`, `CASE_SOURCE=mock`). Both set `ENVIRONMENT=local`.
+
+### Signing in as each role locally (mock sign-in, profile `local_mock`)
 
 With `SIGNIN_GATEWAY=mock` and `ENVIRONMENT=local` the real app signs in mock staff held in memory
 (`src/app/mock/users.py`): no Okta and no staff rows, and each person holds the permissions the

@@ -441,6 +441,23 @@ class UserRepository:
         )
         return list(rows)
 
+    async def external_tenants_named(self, name: str) -> list[Tenant]:
+        """The customer (external) tenants whose name equals ``name``, ignoring case and the
+        spaces at both ends, by code. An internal tenant never counts."""
+        wanted = name.strip().lower()
+        if not wanted:
+            return []
+        rows = await self._session.scalars(
+            select(Tenant)
+            .where(
+                Tenant.tenant_type == TenantType.EXTERNAL,
+                func.lower(func.btrim(Tenant.name)) == wanted,
+            )
+            .order_by(Tenant.tenant_code)
+            .limit(5)
+        )
+        return list(rows)
+
     async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> StatusResult:
         """Move an external user from ``pending_approval`` to ``invited``.
 

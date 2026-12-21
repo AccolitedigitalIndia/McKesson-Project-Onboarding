@@ -22,6 +22,7 @@ from app.cases.records import (
     StaffRecord,
     TaskRecord,
 )
+from mckesson_db.access import TenantScope
 from shared_api import StaffRole
 
 
@@ -46,7 +47,11 @@ class CaseSource(Protocol):
 
     async def staff(self) -> Sequence[StaffRecord]: ...
 
-    async def cases(self) -> Sequence[CaseRecord]: ...
+    async def cases(self, scope: TenantScope) -> Sequence[CaseRecord]:
+        """The cases of the tenants `scope` allows (every case for the super tenant; none for no
+        tenants). Every other method takes a case id and trusts the caller to have found the case
+        through this list first: it does not check the tenant again."""
+        ...
 
     async def incoming(self) -> Sequence[IncomingRecord]: ...
 

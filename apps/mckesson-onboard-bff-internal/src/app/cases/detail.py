@@ -50,6 +50,7 @@ from app.cases.rules import (
     TEAM_LABELS,
     handoff,
     is_closed,
+    is_sales_rep,
     is_stalled,
     issue_label,
     queue_context,
@@ -795,7 +796,7 @@ def release_review(
             for k in review.config
         ],
         open_issues=sum(1 for i in issues if i.settled is None),
-        can_edit=(c.sales_rep_id == me.id and ACTION_PERMISSION[CaseAction.release] in permissions),
+        can_edit=(is_sales_rep(c, me) and ACTION_PERMISSION[CaseAction.release] in permissions),
         contact=contact.external if contact else None,
     )
 

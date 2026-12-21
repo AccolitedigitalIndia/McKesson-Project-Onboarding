@@ -331,7 +331,7 @@ jobs:
           for conf in infra/devops/environments/*.conf; do
             env=$(basename "$conf" .conf)
             echo "::group::$env"
-            bash infra/devops/scripts/releases.sh "$env" render
+            RENDER_ALLOW_PLACEHOLDERS=true bash infra/devops/scripts/releases.sh "$env" render
             echo "::endgroup::"
           done
 
@@ -363,6 +363,11 @@ jobs:
           expect_refusal --set bffCustomer.config.PASSWORD_LOGIN=true
           expect_refusal --set-string bffCustomer.config.PASSWORD_LOGIN=" True "
           expect_refusal --set 'keyVault.secrets[0].envName=PASSWORD_LOGIN' --set 'keyVault.secrets[0].objectName=x'
+          # Only dev and qa may carry it: local (a developer's machine) and stage are refused like prod.
+          for other_env in local stage; do
+            expect_refusal --set "global.environment=$other_env" --set bffCustomer.config.PASSWORD_LOGIN=true
+            expect_refusal --set "global.environment=$other_env" --set 'keyVault.secrets[0].envName=PASSWORD_LOGIN' --set 'keyVault.secrets[0].objectName=x'
+          done
           # The service names come from the chart's own values.yaml (the values-<env>.yaml files do not list them).
           # An empty list is an error, never a pass, and a yq failure fails the step.
           services=$(yq -r '.services | keys | .[]' "$chart/values.yaml")

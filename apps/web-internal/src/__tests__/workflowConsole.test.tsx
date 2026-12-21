@@ -19,6 +19,7 @@ const WORKFLOWS = [
   {
     onboarding_id: "o1",
     opportunity_id: "006-1111",
+    customer_name: "Patel Ophthalmology",
     label: "006-1111 (independent_pharmacy, started today)",
     status: "in_progress",
     started_at: "2026-01-01T10:00:00Z",
@@ -196,6 +197,7 @@ interface Call {
   body: unknown;
 }
 let calls: Call[];
+let nameChecks: URLSearchParams[];
 let qc: QueryClient;
 let container: HTMLDivElement;
 let root: Root;
@@ -244,6 +246,12 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
       onboardings: 0,
     });
   }
+  if (path === `${CONSOLE}/customer-name`) {
+    const name = params.get("name") ?? "";
+    nameChecks.push(params); // asserted in the test body: a throw here would only be a 500
+    if (name === "Broken Co") return json(500, { error: { message: "down" } });
+    return json(200, { name, taken: name === "Taken Co" });
+  }
   if (path === `${CONSOLE}/tenant-code`) {
     return json(200, {
       opportunity_id: params.get("opportunity_id"),
@@ -267,6 +275,7 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
 
 beforeEach(() => {
   calls = [];
+  nameChecks = [];
   eventAnswer = { inbox_uid: "i9", status: "accepted", onboarding_case_uid: "o2", started: true };
   vi.stubGlobal("fetch", fetchFake);
   container = document.createElement("div");
@@ -300,6 +309,12 @@ const button = (label: string) =>
 const field = (label: string) =>
   container.querySelector(`[aria-label="${label}"]`) as HTMLInputElement | HTMLTextAreaElement;
 
+/** Waits until a button is enabled (the Start button waits for the customer-name check). */
+async function ready(label: string) {
+  for (let i = 0; i < 200 && button(label).disabled; i++) await pause(10);
+  expect(button(label).disabled).toBe(false);
+}
+
 async function press(label: string) {
   await act(async () => {
     button(label).click();
@@ -318,20 +333,34 @@ async function type(el: HTMLInputElement | HTMLTextAreaElement, text: string) {
 const posted = (suffix: string) =>
   calls.filter((c) => c.method === "POST" && c.url.endsWith(suffix));
 
-function Workflows() {
-  const [selectedId, setSelectedId] = useState("");
+function Workflows({ initial = "o1" }: { initial?: string }) {
+  const [selectedId, setSelectedId] = useState(initial);
   return <WorkflowsTab selectedId={selectedId} onSelect={setSelectedId} />;
 }
 
 describe("the Workflows tab", () => {
-  it("lists the onboardings, opens the first and shows where it stands", async () => {
-    await render(<Workflows />);
+  it("starts empty, lists the matches below what is typed, and opens the one picked", async () => {
+    await render(<Workflows initial="" />);
 
-    const options = [...container.querySelectorAll("#console-pick option")].map(
-      (o) => o.textContent,
-    );
-    expect(options).toEqual(["- choose a workflow -", WORKFLOWS[0]!.label, WORKFLOWS[1]!.label]);
-    expect((container.querySelector("#console-pick") as HTMLSelectElement).value).toBe("o1");
+    const box = container.querySelector("#console-pick") as HTMLInputElement;
+    expect(box.value).toBe("");
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect(container.textContent).not.toContain("Case state");
+
+    const shown = `Patel Ophthalmology | ${WORKFLOWS[0]!.label}`;
+    await type(box, "patel 006-1111"); // the customer name and the label are both searched
+    const options = [...container.querySelectorAll('[role="option"]')].map((o) => o.textContent);
+    expect(options).toEqual([shown]);
+    expect(box.getAttribute("aria-activedescendant")).toBe("console-pick-opt-o1");
+
+    await act(async () => {
+      container
+        .querySelector('[role="option"]')!
+        .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    await quiet();
+    expect(container.querySelector('[role="listbox"]')).toBeNull();
+    expect((container.querySelector("#console-pick") as HTMLInputElement).value).toBe(shown);
     expect(container.textContent).toContain("Case state");
     expect(container.textContent).toContain("Provider Solutions");
     expect(container.textContent).toContain("ON SVOC");
@@ -483,22 +512,60 @@ describe("the Outbox tab", () => {
     expect(container.textContent).toContain("queued again");
   });
 
-  it("shows all onboardings when the box is cleared", async () => {
+  it("moves the active option with the arrow keys, picks with Enter, closes on Escape and blur", async () => {
+    await render(<Workflows initial="" />);
+    const box = container.querySelector("#console-pick") as HTMLInputElement;
+    const key = (k: string) =>
+      act(async () => {
+        box.dispatchEvent(
+          new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }),
+        );
+      });
+    const listOpen = () => container.querySelector('[role="listbox"]') !== null;
+
+    await type(box, "started"); // both workflows match
+    expect(box.getAttribute("aria-activedescendant")).toBe("console-pick-opt-o1");
+    await key("ArrowDown");
+    expect(box.getAttribute("aria-activedescendant")).toBe("console-pick-opt-o2");
+    await key("ArrowUp");
+    expect(box.getAttribute("aria-activedescendant")).toBe("console-pick-opt-o1");
+
+    await key("ArrowDown");
+    await key("Enter"); // the second option, not the first
+    expect(listOpen()).toBe(false);
+    expect(box.value).toContain("006-2222");
+
+    await type(box, "started");
+    expect(listOpen()).toBe(true);
+    await key("Escape");
+    expect(listOpen()).toBe(false);
+
+    await type(box, "started");
+    expect(listOpen()).toBe(true);
+    await act(async () => {
+      box.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(listOpen()).toBe(false);
+  });
+
+  it("is limited to the selected onboarding: it never asks for all of them", async () => {
     await render(<OutboxTab selectedId="o1" />);
-    await act(async () =>
-      (container.querySelector('input[type="checkbox"]') as HTMLInputElement).click(),
-    );
-    await quiet();
-    expect(calls.some((c) => c.url === `${CONSOLE}/outbox`)).toBe(true);
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(calls.some((c) => c.url === `${CONSOLE}/outbox`)).toBe(false);
+    expect(calls.some((c) => c.url.startsWith(`${CONSOLE}/outbox?onboarding_id=o1`))).toBe(true);
   });
 });
 
 describe("the Start tab", () => {
   it("fires the start event with the form's values and opens the new onboarding", async () => {
     const started: string[] = [];
+    // the customer type is chosen at random: 0.99 picks the last one, independent_pharmacy
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
     await render(<StartTab onStarted={(id) => started.push(id)} />);
+    random.mockRestore();
     expect(container.textContent).toContain("salesforce.opportunity.secure_voc");
 
+    await ready("Fire start event");
     await press("Fire start event");
 
     const sent = posted("/events");
@@ -507,15 +574,37 @@ describe("the Start tab", () => {
       event_type: "salesforce.opportunity.secure_voc",
       customer_type: "independent_pharmacy",
       tenant: { name: "Patel Ophthalmology" },
-      contact: { email: "dr.patel@example.invalid" },
+      contact: { email: "contact@po.accolite.com" },
       identifiers: { npi: "1234567893" },
       accounts: [],
     });
     expect(
       (sent[0]!.body as { tenant: { salesforce_account_id: string } }).tenant.salesforce_account_id,
-    ).toMatch(/^001[A-Z0-9]{15}$/);
+    ).toBe("001_PATEL_OPHTHALMOLOGY");
     expect(started).toEqual(["o2"]);
     expect(container.textContent).toContain("accepted: onboarding created");
+  });
+
+  it("does not fire while the name is taken, or when the name check failed", async () => {
+    await render(<StartTab onStarted={() => {}} />);
+    const name = [...container.querySelectorAll("label")]
+      .find((l) => l.textContent?.startsWith("Customer name"))!
+      .querySelector("input")!;
+    await type(name, "Taken Co");
+    await pause(400);
+    await quiet();
+    expect(container.textContent).toContain("A customer with this name already exists");
+    expect(button("Fire start event").disabled).toBe(true);
+
+    await type(name, "Broken Co");
+    await pause(400);
+    await quiet();
+    expect(container.textContent).toContain("Could not check the customer name");
+    expect(button("Fire start event").disabled).toBe(true);
+    expect(posted("/events")).toHaveLength(0);
+    // the server answers for any customer with the name: the client sends the name only
+    expect(nameChecks.length).toBeGreaterThan(0);
+    expect(nameChecks.every((q) => !q.has("code"))).toBe(true);
   });
 
   it("refuses to fire without the organization NPI, and says why", async () => {
@@ -524,6 +613,7 @@ describe("the Start tab", () => {
       .find((l) => l.textContent?.startsWith("Organization NPI"))!
       .querySelector("input")!;
     await type(npi, "");
+    await ready("Fire start event");
     await press("Fire start event");
     expect(container.textContent).toContain("The organization NPI is required");
     expect(posted("/events")).toHaveLength(0);
@@ -538,6 +628,7 @@ describe("the Start tab", () => {
     }));
     const name = inputs.find((i) => i.label.startsWith("Site name"))!.input!;
     await type(name, "Site A");
+    await ready("Fire start event");
     await press("Fire start event");
     const body = posted("/events")[0]!.body as {
       accounts: { key: string; name: string; salesforce_id?: string }[];

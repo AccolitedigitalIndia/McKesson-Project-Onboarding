@@ -256,6 +256,17 @@ class FakeUserService:
         )
         return {r[0]: TenantInfo(r[0], str(r[1]), str(r[2])) for r in rows}
 
+    async def tenants_named(self, name: str) -> list[TenantInfo]:
+        self.calls.append("tenants_named")
+        rows = await self._conn.execute(
+            text(
+                "SELECT uid, tenant_code, name FROM onboard.tenant "
+                "WHERE tenant_type = 'external' AND lower(btrim(name)) = :n ORDER BY tenant_code"
+            ),
+            {"n": name.strip().lower()},
+        )
+        return [TenantInfo(r[0], str(r[1]), str(r[2])) for r in rows]
+
     async def role_members(
         self, role: str, tenant_uids: Iterable[uuid.UUID] | None
     ) -> list[RoleMember]:
@@ -304,7 +315,8 @@ class FakeUserService:
                 text(
                     'SELECT 1 FROM onboard."user" u WHERE u.uid = :u AND u.user_type = '
                     "'internal' AND u.status = 'active' "
-                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug WHERE ug.user_uid = u.uid) "
+                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug JOIN onboard.auth_group g "
+                    "ON g.uid = ug.group_uid WHERE ug.user_uid = u.uid AND g.is_active) "
                     "AND EXISTS (SELECT 1 FROM onboard.user_tenant ut WHERE ut.user_uid = u.uid "
                     "AND ut.tenant_uid = :t)"
                 ),
