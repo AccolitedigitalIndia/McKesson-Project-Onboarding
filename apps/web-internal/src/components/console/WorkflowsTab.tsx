@@ -49,7 +49,7 @@ export function WorkflowsTab({
         <label htmlFor="console-pick" className="font-semibold">
           Active workflow
         </label>
-        <div className="relative">
+        <div className="relative min-w-80 flex-1">
           <input
             id="console-pick"
             type="search"
@@ -71,13 +71,13 @@ export function WorkflowsTab({
               if (event.key === "Escape") setQuery(null);
               if (event.key === "Enter" && open && matches[0]) choose(matches[0].onboarding_id);
             }}
-            className={inputClass + " w-96"}
+            className={inputClass + " w-full"}
           />
           {open ? (
             <ul
               id="console-pick-list"
               role="listbox"
-              className="border-slate-40 absolute z-10 mt-1 max-h-72 w-96 overflow-auto rounded border bg-white shadow"
+              className="border-slate-40 absolute z-10 mt-1 max-h-72 w-full overflow-auto rounded border bg-white shadow"
             >
               {matches.length === 0 ? (
                 <li className="text-slate-80 px-2 py-1 text-sm">(no workflow matches)</li>
