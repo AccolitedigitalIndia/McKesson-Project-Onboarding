@@ -23,6 +23,13 @@ export function WorkflowsTab({
   const [showTrashed, setShowTrashed] = useState(false);
   const list = useWorkflows(showTrashed);
   const items = list.data;
+  // Search: the options whose label has every word typed (case ignored); the chosen one stays.
+  const [search, setSearch] = useState("");
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = (items ?? []).filter(
+    (w) =>
+      w.onboarding_id === selectedId || words.every((word) => w.label.toLowerCase().includes(word)),
+  );
 
   // Nothing chosen, or the chosen one left the list (trashed, or the database was reset): the first.
   useEffect(() => {
@@ -36,6 +43,14 @@ export function WorkflowsTab({
         <label htmlFor="console-pick" className="font-semibold">
           Active workflow
         </label>
+        <input
+          type="search"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search workflows"
+          aria-label="Search workflows"
+          className={inputClass + " w-56"}
+        />
         <select
           id="console-pick"
           value={selectedId}
@@ -46,15 +61,22 @@ export function WorkflowsTab({
             {list.isPending
               ? "(loading)"
               : items?.length
-                ? "- choose a workflow -"
+                ? words.length && shown.length === 0
+                  ? "(no workflow matches)"
+                  : "- choose a workflow -"
                 : "(no workflows)"}
           </option>
-          {(items ?? []).map((w) => (
+          {shown.map((w) => (
             <option key={w.onboarding_id} value={w.onboarding_id}>
               {w.label}
             </option>
           ))}
         </select>
+        {words.length && items ? (
+          <span className="text-slate-80 text-sm">
+            {shown.length} of {items.length}
+          </span>
+        ) : null}
         <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
