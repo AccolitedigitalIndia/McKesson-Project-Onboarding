@@ -280,6 +280,7 @@ async def simulate_rules(
     case_uid: uuid.UUID,
     rules: RuleEvaluator | None,
     body: RuleSimulationIn,
+    scope: TenantScope,
 ) -> RuleSimulation:
     """The rules run on the case's facts with the ones in ``body`` replaced: which documents would
     be asked for, and why. Read only: the case, its values and its tasks are not touched."""
@@ -287,7 +288,7 @@ async def simulate_rules(
 
     if not isinstance(rules, EngineRules):
         raise ApiError(409, "rule_engine_off", "Start the runner with WORKER_RULES=engine")
-    if await repo.workflow(case_uid) is None:
+    if await repo.workflow(case_uid, scope) is None:
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     case_state = (await repo.state(case_uid)).state
     state = rules.what_if(case_state, body.customer_type, dict(body.values))
@@ -301,13 +302,13 @@ async def simulate_rules(
 
 
 async def rule_trace(
-    repo: ViewRepository, case_uid: uuid.UUID, rules: RuleEvaluator | None
+    repo: ViewRepository, case_uid: uuid.UUID, rules: RuleEvaluator | None, scope: TenantScope
 ) -> RuleTrace:
     """What the rule engine decides for this onboarding now, rule by rule, and which of the rules
     the workflow's facts name it answers. Read only: nothing is written or queued."""
     from app.rules.engine import EngineRules  # local: loads nothing until the engine is on
 
-    if await repo.workflow(case_uid) is None:
+    if await repo.workflow(case_uid, scope) is None:
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     try:
         snapshot = parse_snapshot(await repo.snapshot_json(case_uid))

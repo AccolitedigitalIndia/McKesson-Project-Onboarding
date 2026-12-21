@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join, resolve } from "node:path";
 
@@ -70,7 +70,11 @@ for (const pyproject of pyprojectFiles) {
   const dir = resolve(pyproject, "..");
   console.log(`Installing: ${dir}`);
   try {
-    execSync("poetry install --no-interaction", {
+    // An optional `engine` group (local rule engine) is installed for development and CI; images use --only main.
+    const withEngine = /^\[tool\.poetry\.group\.engine\]/m.test(readFileSync(pyproject, "utf8"))
+      ? " --with engine"
+      : "";
+    execSync(`poetry install --no-interaction${withEngine}`, {
       cwd: dir,
       stdio: "inherit",
     });
