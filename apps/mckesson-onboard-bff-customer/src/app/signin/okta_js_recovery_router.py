@@ -109,13 +109,22 @@ async def start(
     # started for an invited-but-not-activated address (Okta may leave such an account frozen).
     if config.enumeration_mode is EnumerationMode.EXPLICIT:
         active = await onboard_users.has_active_account(email)
-        # None with no database configured (local development) goes on; None with a database
-        # means it could not tell (an error, a timeout, or the lookup cap was hit), and an
-        # attacker can cause that on purpose, so it fails closed like "not active".
-        if active is False or (active is None and onboard_users.is_db_enabled()):
+        if active is False:
             audit("recovery_requested", email_fp=fingerprint, result="unknown")
             logger.info("okta_recovery_started", outcome="not_found", email_fingerprint=fingerprint)
             return OktaStartResponse(step="not_found")
+        if active is None and onboard_users.is_db_enabled():
+            # With a database, None means it could not tell (an error, a timeout, or the lookup
+            # cap, which an attacker can cause on purpose), so no reset is started. It is not
+            # "not found" either: a real customer must not be told they have no account because
+            # of an outage. A 503 lets the browser try again.
+            audit("recovery_requested", email_fp=fingerprint, result="lookup_failed")
+            logger.warning(
+                "okta_recovery_started", outcome="lookup_failed", email_fingerprint=fingerprint
+            )
+            raise HTTPException(
+                status_code=503, detail="The account could not be checked, try again"
+            )
 
     state = secrets.token_urlsafe(32)
     # Longer than a sign-in attempt: the reset waits for an email and for the person to come back.

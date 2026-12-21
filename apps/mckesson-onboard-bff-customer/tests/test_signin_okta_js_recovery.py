@@ -184,7 +184,7 @@ def test_start_for_a_non_active_account_in_explicit_mode_is_not_found(
     assert TXN_COOKIE not in client.cookies
 
 
-def test_start_in_explicit_mode_is_not_found_when_the_database_could_not_tell(
+def test_start_in_explicit_mode_is_a_503_not_a_not_found_when_the_database_could_not_tell(
     account: FakeState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.data import onboard_users
@@ -196,10 +196,11 @@ def test_start_in_explicit_mode_is_not_found_when_the_database_could_not_tell(
     monkeypatch.setattr(onboard_users, "has_active_account", could_not_tell)
     client, _ = _client(EnumerationMode.EXPLICIT)
 
-    body = _start(client)
+    response = client.post("/auth/recovery/okta/start", json={"email": USER}, headers=ORIGIN)
 
-    assert body["step"] == "not_found"
-    assert TXN_COOKIE not in client.cookies  # no reset was started
+    assert response.status_code == 503
+    assert "not_found" not in response.text  # a real customer is not told they have no account
+    assert TXN_COOKIE not in client.cookies  # and no reset was started
 
 
 def test_start_in_explicit_mode_goes_on_when_there_is_no_database_at_all(
