@@ -8,8 +8,12 @@ its worker connects to Temporal (``ensure_job_schedules``), so a deployment need
   workflow, overlap rule) and keeps whatever was done to its state in the Temporal UI: a paused
   Schedule stays paused across restarts and deploys. Edits to its cron or action in the UI do not
   survive: the settings win.
-* ``SCHEDULED_JOBS_ENABLED=false``: the Schedule is deleted if it exists (and nothing is done when
-  it does not), so the flag is a real off switch. Turning it on again creates a new one.
+* ``SCHEDULED_JOBS_ENABLED=false`` (set, not just missing): the Schedule is deleted if it exists
+  (nothing is done when it does not), so the flag is a real off switch. Turning it on again
+  creates a new one. With the flag **unset** no Schedule is touched and no call is made, so an
+  environment that never had jobs (QA, prod) or a developer's runner sends nothing to Temporal.
+  The Schedule id has no environment in it: each environment must have its own namespace, which
+  it has (``TEMPORAL_NAMESPACE``).
 * ``SKIP`` overlap: a tick that finds the previous run still going is dropped.
 * Each call to the server has a time limit, and a failure is logged and does not stop the worker:
   the cases come first. That is why this catches ``Exception``: a bug here must not keep the
@@ -120,6 +124,8 @@ async def ensure_job_schedules(
     """Make every Schedule as the settings say. Never raises: a failure is logged."""
     wanted_now = {schedule.schedule_id for schedule in job_schedules(settings)}
     for wanted in all_job_schedules(settings):
+        if wanted.schedule_id not in wanted_now and not settings.scheduled_jobs_remove_when_off:
+            continue  # off but not said so: leave whatever exists alone
         began = time.monotonic()
         try:
             async with asyncio.timeout(timeout):

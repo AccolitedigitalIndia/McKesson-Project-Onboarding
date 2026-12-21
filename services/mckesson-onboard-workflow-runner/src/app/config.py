@@ -157,6 +157,9 @@ class Settings:
     # read from the environment by the job, not here.
     scheduled_jobs_enabled: bool = False
     inactive_users_cron: str = "0 2 * * *"
+    # Only an explicit ``SCHEDULED_JOBS_ENABLED=false`` deletes a Schedule that exists. With the
+    # flag unset (QA, stage, prod, a developer's runner) no Schedule is touched at all.
+    scheduled_jobs_remove_when_off: bool = False
     # How often the worker looks for department tasks that wait too long for an assignee, and for
     # assignees who left (seconds, more than 0; 0 here means off, which ``ASSIGNMENT_ALERTS=false``
     # sets). See ``app/task_types.py``.
@@ -457,7 +460,8 @@ def get_settings() -> Settings:
             "INVITATION_SERVICE_URL is required when the executor is on and WORKER_ADAPTERS is "
             "off, outside ENVIRONMENT=local: the invitation would otherwise be a mock"
         )
-    scheduled_jobs = _flag("SCHEDULED_JOBS_ENABLED")
+    jobs_flag = os.environ.get("SCHEDULED_JOBS_ENABLED", "").strip().lower()
+    scheduled_jobs = jobs_flag == "true"
     jobs_cron = _text("INACTIVE_USERS_CRON", "0 2 * * *")
     if scheduled_jobs and len(jobs_cron.split()) != 5:
         # a cron the server would refuse is found at start, not as one log line at the first connect
@@ -508,5 +512,6 @@ def get_settings() -> Settings:
         temporal_tls_key_file=os.environ.get("TEMPORAL_TLS_KEY_FILE", "").strip(),
         temporal_api_key=os.environ.get("TEMPORAL_API_KEY", "").strip(),
         scheduled_jobs_enabled=scheduled_jobs,
+        scheduled_jobs_remove_when_off=jobs_flag == "false",
         inactive_users_cron=jobs_cron,
     )

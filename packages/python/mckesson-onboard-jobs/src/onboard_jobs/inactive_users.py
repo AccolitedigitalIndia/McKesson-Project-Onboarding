@@ -16,8 +16,9 @@ transaction, and the rows are written by one ``INSERT ... SELECT``: no user data
 job or its log.
 
 The runner's database connection stops a statement after 30 seconds, which is right for a request
-and too short for a scan of every user; this transaction gives itself ``STATEMENT_TIMEOUT_MS``
-(``SET LOCAL`` semantics: it ends with the transaction). It must stay below the activity's budget.
+and too short for a scan of every user; this transaction gives itself ``STATEMENT_TIMEOUT_MS`` per
+statement (``SET LOCAL`` semantics: it ends with the transaction). The two statements together
+(the delete and the insert) must fit in the activity's 14-minute budget: 2 x 6 minutes.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from onboard_jobs.settings import inactive_days, report_keep_days
 
 NAME = "inactive_users"
 LISTED_STATUSES = (UserStatus.ACTIVE, UserStatus.INVITED)
-STATEMENT_TIMEOUT_MS = 10 * 60 * 1000
+STATEMENT_TIMEOUT_MS = 6 * 60 * 1000
 _SECONDS_PER_DAY = 86400
 
 

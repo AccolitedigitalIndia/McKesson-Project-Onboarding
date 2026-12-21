@@ -154,13 +154,19 @@ async def test_a_run_closed_as_abandoned_is_not_overwritten_when_it_finishes_lat
 
 
 async def test_a_cancelled_run_is_recorded_and_the_cancellation_goes_on(factory: Factory) -> None:
+    started = asyncio.Event()
+
     async def forever(ctx: JobContext) -> Mapping[str, int]:
+        started.set()
         await asyncio.sleep(60)
         return {}
 
-    with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.5):
-            await run_job(factory, "job", forever, {}, clock=clock)
+    task = asyncio.create_task(run_job(factory, "job", forever, {}, clock=clock))
+    await asyncio.wait_for(started.wait(), timeout=30)  # the run is recorded and the job running
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
     (run,) = await runs(factory, "job")
     assert (run.status, run.error_type, run.finished_at) == ("failed", CANCELLED, T0)

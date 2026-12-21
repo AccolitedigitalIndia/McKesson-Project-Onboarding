@@ -11,8 +11,9 @@ python -m onboard_jobs run inactive_users      # run one now and record it (need
 ```
 
 The package is installed in the workflow-runner image, so a run by hand is
-`kubectl exec deploy/workflow-runner -- python -m onboard_jobs run inactive_users`. Do not start one while the Schedule
-is running the same job (see the "abandoned" rule below).
+`kubectl exec deploy/workflow-runner -- python -m onboard_jobs run inactive_users`. A run by hand next to a scheduled
+one is allowed: each run has its own row and its own report rows, and neither closes the other (see the "abandoned" rule
+below). They only do the same work twice.
 
 Exit codes: `0` the run succeeded, `1` it failed (recorded and logged) or could not be recorded, `2` the command or
 `DATABASE_URL` is wrong (nothing ran, nothing recorded).
@@ -67,7 +68,7 @@ is the live query behind the same idea (active users only); the job's rows are t
 Log events (ADR-0005): `job_run_started`, `job_run_succeeded` (the counts under `counts`), `job_run_failed`,
 `job_run_cancelled`, `job_run_abandoned`, `job_run_lost`, `job_run_unrecorded`, `job_run_start_failed`,
 `job_not_found`, `job_not_configured`, `job_run_not_recorded`; in the runner `scheduled_job_unknown`,
-`scheduled_job_timed_out`, `job_schedule_ensured`, `job_schedule_failed`. No user data is logged; the report rows are written by
+`scheduled_job_refused`, `scheduled_job_timed_out`, `job_schedule_ensured`, `job_schedule_failed`. No user data is logged; the report rows are written by
 one `INSERT ... SELECT` inside the database.
 
 ## Add a job
@@ -93,8 +94,9 @@ The jobs run in the workflow runner's worker (ADR-0010, `infra/devops/docs/tempo
 - **Off unless switched on**: `SCHEDULED_JOBS_ENABLED=true` on the runner (set in `values-workflow-temporal-dev.yaml`),
   with `INACTIVE_USERS_CRON` (UTC, five fields, checked when the runner starts; default `0 2 * * *`: **once a day at
   02:00 UTC**, decided with the team) and `INACTIVE_USER_DAYS`. Needs the `JOBS_0001` migration.
-  **`false` is a real off switch**: the runner deletes the Schedule if it exists (and registers no job activity, so a
-  Schedule made by hand would only fail its ticks). Turning it on again creates a new one.
+  **`false`, set on purpose, is a real off switch**: the runner deletes the Schedule if it exists, and a tick that still
+  reaches it fails with `JobsOff` (no run row). With the flag **not set** the runner touches no Schedule and sends nothing
+  to Temporal (QA, prod, a developer's runner). Turning it on again creates a new Schedule.
 - **Overlap policy `SKIP`**: a tick that finds the job still running is dropped.
 - **One try per tick**: Temporal does not retry a failed job inside a tick. The failure is in `job_run` and in the
   Temporal UI (the workflow `job-inactive-users-<time>` fails); the next tick runs the job again (AC2).

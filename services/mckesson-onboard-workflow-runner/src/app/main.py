@@ -205,7 +205,7 @@ def create_app(
                     sessions,
                     [
                         *activities.all(),
-                        *(JobActivities(sessions).all() if resolved.scheduled_jobs_enabled else []),
+                        *JobActivities(sessions, enabled=resolved.scheduled_jobs_enabled).all(),
                     ],
                     on_client=lambda c: setattr(app.state, "temporal_client", c),
                     on_state=lambda up: setattr(app.state, "temporal_up", up),

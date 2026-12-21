@@ -33,7 +33,8 @@ from app.temporal.scheduled_jobs import (
     job_schedules,
 )
 
-OFF = Settings(database_url="postgresql://x@localhost/db")
+OFF = Settings(database_url="postgresql://x@localhost/db")  # the flag is not set
+OFF_SAID = Settings(database_url="postgresql://x@localhost/db", scheduled_jobs_remove_when_off=True)
 ON = Settings(database_url="postgresql://x@localhost/db", scheduled_jobs_enabled=True)
 PAUSED = ScheduleState(paused=True, note="paused by a person")
 
@@ -129,19 +130,27 @@ async def test_a_schedule_that_exists_is_updated_and_keeps_its_state() -> None:
     assert client.handle.updated.schedule.spec.cron_expressions == ["0 2 * * *"]
 
 
-async def test_a_schedule_is_deleted_when_jobs_are_switched_off() -> None:
+async def test_a_schedule_is_deleted_when_jobs_are_switched_off_on_purpose() -> None:
     client = FakeClient()
 
-    await ensure_job_schedules(client, OFF)  # type: ignore[arg-type]
+    await ensure_job_schedules(client, OFF_SAID)  # type: ignore[arg-type]
 
     assert client.calls == ["handle:job-inactive-users", "delete"]
     assert client.created == []
 
 
+async def test_nothing_is_sent_to_the_server_when_the_flag_is_not_set() -> None:
+    client = FakeClient()
+
+    await ensure_job_schedules(client, OFF)  # type: ignore[arg-type]
+
+    assert client.calls == []  # QA, prod and a developer's runner touch no Schedule
+
+
 async def test_nothing_to_delete_when_jobs_are_off_and_there_is_no_schedule() -> None:
     client = FakeClient(delete_error=rpc(RPCStatusCode.NOT_FOUND))
 
-    await ensure_job_schedules(client, OFF)  # type: ignore[arg-type]  # must not raise
+    await ensure_job_schedules(client, OFF_SAID)  # type: ignore[arg-type]  # must not raise
 
     assert client.calls == ["handle:job-inactive-users", "delete"]
 
@@ -151,7 +160,7 @@ async def test_a_server_error_is_logged_and_does_not_stop_the_worker() -> None:
     delete = FakeClient(delete_error=rpc(RPCStatusCode.PERMISSION_DENIED))
 
     await ensure_job_schedules(create, ON)  # type: ignore[arg-type]  # must not raise
-    await ensure_job_schedules(delete, OFF)  # type: ignore[arg-type]  # must not raise
+    await ensure_job_schedules(delete, OFF_SAID)  # type: ignore[arg-type]  # must not raise
 
     assert create.created == []
 
@@ -210,6 +219,34 @@ async def test_a_job_that_outlives_its_budget_is_cancelled_and_fails_the_tick(
     assert raised.value.type == "JobTimeout" and raised.value.non_retryable
 
 
+async def test_a_runner_with_jobs_off_refuses_a_tick_clearly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def never(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the job must not run")
+
+    monkeypatch.setattr(job_activities, "run_job", never)
+    activities = JobActivities(sessions=None, env={}, enabled=False)  # type: ignore[arg-type]
+
+    with pytest.raises(ApplicationError) as raised:
+        await ActivityEnvironment().run(activities.run_scheduled_job, "inactive_users")
+
+    assert raised.value.type == "JobsOff" and raised.value.non_retryable
+
+
+async def test_a_timeout_that_is_not_the_budget_is_not_called_a_job_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def connect_timed_out(*args: object, **kwargs: object) -> None:
+        raise TimeoutError("could not connect to the database")
+
+    monkeypatch.setattr(job_activities, "run_job", connect_timed_out)
+    activities = JobActivities(sessions=None, env={}, budget_seconds=60)  # type: ignore[arg-type]
+
+    with pytest.raises(TimeoutError):  # the real error, not an ApplicationError 'JobTimeout'
+        await ActivityEnvironment().run(activities.run_scheduled_job, "inactive_users")
+
+
 def test_the_job_budget_is_shorter_than_the_workflows_limit() -> None:
     # a Python activity without a heartbeat is not stopped by the workflow's limit
     assert JOB_BUDGET_SECONDS < JOB_TIMEOUT_SECONDS
@@ -241,6 +278,17 @@ def test_the_settings_are_read_from_the_environment(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("INACTIVE_USERS_CRON", "15 4 * * 1")
     on = get_settings()
     assert (on.scheduled_jobs_enabled, on.inactive_users_cron) == (True, "15 4 * * 1")
+
+
+@pytest.mark.usefixtures("runner_env")
+def test_only_a_flag_that_says_false_removes_the_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert get_settings().scheduled_jobs_remove_when_off is False  # not set: leave things alone
+
+    monkeypatch.setenv("SCHEDULED_JOBS_ENABLED", "false")
+    assert get_settings().scheduled_jobs_remove_when_off is True
+
+    monkeypatch.setenv("SCHEDULED_JOBS_ENABLED", "true")
+    assert get_settings().scheduled_jobs_remove_when_off is False
 
 
 @pytest.mark.usefixtures("runner_env")

@@ -178,8 +178,10 @@ async def test_a_failing_job_fails_the_tick_and_is_recorded(engine: AsyncEngine)
 async def test_switching_jobs_off_removes_the_schedule() -> None:
     on = _settings()
     off = Settings(
-        database_url=on.database_url, temporal_task_queue=on.temporal_task_queue
-    )  # scheduled_jobs_enabled is off by default
+        database_url=on.database_url,
+        temporal_task_queue=on.temporal_task_queue,
+        scheduled_jobs_remove_when_off=True,  # SCHEDULED_JOBS_ENABLED=false, said on purpose
+    )
     async with temporal() as client:
         await ensure_job_schedules(client, on)
         await client.get_schedule_handle(SCHEDULE_ID).describe()  # it exists

@@ -185,14 +185,17 @@ configurator-service and user-service are up (and, in dev, until the two caller 
 **Today there are no per-service database roles.** The workflow-runner, the configurator-service and the rest all
 connect with the shared secret `dev-database-url`; no script, job, migration or Terraform file creates a role or a grant.
 The runtime-only boundary of the runner is enforced **in code**: the guard tests `tests/test_no_onboard_access.py` and
-`tests/test_no_config_access.py` fail if the runner's SQL names `onboard.` or `config.`.
+`tests/test_no_config_access.py` fail if the runner's SQL names `onboard.` or `config.`. **One exception, outside what they
+see:** the scheduled job (MPL-1172, `onboard_jobs`) reads `onboard."user"` and writes `onboard.job_run` and
+`onboard.inactive_user_report_item` (see "Scheduled jobs on the runner" below).
 
 (`system.wf_runner`, created by migration `WFRUNNER_0001`, is an **application** staff role in `onboard.auth_group` with
 the permission `wf_runner.access`. It is not a database role, and no pod uses it to connect.)
 
 Follow-up runbook, to be done by DevOps when the boundary should also hold in the database:
 1. Create three database roles (for example `wf_runner`, `configurator`, `user_svc`) and grant: runner `runtime` (read and
-   write, plus what its foreign keys reference); configurator-service `config` (read and write); user-service `onboard`.
+   write, plus what its foreign keys reference) **and the `onboard` grants the scheduled job needs** (see below);
+   configurator-service `config` (read and write); user-service `onboard`.
 2. Create the secrets `dev-workflow-runner-database-url` and `dev-configurator-database-url` (one URL per role; values
    never in the repo) and map them in `values-workflow-dev.yaml` and `values-configurator-dev.yaml` instead of
    `dev-database-url`.
@@ -272,14 +275,31 @@ nothing stops one without the other in a new environment.
 The runner's Temporal worker can keep a Schedule for each scheduled job (`packages/python/mckesson-onboard-jobs/README.md`).
 Today there is one: `job-inactive-users` (the users with no sign-in for `INACTIVE_USER_DAYS` days, into `onboard.inactive_user_report_item`).
 
-| Setting                    | dev                              | QA, stage, prod              |
-| -------------------------- | -------------------------------- | ---------------------------- |
-| `SCHEDULED_JOBS_ENABLED`   | `"true"` (`values-workflow-temporal-dev.yaml`) | not set: off, nothing is created |
-| `INACTIVE_USERS_CRON`      | `"0 2 * * *"` (UTC, five fields) | not needed                   |
-| `INACTIVE_USER_DAYS`       | `"90"`                           | not needed                   |
+| Setting                    | dev                                            | QA, stage, prod                              |
+| -------------------------- | ---------------------------------------------- | -------------------------------------------- |
+| `SCHEDULED_JOBS_ENABLED`   | `"true"` (`values-workflow-temporal-dev.yaml`) | not set: nothing is created and **nothing is sent to Temporal** |
+| `INACTIVE_USERS_CRON`      | `"0 2 * * *"` (UTC, five fields; the runner refuses to start otherwise) | not needed |
+| `INACTIVE_USER_DAYS`       | `"90"`                                         | not needed                                   |
+| `INACTIVE_REPORT_KEEP_DAYS`| not set (default 30)                           | not needed                                   |
 
-- Needs the `JOBS_0001` migration, which also needs the runner's database login to be able to write the two new
-  `onboard` tables (it is the login of the shared dev database; confirm it for any other environment before switching on).
-- Switching it off (`false`) deletes the Schedule on the next connect; a Schedule paused in the Temporal UI stays paused.
+- **The migration `JOBS_0001` must be applied first** (the db-migrate job). It creates the two tables.
+- **Database grants are NOT verified, in any environment, dev included.** At run time the runner's database login needs
+  INSERT and UPDATE on `onboard.job_run`, INSERT and DELETE on `onboard.inactive_user_report_item` and SELECT on
+  `onboard."user"`. This page says (above) that all services share the secret `dev-database-url`, which would make this
+  work; that has not been checked for the job. Confirm it before switching the job on anywhere. A missing grant shows as a
+  failed run (`permission denied`, recorded in `onboard.job_run` when the table can be written) and a failed tick in
+  Temporal; nothing else is affected.
+- **This is the one place the runner touches `onboard.`** The guard tests below (`test_no_onboard_access.py`) look at
+  the runner's own `src`; the job runs from the `onboard_jobs` package, which they do not see. Step 1 of the "Database
+  boundary" runbook (runner gets `runtime` grants only) would break the job: give the runner the grants above too, or
+  run the job from a service that already has `onboard` access.
+- **The flag.** `true` creates the Schedule (and updates it, keeping a pause made in the Temporal UI, each time the worker
+  connects). `false`, **set on purpose**, deletes it. **Not set** leaves everything alone, so QA, prod and a developer's
+  runner never delete anything. The Schedule id has no environment in it: it relies on the namespace being one per
+  environment (`TEMPORAL_NAMESPACE`). Two runners in one namespace with different settings (a rolling deploy that flips the
+  flag) can create and delete it in turn for the minutes the rollout takes, and a tick that lands on a runner where jobs are
+  off fails with `JobsOff` and no run row. Both end when the rollout ends.
+- If the Temporal role cannot delete or create a Schedule, the runner logs `job_schedule_failed` (ERROR) at each connect
+  and goes on; cases are not affected.
 - **Before rolling the runner back** to an image without the job, pause or delete `job-inactive-users` in the Temporal UI:
   its ticks would start a workflow the old worker cannot run.

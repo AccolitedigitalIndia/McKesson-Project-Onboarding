@@ -43,8 +43,12 @@ class JobActivities:
         env: Mapping[str, str] | None = None,
         *,
         budget_seconds: float = JOB_BUDGET_SECONDS,
+        enabled: bool = True,
     ) -> None:
         self._sessions = sessions
+        # registered on every runner, so a tick that reaches one where jobs are off fails with a
+        # clear error (and no run row) instead of "activity not registered"
+        self._enabled = enabled
         # the jobs read their settings (INACTIVE_USER_DAYS) from here: the worker's environment.
         # ``os.environ`` is kept by reference on purpose, so it is read when a job runs.
         self._env = os.environ if env is None else env
@@ -55,14 +59,20 @@ class JobActivities:
 
     @activity.defn(name=RUN_JOB_ACTIVITY)
     async def run_scheduled_job(self, job: str) -> dict[str, int]:
+        if not self._enabled:
+            log.error("scheduled_job_refused", job=job, reason="jobs_off", outcome="refused")
+            raise ApplicationError("jobs_off", type="JobsOff", non_retryable=True)
         function = JOBS.get(job)
         if function is None:
             log.error("scheduled_job_unknown", job=job, outcome="refused")
             raise ApplicationError("job_unknown", type="JobUnknown", non_retryable=True)
+        budget = asyncio.timeout(self._budget)
         try:
-            async with asyncio.timeout(self._budget):
+            async with budget:
                 outcome = await run_job(self._sessions, job, function, self._env)
         except TimeoutError:
+            if not budget.expired():
+                raise  # a timeout of the database or a call, not of the budget: say what it was
             # run_job has recorded the run as failed (cancelled) while it was being cancelled
             log.error("scheduled_job_timed_out", job=job, budget_seconds=self._budget)
             raise ApplicationError("job_timeout", type="JobTimeout", non_retryable=True) from None
