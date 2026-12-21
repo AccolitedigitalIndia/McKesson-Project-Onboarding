@@ -110,15 +110,10 @@ async def update_permission(
 
 @permissions_router.delete("/{uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
-async def delete_permission(uid: uuid.UUID, service: Service) -> Response:
-    """409 ``in_use`` while a role carries it: deactivate it instead (PATCH ``is_active``)."""
-    try:
-        deleted = await service.delete_permission(uid)
-    except IntegrityError:
-        raise ApiError(
-            409, "in_use", "A role still carries this permission; deactivate it instead"
-        ) from None
-    if not deleted:
+async def delete_permission(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
+    """Deactivates the permission; the row is kept (same as PATCH ``is_active=false``). 404 if it
+    does not exist or is already inactive."""
+    if not await service.deactivate_permission(uid, actor):
         raise _not_found("Permission")
     return Response(status_code=204)
 
@@ -179,16 +174,10 @@ async def update_group(uid: uuid.UUID, body: GroupUpdate, service: Service, acto
 
 @groups_router.delete("/{uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
-async def delete_group(uid: uuid.UUID, service: Service) -> Response:
-    """Also removes the role's permission mappings. 409 ``in_use`` while it is assigned to anyone:
-    deactivate it instead (PATCH ``is_active``)."""
-    try:
-        deleted = await service.delete_group(uid)
-    except IntegrityError:
-        raise ApiError(
-            409, "in_use", "This role is still assigned to staff; deactivate it instead"
-        ) from None
-    if not deleted:
+async def delete_group(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
+    """Deactivates the role; the row, its permission mappings and its assignments are kept (same as
+    PATCH ``is_active=false``). 404 if it does not exist or is already inactive."""
+    if not await service.deactivate_group(uid, actor):
         raise _not_found("Role")
     return Response(status_code=204)
 
@@ -237,9 +226,10 @@ async def add_group_permission(
 @groups_router.delete("/{uid}/permissions/{permission_uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
 async def remove_group_permission(
-    uid: uuid.UUID, permission_uid: uuid.UUID, service: Service
+    uid: uuid.UUID, permission_uid: uuid.UUID, service: Service, actor: Actor
 ) -> Response:
-    if not await service.remove_group_permission(uid, permission_uid):
+    """Deactivates the mapping; the row is kept. 404 if there is no active one."""
+    if not await service.remove_group_permission(uid, permission_uid, actor):
         raise _not_found("Mapping")
     return Response(status_code=204)
 
@@ -312,6 +302,7 @@ async def get_assignment(uid: uuid.UUID, service: Service) -> object:
 @user_groups_router.delete("/{uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
 async def revoke_role(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
+    """Deactivates the assignment; the row is kept. 404 if there is no active one."""
     if not await service.revoke(uid, actor):
         raise _not_found("Role assignment")
     return Response(status_code=204)
