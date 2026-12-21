@@ -76,7 +76,9 @@ def main() -> None:
         sys.exit(f"this drops {target} and everything in it. Run again with --yes.")
     print(f"dropping and recreating {target}")
     asyncio.run(recreate(url, name))
-    env = {**os.environ, "DATABASE_URL": url}
+    # ENVIRONMENT=local runs the migrations that are for developer, dev and QA databases only: the password
+    # sign-in tables, its test users (PWLOGIN_*) and the console role (WFRUNNER_0001).
+    env = {**os.environ, "DATABASE_URL": url, "ENVIRONMENT": "local"}
     print("alembic upgrade head")
     subprocess.run(
         [sys.executable, "-m", "alembic", "-c", str(MIGRATIONS / "alembic.ini"), "upgrade", "head"],

@@ -37,7 +37,7 @@ def _load(recorder: _Recorder) -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize("value", ["dev", "qa", "DEV", " Qa ", "dev "])
+@pytest.mark.parametrize("value", ["local", "dev", "qa", "DEV", " Qa ", "dev "])
 def test_it_acts_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     recorder = _Recorder()
@@ -50,7 +50,7 @@ def test_it_acts_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str) -> N
 
 
 @pytest.mark.parametrize(
-    "value", ["prod", "production", "stage", "staging", "local", "development", "", "dev-qa", "qa2"]
+    "value", ["prod", "production", "stage", "staging", "development", "", "dev-qa", "qa2"]
 )
 def test_it_does_nothing_anywhere_else(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
@@ -74,4 +74,4 @@ def test_the_revision_chains_after_the_current_one_and_is_gated_in_one_place() -
     module: Any = _load(_Recorder())
     assert module.revision == "PWLOGIN_0001"
     assert module.down_revision == "RULE_0001"
-    assert module.ALLOWED_ENVIRONMENTS == ("dev", "qa")
+    assert module.ALLOWED_ENVIRONMENTS == ("local", "dev", "qa")

@@ -4,7 +4,7 @@ Run from anywhere: `python .claude/skills/start-wfc/start_wfc.py [--stop]`.
 
 Starts, in this order, each only if its port is free (a port already in use is reported, never killed):
 Temporal dev server 7233, user-service 8003, configurator-service 8010, workflow runner 8004 (scripts/dev-start.ps1),
-bff-internal 8001 (mock staff sign-in), web-internal 5174. Logs go to <repo>/logs/wfc-<name>.log (git-ignored);
+bff-internal 8001 (email + password sign-in), web-internal 5174. Logs go to <repo>/logs/wfc-<name>.log (git-ignored);
 the process ids this script started go to logs/wfc-pids.json, and --stop ends only those.
 
 The database URL comes from DATABASE_URL, else from apps/mckesson-onboard-bff-internal/.env, and is handed to the
@@ -59,6 +59,8 @@ def listening(port: int) -> bool:
 
 
 def answers(port: int, path: str) -> bool:
+    if not path:  # a gRPC port (Temporal): an open port is all there is to check
+        return listening(port)
     try:
         urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=3)
         return True
@@ -141,15 +143,10 @@ def main() -> None:
         ok = wait_for(name, port, path, wait)
         report.append((name, port, "up" if ok else "NOT UP, see logs/wfc-" + name + ".log"))
 
-    # 0. The mock administrator needs a database row and permissions, or the console answers 403 (see the script)
-    subprocess.run(
-        [poetry, "run", "python", str(Path(__file__).with_name("seed_wfc_admin.py"))], check=True, env=base, cwd=RUNNER
-    )  # the runner's environment has asyncpg
-
     # 1. Temporal (workflows run on it)
     exe = temporal_exe()
     if exe:
-        launch("temporal", 7233, "/", [exe, "server", "start-dev", "--headless"], REPO, os.environ.copy(), 60)
+        launch("temporal", 7233, "", [exe, "server", "start-dev", "--headless"], REPO, os.environ.copy(), 60)
     else:
         report.append(("temporal", 7233, "temporal CLI not found: winget install Temporal.TemporalCLI"))
 
@@ -195,7 +192,7 @@ def main() -> None:
         PIDS.write_text(json.dumps(started))
         report.append(("runner", 8004, "up" if answers(8004, "/ready") else "NOT UP, see logs/worker-dev.log"))
 
-    # 5. bff-internal: the process environment wins over its .env, so the mock sign-in needs no edit of that file
+    # 5. bff-internal: the process environment wins over its .env, so that file needs no edit
     launch(
         "bff-internal", 8001, "/auth/session",
         [poetry, "run", "uvicorn", "app.main:app", "--app-dir", "src", "--port", "8001", "--env-file", ".env"],
@@ -203,10 +200,9 @@ def main() -> None:
         {
             **base,
             "ENVIRONMENT": "local",
-            "SESSION_BACKEND": "memory",
-            "SIGNIN_GATEWAY": "mock",
+            "SESSION_BACKEND": "db",
             "COOKIE_SECURE": "false",
-            "PASSWORD_LOGIN": "false",
+            "PASSWORD_LOGIN": "true",
             "WF_RUNNER_UI": "true",
             "WORKFLOW_RUNNER_URL": "http://localhost:8004",
             "WORKFLOW_RUNNER_TOKEN": K_BFF_RUNNER,
@@ -223,7 +219,7 @@ def main() -> None:
     print()
     for name, port, state in report:
         print(f"{name:<22}{port:<7}{state}")
-    print("\nSign in:  http://localhost:5174/auth/login?login_hint=admin@mckesson.example")
+    print("\nSign in:  http://localhost:5174/login/ba   (email + password, as in dev and QA)")
     print("Console:  http://localhost:5174/internal/admin/console")
     print("Stop:     python .claude/skills/start-wfc/start_wfc.py --stop")
 

@@ -41,7 +41,7 @@ def _entry(**change: Any) -> dict[str, Any]:
     return entry
 
 
-@pytest.mark.parametrize("value", ["dev", "qa", " DEV "])
+@pytest.mark.parametrize("value", ["local", "dev", "qa", " DEV "])
 def test_it_provisions_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     module: Any = _load()
@@ -53,7 +53,7 @@ def test_it_provisions_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str
     assert seen == [("conn", module.USERS), ("grant", "conn")]
 
 
-@pytest.mark.parametrize("value", ["prod", "stage", "local", "", "dev-qa"])
+@pytest.mark.parametrize("value", ["prod", "stage", "", "dev-qa"])
 def test_it_does_nothing_anywhere_else(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     module: Any = _load()
@@ -69,7 +69,7 @@ def test_it_does_nothing_when_environment_is_unset(monkeypatch: pytest.MonkeyPat
     module.upgrade()
 
 
-@pytest.mark.parametrize("value", ["dev", "qa"])
+@pytest.mark.parametrize("value", ["local", "dev", "qa"])
 def test_the_downgrade_revokes_the_grant_in_dev_and_qa(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
@@ -85,7 +85,7 @@ def test_the_downgrade_revokes_the_grant_in_dev_and_qa(
 def test_the_revision_chains_after_the_password_table() -> None:
     module: Any = _load()
     assert module.revision == "PWLOGIN_0002" and module.down_revision == "PWLOGIN_0001"
-    assert module.ALLOWED_ENVIRONMENTS == ("dev", "qa")
+    assert module.ALLOWED_ENVIRONMENTS == ("local", "dev", "qa")
 
 
 def test_the_frozen_admin_permissions_equal_the_matrix() -> None:

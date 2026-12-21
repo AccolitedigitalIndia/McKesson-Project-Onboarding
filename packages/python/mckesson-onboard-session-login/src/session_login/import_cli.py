@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write("Usage: python -m session_login.import_cli <users.csv>\n")
         return 2
     if not environment_allowed():
-        sys.stderr.write("ENVIRONMENT must be dev or qa. Nothing was done.\n")
+        sys.stderr.write("ENVIRONMENT must be local, dev or qa. Nothing was done.\n")
         return 2
     url = (os.environ.get("DATABASE_URL") or "").strip()
     if not url:

@@ -32,16 +32,15 @@ poetry run python ../../.claude/skills/reset-local-db/reset_local_db.py --yes
 It prints `done: <host>:<port>/<db> is at head with the workflow seeded and published`. A failure in `alembic` or the
 seed stops it with the error; the database is then dropped and empty or half built: fix the cause and run it again.
 
-## What the local database does not have
+## What the local database has
 
-Locally `APPLY_WORKFLOW_RELEASES` is not true and `ENVIRONMENT` is not dev or QA, so the migrations log, and skip:
+The script runs the migrations with `ENVIRONMENT=local`, which counts like dev and QA for the developer-database migrations (ADR-0009):
+the password sign-in table and users (`PWLOGIN_0001` to `0004`: `sree_admin@mck.com` and one `mckesson_<team>_<role>@mck.com` per staff role, with
+`portal.admin` mapped to its permissions) and the console role `system.wf_runner` (`WFRUNNER_0001`). Sign in at `/login/ba`.
 
-- the workflow release revisions (`workflow_release_skipped ... APPLY_WORKFLOW_RELEASES_not_true`): the workflow comes from the seed instead;
-- the case-view templates (`case_views_seed_skipped`): department users get 404 `no_case_view` until they are seeded;
-- the password test users (`PWLOGIN_*`, dev and QA only): there are none, so sign in with the mock gateway
-  (`SIGNIN_GATEWAY=mock`, see `apps/mckesson-onboard-bff-internal/README.md`).
-
-To get the releases and case views locally, run the migration once with `APPLY_WORKFLOW_RELEASES=true` (the release needs an active `portal.admin`).
+Still skipped locally: the workflow release revisions (`APPLY_WORKFLOW_RELEASES` is not true: the workflow comes from the seed instead) and the case-view
+templates (`case_views_seed_skipped`: department users get 404 `no_case_view`). To get them, run the migration once with `APPLY_WORKFLOW_RELEASES=true`
+(the release needs an active `portal.admin`, which the users above provide).
 
 ## After the reset
 

@@ -32,7 +32,7 @@ def _no_db() -> type:
     return type("Op", (), {"get_bind": staticmethod(lambda: pytest.fail("touched the db"))})
 
 
-@pytest.mark.parametrize("value", ["dev", "qa", " DEV "])
+@pytest.mark.parametrize("value", ["local", "dev", "qa", " DEV "])
 def test_it_provisions_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     monkeypatch.delenv("PWLOGIN_SEED", raising=False)
@@ -49,7 +49,7 @@ def test_it_provisions_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str
     assert seen == [("conn", module.USERS, module.PASSWORD_HASH)]
 
 
-@pytest.mark.parametrize("value", ["prod", "production", "stage", "local", "", "dev-qa"])
+@pytest.mark.parametrize("value", ["prod", "production", "stage", "", "dev-qa"])
 def test_it_does_nothing_anywhere_else(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     module: Any = _load()
@@ -74,7 +74,7 @@ def test_seed_off_skips_even_in_dev(monkeypatch: pytest.MonkeyPatch) -> None:
     module.upgrade()
 
 
-@pytest.mark.parametrize("value", ["dev", "qa"])
+@pytest.mark.parametrize("value", ["local", "dev", "qa"])
 def test_the_downgrade_removes_the_users_in_dev_and_qa(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:

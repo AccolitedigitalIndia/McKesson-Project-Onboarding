@@ -134,6 +134,15 @@ exception.
   accounts in dev and qa.
 - Logs carry ids and reason codes, never the email, the password or the hash (ADR-0005).
 
+## Amendment: a developer's own machine (`ENVIRONMENT=local`)
+
+The sign-in, its migrations (`PWLOGIN_0001` to `0004`) and the console role (`WFRUNNER_0001`) are also allowed with `ENVIRONMENT=local`, so a developer
+can test the staff app and the Workflow Test Console on a local database with the same people and the same `/login/ba` page as dev and QA.
+`ALLOWED_ENVIRONMENTS` is `("local", "dev", "qa")` in the app (`session_login.password_login`) and in each of those revisions. Everything else is
+unchanged: production, stage and an unset `ENVIRONMENT` still refuse the flag at boot and the migrations still do nothing there. `local` was already
+the environment that trusts developer-only switches (the in-process login, the runner), so no deployed environment is affected; a deployment with
+`ENVIRONMENT=local` would be a misconfiguration that already opens those other doors.
+
 ## 4. Removal
 
 When the Okta limits are lifted: delete `session_login/password_login*.py` and `passwords.py`, the

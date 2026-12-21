@@ -25,7 +25,7 @@ def _load() -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize("value", ["dev", "qa", " QA "])
+@pytest.mark.parametrize("value", ["local", "dev", "qa", " QA "])
 def test_it_creates_the_role_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     module: Any = _load()
@@ -44,7 +44,7 @@ def test_the_test_only_switch_skips_the_role(monkeypatch: pytest.MonkeyPatch) ->
     module.upgrade()
 
 
-@pytest.mark.parametrize("value", ["prod", "production", "stage", "local", "", "dev-qa"])
+@pytest.mark.parametrize("value", ["prod", "production", "stage", "", "dev-qa"])
 def test_it_does_nothing_anywhere_else(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     module: Any = _load()
@@ -61,7 +61,7 @@ def test_it_does_nothing_when_environment_is_unset(monkeypatch: pytest.MonkeyPat
     module.downgrade()
 
 
-@pytest.mark.parametrize("value", ["dev", "qa"])
+@pytest.mark.parametrize("value", ["local", "dev", "qa"])
 def test_the_downgrade_removes_the_role_in_dev_and_qa(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
@@ -77,6 +77,6 @@ def test_the_downgrade_removes_the_role_in_dev_and_qa(
 def test_the_revision_chains_after_the_current_head_and_is_dev_qa_only() -> None:
     module: Any = _load()
     assert module.revision == "WFRUNNER_0001" and module.down_revision == "WFE_0009"
-    assert module.ALLOWED_ENVIRONMENTS == ("dev", "qa")
+    assert module.ALLOWED_ENVIRONMENTS == ("local", "dev", "qa")
     assert module.ROLE == "system.wf_runner" and module.ROLE_TYPE == "internal"
     assert module.PERMISSION == "wf_runner.access"

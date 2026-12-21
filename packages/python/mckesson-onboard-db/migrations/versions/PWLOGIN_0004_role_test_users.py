@@ -41,7 +41,7 @@ down_revision = "TASK_0004"
 branch_labels = None
 depends_on = None
 
-ALLOWED_ENVIRONMENTS = ("dev", "qa")
+ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")  # local: a developer's own database (same sign-in as dev and QA)
 
 _log = logging.getLogger("alembic.runtime.migration")
 

@@ -36,7 +36,7 @@ branch_labels = None
 depends_on = None
 
 # The only environments this revision acts in. Everything else, unset included, is a no-op.
-ALLOWED_ENVIRONMENTS = ("dev", "qa")
+ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")  # local: a developer's own database (same sign-in as dev and QA)
 
 # Alembic's own logger: a migration has no application logging setup (ADR-0005 covers services).
 _log = logging.getLogger("alembic.runtime.migration")
