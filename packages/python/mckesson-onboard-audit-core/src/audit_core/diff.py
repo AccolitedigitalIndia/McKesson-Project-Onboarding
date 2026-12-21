@@ -36,6 +36,14 @@ SENSITIVE_WORDS = frozenset(
         "credential",
         "credentials",
         "ssn",
+        "passcode",
+        "bearer",
+        "cookie",
+        "jwt",
+        "pin",
+        "dob",
+        "birth",
+        "cvv",
     }
 )
 SENSITIVE_JOINED = ("apikey", "privatekey", "accesskey")
@@ -104,7 +112,7 @@ def _normal(key: str) -> str:
 
 def _words(key: str) -> list[str]:
     """``apiKey`` -> [api, key]; ``otp_code`` -> [otp, code]."""
-    return [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+", key)]
+    return [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z]*|[a-z]+|[0-9]+", key)]
 
 
 def _is_redacted(key: str, extra: frozenset[str]) -> bool:
@@ -132,4 +140,5 @@ def redact(values: dict[str, Any] | None, extra: Iterable[str] = ()) -> dict[str
     any depth (a nested dict, a list of dicts)."""
     if values is None:
         return None
-    return _redact_value(values, frozenset(_normal(e) for e in extra))  # type: ignore[no-any-return]
+    redacted: dict[str, Any] = _redact_value(values, frozenset(_normal(e) for e in extra))
+    return redacted

@@ -90,14 +90,15 @@ async def write_record(
     try:
         async with factory() as session, session.begin():
             uid = await add_record(session, record)
-    except SQLAlchemyError as exc:
+    except (SQLAlchemyError, OSError, TimeoutError) as exc:
         log.error(
             "audit_record_failed",
             outcome="failure",
             entity_type=record.entity_type,
             action=record.action,
             duration_ms=round((time.perf_counter() - started) * 1000),
-            exc_info=True,
+            error_type=type(exc).__name__,
+            sqlstate=getattr(getattr(exc, "orig", None), "sqlstate", None),
         )
         raise AuditWriteError from exc
     log.info(

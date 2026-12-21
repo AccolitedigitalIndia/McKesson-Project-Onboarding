@@ -78,6 +78,9 @@
 `user-service`: user create, update, Okta details, invite, disable, enable, add and remove tenant;
 role assignment and revoke; a role's permissions (set, add, remove).
 `workflow-runner`: task approve and assign (the case is the `case_ref`).
+A role assignment that is switched back on (it had been revoked) is recorded as a `create` with no
+old value. User rows carry a `tenant_uid` only for add and remove tenant (the tenant the call
+names, when it names it by uid).
 Not yet: creating, changing or deleting a role or a permission itself, tenant create, the Okta status
 event and invitation-bounce routes, and the runner's outbox retry, document upload, event and timer
 routes. A route that changes data without `@audited` leaves no audit record.

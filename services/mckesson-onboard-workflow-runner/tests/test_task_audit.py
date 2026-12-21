@@ -74,3 +74,16 @@ def test_approving_and_assigning_a_task_are_audited(handler: object, action: str
     # the route still takes the arguments FastAPI fills in (the decorator only adds the request)
     params = inspect.signature(handler).parameters  # type: ignore[arg-type]
     assert {"task_id", "body", "session", "scope", "person"} <= params.keys()
+
+
+def test_the_audit_select_reads_only_columns_the_task_repository_already_reads() -> None:
+    """No itest runs the audit read here, so its columns are held to those of the repository's own
+    (working) task SELECT: a column renamed or dropped there breaks this test, not a deployment."""
+    import re
+
+    from app.repository.tasks import _SELECT
+
+    wanted = set(re.findall(r"\bt\.([a-z_]+)", task_routes._AUDIT_SELECT))
+    known = set(re.findall(r"\bt\.([a-z_]+)", _SELECT))
+    assert wanted - {"onboarding_case_uid"} <= known
+    assert "c.owning_tenant_uid" in _SELECT

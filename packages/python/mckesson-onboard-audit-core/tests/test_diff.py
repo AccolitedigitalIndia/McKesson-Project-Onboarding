@@ -82,3 +82,31 @@ def test_redact_goes_into_nested_values_and_ignores_case_and_separators() -> Non
     assert redact({"a": {"Email_Address": "x"}}, ("email_address",)) == {
         "a": {"Email_Address": REDACTED}
     }
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "securityAnswer1",
+        "answer1",
+        "password1",
+        "token2",
+        "security_answer_1",
+        "passcode",
+        "bearer",
+        "cookie",
+        "jwt",
+        "pin",
+        "dob",
+        "date_of_birth",
+        "refresh_token",
+        "clientSecret",
+    ],
+)
+def test_credentials_and_birth_dates_are_redacted_whatever_their_spelling(key: str) -> None:
+    assert redact({key: "value"}) == {key: REDACTED}
+
+
+@pytest.mark.parametrize("key", ["ID", "userID", "okta_user_id", "tokens_used", "footprint"])
+def test_ordinary_keys_are_kept(key: str) -> None:
+    assert redact({key: "value"}) == {key: "value"}

@@ -172,7 +172,8 @@ def audited(
     ``update``, ``delete``, ``status_change``, ``override``, ``approve``, ``publish``.
     ``load(**route_arguments)`` returns the entity (``None`` when it does not exist); it is also
     given ``result=`` (what the handler returned) for the after-value. Without ``load`` the
-    after-value is the handler's result (a model or a mapping): enough for a create.
+    after-value is the handler's result (a model or a mapping): enough for a create, and only a
+    create may omit ``load`` (the others raise ValueError when the route is defined).
     The loader must return a fresh read (a session with ``expire_on_commit=False`` hands back the
     object it already holds unless the query uses ``populate_existing``), and should return only
     fields that are not personal data: the store can never be edited afterwards.
@@ -187,6 +188,10 @@ def audited(
     """
     if action not in ACTIONS:
         raise ValueError(f"unknown audit action {action!r}")
+    if load is None and action != "create":
+        raise ValueError(
+            f"@audited(action={action!r}) needs load=: without it nothing says what changed"
+        )
     before_wanted = action != "create" if capture_before is None else capture_before
     spec = _Spec(
         entity, action, load, entity_uid, case_ref, tenant_uid, reason, rule_version,
@@ -210,8 +215,10 @@ def audited(
             if before_wanted and load is not None:
                 try:
                     before = _drop(snapshot(await _call_loader(load, kwargs)), ignore_fields)
-                except Exception:
-                    raise _failed(spec, "before_snapshot", made=False) from None
+                except HTTPException:
+                    raise  # the loader refused the call itself (a 404, say): not an audit failure
+                except Exception as exc:
+                    raise _failed(spec, "before_snapshot", exc, made=False) from None
             if action == "override":
                 _require_reason(reason, AuditContext(kwargs, before, None), actor)
 
@@ -219,8 +226,10 @@ def audited(
 
             try:
                 record = await _record_of(spec, request, actor, kwargs, before, result)
-            except Exception:
-                raise _failed(spec, "after_snapshot", made=True) from None
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise _failed(spec, "after_snapshot", exc, made=True) from None
             if record is None:
                 return result  # nothing changed (a retry, a repeated enable): nothing to record
             try:
@@ -236,8 +245,9 @@ def audited(
     return decorate
 
 
-def _failed(spec: _Spec, stage: str, *, made: bool) -> HTTPException:
-    """Log what could not be audited (called inside the ``except`` that caught it) and say so."""
+def _failed(spec: _Spec, stage: str, exc: Exception, *, made: bool) -> HTTPException:
+    """Log what could not be audited and say so. Only the error type is logged, never the message
+    or the traceback: they can carry the loader's data or the audited values."""
     log.error(
         "audit_record_failed",
         outcome="failure",
@@ -245,7 +255,7 @@ def _failed(spec: _Spec, stage: str, *, made: bool) -> HTTPException:
         action=spec.action,
         stage=stage,
         change_made=made,
-        exc_info=True,
+        error_type=type(exc).__name__,
     )
     return HTTPException(503, MADE_NOT_RECORDED if made else NOT_MADE)
 

@@ -266,3 +266,86 @@ async def test_a_call_that_finds_nothing_before_and_after_records_nothing(
         response = await c.delete("/x")
     assert response.status_code == 204
     assert written == []
+
+
+async def test_a_loader_that_refuses_the_call_is_not_turned_into_an_audit_failure(
+    written: list[AuditRecord],
+) -> None:
+    from fastapi import HTTPException
+
+    from audit_core import audited
+
+    ran = []
+
+    async def load() -> None:
+        raise HTTPException(404, "not_found")
+
+    def make(app):  # type: ignore[no-untyped-def]
+        @app.post("/x")
+        @audited(entity="thing", action="update", load=load, entity_uid=None)
+        async def change() -> None:
+            ran.append(1)
+
+    async with client(_app_with(make)) as c:
+        response = await c.post("/x")
+    assert response.status_code == 404
+    assert ran == []  # the handler did not run
+
+
+async def test_a_loader_that_fails_before_the_change_says_the_change_was_not_made(
+    written: list[AuditRecord],
+) -> None:
+    from audit_core import audited
+
+    ran = []
+
+    async def load() -> None:
+        raise RuntimeError("secret detail that must not be logged or returned")
+
+    def make(app):  # type: ignore[no-untyped-def]
+        @app.post("/x")
+        @audited(entity="thing", action="update", load=load, entity_uid=None)
+        async def change() -> None:
+            ran.append(1)
+
+    async with client(_app_with(make)) as c:
+        response = await c.post("/x")
+    assert response.status_code == 503
+    assert "was not made" in response.text and "secret detail" not in response.text
+    assert ran == []
+
+
+async def test_a_record_that_cannot_be_stored_says_the_change_was_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def failing_write(factory: object, record: AuditRecord) -> None:
+        raise AuditWriteError
+
+    monkeypatch.setattr(decorator_module, "write_record", failing_write)
+    async with client(build_app(Store(), Caller())) as c:
+        response = await c.post(f"/things/{THING}/disable")
+    assert response.status_code == 503 and "was made" in response.text
+
+
+async def test_a_connection_error_on_the_write_is_an_audit_write_error() -> None:
+    from audit_core import write_record
+
+    class Broken:
+        def __call__(self) -> object:
+            raise ConnectionRefusedError("db down")
+
+    record = AuditRecord(action="update", entity_type="x", actor=_actor())
+    with pytest.raises(AuditWriteError):
+        await write_record(Broken(), record)  # type: ignore[arg-type]
+
+
+def _actor():  # type: ignore[no-untyped-def]
+    from audit_core import Actor
+
+    return Actor(user_uid=ACTOR, service=None)
+
+
+def test_only_a_create_may_leave_out_the_loader() -> None:
+    decorator_module.audited(entity="x", action="create")
+    with pytest.raises(ValueError):
+        decorator_module.audited(entity="x", action="update")

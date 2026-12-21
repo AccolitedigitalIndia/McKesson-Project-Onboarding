@@ -489,6 +489,7 @@ async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
     action="update",
     load=load_user,
     redact_fields=AUDIT_REDACT,
+    tenant_uid=lambda ctx: ctx.kwargs["body"].tenant_uid,  # None when the tenant is named by code
 )
 async def add_tenant(
     uid: uuid.UUID,
@@ -550,6 +551,7 @@ async def add_tenant(
     action="update",
     load=load_user,
     redact_fields=AUDIT_REDACT,
+    tenant_uid="tenant_uid",
 )
 async def remove_tenant(
     uid: uuid.UUID, tenant_uid: uuid.UUID, service: Service, actor: Actor
