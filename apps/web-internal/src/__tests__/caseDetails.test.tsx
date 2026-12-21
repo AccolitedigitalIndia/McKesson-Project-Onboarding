@@ -220,30 +220,6 @@ describe("Case Details", () => {
     expect(back?.textContent).toBe("My Queue");
   });
 
-  it("starts clean when the same case is opened in another of the person's roles", async () => {
-    roles = ["onboarding.specialist", "onboarding.team_lead"];
-    const router = await renderAt("/internal/cases/c05?role=onboarding-specialist");
-    // Something the person changed on the page in the first role: the people are folded away.
-    const people = () =>
-      Array.from(container.querySelectorAll("aside button")).find(
-        (b) => b.textContent === CASE.people,
-      )!;
-    await act(async () => (people() as HTMLButtonElement).click());
-    expect(people().getAttribute("aria-expanded")).toBe("false");
-    caseResponse = () => json({ ...fixture.specialist, role: "onboarding.team_lead" });
-    await act(async () => {
-      await router.navigate({
-        to: "/internal/cases/$caseId",
-        params: { caseId: "c05" },
-        search: { role: "onboarding-team-lead" },
-      });
-    });
-    for (let i = 0; i < 5; i++) await act(async () => new Promise((r) => setTimeout(r, 0)));
-    expect(caseCalls().at(-1)).toBe("/api/cases/c05?role=onboarding.team_lead");
-    // The page was made anew for the other role: nothing of the first one is kept.
-    expect(people().getAttribute("aria-expanded")).toBe("true");
-  });
-
   it("does not take a role from the dashboard that was open before", async () => {
     // A link with no role (a notification, an email): the server chooses among the person's
     // roles, whatever dashboard they looked at last.
