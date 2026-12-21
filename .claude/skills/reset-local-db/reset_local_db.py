@@ -11,7 +11,8 @@ below. Only the host, port and database name are printed.
 Refuses: a host that is not this machine, a database name without "dev" or "local" in it,
 and a run without --yes.
 Steps: terminate every connection, DROP DATABASE, CREATE DATABASE, `alembic upgrade head`,
-`scripts/dev_db.py seed`.
+`scripts/dev_db.py seed`, then the proposed permission matrix for the roles that hold nothing.
+`--matrix-only` runs only the last step on the existing database.
 """
 
 from __future__ import annotations
@@ -60,9 +61,47 @@ async def recreate(url: str, name: str) -> None:
         await conn.close()
 
 
+async def apply_matrix(url: str) -> None:
+    """Give each role that holds no permission the PROPOSED matrix's permissions.
+
+    The matrix is mckesson_db.permission_matrix. A role that holds nothing gets no session, so without
+    this the onboarding team lead and specialist sign in to "Your role is being set up". Local only;
+    roles that already hold a mapping are left exactly as they are.
+    """
+    import asyncpg
+    from mckesson_db.permission_matrix import ROLES
+
+    conn = await asyncpg.connect(url.replace("postgresql+asyncpg://", "postgresql://", 1))
+    try:
+        async with conn.transaction():
+            for role, codes in ROLES.items():
+                group = await conn.fetchval(
+                    "SELECT uid FROM onboard.auth_group WHERE group_name = $1", role
+                )
+                held = await conn.fetchval(
+                    "SELECT count(*) FROM onboard.auth_group_permission WHERE group_uid = $1", group
+                )
+                if group is None or held:
+                    continue
+                for code in sorted(codes):
+                    await conn.execute(
+                        "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+                        "SELECT $1, uid FROM onboard.auth_permission WHERE code = $2 "
+                        "ON CONFLICT (group_uid, permission_uid) DO NOTHING",
+                        group,
+                        code,
+                    )
+                print(f"  {role}: {len(codes)} permissions from the proposed matrix")
+    finally:
+        await conn.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--yes", action="store_true", help="yes, drop the database")
+    parser.add_argument(
+        "--matrix-only", action="store_true", help="only apply the proposed permission matrix"
+    )
     args = parser.parse_args()
     url = database_url()
     parts = urlsplit(url.replace("postgresql+asyncpg://", "postgresql://", 1))
@@ -72,11 +111,15 @@ def main() -> None:
         sys.exit(f"{target} is not on this machine: refusing.")
     if not re.fullmatch(r"[A-Za-z0-9_]+", name) or not re.search(r"dev|local", name):
         sys.exit(f"database '{name}' needs dev or local in its name: refusing.")
+    if args.matrix_only:
+        print(f"applying the proposed permission matrix to {target}")
+        asyncio.run(apply_matrix(url))
+        return
     if not args.yes:
         sys.exit(f"this drops {target} and everything in it. Run again with --yes.")
     print(f"dropping and recreating {target}")
     asyncio.run(recreate(url, name))
-    # ENVIRONMENT=local runs the migrations that are for developer, dev and QA databases only: the password
+    # ENVIRONMENT=local runs the migrations meant for developer, dev and QA databases: the password
     # sign-in tables, its test users (PWLOGIN_*) and the console role (WFRUNNER_0001).
     env = {**os.environ, "DATABASE_URL": url, "ENVIRONMENT": "local"}
     print("alembic upgrade head")
@@ -93,6 +136,8 @@ def main() -> None:
         cwd=RUNNER,
         env=env,
     )
+    print("applying the proposed permission matrix to the roles that hold nothing")
+    asyncio.run(apply_matrix(url))
     print(f"done: {target} is at head with the workflow seeded and published")
 
 
