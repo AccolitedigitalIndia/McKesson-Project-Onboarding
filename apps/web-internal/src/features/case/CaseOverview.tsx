@@ -103,10 +103,6 @@ const ALERT_FILTER: Partial<Record<AlertType, Filter>> = {
   success: "success",
   paused: "paused",
 };
-// What has a task behind it: "Review" opens the Tasks page. Customer access has the step 2
-// invitation tasks; an open issue has no task yet (resolving issues is not built), so it has no
-// button.
-const REVIEWED_ON_TASKS: AttentionKind[] = ["customer_access"];
 
 /** An action item the page adds to the server's (Sales: each difference to review). */
 export interface ExtraActionItem {
@@ -126,6 +122,8 @@ interface ActionItem {
   /** The viewer's next step. */
   next: boolean;
   kind?: AttentionKind;
+  /** A task of the case answers it (the server says so). */
+  hasTask?: boolean;
   actions?: ReactNode;
 }
 
@@ -139,6 +137,7 @@ function actionItems(detail: CaseDetailResponse, extra: ExtraActionItem[]): Acti
     detail: a.detail,
     next: a.next,
     kind: a.kind,
+    hasTask: a.hasTask,
   }));
   if (detail.nextStep && !items.some((i) => i.next))
     items.unshift({
@@ -202,7 +201,8 @@ function ActionItems({
   const action = (item: ActionItem) => {
     if (item.actions) return item.actions;
     if (item.next && nextAction) return nextAction;
-    if (item.kind && REVIEWED_ON_TASKS.includes(item.kind) && detail.openTasks != null)
+    // The server says which items have a task behind them: "Review" opens the Tasks page.
+    if (item.hasTask && detail.openTasks != null)
       return (
         <ButtonLink
           to="/internal/cases/$caseId"

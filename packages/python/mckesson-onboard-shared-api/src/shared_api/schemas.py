@@ -1388,6 +1388,8 @@ class CaseAttentionItem(BaseModel):
     detail: str | None = None
     # The item the viewer's next step is about.
     next: bool = False
+    # A task of the case answers it: the page links the item to the Tasks page.
+    has_task: bool = False
 
 
 class CaseFunctionProgress(BaseModel):

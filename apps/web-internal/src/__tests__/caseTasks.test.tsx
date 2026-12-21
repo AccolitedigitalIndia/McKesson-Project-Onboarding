@@ -94,6 +94,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
           kind: "customer_access",
           tone: "red",
           title: "The customer's account could not be created",
+          hasTask: true,
         },
       ],
     });

@@ -233,13 +233,14 @@ def _issue_item(n: int, issue: CaseIssue, owner: str) -> CaseAttentionItem:
 
 
 def _access_item(c: CaseRecord) -> CaseAttentionItem | None:
-    def item(title: str, detail: str) -> CaseAttentionItem:
+    def item(title: str, detail: str, *, has_task: bool = True) -> CaseAttentionItem:
         return CaseAttentionItem(
             id="customer-access",
             kind=AttentionKind.customer_access,
             tone=CaseTone.red,
             title=title,
             detail=detail,
+            has_task=has_task,
         )
 
     if c.access.account is AccountState.provisioning_failed:
@@ -252,7 +253,13 @@ def _access_item(c: CaseRecord) -> CaseAttentionItem | None:
             "Customer invitation expired", "The customer never signed in. Send a new invitation."
         )
     if c.access.account is AccountState.locked:
-        return item("Customer account is locked", "The customer cannot sign in until re-invited.")
+        # Steps 1 and 2 raise no task for a locked account (the failed call and the expired
+        # invitation above each have one), so the page offers no "Review" for it.
+        return item(
+            "Customer account is locked",
+            "The customer cannot sign in until re-invited.",
+            has_task=False,
+        )
     return None
 
 

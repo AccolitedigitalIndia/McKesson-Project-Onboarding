@@ -107,6 +107,8 @@ export const CaseAttentionItemSchema = z.object({
   detail: z.string().nullable().optional(),
   // The item the viewer's next step is about.
   next: z.boolean().default(false),
+  // A task of the case answers it: the page links the item to the Tasks page.
+  hasTask: z.boolean().default(false),
 });
 export type CaseAttentionItem = z.infer<typeof CaseAttentionItemSchema>;
 

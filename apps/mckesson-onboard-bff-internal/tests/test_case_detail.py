@@ -7,8 +7,9 @@ from datetime import UTC, datetime
 import pytest
 from app.cases.detail import build_case_detail
 from app.cases.mock_source import MockCaseSource
+from app.cases.records import AccountState
 from mckesson_db.permission_matrix import ROLES
-from shared_api import CaseDetailResponse, StaffRole
+from shared_api import AttentionKind, CaseAttentionItem, CaseDetailResponse, StaffRole
 from testing.staff_client import (
     LEAD,
     MDM,
@@ -248,3 +249,21 @@ async def test_every_record_that_exists_links_to_where_it_opens(source: MockCase
         assert bool(record.url) is bool(record.value)
         if record.url:
             assert record.url.startswith("https://")
+
+
+async def test_only_a_customer_access_problem_with_a_task_links_to_the_tasks(
+    source: MockCaseSource,
+) -> None:
+    """The failed account and the expired invitation each have a step 2 task; a locked account
+    has none, so the page is not told to link it to the Tasks page. Nor is an open issue."""
+
+    async def access_item(state: AccountState) -> CaseAttentionItem:
+        case = source._find("c01")
+        case.access.account = state
+        d = await _detail(source, S, "c01")
+        return next(a for a in d.attention if a.kind is AttentionKind.customer_access)
+
+    assert (await access_item(AccountState.provisioning_failed)).has_task is True
+    assert (await access_item(AccountState.locked)).has_task is False
+    issues = (await _detail(source, S, "c05")).attention
+    assert not any(a.has_task for a in issues if a.kind is AttentionKind.issue)
