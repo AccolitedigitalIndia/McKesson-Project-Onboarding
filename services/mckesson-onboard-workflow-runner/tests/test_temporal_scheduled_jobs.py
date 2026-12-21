@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -108,6 +109,8 @@ def test_the_schedule_starts_the_workflow_with_the_job_name_and_skips_overlaps()
     assert schedule.spec.cron_expressions == ["30 3 * * *"]
     assert schedule.spec.time_zone_name == "UTC"
     assert schedule.policy.overlap is ScheduleOverlapPolicy.SKIP
+    # a day missed in an outage is not replayed when the server comes back
+    assert schedule.policy.catchup_window == timedelta(hours=1)
 
 
 async def test_a_new_schedule_is_created() -> None:

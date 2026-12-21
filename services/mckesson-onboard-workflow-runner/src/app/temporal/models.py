@@ -19,7 +19,8 @@ WAKE_SIGNAL = "wake"
 # records the run as failed), and the workflow's own limit on the activity is JOB_TIMEOUT_SECONDS.
 # The budget must be the smaller: a Python activity without a heartbeat is NOT stopped when the
 # workflow's limit passes, so only the budget keeps a run from going on after the next tick starts.
-# The job runner's STALE_AFTER (1 hour) and the job's statement timeout (10 minutes) fit inside.
+# The job runner's STALE_AFTER (1 hour) is longer, and the job's statement timeout (6 minutes per
+# statement, two statements: 12 minutes) fits inside the budget.
 JOB_TIMEOUT_SECONDS = 15 * 60
 JOB_BUDGET_SECONDS = 14 * 60
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
+from datetime import timedelta
 
 from mckesson_logging import get_logger
 from temporalio.client import (
@@ -46,6 +47,10 @@ from app.temporal.workflows import ScheduledJobWorkflow
 log = get_logger(__name__)
 
 TIME_ZONE = "UTC"
+# A tick that could not start on time (the server or the worker was down) is still started if it is
+# less than this late, and dropped after that. The server default is a year: after a three-day
+# outage it would start the three missed days one after another.
+CATCHUP_WINDOW = timedelta(hours=1)
 # One call to the server (create, update or delete) may take this long: the worker waits for it.
 SCHEDULE_CALL_TIMEOUT_SECONDS = 30.0
 
@@ -81,7 +86,7 @@ def build_schedule(wanted: JobSchedule, settings: Settings) -> Schedule:
             task_queue=settings.temporal_task_queue,
         ),
         spec=ScheduleSpec(cron_expressions=[wanted.cron], time_zone_name=TIME_ZONE),
-        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP, catchup_window=CATCHUP_WINDOW),
     )
 
 
@@ -121,7 +126,10 @@ async def ensure_job_schedules(
     *,
     timeout: float = SCHEDULE_CALL_TIMEOUT_SECONDS,
 ) -> None:
-    """Make every Schedule as the settings say. Never raises: a failure is logged."""
+    """Make every Schedule as the settings say. Never raises: a failure is logged.
+
+    (A ``CancelledError`` is not an ``Exception`` and still goes through.)
+    """
     wanted_now = {schedule.schedule_id for schedule in job_schedules(settings)}
     for wanted in all_job_schedules(settings):
         if wanted.schedule_id not in wanted_now and not settings.scheduled_jobs_remove_when_off:

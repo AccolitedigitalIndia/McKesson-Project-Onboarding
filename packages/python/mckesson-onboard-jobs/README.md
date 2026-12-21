@@ -61,14 +61,17 @@ is the live query behind the same idea (active users only); the job's rows are t
 - If the run cannot be closed (the database went away after the job wrote its rows) the error is raised and logged as
   `job_run_unrecorded` with the run id; the row stays `running` until the next start closes it.
 - The report keeps its size bounded: at the start of a run, the rows of runs older than `INACTIVE_REPORT_KEEP_DAYS` go.
-  The `job_run` rows stay (a few rows a day). The `INSERT ... SELECT` has its own 10-minute statement timeout (the
-  runner's connection stops a statement after 30 seconds) and scans `onboard.user` without an index on the dates:
-  fine for a nightly run; add an index if the table grows by orders of magnitude.
+  The `job_run` rows stay (a few rows a day). Each of the two statements (the delete and the `INSERT ... SELECT`) has its own
+  6-minute statement timeout (the runner's connection stops a statement after 30 seconds) and scans `onboard.user` without an index on the dates:
+  fine for a nightly run; add an index if the table grows by orders of magnitude. It holds one connection of the
+  runner's pool (five by default) for as long as the scan takes.
 
 Log events (ADR-0005): `job_run_started`, `job_run_succeeded` (the counts under `counts`), `job_run_failed`,
-`job_run_cancelled`, `job_run_abandoned`, `job_run_lost`, `job_run_unrecorded`, `job_run_start_failed`,
+`job_run_cancelled`, `job_run_succeeded_late`, `job_run_abandoned`, `job_run_lost`, `job_run_unrecorded`,
+`job_run_start_failed`,
 `job_not_found`, `job_not_configured`, `job_run_not_recorded`; in the runner `scheduled_job_unknown`,
-`scheduled_job_refused`, `scheduled_job_timed_out`, `job_schedule_ensured`, `job_schedule_failed`. No user data is logged; the report rows are written by
+`scheduled_job_refused`, `scheduled_job_timed_out`, `job_schedule_ensured`, `job_schedule_failed`,
+`scheduled_jobs_flag_unrecognised`. No user data is logged; the report rows are written by
 one `INSERT ... SELECT` inside the database.
 
 ## Add a job
@@ -114,7 +117,10 @@ The jobs run in the workflow runner's worker (ADR-0010, `infra/devops/docs/tempo
 - **Rolling the runner back** to an image without `ScheduledJobWorkflow`: the Schedule stays in Temporal and its ticks
   start a workflow the old worker cannot run. Pause or delete `job-inactive-users` in the Temporal UI first.
 - **`job_run` stays the record** that staff read for "did it run, did it fail": Temporal's history is for operators, and
-  is not kept as long.
+  is not kept as long. One gap: if the database is down at the start of a tick, no row is written (the failure is in the
+  log and the Temporal UI only), so a missing day in `started_at` is the trace of it.
+- **A missed tick is not replayed**: a tick that could not start within an hour of its time (the server or the worker was
+  down) is dropped, so an outage of three days does not start three runs when it ends.
 
 To move a job to its own worker or namespace later, register `ScheduledJobWorkflow` and `JobActivities` on that
 worker; the job code does not change.
