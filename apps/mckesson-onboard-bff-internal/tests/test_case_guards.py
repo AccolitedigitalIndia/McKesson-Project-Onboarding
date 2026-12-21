@@ -13,7 +13,6 @@ from fastapi.routing import APIRoute
 from mckesson_db.access import TenantInfo
 from shared_api import StaffRole
 from structlog.testing import capture_logs
-from testing.scope import EVERYTHING
 from testing.staff_client import LEAD, MCKESSON, SALES, SES, client_for
 
 pytestmark = pytest.mark.usefixtures("fresh_cases")
@@ -77,7 +76,7 @@ async def _snapshot() -> object:
     from app.cases import get_case_source
 
     source = get_case_source()
-    return (await source.cases(EVERYTHING), (await source.case_extras("c12")).release)
+    return (await source.cases(), (await source.case_extras("c12")).release)
 
 
 def test_the_super_tenant_still_sees_the_case() -> None:
@@ -142,37 +141,3 @@ def test_nothing_a_person_writes_reaches_the_logs() -> None:
     assert all(status >= 400 for status in refused)
     assert logs, "the routes log what they did"
     assert MARK not in repr(logs)
-
-
-@pytest.mark.parametrize(
-    ("reason", "status"),
-    [
-        ("task_not_open", 409),
-        ("not_your_case", 403),
-        ("not_supported", 501),
-        ("note_required", 422),
-    ],
-)
-def test_every_action_route_maps_a_refusal_the_same_way(reason: str, status: int) -> None:
-    assert case_routes._refusal_status(reason) == status
-
-
-def test_a_source_hands_over_only_the_cases_of_the_scope() -> None:
-    from app.cases.mock_source import MockCaseSource
-    from mckesson_db.access import tenant_scope
-    from mckesson_db.constants import SES_TENANT_UID
-
-    source = MockCaseSource()
-    everything = asyncio.run(source.cases(EVERYTHING))
-    assert everything
-    assert asyncio.run(source.cases(tenant_scope([]))) == []
-    only_ses = asyncio.run(source.cases(tenant_scope([SES_TENANT_UID])))
-    assert {c.tenant_uid for c in only_ses} <= {SES_TENANT_UID}
-    assert len(only_ses) < len(everything)
-
-
-def test_the_page_and_the_proxy_ask_for_the_same_answer_permissions() -> None:
-    from app.cases.tasks import ANSWER_PERMISSIONS
-    from app.routes.workflow import ACT_PERMISSIONS
-
-    assert set(ANSWER_PERMISSIONS) == set(ACT_PERMISSIONS)

@@ -21,7 +21,6 @@ from app.repository.intake import OWNING_TENANT_UID, IntakeRepository, contact_l
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import Accepted, accept_event
 from app.schemas import EventAccepted, EventIn
-from app.tenant_code import tenant_code_for
 
 log = get_logger(__name__)
 router = APIRouter(tags=["events"])
@@ -40,39 +39,6 @@ async def _prerequisite_types(repo: IntakeRepository, body: EventIn) -> set[str]
     if definition is None:
         return set()
     return {a.action_type for a in await repo.prerequisite_actions(definition.uid)}
-
-
-async def _refuse_taken_name(repo: IntakeRepository, body: EventIn) -> None:
-    """A person's start event may not give the customer a name another customer has (case and
-    spaces ignored): 409 ``customer_name_taken``, BEFORE ``create_tenant`` has made a tenant. The
-    customer itself is not another: the tenant its Salesforce Account names, or the one with the
-    event's own code. A system event (Salesforce) is not checked: two real customers can share a
-    name."""
-    if body.tenant is None:
-        return
-    name = body.tenant.name.strip()
-    if not name:
-        return  # a blank name is the schema's problem, not a lookup
-    # The answer is cut at 5 rows: any match other than the own tenant is enough to refuse.
-    found = await repo.identity.tenants_named(name)
-    if not found:
-        return
-    account = body.tenant.salesforce_account_id
-    own = (
-        await TenantIdRepository(repo.session).tenant_of("salesforce_account", account)
-        if account is not None
-        else None
-    )
-    code = body.tenant.code or (
-        tenant_code_for(body.subject.opportunity_id) if body.subject.opportunity_id else None
-    )
-    if any(t.uid != own and t.code != code for t in found):
-        log.warning(
-            "customer_name_refused",
-            reason="customer_name_taken",
-            opportunity_id=body.subject.opportunity_id,
-        )
-        raise ApiError(409, "customer_name_taken", "A customer with this name already exists")
 
 
 async def _refuse_existing_contact(repo: IntakeRepository, body: EventIn) -> None:
@@ -129,8 +95,6 @@ async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope
                 "access_denied", reason="start_event_owner_out_of_scope", event_type=body.event_type
             )
             raise ApiError(404, "onboarding_not_found", "No such onboarding")
-        if _CASE_MAKING & types:
-            await _refuse_taken_name(repo, body)
         if EventActionType.CREATE_USER.value in types and not scope.everything:
             await _refuse_existing_contact(repo, body)
         return  # no case yet: ``_check_resolved_tenant`` will not keep it for a scoped caller

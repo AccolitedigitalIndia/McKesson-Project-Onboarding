@@ -387,8 +387,7 @@ async def _create(db: AsyncSession, row: Row, hashes: tuple[str, str]) -> uuid.U
             text(
                 "INSERT INTO onboard.user_group (user_uid, group_uid, tenant_uid) "
                 "SELECT :u, g.uid, :t FROM onboard.auth_group g WHERE g.group_name = :r "
-                "ON CONFLICT (user_uid, group_uid, tenant_uid) "
-                "DO UPDATE SET is_active = true WHERE NOT onboard.user_group.is_active"
+                "ON CONFLICT (user_uid, group_uid, tenant_uid) DO NOTHING"
             ),
             {"u": uid, "t": tenant, "r": row.role},
         )

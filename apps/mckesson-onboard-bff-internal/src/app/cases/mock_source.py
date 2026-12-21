@@ -63,7 +63,6 @@ from app.cases.records import (
 )
 from app.cases.rules import is_live
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
-from mckesson_db.access import TenantScope
 from mckesson_db.constants import (
     PROVIDER_SOLUTIONS_TENANT_CODE,
     PROVIDER_SOLUTIONS_TENANT_UID,
@@ -319,8 +318,8 @@ class MockCaseSource:
     async def staff(self) -> Sequence[StaffRecord]:
         return list(self._staff)
 
-    async def cases(self, scope: TenantScope) -> Sequence[CaseRecord]:
-        return [c for c in copy.deepcopy(self._cases) if scope.allows(c.tenant_uid)]
+    async def cases(self) -> Sequence[CaseRecord]:
+        return copy.deepcopy(self._cases)
 
     async def incoming(self) -> Sequence[IncomingRecord]:
         return list(self._incoming)

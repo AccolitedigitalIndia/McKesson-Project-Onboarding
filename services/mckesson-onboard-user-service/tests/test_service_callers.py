@@ -68,7 +68,6 @@ BOUNCE_ROUTES = [("POST", "/users/invitation-bounces")]
 RUNNER_ROUTES = [
     ("POST", "/tenants"),
     ("GET", "/tenants"),
-    ("GET", "/tenants/by-name?name=x"),
     ("GET", f"/tenants/{UID}"),
     ("POST", "/users"),
     ("GET", "/users"),
@@ -145,7 +144,6 @@ def test_only_the_runner_reads_tenants_and_role_members() -> None:
     for caller in (INVITATION_SERVICE, BFF_INTERNAL, BFF_CUSTOMER):
         for method, path in (
             ("GET", "/tenants"),
-            ("GET", "/tenants/by-name?name=x"),
             ("GET", f"/tenants/{UID}"),
             ("GET", "/role-members"),
             ("GET", f"/users/{UID}/staff-check"),

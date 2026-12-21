@@ -10,7 +10,6 @@ import asyncio
 import pytest
 from app.cases import get_case_source
 from shared_api import CaseStatus, StaffRole
-from testing.scope import EVERYTHING
 from testing.staff_client import (
     LEAD,
     SALES,
@@ -48,7 +47,7 @@ def _config(key: str, body: dict, case_id: str = "c12", **kwargs: object):
 
 
 def _case(case_id: str):
-    return next(c for c in asyncio.run(get_case_source().cases(EVERYTHING)) if c.id == case_id)
+    return next(c for c in asyncio.run(get_case_source().cases()) if c.id == case_id)
 
 
 def test_sales_sees_the_opportunity_beside_the_lookups() -> None:

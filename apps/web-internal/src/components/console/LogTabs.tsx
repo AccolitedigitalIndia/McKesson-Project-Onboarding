@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useConsoleKey, useInbox, useOutbox, useRetryAction } from "../../lib/wfConsoleApi";
-import { ErrorPopup, SelectedCase } from "./LogParts";
 import {
   ConsoleButton,
   DataTable,
@@ -10,50 +9,70 @@ import {
   Problem,
   Tag,
   errorText,
-  when24,
+  when,
 } from "./consoleParts";
+
+function OnlyThis({
+  checked,
+  onChange,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled: boolean;
+}) {
+  return (
+    <label className="text-sm">
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />{" "}
+      only the selected workflow
+    </label>
+  );
+}
 
 /** The events received: the latest, for the chosen onboarding or for all. */
 export function InboxTab({ selectedId }: { selectedId: string }) {
   const queryClient = useQueryClient();
   const consoleKey = useConsoleKey();
-  // A hard limit: the Inbox shows only the chosen onboarding's events, never all of them.
-  const inbox = useInbox(selectedId || null);
+  const [only, setOnly] = useState(true);
+  const inbox = useInbox(only && selectedId ? selectedId : null);
   return (
     <div>
       <div className="mb-3 flex items-center gap-3">
         <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
-        <SelectedCase selectedId={selectedId} />
+        <OnlyThis checked={only} onChange={setOnly} disabled={!selectedId} />
       </div>
-      {!selectedId ? <Muted>Pick a workflow in the Workflows tab.</Muted> : null}
-      {selectedId && inbox.isError ? <Problem>{errorText(inbox.error)}</Problem> : null}
-      {selectedId && inbox.isPending ? <Muted>Loading...</Muted> : null}
-      {selectedId && inbox.data ? (
+      {inbox.isError ? <Problem>{errorText(inbox.error)}</Problem> : null}
+      {inbox.isPending ? <Muted>Loading...</Muted> : null}
+      {inbox.data ? (
         <DataTable
-          head={["Received", "Step", "Event", "Action", "Status", "Error"]}
+          head={["Received", "Event", "Action", "Status", "Attempts", "Onboarding", "Error"]}
           rows={inbox.data.map((i) => ({
             key: i.inbox_uid,
             cells: [
-              <span key="r" className="whitespace-nowrap text-xs">
-                {when24(i.received_at)}
-              </span>,
-              <span key="s" className="whitespace-nowrap text-xs">
-                {i.steps.join(", ")}
-              </span>,
+              when(i.received_at),
               <EventTag key="e" type={i.event_type} />,
-              i.action_codes.length > 0 ? (
-                <span key="a" className="text-xs" title={i.actions.join("\n")}>
-                  {i.action_codes.join(", ")}
-                </span>
+              i.actions.length > 0 ? (
+                <div key="a">
+                  {i.actions.map((action) => (
+                    <div key={action}>{action}</div>
+                  ))}
+                </div>
               ) : (
-                <span key="a" className="text-slate-80 text-xs">
+                <span key="a" className="text-slate-80">
                   none (recorded only)
                 </span>
               ),
               i.status,
-              i.last_error ? <ErrorPopup key="x" text={i.last_error} /> : "",
+              i.attempts,
+              i.opportunity_id ?? "",
+              i.last_error ?? "",
             ],
           }))}
         />
@@ -66,8 +85,8 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
 export function OutboxTab({ selectedId }: { selectedId: string }) {
   const queryClient = useQueryClient();
   const consoleKey = useConsoleKey();
-  // A hard limit, as in the Inbox: only the chosen onboarding's actions, never all of them.
-  const outbox = useOutbox(selectedId || null);
+  const [only, setOnly] = useState(true);
+  const outbox = useOutbox(only && selectedId ? selectedId : null);
   const retry = useRetryAction();
   const [retried, setRetried] = useState<Record<string, string>>({});
 
@@ -86,37 +105,42 @@ export function OutboxTab({ selectedId }: { selectedId: string }) {
         <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
-        <SelectedCase selectedId={selectedId} />
+        <OnlyThis checked={only} onChange={setOnly} disabled={!selectedId} />
       </div>
-      {!selectedId ? <Muted>Pick a workflow in the Workflows tab.</Muted> : null}
-      {selectedId && outbox.isError ? <Problem>{errorText(outbox.error)}</Problem> : null}
-      {selectedId && outbox.isPending ? <Muted>Loading...</Muted> : null}
-      {selectedId && outbox.data ? (
+      {outbox.isError ? <Problem>{errorText(outbox.error)}</Problem> : null}
+      {outbox.isPending ? <Muted>Loading...</Muted> : null}
+      {outbox.data ? (
         <DataTable
           highlight
-          flex={{ 3: "w-1/3" }}
-          head={["Queued", "Step", "Type", "Action", "Goes to", "Status", "Error", "Sent", ""]}
+          head={[
+            "Queued",
+            "Onboarding",
+            "Step",
+            "Type",
+            "Action",
+            "Goes to",
+            "Status",
+            "Attempts",
+            "Error",
+            "Sent",
+            "",
+          ]}
           rows={outbox.data.map((a) => ({
             key: a.action_id,
             mock: a.mock !== null,
             cells: [
-              <span key="q" className="whitespace-nowrap text-xs">
-                {when24(a.created_at)}
-              </span>,
+              when(a.created_at),
+              a.opportunity_id,
               a.step ?? "",
               a.action_type,
-              <span key="w" className="flex items-center">
-                <span className="min-w-0 truncate text-xs" title={a.what ?? ""}>
-                  {a.what ?? ""}
-                </span>
-                <span className="shrink-0">{a.mock ? <Tag title={a.mock}>mock</Tag> : null}</span>
+              <span key="w">
+                <b>{a.what ?? ""}</b> {a.mock ? <Tag title={a.mock}>mock</Tag> : null}
               </span>,
               a.goes_to ?? "",
               a.status,
-              a.error ? <ErrorPopup key="x" text={a.error} /> : "",
-              <span key="s" className="whitespace-nowrap text-xs">
-                {when24(a.sent_at)}
-              </span>,
+              a.attempts,
+              a.error ?? "",
+              when(a.sent_at),
               a.status === "dead_letter" ? (
                 <span key="r">
                   <ConsoleButton

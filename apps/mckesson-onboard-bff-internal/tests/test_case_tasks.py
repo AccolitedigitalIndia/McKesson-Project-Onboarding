@@ -18,7 +18,6 @@ from app.cases.tasks import ANSWER_PERMISSIONS, open_task_count, visible_tasks
 from app.routes.workflow import ACT_PERMISSIONS
 from mckesson_db.constants import SES_TENANT_UID
 from shared_api import CaseOutcome, StaffRole
-from testing.scope import EVERYTHING
 from testing.staff_client import (
     CREDIT,
     LEAD,
@@ -219,7 +218,7 @@ def test_a_case_is_released_only_through_its_open_review() -> None:
     assert _answer(SALES, SALES_ROLE, "c12", "c12-S01-30", answer="cancel", note="Duplicate")
     assert sales.post("/api/cases/c12/release").status_code in (403, 404, 409)
     source = get_case_source()
-    by_id = {c.id: c for c in asyncio.run(source.cases(EVERYTHING))}
+    by_id = {c.id: c for c in asyncio.run(source.cases())}
     assert by_id["c14"].status.value == "ready_for_review"
     assert by_id["c12"].archived is CaseOutcome.cancelled
     assert by_id["c12"].access.invitation.value == "not_sent"
@@ -488,7 +487,7 @@ async def test_a_case_cannot_go_to_someone_in_another_tenant(source: MockCaseSou
             "c13", "c13-S02-9", answer="assign", actor_id="stf-lee", owner_id="stf-avery"
         )
     assert refused.value.reason == "owner_not_allowed"
-    assert next(c for c in await source.cases(EVERYTHING) if c.id == "c13").owner_id is None
+    assert next(c for c in await source.cases() if c.id == "c13").owner_id is None
 
 
 def test_a_specialist_in_another_tenant_is_not_offered_as_owner() -> None:

@@ -13,7 +13,7 @@ def test_it_refuses_outside_dev_and_qa(monkeypatch: pytest.MonkeyPatch, tmp_path
     f = tmp_path / "u.csv"
     f.write_text("x")
     monkeypatch.setenv("DATABASE_URL", "postgresql://x/y")
-    for value in ("prod", "stage", ""):
+    for value in ("prod", "stage", "local", ""):
         monkeypatch.setenv("ENVIRONMENT", value)
         assert main([str(f)]) == 2
     monkeypatch.delenv("ENVIRONMENT")

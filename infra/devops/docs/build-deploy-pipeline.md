@@ -8,7 +8,7 @@ GitHub Actions checks every change and deploys it to AKS. Environments are descr
 | [`ci.yml`](../../../.github/workflows/ci.yml) | every pull request into `dev`, `main` or `qa-release`; called by `dev-pipeline.yml` | `pnpm verify`: lint, typecheck, tests, migration tests, JS and Python builds |
 | [`dev-pipeline.yml`](../../../.github/workflows/dev-pipeline.yml) | every push to `dev` (not docs-only or Terraform-only) | runs `ci.yml`, then, if it passes, `deploy.yml` for **dev** |
 | [`qa-pipeline.yml`](../../../.github/workflows/qa-pipeline.yml) | every push to `qa-release` (a merged pull request from `dev`) | `deploy.yml` for **qa** with rollback on failure, then posts the result |
-| [`deploy.yml`](../../../.github/workflows/deploy.yml) | called by `dev-pipeline.yml` and `qa-pipeline.yml`, or run by hand for **dev only** (Actions tab, "Run workflow"; `qa` is not offered: QA deploys only from a merged pull request into `qa-release`) | builds the images and deploys one environment |
+| [`deploy.yml`](../../../.github/workflows/deploy.yml) | called by `dev-pipeline.yml` and `qa-pipeline.yml`, or run by hand (Actions tab, "Run workflow") | builds the images and deploys one environment |
 | [`terraform-plan.yml`](../../../.github/workflows/terraform-plan.yml) | pull requests touching `infra/terraform` | fmt, validate, test, tflint, plan (Terraform applies run from a laptop) |
 
 ## Which branch deploys where
@@ -232,7 +232,7 @@ repository's admin role). Variables, not secrets: these are IDs, and variables s
 
 ### 3. First run
 
-Merge a pull request from `dev` into `qa-release` (the QA deploy cannot be run by hand: `deploy.yml` offers only `dev` as a manual target). Watch the three jobs;
+Actions tab > **deploy** > Run workflow > branch `qa-release`, environment `qa`, `image_tag` empty (afterwards QA is deployed by merging `dev` into `qa-release`). Watch the three jobs;
 the run summary lists the images and the Helm history. Then QA runs the head of `dev` with the pipeline's tags.
 
 ### 4. Branch protection (GitHub)

@@ -18,7 +18,6 @@ import {
   WfEventAcceptedSchema,
   WfInboxListSchema,
   WfOutboxListSchema,
-  WfCustomerNameCheckSchema,
   WfSalesforceIdCheckSchema,
   WfStaffListSchema,
   WfOkSchema,
@@ -121,11 +120,7 @@ async function errorOf(
       const found = code ?? (typeof detailCode === "string" ? detailCode : undefined);
       if (text !== null) return { message: text, code: found, reference };
       if (found !== undefined)
-        return {
-          message: response.statusText || `HTTP ${response.status}`,
-          code: found,
-          reference,
-        };
+        return { message: response.statusText || `HTTP ${response.status}`, code: found, reference };
     }
   } catch {
     // No JSON body: the status text says what happened.
@@ -315,19 +310,6 @@ export function useSalesforceIdCheck(id: string) {
   });
 }
 
-/** Whether any customer already has this name (the start form's duplicate check). */
-export function useCustomerNameCheck(name: string) {
-  const value = name.trim();
-  const base = useConsoleKey();
-  return useQuery({
-    queryKey: [...base, "customer-name", value],
-    enabled: value !== "",
-    queryFn: () =>
-      send(withQuery(WF_CONSOLE_PATHS.customerName, { name: value }), WfCustomerNameCheckSchema),
-    retry: false,
-  });
-}
-
 /** The customer code an opportunity id gets (and the one typed instead, if any). */
 export function useTenantCode(opportunityId: string, code?: string) {
   const opp = opportunityId.trim();
@@ -365,8 +347,6 @@ export function useInbox(onboardingId: string | null) {
   const base = useConsoleKey();
   return useQuery({
     queryKey: [...base, "inbox", onboardingId] as const,
-    // the Inbox is never asked for every case: without a chosen onboarding it asks for nothing
-    enabled: onboardingId !== null,
     queryFn: () =>
       send(
         withQuery(WF_CONSOLE_PATHS.inbox, { onboarding_id: onboardingId ?? undefined }),

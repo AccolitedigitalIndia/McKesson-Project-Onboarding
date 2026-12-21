@@ -51,23 +51,9 @@
    `user-service` as `super_tenant_member_added` / `super_tenant_member_removed`, with the actor.
 7. **D7: the tenants come from the database.** The staff access responses list the person's tenants
    (`code`, `name`) and `is_super`. No code compares a tenant name to a string.
-8. **D8: two uniqueness checks look across tenants (exceptions to D4).** The Workflow Test Console's start form
-   must not create a second customer with the name or the Salesforce id of an existing one, whoever owns it.
-   The worker's console routes `GET /salesforce-id` and `GET /customer-name` therefore answer only a bare
-   `taken` fact over every tenant, ignoring the caller's tenant scope; they return no row, tenant or id.
-   `GET /customer-name` takes the **name only**, never the customer code, so it cannot be used to probe codes.
-   A person's start event with a name already used by another tenant is refused with 409
-   `customer_name_taken` (the tenant of the same case is exempt). Both answers are a fact that a staff caller
-   with the console permission could learn by trying to create the customer anyway.
-   **The uniqueness is best effort:** there is no unique index on the tenant name (existing dev and QA data
-   already holds duplicates, so one cannot be added without cleaning them up), so two simultaneous starts with
-   one name can both succeed. A unique index on the normalized external tenant name is an open item (section 3).
 
 ## 3. Open items
 
-- **Unique customer name (decision pending).** D8 checks the name before it creates the customer, with no
-  database constraint. A unique index on `lower(btrim(name))` for external tenants needs the existing duplicate
-  names in dev and QA removed or renamed first; until the owner decides, the check stays best effort.
 - **Phase 1 assumption.** Provider Solutions is the only group that owns cases and holds new staff
   (`TODO` in `user-service` `schemas.py` / `access_schemas.py`). Make the default configurable when more
   internal tenants are in use.

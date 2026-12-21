@@ -1,7 +1,7 @@
-"""Email + password sign-in for the local, dev and QA environments only (ADR-0009).
+"""Email + password sign-in for the dev and QA environments only (ADR-0009).
 
 Okta stays the identity provider everywhere. This is a second, explicit door that exists only
-where `PASSWORD_LOGIN` is on **and** `ENVIRONMENT` is `local`, `dev` or `qa`; an unset `ENVIRONMENT`
+where `PASSWORD_LOGIN` is on **and** `ENVIRONMENT` is `dev` or `qa`; an unset `ENVIRONMENT`
 counts as production, as everywhere in this repo. It never creates a user, a role or a tenant:
 it only checks a password stored for a user who already exists, then hands over to the same
 `SessionService.login` the Okta sign-in uses (active status, tenant, permissions, one session per
@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 log = get_logger(__name__)
 
 FLAG_ENV = "PASSWORD_LOGIN"
-ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")
+ALLOWED_ENVIRONMENTS = ("dev", "qa")
 # The `idp_issuer` stored on a session started this way (the column is not null).
 ISSUER = "password-login"
 LOGIN_PATH = "/auth/password/login"
@@ -111,14 +111,14 @@ def flag_on(environ: Mapping[str, str] | None = None) -> bool:
 
 
 def environment_allowed(environ: Mapping[str, str] | None = None) -> bool:
-    """True only for `ENVIRONMENT` = `local`, `dev` or `qa`. Unset or anything else: False."""
+    """True only for `ENVIRONMENT` = `dev` or `qa`. Unset or anything else: False."""
     env = os.environ if environ is None else environ
     return (env.get("ENVIRONMENT") or "").strip().lower() in ALLOWED_ENVIRONMENTS
 
 
 def enabled(environ: Mapping[str, str] | None = None) -> bool:
     """Whether the password sign-in is on here. Raises `PasswordLoginNotAllowed` when the flag is
-    set in an environment that is not local, dev or qa: the app must not start in that state."""
+    set in an environment that is not dev or qa: the app must not start in that state."""
     env = os.environ if environ is None else environ
     if not flag_on(env):
         return False
@@ -260,7 +260,7 @@ async def credential_status(
     """Is this address a user here, and has it a password? One cheap read, no hashing, no counters.
 
     The answer deliberately says whether the account exists: the page hides its button for an
-    unknown address (local, dev and QA only, ADR-0009). An ambiguous address counts as unknown."""
+    unknown address (dev and QA only, ADR-0009). An ambiguous address counts as unknown."""
     rows = (await db.execute(_STATUS, {"email": email.strip(), "user_type": only_user_type})).all()
     if len(rows) != 1:
         return CredentialStatus(False, False, None)

@@ -36,7 +36,6 @@ export const API_PATHS = {
   // Administrators only: roles, who holds them, and the staff list (a pass-through to the user-service).
   adminAccessRoles: "/api/admin/access/auth-groups",
   adminAccessAssignments: "/api/admin/access/user-groups",
-  adminAccessPermissions: "/api/admin/access/auth-permissions",
   adminAccessStaff: "/api/admin/access/users",
   // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
   staffAccess: "/api/access",
@@ -139,7 +138,6 @@ export const WF_CONSOLE_PATHS = {
   caseMoveTime: `${WF_CONSOLE_BASE}/cases/:id/move-time`,
   startOptions: `${WF_CONSOLE_BASE}/start-options`,
   salesforceId: `${WF_CONSOLE_BASE}/salesforce-id`,
-  customerName: `${WF_CONSOLE_BASE}/customer-name`,
   tenantCode: `${WF_CONSOLE_BASE}/tenant-code`,
   inbox: `${WF_CONSOLE_BASE}/inbox`,
   outbox: `${WF_CONSOLE_BASE}/outbox`,

@@ -88,7 +88,7 @@ export function ConsoleReadme() {
         <ul className="list-disc pl-5">
           <li>
             The upload, the virus scan and the document check, some adapter operations (lookups),
-            the invitation and the notices are simulated; the red <i>mock</i> tags say where.
+            the invitation and the notices are simulated; the purple <i>mock</i> tags say where.
           </li>
           <li>
             Time arrives as events. Nothing polls for due events locally: the <i>+ days</i> buttons

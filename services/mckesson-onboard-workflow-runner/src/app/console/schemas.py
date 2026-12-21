@@ -13,8 +13,6 @@ class WorkflowItem(BaseModel):
     onboarding_id: uuid.UUID
     opportunity_id: str
     label: str
-    # The customer's name (the user-service's), for the search box; None when it could not be read.
-    customer_name: str | None = None
     status: str
     started_at: datetime
     customer_type: str
@@ -136,13 +134,6 @@ class UnservableNeed(BaseModel):
     need: str
 
 
-class CustomerNameCheck(BaseModel):
-    """Whether a customer name is already used: for the start panel's duplicate check."""
-
-    name: str  # the name as it is compared (trimmed)
-    taken: bool
-
-
 class SalesforceIdCheck(BaseModel):
     """Who already holds a Salesforce Account id: for the start panel's duplicate check."""
 
@@ -260,8 +251,4 @@ class InboxItem(BaseModel):
     received_at: datetime
     opportunity_id: str | None
     description: str | None = None
-    # what the worker does with the event, in words (for a tooltip) and as the action codes
     actions: list[str] = Field(default_factory=list)
-    action_codes: list[str] = Field(default_factory=list)
-    # the steps whose actions the controller decided on because of the event
-    steps: list[str] = Field(default_factory=list)

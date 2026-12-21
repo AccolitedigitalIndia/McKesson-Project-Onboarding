@@ -10,7 +10,6 @@ from app.cases.mock_source import MockCaseSource
 from app.cases.records import AccountState
 from mckesson_db.permission_matrix import ROLES
 from shared_api import AttentionKind, CaseAttentionItem, CaseDetailResponse, StaffRole
-from testing.scope import EVERYTHING
 from testing.staff_client import (
     LEAD,
     MDM,
@@ -39,7 +38,7 @@ def source() -> MockCaseSource:
 async def _detail(
     source: MockCaseSource, role: StaffRole, case_id: str, email: str = "someone@example.test"
 ) -> CaseDetailResponse:
-    case = next(c for c in await source.cases(EVERYTHING) if c.id == case_id)
+    case = next(c for c in await source.cases() if c.id == case_id)
     return build_case_detail(
         role=role,
         me=await source.identify(role=role, email=email),

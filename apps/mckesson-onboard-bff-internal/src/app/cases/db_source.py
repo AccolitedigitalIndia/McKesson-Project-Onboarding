@@ -23,7 +23,6 @@ from typing import Any
 from app.cases.records import CaseExtras, CaseRecord, IncomingRecord, StaffRecord, TaskRecord
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
 from app.db.engine import get_sessionmaker
-from mckesson_db.access import TenantScope
 from mckesson_db.models import AuthGroup, OnboardingCase, Tenant, User, UserGroup
 from mckesson_logging import get_logger
 from shared_api import (
@@ -226,14 +225,14 @@ class DbCaseSource:
     async def staff(self) -> Sequence[StaffRecord]:
         return await self._staff_rows()
 
-    async def cases(self, scope: TenantScope) -> Sequence[CaseRecord]:
+    async def cases(self) -> Sequence[CaseRecord]:
         started = time.perf_counter()
-        query = _case_query().order_by(OnboardingCase.started_at)
-        if not scope.everything:
-            # no tenants means nothing: an empty IN matches no row, never "no filter"
-            query = query.where(OnboardingCase.owning_tenant_uid.in_(scope.tenant_uids))
         async with get_sessionmaker()() as db:
-            rows = (await db.execute(query)).mappings().all()
+            rows = (
+                (await db.execute(_case_query().order_by(OnboardingCase.started_at)))
+                .mappings()
+                .all()
+            )
         today = datetime.now(UTC).date()
         cases = [to_case_record(r, today) for r in rows]
         log.info("case_list_read", case_count=len(cases), duration_ms=_ms(started))

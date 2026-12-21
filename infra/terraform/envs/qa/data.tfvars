@@ -22,12 +22,6 @@ postgresql = {
   administrator_login            = "onboard_admin"
   administrator_password_version = 1
 
-  # azure.extensions on the server. BTREE_GIST was already set; BTREE_GIN is for Temporal's visibility schema (set by hand
-  # on 2026-12-21: without it the Temporal schema job crash-loops and the QA deploy fails). The first plan imports the
-  # parameter, or shows no change. Temporal's role and databases `temporal` and `temporal_visibility` were also made by hand
-  # (infra/devops/jobs/temporal-db-setup.yaml) and are not declared here.
-  allowed_extensions = ["BTREE_GIST", "BTREE_GIN"]
-
   databases = {
     onboard = {}
   }

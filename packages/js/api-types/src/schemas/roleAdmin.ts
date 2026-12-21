@@ -20,27 +20,6 @@ export const AdminRolePageSchema = z.object({
 });
 export type AdminRolePage = z.infer<typeof AdminRolePageSchema>;
 
-// A permission (onboard.auth_permission). `code` is fixed once created: the portal checks it by name.
-export const AdminPermissionSchema = z.object({
-  uid: z.string(),
-  code: z.string(),
-  description: z.string().nullable(),
-  is_active: z.boolean(),
-});
-export type AdminPermission = z.infer<typeof AdminPermissionSchema>;
-
-export const AdminPermissionPageSchema = z.object({
-  items: z.array(AdminPermissionSchema),
-  total: z.number().int(),
-});
-export type AdminPermissionPage = z.infer<typeof AdminPermissionPageSchema>;
-
-// The permissions one role carries (onboard.auth_group_permission), as permission uids.
-export const AdminRolePermissionListSchema = z.object({
-  items: z.array(z.object({ uid: z.string(), group_uid: z.string(), permission_uid: z.string() })),
-});
-export type AdminRolePermissionList = z.infer<typeof AdminRolePermissionListSchema>;
-
 // A staff member (an internal user), as the picker lists them.
 export const AdminStaffUserSchema = z.object({
   uid: z.string(),
