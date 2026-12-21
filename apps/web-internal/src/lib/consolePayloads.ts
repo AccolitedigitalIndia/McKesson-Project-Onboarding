@@ -202,6 +202,47 @@ export function randomSalesforceId(): string {
   return id;
 }
 
+/** A customer name as capital words joined by _, a number joined to the word before it
+ * ("Mother Mary KA 01" is MOTHER_MARY_KA01). Empty for a name with no letter or digit. */
+function nameWords(name: string): string {
+  return name
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim()
+    .replace(/ (?=[0-9]+(?: |$))/g, "")
+    .replace(/ /g, "_");
+}
+
+/** The Salesforce Account id the start form makes from a customer name: 001_ and the name's words
+ * (001_MOTHER_MARY_KA01), so it is easy to tell whose it is. Empty for an empty name. */
+export function salesforceIdFromName(name: string): string {
+  const words = nameWords(name);
+  return words ? `001_${words}`.slice(0, 100) : "";
+}
+
+/** The opportunity id the start form makes from a customer name: the name's words
+ * (MOTHER_MARY_KA01). Empty for an empty name. */
+export function opportunityIdFromName(name: string): string {
+  return nameWords(name).slice(0, 200);
+}
+
+/** The contact email the start form makes from a customer name: contact@ and the name's words as
+ * a host name under example.com (contact@mother-mary-ka01.example.com), a domain that is never
+ * delivered to and that the user service accepts. Empty for a name with no letter or digit. */
+export function contactEmailFromName(name: string): string {
+  const label = nameWords(name).toLowerCase().replace(/_/g, "-").slice(0, 63).replace(/-+$/g, "");
+  return label ? `contact@${label}.example.com` : "";
+}
+
+/** The customer code the start form makes from a customer name: C_ and the name's words
+ * (C_MOTHER_MARY_KA01), at most 25 characters. It never starts with OPP_, the prefix of the codes
+ * the Runner makes from an opportunity id, which a sender may not choose. Empty for a name with no
+ * letter or digit. */
+export function customerCodeFromName(name: string): string {
+  const words = nameWords(name);
+  return words ? `C_${words}`.slice(0, 25).replace(/_+$/g, "") : "";
+}
+
 /** An id nobody has: asks `isFree` for up to eight candidates not already on the form. */
 export async function pickFreeSalesforceId(
   isFree: (id: string) => Promise<boolean>,

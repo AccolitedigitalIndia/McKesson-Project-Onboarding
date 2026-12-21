@@ -6,7 +6,10 @@ import {
   StartFormError,
   buildStartEvent,
   cancelCasePayload,
+  contactEmailFromName,
+  customerCodeFromName,
   pickFreeSalesforceId,
+  salesforceIdFromName,
   playEventPayload,
   playableEvents,
   salesforceNote,
@@ -32,7 +35,7 @@ const FORM: StartForm = {
   customerType: "independent_pharmacy",
   customerName: "Patel Ophthalmology",
   customerCode: "",
-  contactEmail: "dr.patel@example.invalid",
+  contactEmail: "dr.patel@example.com",
   npi: "1234567893",
   salesforceId: "001ABCDEFGHJKLMNPQ",
   valuesJson: '{"specialty": "ophthalmology"}',
@@ -100,7 +103,7 @@ describe("buildStartEvent", () => {
       subject: { opportunity_id: "006-1234" },
       customer_type: "independent_pharmacy",
       tenant: { name: "Patel Ophthalmology", salesforce_account_id: "001ABCDEFGHJKLMNPQ" },
-      contact: { email: "dr.patel@example.invalid" },
+      contact: { email: "dr.patel@example.com" },
       values: { specialty: "ophthalmology" },
       accounts: [],
       identifiers: { npi: "1234567893" },
@@ -200,5 +203,29 @@ describe("the Salesforce id checks", () => {
 
   it("gives up with an empty id after eight taken candidates", async () => {
     expect(await pickFreeSalesforceId(async () => false)).toBe("");
+  });
+});
+
+describe("customerCodeFromName", () => {
+  it("makes the code of a name: words joined by _, a number joined to the word before", () => {
+    expect(customerCodeFromName("Mother Mary KA 01")).toBe("C_MOTHER_MARY_KA01");
+    expect(customerCodeFromName("  Patel  Ophthalmology ")).toBe("C_PATEL_OPHTHALMOLOGY");
+    expect(customerCodeFromName("???")).toBe("");
+    expect(customerCodeFromName("A".repeat(40)).length).toBe(25);
+  });
+});
+
+describe("salesforceIdFromName", () => {
+  it("is 001_ and the words of the name, whatever its case and spaces", () => {
+    expect(salesforceIdFromName("Mother Mary KA 01")).toBe("001_MOTHER_MARY_KA01");
+    expect(salesforceIdFromName("  mother   mary ka 01 ")).toBe("001_MOTHER_MARY_KA01");
+    expect(salesforceIdFromName("")).toBe("");
+  });
+});
+
+describe("contactEmailFromName", () => {
+  it("is contact@ and the words of the name under example.com", () => {
+    expect(contactEmailFromName("Mother Mary KA 01")).toBe("contact@mother-mary-ka01.example.com");
+    expect(contactEmailFromName("???")).toBe("");
   });
 });

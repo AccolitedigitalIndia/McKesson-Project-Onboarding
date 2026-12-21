@@ -141,6 +141,12 @@ export const WfSalesforceIdCheckSchema = z.object({
 });
 export type WfSalesforceIdCheck = z.infer<typeof WfSalesforceIdCheckSchema>;
 
+export const WfCustomerNameCheckSchema = z.object({
+  name: z.string(),
+  taken: z.boolean(),
+});
+export type WfCustomerNameCheck = z.infer<typeof WfCustomerNameCheckSchema>;
+
 export const WfTenantCodePreviewSchema = z.object({
   opportunity_id: z.string(),
   tenant_code: z.string(),

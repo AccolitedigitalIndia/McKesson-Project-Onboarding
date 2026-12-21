@@ -37,7 +37,7 @@ export function EventTag({ type }: { type: string }) {
   return (
     <span
       title={`Event type: ${type}`}
-      className="bg-slate-10 text-slate inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs"
+      className="bg-slate-10 text-slate inline-flex items-center gap-1 rounded border border-purple-500 px-1.5 py-0.5 font-mono text-xs"
     >
       <b className="font-sans">Event</b>
       {type}

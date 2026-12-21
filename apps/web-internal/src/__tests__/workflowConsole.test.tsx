@@ -507,13 +507,13 @@ describe("the Start tab", () => {
       event_type: "salesforce.opportunity.secure_voc",
       customer_type: "independent_pharmacy",
       tenant: { name: "Patel Ophthalmology" },
-      contact: { email: "dr.patel@example.invalid" },
+      contact: { email: "contact@patel-ophthalmology.example.com" },
       identifiers: { npi: "1234567893" },
       accounts: [],
     });
     expect(
       (sent[0]!.body as { tenant: { salesforce_account_id: string } }).tenant.salesforce_account_id,
-    ).toMatch(/^001[A-Z0-9]{15}$/);
+    ).toBe("001_PATEL_OPHTHALMOLOGY");
     expect(started).toEqual(["o2"]);
     expect(container.textContent).toContain("accepted: onboarding created");
   });

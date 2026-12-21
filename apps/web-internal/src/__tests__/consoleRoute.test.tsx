@@ -168,7 +168,7 @@ describe("/internal/admin/console", () => {
     )!;
     await act(async () => start.click());
     for (let i = 0; i < 6; i++)
-      await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
+      await act(async () => void (await new Promise((r) => setTimeout(r, 100))));
 
     expect(router.state.location.pathname).toBe("/login");
     expect(container.textContent).not.toContain("type one yourself");

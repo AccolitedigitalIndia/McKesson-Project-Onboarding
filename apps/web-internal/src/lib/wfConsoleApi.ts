@@ -18,6 +18,7 @@ import {
   WfEventAcceptedSchema,
   WfInboxListSchema,
   WfOutboxListSchema,
+  WfCustomerNameCheckSchema,
   WfSalesforceIdCheckSchema,
   WfStaffListSchema,
   WfOkSchema,
@@ -120,7 +121,11 @@ async function errorOf(
       const found = code ?? (typeof detailCode === "string" ? detailCode : undefined);
       if (text !== null) return { message: text, code: found, reference };
       if (found !== undefined)
-        return { message: response.statusText || `HTTP ${response.status}`, code: found, reference };
+        return {
+          message: response.statusText || `HTTP ${response.status}`,
+          code: found,
+          reference,
+        };
     }
   } catch {
     // No JSON body: the status text says what happened.
@@ -306,6 +311,23 @@ export function useSalesforceIdCheck(id: string) {
     enabled: value !== "",
     queryFn: () =>
       send(withQuery(WF_CONSOLE_PATHS.salesforceId, { id: value }), WfSalesforceIdCheckSchema),
+    retry: false,
+  });
+}
+
+/** Whether another customer already has this name (the start form's duplicate check). `code` is
+ * the customer code the start would use: a tenant with that code is the customer itself. */
+export function useCustomerNameCheck(name: string, code?: string) {
+  const value = name.trim();
+  const base = useConsoleKey();
+  return useQuery({
+    queryKey: [...base, "customer-name", value, code ?? ""],
+    enabled: value !== "",
+    queryFn: () =>
+      send(
+        withQuery(WF_CONSOLE_PATHS.customerName, { name: value, code }),
+        WfCustomerNameCheckSchema,
+      ),
     retry: false,
   });
 }

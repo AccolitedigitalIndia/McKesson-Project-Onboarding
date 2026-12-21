@@ -60,6 +60,18 @@ async def _tenant_name(directory: UserDirectory, tenant_uid: uuid.UUID) -> str:
     return found[tenant_uid].name if tenant_uid in found else str(tenant_uid)
 
 
+async def customer_name_taken(
+    name: str, code: str | None, directory: UserDirectory | None = None
+) -> bool:
+    """Whether another customer already has this name (case and spaces ignored).
+
+    A tenant whose code is ``code`` is the customer itself (a repeat of its own start), not
+    another. Like the Salesforce id check, a DELIBERATE exception to ADR-0008: a name in use must
+    be refused before the event is sent, so only the bare "taken" leaves the tenant."""
+    found = await (directory or current_identity()).tenants_named(name)
+    return any(t.code != code for t in found)
+
+
 async def salesforce_id_check(
     repo: ViewRepository,
     sf_id: str,

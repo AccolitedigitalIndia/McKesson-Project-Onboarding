@@ -77,6 +77,19 @@ async def list_tenants(
     return {"items": [_out(t) for t in await service.list_tenants(wanted)]}
 
 
+@router.get("/by-name", response_model=TenantList)
+@trusted_service_for(WORKFLOW_RUNNER)
+async def tenants_by_name(
+    service: Service,
+    name: Annotated[str, Query(min_length=1, max_length=200)],
+) -> object:
+    """The customer (external) tenants whose name equals ``name``, ignoring case and the spaces at
+    both ends (at most 5). The runner asks before it makes a customer: a customer name is unique.
+    Internal tenants are never answered. Declared before ``/{uid}`` so the path is not read as a
+    uid."""
+    return {"items": [_out(t) for t in await service.customer_tenants_named(name)]}
+
+
 @router.get("/{uid}", response_model=TenantOut)
 @trusted_service_for(WORKFLOW_RUNNER)
 async def get_tenant(uid: uuid.UUID, service: Service) -> object:

@@ -134,6 +134,13 @@ class UnservableNeed(BaseModel):
     need: str
 
 
+class CustomerNameCheck(BaseModel):
+    """Whether a customer name is already used: for the start panel's duplicate check."""
+
+    name: str  # the name as it is compared (trimmed)
+    taken: bool
+
+
 class SalesforceIdCheck(BaseModel):
     """Who already holds a Salesforce Account id: for the start panel's duplicate check."""
 
