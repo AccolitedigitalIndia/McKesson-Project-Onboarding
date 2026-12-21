@@ -91,14 +91,15 @@ export function DataTable({
   highlight?: boolean;
 }) {
   return (
-    <div className="overflow-x-auto">
+    // always-visible scroll bars: sideways for a wide row, and down with the header kept in view
+    <div className="max-h-[70vh] overflow-y-auto overflow-x-scroll">
       <table className="w-full border-collapse text-left text-sm">
         <thead>
           <tr>
             {head.map((cell, index) => (
               <th
                 key={columnKey(cell, index)}
-                className="border-slate-20 border-b px-2 py-1 font-semibold"
+                className="border-slate-20 sticky top-0 border-b bg-white px-2 py-1 font-semibold"
               >
                 {cell}
               </th>
