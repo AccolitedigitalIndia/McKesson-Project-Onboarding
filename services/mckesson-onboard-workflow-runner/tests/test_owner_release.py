@@ -117,6 +117,60 @@ async def test_one_summary_warning_counts_the_owners_the_user_service_failed_for
     assert lost == [gone]
     warnings = [e for e in logs if e["event"] == "owner_checks_failed"]
     assert len(warnings) == 1 and warnings[0]["unanswered"] == 1 and warnings[0]["checked"] == 3
+    assert warnings[0]["stopped"] == "none"
+
+
+async def test_the_pass_stops_asking_when_the_user_service_is_down() -> None:
+    from app.identity import IdentityUnavailable
+    from app.repository.intake import unqualified_pairs
+
+    pairs = [(uuid.uuid4(), TENANT) for _ in range(10)]
+    asked: list[uuid.UUID] = []
+
+    class Identity:
+        async def is_staff_of_tenant(self, user: uuid.UUID, tenant: uuid.UUID) -> bool:
+            asked.append(user)
+            raise IdentityUnavailable("down", transient=False)
+
+    with structlog.testing.capture_logs() as logs:
+        lost = await unqualified_pairs(Identity(), pairs, max_consecutive_failures=3)  # type: ignore[arg-type]
+    assert lost == [] and len(asked) == 3  # three failures in a row, then no more calls
+    warning = [e for e in logs if e["event"] == "owner_checks_failed"]
+    assert len(warning) == 1 and warning[0]["unanswered"] == 10
+    assert warning[0]["stopped"] == "service_down"
+
+
+async def test_the_pass_stops_when_its_time_budget_is_spent() -> None:
+    from app.repository.intake import unqualified_pairs
+
+    pairs = [(uuid.uuid4(), TENANT) for _ in range(5)]
+    asked: list[uuid.UUID] = []
+
+    class Identity:
+        async def is_staff_of_tenant(self, user: uuid.UUID, tenant: uuid.UUID) -> bool:
+            asked.append(user)
+            return True
+
+    with structlog.testing.capture_logs() as logs:
+        lost = await unqualified_pairs(Identity(), pairs, budget_seconds=0.0)  # type: ignore[arg-type]
+    assert lost == [] and asked == []
+    assert [e["stopped"] for e in logs if e["event"] == "owner_checks_failed"] == ["budget_spent"]
+
+
+async def test_a_lone_failure_does_not_stop_the_rest() -> None:
+    from app.identity import IdentityUnavailable
+    from app.repository.intake import unqualified_pairs
+
+    flaky, gone, gone2 = (uuid.uuid4(), TENANT), (uuid.uuid4(), TENANT), (uuid.uuid4(), TENANT)
+
+    class Identity:
+        async def is_staff_of_tenant(self, user: uuid.UUID, tenant: uuid.UUID) -> bool:
+            if user == flaky[0]:
+                raise IdentityUnavailable("blip", transient=True)
+            return False
+
+    lost = await unqualified_pairs(Identity(), [flaky, gone, gone2])  # type: ignore[arg-type]
+    assert lost == [gone, gone2]
 
 
 # ------------------------------------------------ the bridge runs the release on its own

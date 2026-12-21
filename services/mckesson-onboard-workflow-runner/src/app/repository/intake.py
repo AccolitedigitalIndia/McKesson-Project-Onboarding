@@ -7,6 +7,7 @@ value: the callers log ids and counts only.
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -61,24 +62,54 @@ CallerKind = Literal["system", "super_tenant", "scoped_person"]
 _OPEN_CASE = "status IN ('active', 'on_hold', 'postponed')"
 
 
+# The most checks of one pass that may fail in a row, and the most time one pass may take, before it
+# stops asking: with the user-service slow or down, N pairs would cost N times the client timeout
+# (and retries) and hold up the inbox bridge's loop for all of it. The pairs not asked are asked
+# again on the next pass.
+OWNER_CHECK_MAX_CONSECUTIVE_FAILURES = 3
+OWNER_CHECK_BUDGET_SECONDS = 20.0
+
+
 async def unqualified_pairs(
-    identity: UserDirectory, pairs: Sequence[tuple[uuid.UUID, uuid.UUID]]
+    identity: UserDirectory,
+    pairs: Sequence[tuple[uuid.UUID, uuid.UUID]],
+    *,
+    max_consecutive_failures: int = OWNER_CHECK_MAX_CONSECUTIVE_FAILURES,
+    budget_seconds: float = OWNER_CHECK_BUDGET_SECONDS,
 ) -> list[tuple[uuid.UUID, uuid.UUID]]:
     """The (owner, tenant) pairs whose owner may no longer own a case of that tenant: the
     user-service's staff check, the rule ``assign_owner`` applies, so a case is never given to
     someone it would at once be taken from. A pair the user-service cannot answer for is kept
-    (no answer is never "no longer qualifies") and the rest are still checked; one summary
-    warning per call counts them, and the next pass asks again."""
+    (no answer is never "no longer qualifies") and a lone failure does not stop the rest. After
+    ``max_consecutive_failures`` failures in a row (the service is down) or ``budget_seconds`` of
+    checking, the pass stops: the remaining pairs are kept too and asked again on the next pass.
+    One summary warning per call counts the pairs left unanswered."""
     lost: list[tuple[uuid.UUID, uuid.UUID]] = []
-    unanswered = 0
+    answered = 0
+    failures_in_a_row = 0
+    stopped = ""
+    began = time.monotonic()
     for owner, tenant in pairs:
+        if failures_in_a_row >= max_consecutive_failures:
+            stopped = "service_down"
+            break
+        if time.monotonic() - began >= budget_seconds:
+            stopped = "budget_spent"
+            break
         try:
             if not await identity.is_staff_of_tenant(owner, tenant):
                 lost.append((owner, tenant))
+            answered += 1
+            failures_in_a_row = 0
         except IdentityUnavailable:
-            unanswered += 1
-    if unanswered:
-        log.warning("owner_checks_failed", unanswered=unanswered, checked=len(pairs))
+            failures_in_a_row += 1
+    if answered < len(pairs):
+        log.warning(
+            "owner_checks_failed",
+            unanswered=len(pairs) - answered,
+            checked=len(pairs),
+            stopped=stopped or "none",
+        )
     return lost
 
 
@@ -693,7 +724,10 @@ class IntakeRepository:
     ) -> list[ReleasedCase]:
         """Take the open cases of each (owner, tenant) pair: they have no owner now, so they are
         the Team Lead's. A case given to someone else since the pair was read keeps its new owner
-        (the owner is matched again here). Returns what was released, by case. Does not commit."""
+        (the owner is matched again here). The staff check is not repeated here: an owner who was
+        enabled again between the check and this update still loses the cases, and the Team Lead
+        names the owner again (a rare, harmless race that keeps the update to one statement).
+        Returns what was released, by case. Does not commit."""
         released: list[ReleasedCase] = []
         for owner, tenant in pairs:
             rows = await self.session.execute(
