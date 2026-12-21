@@ -7,6 +7,7 @@ value: the callers log ids and counts only.
 from __future__ import annotations
 
 import json
+import random
 import time
 import uuid
 from collections.abc import Sequence
@@ -708,7 +709,9 @@ class IntakeRepository:
         return previous
 
     async def owner_case_pairs(self) -> list[tuple[uuid.UUID, uuid.UUID]]:
-        """The distinct (owner, tenant) pairs of the open cases that have an owner."""
+        """The distinct (owner, tenant) pairs of the open cases that have an owner, in a random
+        order: a pass that stops early (the service is down, or the time is spent) must not always
+        leave the same pairs at the back unasked."""
         found = await self.session.execute(
             text(
                 "SELECT DISTINCT owner_user_uid, owning_tenant_uid "
@@ -717,16 +720,19 @@ class IntakeRepository:
                 f"AND {_OPEN_CASE}"
             )
         )
-        return [(r[0], r[1]) for r in found.all()]
+        pairs = [(r[0], r[1]) for r in found.all()]
+        random.shuffle(pairs)
+        return pairs
 
     async def release_owners(
         self, pairs: Sequence[tuple[uuid.UUID, uuid.UUID]]
     ) -> list[ReleasedCase]:
         """Take the open cases of each (owner, tenant) pair: they have no owner now, so they are
         the Team Lead's. A case given to someone else since the pair was read keeps its new owner
-        (the owner is matched again here). The staff check is not repeated here: an owner who was
-        enabled again between the check and this update still loses the cases, and the Team Lead
-        names the owner again (a rare, harmless race that keeps the update to one statement).
+        (the owner is matched again here). The staff check is not repeated here, and its answer may
+        be up to the time budget old (``OWNER_CHECK_BUDGET_SECONDS``): an owner who was enabled
+        again between the check and this update still loses the cases, and the Team Lead names the
+        owner again (a rare, harmless race that keeps the update to one statement).
         Returns what was released, by case. Does not commit."""
         released: list[ReleasedCase] = []
         for owner, tenant in pairs:

@@ -181,6 +181,7 @@ class _Signal:
         self.stop, self.left = stop, passes
 
     async def wait(self, seconds: float) -> None:
+        await asyncio.sleep(0)  # a real wait yields: a release task of its own gets to run
         self.left -= 1
         if self.left <= 0:
             self.stop.set()
@@ -192,7 +193,7 @@ async def _bridge_passes(
     passes: int = 1,
     wake: Any = None,
     release: Any = None,
-    release_every: float = 0,
+    release_every: float | None = 0,
 ) -> tuple[list[str], dict[str, int]]:
     """Run ``run_bridge`` for ``passes`` passes with the steps replaced; return the events it
     logged and how often each step ran."""
@@ -241,6 +242,86 @@ async def test_the_release_runs_at_its_own_interval_not_on_every_pass(
 ) -> None:
     _, calls = await _bridge_passes(monkeypatch, passes=3, release_every=3600)
     assert calls == {"wake": 3, "release": 1}  # the first pass only
+
+
+async def test_the_release_interval_defaults_to_the_fallback_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # three quick passes, a fallback interval (0.01 s) longer than they take: one release
+    _, calls = await _bridge_passes(monkeypatch, passes=3, release_every=None)
+    assert calls["wake"] == 3 and calls["release"] == 1
+
+
+async def test_a_slow_release_does_not_hold_up_the_next_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def slow_release() -> int:
+        started.set()
+        await never.wait()  # the user-service never answers
+        return 0
+
+    _, calls = await _bridge_passes(monkeypatch, passes=3, release=slow_release)
+    assert started.is_set()
+    assert calls == {"wake": 3, "release": 1}  # the passes went on; one release at a time
+
+
+async def test_pairs_come_in_a_random_order_so_a_stopped_pass_does_not_starve_the_same_ones() -> (
+    None
+):
+    import random
+
+    from app.repository.intake import unqualified_pairs
+
+    pairs = [(uuid.uuid4(), TENANT) for _ in range(10)]
+    always_failing = {p[0] for p in pairs[:3]}  # the first three in the database's order
+    asked: set[uuid.UUID] = set()
+
+    class Identity:
+        async def is_staff_of_tenant(self, user: uuid.UUID, tenant: uuid.UUID) -> bool:
+            from app.identity import IdentityUnavailable
+
+            if user in always_failing:
+                raise IdentityUnavailable("bad data", transient=False)
+            asked.add(user)
+            return True
+
+    class Result:
+        def all(self) -> list[tuple[uuid.UUID, uuid.UUID]]:
+            return list(pairs)
+
+    class Session:
+        async def execute(self, *args: Any, **kwargs: Any) -> Result:
+            return Result()
+
+    random.seed(7)
+    repo = IntakeRepository(Session())  # type: ignore[arg-type]
+    for _ in range(60):
+        await unqualified_pairs(Identity(), await repo.owner_case_pairs())  # type: ignore[arg-type]
+    assert asked == {p[0] for p in pairs[3:]}  # every healthy owner is asked in the end
+
+
+async def test_a_budget_spent_part_way_keeps_what_was_already_found() -> None:
+    from types import SimpleNamespace
+
+    from app.repository import intake
+    from app.repository.intake import unqualified_pairs
+
+    pairs = [(uuid.uuid4(), TENANT) for _ in range(4)]
+    ticks = iter([0.0, 0.0, 10.0, 20.0, 30.0])  # start, check 1, check 2, check 3 (spent)
+
+    class Identity:
+        async def is_staff_of_tenant(self, user: uuid.UUID, tenant: uuid.UUID) -> bool:
+            return False  # everyone asked has lost access
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(intake, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+        with structlog.testing.capture_logs() as logs:
+            lost = await unqualified_pairs(Identity(), pairs, budget_seconds=15.0)  # type: ignore[arg-type]
+    assert lost == pairs[:2]  # asked before the budget ran out
+    assert [e["stopped"] for e in logs if e["event"] == "owner_checks_failed"] == ["budget_spent"]
 
 
 async def test_a_failing_wake_does_not_stop_the_release(monkeypatch: pytest.MonkeyPatch) -> None:

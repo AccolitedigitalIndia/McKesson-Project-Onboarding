@@ -103,6 +103,13 @@ async def wake_due(
     return woken
 
 
+async def _release_owners(sessions: Sessions) -> None:
+    try:
+        await release_cases_of_lost_owners(sessions)
+    except Exception:
+        log.exception("owner_release_failed")  # the next scan retries
+
+
 async def run_bridge(
     signal: InboxSignal,
     client: Client,
@@ -122,6 +129,7 @@ async def run_bridge(
     last_alert: float | None = None
     last_release: float | None = None
     release_every = fallback_seconds if release_every_seconds is None else release_every_seconds
+    release_task: asyncio.Task[None] | None = None
     while not stop.is_set():
         began = time.monotonic()
         try:
@@ -133,16 +141,18 @@ async def run_bridge(
                 last_alert = began
         except Exception:
             log.exception("inbox_bridge_failed")  # the database is away: the next pass retries
-        # A case whose owner lost access goes back to the Team Lead (AC8). Its own step, so a fault
-        # in waking the cases or in the alert does not keep it from running, nor it from them. It
-        # asks the user-service about every owner, so it runs at the fallback interval, not on
-        # every event.
-        if last_release is None or began - last_release >= release_every:
+        # A case whose owner lost access goes back to the Team Lead (AC8). It asks the user-service
+        # about every owner, which can take many seconds when the service is slow, so it is a task
+        # of its own: waking the cases and the alert never wait for it. At most one runs at a time,
+        # at the fallback interval and not on every event.
+        if (release_task is None or release_task.done()) and (
+            last_release is None or began - last_release >= release_every
+        ):
             last_release = began
-            try:
-                await release_cases_of_lost_owners(sessions)
-            except Exception:
-                log.exception("owner_release_failed")  # the next scan retries
+            release_task = asyncio.create_task(_release_owners(sessions))
         first = False
         await signal.wait(fallback_seconds)
+    if release_task is not None and not release_task.done():
+        release_task.cancel()  # best effort: an unfinished release rolls back and runs next time
+        await asyncio.gather(release_task, return_exceptions=True)
     log.info("inbox_bridge_stopped")

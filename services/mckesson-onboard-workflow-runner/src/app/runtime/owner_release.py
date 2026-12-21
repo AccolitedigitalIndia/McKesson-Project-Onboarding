@@ -4,10 +4,11 @@ An open case whose owner is disabled, or no longer staff of the case's tenant (n
 a member), loses its owner. A case with no owner is the Onboarding Team Lead's, who names a new
 one (the assign task). The rule for who may own a case is the repository's
 (``IntakeRepository.release_unqualified_owners``), the one ``assign_owner`` enforces.
-The inbox bridge (``temporal/bridge.py``) calls this on each pass: when an event arrives
-and every ``SCAN_FALLBACK_SECONDS``, so every way access can be removed (user-service, Okta,
-the role and tenant admin) is covered without any service calling this one, and a pass with
-nothing to do changes nothing. Ids and counts only are logged (ADR-0005).
+The inbox bridge (``temporal/bridge.py``) starts this as a task of its own at start and then
+every ``SCAN_FALLBACK_SECONDS`` (not on every event, and never while the previous one still
+runs), so a slow user-service cannot hold up waking the cases. Every way access can be removed
+(user-service, Okta, the role and tenant admin) is covered without any service calling this one,
+and a scan with nothing to do changes nothing. Ids and counts only are logged (ADR-0005).
 """
 
 from __future__ import annotations
