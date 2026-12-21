@@ -11,7 +11,7 @@ from mckesson_db import workflow_release as wr
 
 SOURCE = wr.DEFAULT_SOURCE
 # The version the local draft scripts (services/.../itests/db/v2) build: the next release freezes it.
-DRAFT = 3
+DRAFT = 4
 
 
 def test_do_update_becomes_do_nothing_and_the_rest_is_kept() -> None:
@@ -44,10 +44,10 @@ def test_the_local_reference_scripts_have_no_do_update_left_after_the_rewrite() 
 
 def test_the_publish_script_gets_the_version_the_key_and_the_approver_token() -> None:
     template = (SOURCE / "v2" / "190_publish_v2.sql").read_text(encoding="utf-8")
-    out = wr.publish_script(template, workflow_key="onboarding_v2", version=3)
+    out = wr.publish_script(template, workflow_key="onboarding_v2", version=DRAFT)
     assert wr.DEV_APPROVER not in out
     assert wr.APPROVER_TOKEN in out
-    assert wr.version_numbers(out) == {3}
+    assert wr.version_numbers(out) == {DRAFT}
 
 
 def test_a_release_for_a_version_the_script_does_not_build_is_refused(tmp_path: Path) -> None:

@@ -1,13 +1,14 @@
 """Database migration (Alembic), not a test: creates the ``system.wf_runner`` staff role (dev, QA).
 
-``system.wf_runner`` is a staff role for people who work on the workflow Runner screen
-(``/wf-runner``) and nothing else. It holds one permission, ``wf_runner.access``, which this
+``system.wf_runner`` is a staff role for people who work on the Workflow Test Console (``/wfr`` in
+the staff app) and nothing else. It holds one permission, ``wf_runner.access``, which this
 revision creates. The Runner admits a person who holds ``roles.manage`` (the administrator) or
 ``wf_runner.access`` (this role). That permission is the whole Runner, not only its screen: the
-worker gates raising events and every ``/test-ui/api`` call (clock moves, trash, restore) on the
-same two permissions. It does NOT reach the workflow definition: the ``/configurator`` routes
-(edit, approve, publish) need ``configurator.access``, which this role does not hold. Give it only
-to people who may do all of the above on dev and QA test data.
+staff API (bff-internal ``/wfr/**``) and the worker's console APIs (raising events, clock moves,
+trash, restore) are gated on the same two permissions. It does NOT reach the workflow definition:
+the Configurator routes (``/wfr/configurator/**``, served by the configurator-service: edit,
+approve, publish) need ``configurator.access``, which this role does not hold. Give it only to
+people who may do all of the above on dev and QA test data.
 
 **Runs only in the ``dev`` and ``qa`` environments**, like PWLOGIN_0001 and PWLOGIN_0002: anything
 else, including an unset ``ENVIRONMENT``, does nothing and says so in the log. So the role and its

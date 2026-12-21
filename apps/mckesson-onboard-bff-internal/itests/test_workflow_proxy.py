@@ -23,6 +23,7 @@ from itests.test_staff_roles import EMAIL, INTERNAL_TENANT, PS_TENANT, _assign, 
 
 TASK = "44444444-4444-4444-4444-444444444444"
 TOKEN = "w" * 24
+CONFIG_TOKEN = "c" * 24
 
 
 @pytest.fixture
@@ -50,6 +51,8 @@ async def worker(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list[httpx.Re
 
     monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://worker.test")
     monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", TOKEN)
+    monkeypatch.setenv("CONFIGURATOR_SERVICE_URL", "http://configurator.test")
+    monkeypatch.setenv("CONFIGURATOR_SERVICE_TOKEN", CONFIG_TOKEN)
     app.dependency_overrides[get_worker_client] = _client
     yield seen
     app.dependency_overrides.pop(get_worker_client, None)
@@ -250,6 +253,7 @@ async def test_assign_and_the_case_view_routes_need_their_permissions(
     draft = "/workflow/case-views/credit/draft"
     put = await client.put(draft, json={"name": "x"}, headers=ORIGIN)
     assert put.status_code == 200 and worker[-1].url.path == "/case-views/credit/draft"
+    assert worker[-1].url.host == "configurator.test"  # the templates are the configurator's
     publish = await client.post("/workflow/case-views/credit/publish", headers=ORIGIN)
     assert publish.status_code == 200
     assert (await client.get("/workflow/case-views/a.b")).status_code == 404
@@ -268,6 +272,12 @@ async def test_the_configurator_needs_its_permission_and_stays_on_its_own_routes
     await _grant(engine, EMAIL, "configurator.access")
     assert (await client.get("/workflow/configurator/workflows")).status_code == 200
     assert worker[-1].url.path == "/configurator/workflows"
+    # the definition is the configurator-service's: its own address and key, the person as actor,
+    # and no tenant scope (the definition is shared)
+    assert worker[-1].url.host == "configurator.test"
+    assert worker[-1].headers["x-service-token"] == CONFIG_TOKEN
+    assert "x-tenant-scope" not in worker[-1].headers
+    assert worker[-1].headers["x-actor-uid"]
     before = len(worker)
     for path in (
         "/workflow/configurator/%2e%2e/tasks",
@@ -296,10 +306,10 @@ async def test_without_worker_settings_nothing_is_sent(
     assert worker == []
 
 
-# --- the runner page ----------------------------------------------------------------------------
+# --- the runner proxy --------------------------------------------------------------------------
 
 
-def test_the_runner_page_exists_only_when_it_is_switched_on(
+def test_the_runner_proxy_exists_only_when_it_is_switched_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.main import create_app
@@ -309,10 +319,10 @@ def test_the_runner_page_exists_only_when_it_is_switched_on(
         return {e.path for e in _entries(create_app().routes)}
 
     monkeypatch.delenv("WF_RUNNER_UI", raising=False)
-    assert "/wf-runner" not in paths()
+    assert "/wfr/{path:path}" not in paths()
     monkeypatch.setenv("WF_RUNNER_UI", "true")
     found = paths()  # create_app refuses to start if a route here declared nothing
-    assert "/wf-runner" in found and "/wf-runner/api/{path:path}" in found
+    assert "/wfr/{path:path}" in found
 
 
 @pytest.fixture
@@ -323,39 +333,7 @@ def runner_routes() -> Iterator[None]:
     yield
 
 
-async def test_the_runner_page_is_the_workers_page_pointed_at_the_bff(
-    client: AsyncClient,
-    engine: AsyncEngine,
-    sign_in: Callable[..., None],
-    worker: list[httpx.Request],
-    runner_routes: None,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def _client() -> AsyncIterator[httpx.AsyncClient]:
-        def handler(request: httpx.Request) -> httpx.Response:
-            worker.append(request)
-            return httpx.Response(
-                200,
-                text="<html><head></head><body>runner</body></html>",
-                headers={"content-type": "text/html"},
-            )
-
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-            yield c
-
-    app.dependency_overrides[get_worker_client] = _client
-    await provision(engine)
-    sign_in()
-    assert (await client.get("/wf-runner")).status_code == 403  # not an administrator
-    await _grant(engine, EMAIL, "roles.manage")
-    r = await client.get("/wf-runner")
-    assert r.status_code == 200
-    assert 'window.WF_API_BASE = "/wf-runner/api"' in r.text and "runner" in r.text
-    assert worker[-1].url.path == "/wf-runner"
-    assert worker[-1].headers["x-tenant-scope"] == INTERNAL_TENANT
-
-
-async def test_a_person_with_the_wf_runner_permission_reaches_the_runner_but_not_the_admin_page(
+async def test_a_person_with_the_wf_runner_permission_reaches_the_runner_but_not_the_admin_routes(
     client: AsyncClient,
     engine: AsyncEngine,
     sign_in: Callable[..., None],
@@ -379,15 +357,14 @@ async def test_a_person_with_the_wf_runner_permission_reaches_the_runner_but_not
     sign_in()
     await _grant(engine, EMAIL, "queue.view_own")
     assert (
-        await client.get("/wf-runner")
+        await client.get("/wfr/tasks")
     ).status_code == 403  # some other permission is not enough
     await _grant(engine, EMAIL, "wf_runner.access")
-    assert (await client.get("/wf-runner")).status_code == 200
-    assert (await client.get("/wf-runner/api/tasks")).status_code == 200
+    assert (await client.get("/wfr/tasks")).status_code == 200
     assert (await client.get("/api/admin/access/roles")).status_code == 403  # not an administrator
 
 
-async def test_the_runner_api_reaches_only_the_routes_the_page_uses(
+async def test_the_runner_api_reaches_only_the_routes_the_console_uses(
     client: AsyncClient,
     engine: AsyncEngine,
     sign_in: Callable[..., None],
@@ -398,27 +375,84 @@ async def test_the_runner_api_reaches_only_the_routes_the_page_uses(
     await _grant(engine, EMAIL, "roles.manage")
     sign_in()
     ok = await client.get(
-        "/wf-runner/api/tasks?status=open",
+        "/wfr/tasks?status=open",
         headers={"X-Tenant-Scope": PS_TENANT, "X-Service-Token": "forged"},
     )
     assert ok.status_code == 200
     assert worker[0].url.path == "/tasks" and worker[0].url.params["status"] == "open"
     assert worker[0].headers["x-tenant-scope"] == INTERNAL_TENANT
     assert worker[0].headers["x-service-token"] == TOKEN
-    # the page also reads the handoff milestones of a case and the people who hold a role
+    # the console also reads the handoff milestones of a case and the people who hold a role
     for path in (
-        "/wf-runner/api/onboardings/71055268-0b35-4dac-a0d4-344d88eef00f/milestones",
-        "/wf-runner/api/staff?role=credit",
+        "/wfr/onboardings/71055268-0b35-4dac-a0d4-344d88eef00f/milestones",
+        "/wfr/staff?role=credit",
+        "/wfr/cases",  # the console views (worker /cases)
     ):
         reached = len(worker)
         assert (await client.get(path)).status_code == 200, path
         assert len(worker) == reached + 1, path
+    # a method the worker does not have for that route is refused here, with Allow
     before = len(worker)
+    refused = await client.delete("/wfr/cases", headers=ORIGIN)
+    assert refused.status_code == 405 and "GET" in refused.headers["allow"]
+    assert (await client.patch("/wfr/events", headers=ORIGIN)).status_code == 405
+    assert len(worker) == before
     for path in (
-        "/wf-runner/api/health",
-        "/wf-runner/api/tasks/../health",
-        "/wf-runner/api//tasks",
-        "/wf-runner/api/%2e%2e/health",
+        "/wfr/health",
+        "/wfr/tasks/../health",
+        "/wfr//tasks",
+        "/wfr/%2e%2e/health",
     ):
         assert (await client.get(path)).status_code == 404, path
     assert len(worker) == before
+
+
+async def test_the_console_configurator_calls_go_to_the_configurator_service(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+    runner_routes: None,
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "roles.manage")
+    sign_in()
+    # roles.manage alone reaches the runner, but not the definition: that needs its own permission
+    assert (await client.get("/wfr/tasks")).status_code == 200
+    reached = len(worker)
+    assert (await client.get("/wfr/configurator/workflows")).status_code == 403
+    assert len(worker) == reached
+    await _grant(engine, EMAIL, "configurator.access")
+    assert worker[-1].url.host == "worker.test"
+    assert worker[-1].headers["x-service-token"] == TOKEN
+    faked = "00000000-0000-0000-0000-00000000dead"
+    got = await client.get("/wfr/configurator/workflows", headers={"X-Actor-Uid": faked})
+    assert got.status_code == 200
+    assert worker[-1].url.host == "configurator.test"
+    assert worker[-1].url.path == "/configurator/workflows"
+    assert worker[-1].headers["x-service-token"] == CONFIG_TOKEN
+    # the person the BFF signed in is always named, never the browser's word and never nobody
+    assert worker[-1].headers["x-actor-uid"] not in ("", faked, "None")
+    assert [v for k, v in worker[-1].headers.multi_items() if k.lower() == "x-actor-uid"] == [
+        worker[-1].headers["x-actor-uid"]
+    ]
+    assert "x-tenant-scope" not in worker[-1].headers
+
+
+async def test_without_configurator_settings_the_definition_is_not_reachable(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    worker: list[httpx.Request],
+    runner_routes: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await provision(engine)
+    await _grant(engine, EMAIL, "roles.manage")
+    await _grant(engine, EMAIL, "configurator.access")
+    sign_in()
+    monkeypatch.delenv("CONFIGURATOR_SERVICE_TOKEN")
+    assert (await client.get("/wfr/configurator/workflows")).status_code == 503
+    # the worker's calls are not affected
+    assert (await client.get("/wfr/tasks")).status_code == 200
+    assert all(r.url.host != "configurator.test" for r in worker)

@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Match
 
-from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE
+from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE, WORKFLOW_RUNNER
 from app.config import MIN_TOKEN_LENGTH, Settings
 
 # One key per calling service, as in production.
@@ -21,6 +21,7 @@ TEST_SERVICE_TOKENS = {
     BFF_INTERNAL: "test-internal-key-" + "i" * MIN_TOKEN_LENGTH,
     INVITATION_SERVICE: "test-invitation-key-" + "v" * MIN_TOKEN_LENGTH,
     BFF_CUSTOMER: "test-customer-key-" + "c" * MIN_TOKEN_LENGTH,
+    WORKFLOW_RUNNER: "test-runner-key-" + "r" * MIN_TOKEN_LENGTH,
 }
 # The admin service's key: it may call the role and access routes, not the invitation ones.
 TEST_SERVICE_TOKEN = TEST_SERVICE_TOKENS[BFF_INTERNAL]

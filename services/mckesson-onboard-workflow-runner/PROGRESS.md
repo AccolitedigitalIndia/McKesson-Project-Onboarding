@@ -3,12 +3,19 @@
 Branch `wf-engine/impl`. Last commit `8c8c543 till the demo`. This file says where the work stands, what was decided and why, how to run
 and reset it, and what is left. The design lives in `designdocs/wf/`; the detail of each part is in `README.md` and `itests/db/README.md`.
 
+## Update 2026-12-19: the runner touches only `runtime`
+
+- No `onboard.*` table (user-service API, `app/identity.py`) and no `config.*` table: the definition and the catalogues come from `mckesson-onboard-configurator-service` through `app/config_client.py` (caches: published snapshot for good, catalogues 60 s with ETag, current version never). `information_schema` is gone too.
+- The `/configurator` routes, `repository/configurator.py` and `sla_rules.py` moved to the configurator-service; the runner serves the console APIs (`/cases`, `/inbox`, ...) and the staff and event routes only.
+- Needs running: user-service (8003) and configurator-service (8010); env `USER_SERVICE_URL/TOKEN`, `CONFIGURATOR_SERVICE_URL/TOKEN`.
+- Guards: `tests/test_no_onboard_access.py`, `tests/test_no_config_access.py`; stand-ins `testing/fake_user_service.py`, `testing/fake_configurator_service.py`.
+
 ## State in one look
 
 | | |
 |---|---|
 | Committed | Everything in `8c8c543`: the engine change, the S01 chain, S21, the descriptions, the seeds, the tests. |
-| **Not committed** | `src/app/testui/static/index.html` (all the Runner page work below) and three design pages in `designdocs/wf/` (`Child_Workflows_Design.html`, `Runner_Gap_Audit.html`, `SLA_Timers_Proposal.html`). |
+| **Not committed** | the old Runner page work below (the page is gone: the console is now in web-internal) and three design pages in `designdocs/wf/` (`Child_Workflows_Design.html`, `Runner_Gap_Audit.html`, `SLA_Timers_Proposal.html`). |
 | Tests (all green) | worker **632** (unit 291, integration 341), schema/migrations **544**, engine **114**. `ruff` and `mypy` clean. The integration tests need a throwaway database (see "Run it"). |
 | Dev runner | Reset and running on port 8004 against `mckesson_dev`: adapters `manual`, rules `mock`, no onboardings, both workflows published. |
 
@@ -44,10 +51,8 @@ In the other modes the mock raises it as it "sends". The invitation service will
 **4. Step descriptions** (the Configurator tab) corrected and completed in one seed, `071_step_descriptions.sql`, and guarded by a test:
 every step has all four parts, and a step with a mock or stand-in says so.
 
-**5. The Workflow Runner page** (`/wf-runner`): tick steps in "Steps started" to filter everything step-bound below; purple rows mark mocks
-(steps, Action Register, Outbox; reasons in `app/mocks.py`); **Action Register** (was "Actions queued") with a Progress column that says what
-happened; yellow tasks for adapter stand-ins (and the invitation); **Expected Events** (was "Fire an event"), where an event tied to an open
-task cannot be fired (button disabled, the task is named); a 404 on a task reloads the list. (The page is the uncommitted change above.)
+**5. The Workflow Test Console (WFC)** is no longer a page of this service: it is `web-internal` at `/internal/admin/console`, reached
+through `bff-internal` at `/wfr/**`. This service serves its API (`app/console/`, switch `WORKER_CONSOLE_API`). Mocks stay listed in `app/mocks.py`.
 
 ## Decisions worth remembering
 
@@ -69,7 +74,7 @@ Never put the database URL (it has a password) in a file. Set it in the shell.
 cd services/mckesson-onboard-workflow-runner
 $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/mckesson_dev'
 .\scripts\dev-stop.ps1        # a just-stopped worker can hold port 8004 for a few seconds: wait, then start
-.\scripts\dev-start.ps1       # port 8004; page: http://localhost:8004/wf-runner#token=dev-token-0123456789-abcdefgh
+.\scripts\dev-start.ps1       # port 8004; console: web-internal /internal/admin/console
 ```
 
 **Reset `mckesson_dev`** (a published version is frozen, so any seed change needs it): stop the runner; `poetry run python -m alembic -c

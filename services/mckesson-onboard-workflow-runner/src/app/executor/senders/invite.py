@@ -41,12 +41,13 @@ from mckesson_db.workflow_constants import ActionType
 from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
+from workflow_engine import step2_settings as step2
 
-from app import step2_settings as step2
 from app.adapters.base import ADAPTER_ROLE, ADAPTER_USER_TYPE
 from app.contact_names import person_names
-from app.errors import ApiError
+from app.errors import ApiError, is_outage
 from app.executor.base import ActionSender, PermanentFailure, SendContext
+from app.identity import current as current_identity
 from app.invitation_client import InvitationClient, InvitationServiceError, InviteResult
 from app.repository.intake import IntakeRepository
 from app.repository.parameters import whole_number
@@ -89,15 +90,17 @@ class InviteUserSender(ActionSender):
         repo = TaskRepository(ctx.session)
         if await repo.for_outbox(ctx.item.uid) is not None:
             return
-        found = (
+        case = (
             await ctx.session.execute(
                 text(
-                    "SELECT t.name, c.opportunity_id FROM runtime.onboarding_case c "
-                    "JOIN onboard.tenant t ON t.uid = c.tenant_uid WHERE c.uid = :c"
+                    "SELECT c.tenant_uid, c.opportunity_id FROM runtime.onboarding_case c "
+                    "WHERE c.uid = :c"
                 ),
                 {"c": ctx.item.onboarding_case_uid},
             )
         ).one()
+        tenants = await current_identity().tenants([case[0]])
+        found = (tenants[case[0]].name if case[0] in tenants else str(case[0]), case[1])
         try:
             await repo.create(
                 ctx.item.onboarding_case_uid,
@@ -144,21 +147,10 @@ class InviteUserSender(ActionSender):
     async def _primary_contact(self, ctx: SendContext) -> tuple[str, str, str]:
         """The email, status and name of the tenant's primary user (made at Step 1). Personal data:
         never logged."""
-        found = (
-            await ctx.session.execute(
-                text(
-                    'SELECT u.email, u.status, u.display_name FROM onboard."user" u '
-                    "JOIN onboard.user_tenant ut ON ut.user_uid = u.uid AND ut.tenant_uid = :t "
-                    "JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
-                    "WHERE u.user_type = 'external' AND a.is_primary "
-                    "ORDER BY u.created_at, u.uid LIMIT 1"
-                ),
-                {"t": ctx.item.tenant_uid},
-            )
-        ).first()
+        found = await current_identity().primary_contact(ctx.item.tenant_uid)
         if found is None:
             raise PermanentFailure("the onboarding has no primary contact to invite")
-        return str(found[0]), str(found[1]), str(found[2] or "")
+        return found.email, found.status, found.display_name
 
     async def _invite(self, ctx: SendContext, client: InvitationClient) -> None:
         """The real call. Raises the event only when an invitation really went out.
@@ -276,7 +268,10 @@ class InviteUserSender(ActionSender):
                 ),
                 ctx.services.event_actions,
                 commit=False,
+                caller_kind="system",
                 description=description,
             )
         except ApiError as exc:
+            if is_outage(exc):
+                raise  # a service was down, not the event wrong: try again, not counted
             raise PermanentFailure(f"the invitation event was refused: {exc.code}") from None

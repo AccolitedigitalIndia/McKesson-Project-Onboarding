@@ -7,6 +7,7 @@ from typing import Annotated
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Request, Response
 from mckesson_db.access import TenantScope
+from mckesson_db.workflow_constants import EventActionType
 from mckesson_logging import AccessDenied, get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,7 +16,8 @@ from app.db import get_session
 from app.deps import event_scope, needs_any
 from app.errors import ApiError
 from app.permissions import RUNNER
-from app.repository.intake import IntakeRepository
+from app.repository.identifiers import TenantIdRepository
+from app.repository.intake import OWNING_TENANT_UID, IntakeRepository, contact_link_refused
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import Accepted, accept_event
 from app.schemas import EventAccepted, EventIn
@@ -24,9 +26,59 @@ log = get_logger(__name__)
 router = APIRouter(tags=["events"])
 
 
+# the prerequisite actions that make a case: an event type that has one of them starts a case
+_CASE_MAKING = frozenset(
+    {EventActionType.CREATE_TENANT.value, EventActionType.CREATE_ONBOARDING.value}
+)
+
+
+async def _prerequisite_types(repo: IntakeRepository, body: EventIn) -> set[str]:
+    """The prerequisite action types of the event's type (none for an unknown event type: it is
+    refused later by ``accept_event``, 422)."""
+    definition = await repo.definition(body.event_type)
+    if definition is None:
+        return set()
+    return {a.action_type for a in await repo.prerequisite_actions(definition.uid)}
+
+
+async def _refuse_existing_contact(repo: IntakeRepository, body: EventIn) -> None:
+    """A start event of a person with a limited scope may not add an existing contact to a customer:
+    only a system event (Salesforce) or a member of the super tenant may link a contact who already
+    has an account to another tenant (the super tenant sees every tenant anyway; the Workflow Test
+    Console starts the same hero customer again and again). Refused here,
+    BEFORE ``create_tenant`` has made a tenant in the user-service (a rollback does not undo that).
+    409 ``contact_exists_elsewhere``; the message names neither the contact nor any other tenant.
+
+    Only a contact that WOULD be linked is refused: one that has tenants, none of them the event's
+    tenant (the one the Salesforce Account marker names; no marker yet means a tenant not made yet,
+    so every tenant of the contact is another). A contact with no tenant, or one already in the
+    event's tenant, passes: that is the retry of an event whose earlier try made the contact."""
+    if body.contact is None:
+        return
+    contact = await repo.identity.find_external_user(body.contact.email)
+    if contact is None or not contact.tenant_uids:
+        return  # a new contact (made in the event's tenant, which a person's event may do)
+    account = body.tenant.salesforce_account_id if body.tenant is not None else None
+    tenant_uid = (
+        await TenantIdRepository(repo.session).tenant_of("salesforce_account", account)
+        if account is not None
+        else None
+    )
+    if tenant_uid is not None and tenant_uid in contact.tenant_uids:
+        return
+    raise contact_link_refused(
+        reason="scoped_person", event_type=body.event_type, user_uid=str(contact.uid)
+    )
+
+
 async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope) -> None:
     """A person's event about a case is accepted only when their tenants may see the case. 404, the
-    answer for a case that does not exist too. An event that starts a case has no case yet."""
+    answer for a case that does not exist too.
+
+    An event that starts a case has no case yet, but its owner is known BEFORE anything runs: a new
+    case is owned by ``OWNING_TENANT_UID`` (Provider Solutions). The caller must be able to see that
+    tenant, or the event is refused here, before ``create_tenant`` has made a tenant in the
+    user-service or marked a Salesforce account (neither is undone by a rollback)."""
     subject = body.subject
     if subject.onboarding_id is not None:
         case = await repo.case_by_uid(subject.onboarding_id)
@@ -37,6 +89,14 @@ async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope
     else:
         return
     if case is None:
+        types = await _prerequisite_types(repo, body)
+        if _CASE_MAKING & types and not scope.allows(OWNING_TENANT_UID):
+            log.warning(
+                "access_denied", reason="start_event_owner_out_of_scope", event_type=body.event_type
+            )
+            raise ApiError(404, "onboarding_not_found", "No such onboarding")
+        if EventActionType.CREATE_USER.value in types and not scope.everything:
+            await _refuse_existing_contact(repo, body)
         return  # no case yet: ``_check_resolved_tenant`` will not keep it for a scoped caller
     owner = await repo.case_owner(case.uid)
     if owner is None or not scope.allows(owner):
@@ -114,7 +174,16 @@ async def post_event(
             raise AccessDenied(reason="event_scope_empty", logged=True)
         await _check_scope(repo, body, scope)
     # Saved only after the tenant the event lands in has been checked against the caller's scope
-    accepted = await accept_event(repo, body, factory, commit=scope is None)
+    # (a start event's owner was checked above, before any action ran)
+    accepted = await accept_event(
+        repo,
+        body,
+        factory,
+        commit=scope is None,
+        caller_kind=(
+            "system" if scope is None else "super_tenant" if scope.everything else "scoped_person"
+        ),
+    )
     if accepted.ignored:
         response.status_code = 200
         return EventAccepted(

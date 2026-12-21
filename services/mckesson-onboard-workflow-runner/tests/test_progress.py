@@ -1,4 +1,4 @@
-"""What an action's progress says in the Workflow Runner: words, not the delivery status."""
+"""What an action's progress says in the Workflow Test Console: words, not the delivery status."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from app.console.service import progress_of
 from app.repository.view import OutboxRow
-from app.testui.service import progress_of
 
 
 def row(
@@ -70,7 +70,7 @@ def test_progress_says_what_happened_not_just_that_it_was_delivered(
 
 def test_s01s_own_operations_are_described_as_what_they_do_not_as_a_request_to_a_system() -> None:
     from app.adapters.onboarding import ENTITY_OPERATIONS
-    from app.testui.service import describe_action
+    from app.console.service import describe_action
 
     for operation in ENTITY_OPERATIONS:
         text = describe_action("call_adapter", operation.key, "onboard")

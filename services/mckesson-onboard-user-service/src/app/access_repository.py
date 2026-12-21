@@ -11,16 +11,19 @@ import uuid
 from typing import NamedTuple, TypeVar
 
 from mckesson_db.access import load_staff_access, load_staff_tenants
-from mckesson_db.constants import RoleType
+from mckesson_db.constants import RoleType, UserStatus, UserType
 from mckesson_db.models import (
     AuthGroup,
     AuthGroupPermission,
     AuthPermission,
     User,
     UserGroup,
+    UserTenant,
 )
 from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.errors import ApiError
 
 RowT = TypeVar("RowT", AuthGroup, AuthPermission)
 
@@ -277,8 +280,30 @@ class AccessRepository:
         tenant_uid: uuid.UUID,
         actor: uuid.UUID | None,
     ) -> UserGroup:
-        """Give a staff member a role in a tenant. The database rejects an external user, a tenant
-        the user does not belong to, an unknown role and a repeat."""
+        """Give a role to a person in a tenant: a staff member an internal role, a customer contact
+        an external role (the external teams of workflow v2.2).
+
+        ``user_group.user_type`` and ``role_type`` are the other half of the composite foreign keys
+        and must say what the user and the role really are, so both are read here and written
+        together: external + external is allowed, internal + internal is the usual case. A
+        mismatch (a contact with an internal role, staff with a customer-contact role) is a 422. An
+        unknown user or role keeps the defaults, so the database reports it as before
+        (``not_staff`` / ``role_not_found``). The database still rejects a tenant the user does not
+        belong to and a repeat."""
+        user_type = await self._session.scalar(select(User.user_type).where(User.uid == user_uid))
+        role_type = await self._session.scalar(
+            select(AuthGroup.role_type).where(AuthGroup.uid == group_uid)
+        )
+        if user_type is not None and role_type is not None and user_type != role_type:
+            if user_type == UserType.EXTERNAL:
+                raise ApiError(
+                    422, "not_staff", "A customer contact holds only a customer-contact role"
+                )
+            raise ApiError(
+                422,
+                "role_not_for_staff",
+                "That role is for customer contacts and cannot be given to staff",
+            )
         row = UserGroup(
             user_uid=user_uid,
             group_uid=group_uid,
@@ -286,6 +311,9 @@ class AccessRepository:
             created_by=actor,
             updated_by=actor,
         )
+        if user_type == UserType.EXTERNAL and role_type == RoleType.EXTERNAL:
+            row.user_type = UserType.EXTERNAL
+            row.role_type = RoleType.EXTERNAL
         self._session.add(row)
         await self._session.flush()
         await self._session.commit()
@@ -340,6 +368,62 @@ class AccessRepository:
         await self._session.commit()
         return None if row is None else RevokedAssignment(*row)
 
+    # --- who holds a role, who is staff of a tenant -------------------------------------------
+
+    async def role_types(self, role: str) -> set[RoleType]:
+        """The types of the active roles with this name (empty: no such role)."""
+        rows = await self._session.scalars(
+            select(AuthGroup.role_type).where(AuthGroup.group_name == role, AuthGroup.is_active)
+        )
+        return {RoleType(r) for r in rows}
+
+    async def role_members(
+        self, role: str, tenant_uids: list[uuid.UUID] | None
+    ) -> list[tuple[uuid.UUID, str]]:
+        """The ACTIVE users of the role's own type (an internal role: staff; an external role: a
+        customer contact) who hold the active role in at least one tenant, by name. With
+        ``tenant_uids`` only those who hold the role IN one of these tenants (an empty list:
+        nobody): a role held in another tenant does not count, and the database pins the holder
+        to be a member of the tenant the role is held in (``user_group_membership_fk``)."""
+        if tenant_uids is not None and not tenant_uids:
+            return []
+        query = (
+            select(User.uid, User.display_name)
+            .join(UserGroup, UserGroup.user_uid == User.uid)
+            .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
+            .where(
+                AuthGroup.group_name == role,
+                AuthGroup.is_active,
+                User.user_type == AuthGroup.role_type,
+                User.status == UserStatus.ACTIVE,
+            )
+            .distinct()
+            .order_by(User.display_name, User.uid)
+        )
+        if tenant_uids is not None:
+            query = query.where(UserGroup.tenant_uid.in_(tenant_uids))
+        return [(r[0], str(r[1])) for r in await self._session.execute(query)]
+
+    async def is_staff_of_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+        """An active internal user who holds at least one ACTIVE role (in any tenant) and belongs
+        to this tenant. A deactivated role counts for nothing. Being in the super tenant is not
+        membership of this one."""
+        found = await self._session.scalar(
+            select(User.uid).where(
+                User.uid == user_uid,
+                User.user_type == UserType.INTERNAL,
+                User.status == UserStatus.ACTIVE,
+                select(UserGroup.uid)
+                .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
+                .where(UserGroup.user_uid == User.uid, AuthGroup.is_active)
+                .exists(),
+                select(UserTenant.user_uid)
+                .where(UserTenant.user_uid == User.uid, UserTenant.tenant_uid == tenant_uid)
+                .exists(),
+            )
+        )
+        return found is not None
+
     # --- effective access --------------------------------------------------------------------
 
     async def access(
@@ -347,9 +431,19 @@ class AccessRepository:
     ) -> tuple[list[str], list[str]] | None:
         """(active role names, active permission codes) of a staff member in a tenant (or added
         together over every internal tenant they belong to when ``tenant_uid`` is ``None``), or
-        ``None`` if the user does not exist. Inactive roles and permissions count for nothing."""
-        if await self._session.scalar(select(User.uid).where(User.uid == user_uid)) is None:
+        ``None`` if the user does not exist. Inactive roles and permissions count for nothing, and
+        so does everything of a user who is not an ACTIVE internal user (a disabled or pending
+        staff member, or a customer contact): such a user gets empty lists, so a stale session of a
+        disabled person cannot keep a permission another service reads here."""
+        row = (
+            await self._session.execute(
+                select(User.user_type, User.status).where(User.uid == user_uid)
+            )
+        ).first()
+        if row is None:
             return None
+        if row.user_type != UserType.INTERNAL or row.status != UserStatus.ACTIVE:
+            return [], []
         if tenant_uid is None:
             tenants = [t.uid for t in await load_staff_tenants(self._session, user_uid)]
             access = await load_staff_access(self._session, user_uid, tenants)

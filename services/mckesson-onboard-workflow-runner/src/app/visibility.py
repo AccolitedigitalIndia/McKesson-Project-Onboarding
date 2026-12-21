@@ -95,7 +95,7 @@ async def build_viewer(session: AsyncSession, person: Actor | None, scope: Tenan
         return nobody()
     if person.uid is None:  # the local Runner
         return Viewer(uid=None, roles=frozenset(), scope=scope, dev=True)
-    roles = await StaffRepository(session).roles_of(person.uid)
+    roles = await StaffRepository().roles_of(person.uid)
     return Viewer(uid=person.uid, roles=roles, scope=scope)
 
 

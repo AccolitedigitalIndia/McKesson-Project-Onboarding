@@ -263,6 +263,29 @@ async def test_access_is_the_union_of_active_roles_and_permissions(
     assert access["permissions"] == [view["code"]]  # review is inactive, edit's role is inactive
 
 
+async def test_a_disabled_staff_member_has_no_access(client: httpx.AsyncClient) -> None:
+    """Another service (the configurator) reads this on every call as its only permission check:
+    a staff member who is disabled keeps no permission (a customer: see test_runner_reads)."""
+    permission = await new_permission(client)
+    group = await new_group(client)
+    await client.put(
+        f"/auth-groups/{group['uid']}/permissions", json={"permission_uids": [permission["uid"]]}
+    )
+    staff = await new_staff(client)
+    await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    before = (await client.get(f"/users/{staff}/access")).json()
+    assert before["permissions"] == [permission["code"]]
+
+    assert (await client.patch(f"/users/{staff}", json={"status": "disabled"})).status_code == 200
+    gone = await client.get(f"/users/{staff}/access")
+    assert gone.status_code == 200  # the user exists: an empty answer, which callers read as 403
+    assert gone.json()["groups"] == [] and gone.json()["permissions"] == []
+
+    assert (await client.post(f"/users/{staff}/enable")).status_code == 200
+    back = (await client.get(f"/users/{staff}/access")).json()
+    assert back["permissions"] == [permission["code"]]
+
+
 async def test_a_user_without_roles_has_no_access(client: httpx.AsyncClient) -> None:
     staff = await new_staff(client)
     access = (await client.get(f"/users/{staff}/access")).json()
@@ -349,6 +372,45 @@ async def test_a_customer_contact_role_cannot_be_given_to_staff(
     assert entry["reason"] == "role_not_for_staff"
     assert str(entry["user_uid"]) == staff and str(entry["group_uid"]) == group["uid"]
     assert (await client.delete(f"/auth-groups/{group['uid']}")).status_code == 204
+
+
+async def test_a_customer_contact_holds_a_customer_contact_role_and_staff_cannot(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    """The external teams of workflow v2.2: a contact of a customer holds an external role in that
+    customer's tenant, and role_members lists them for it. Staff cannot hold the role and a contact
+    cannot hold a staff role."""
+    tenant = await new_tenant()
+    name = unique("t.team")
+    created = await client.post("/auth-groups", json={"group_name": name, "role_type": "external"})
+    assert created.status_code == 201, created.text
+    group = created.json()
+    contact = (
+        await client.post("/users", json=external(tenant, f"{uuid.uuid4().hex[:8]}@acme.com"))
+    ).json()["uid"]
+
+    given = await client.post(
+        "/user-groups", json={"user_uid": contact, "group_uid": group["uid"], "tenant_uid": tenant}
+    )
+    assert given.status_code == 201, given.text
+    held = await client.get("/role-members", params={"role": name, "tenant_uids": tenant})
+    assert [m["user_uid"] for m in held.json()["items"]] == [contact]
+    again = await client.post(
+        "/user-groups", json={"user_uid": contact, "group_uid": group["uid"], "tenant_uid": tenant}
+    )
+    assert again.status_code == 409 and again.json()["code"] == "already_assigned"
+
+    staff = await new_staff(client)
+    refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    assert refused.status_code == 422 and refused.json()["code"] == "role_not_for_staff"
+
+    staff_role = await new_group(client)
+    wrong = await client.post(
+        "/user-groups",
+        json={"user_uid": contact, "group_uid": staff_role["uid"], "tenant_uid": tenant},
+    )
+    assert wrong.status_code == 422 and wrong.json()["code"] == "not_staff"
+    assert (await client.get("/user-groups", params={"user_uid": contact})).json()["total"] == 1
 
 
 async def test_the_type_of_a_role_cannot_be_changed_through_the_api(
