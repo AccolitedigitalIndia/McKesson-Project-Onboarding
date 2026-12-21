@@ -37,7 +37,6 @@ import {
 } from "./consoleParts";
 
 const DEBOUNCE_MS = 250;
-const PREFERRED_TYPE = "independent_pharmacy"; // the hero customer's type
 
 function useDebounced<T>(value: T, ms = DEBOUNCE_MS): T {
   const [debounced, setDebounced] = useState(value);
@@ -150,7 +149,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
 
   const patch = (changes: Partial<StartForm>) => setForm((state) => ({ ...state, ...changes }));
 
-  // The customer type: the hero customer's, once the types are known.
+  // The customer type: one of the types at random, once the types are known.
   const types = options.data?.customer_types;
   useEffect(() => {
     if (!types) return;
@@ -159,7 +158,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
         ? state
         : {
             ...state,
-            customerType: types.includes(PREFERRED_TYPE) ? PREFERRED_TYPE : (types[0] ?? ""),
+            customerType: types[Math.floor(Math.random() * types.length)] ?? "",
           },
     );
   }, [types]);
