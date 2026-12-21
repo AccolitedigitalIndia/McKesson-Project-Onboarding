@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,12 +20,21 @@ _FILE = (
 )
 
 
+class _Conn(str):
+    """A stand-in connection: equal to "conn", and it answers the host of its URL (a local one)."""
+
+    engine = SimpleNamespace(url=SimpleNamespace(host="localhost", query={}))
+
+
 class _Recorder:
     def __init__(self) -> None:
         self.statements: list[str] = []
 
     def execute(self, statement: str) -> None:
         self.statements.append(statement)
+
+    def get_bind(self) -> _Conn:
+        return _Conn("conn")
 
 
 def _load(recorder: _Recorder) -> ModuleType:
@@ -37,7 +46,7 @@ def _load(recorder: _Recorder) -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize("value", ["dev", "qa", "DEV", " Qa ", "dev "])
+@pytest.mark.parametrize("value", ["local", "dev", "qa", "DEV", " Qa ", "dev "])
 def test_it_acts_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
     recorder = _Recorder()
@@ -50,7 +59,7 @@ def test_it_acts_in_dev_and_qa(monkeypatch: pytest.MonkeyPatch, value: str) -> N
 
 
 @pytest.mark.parametrize(
-    "value", ["prod", "production", "stage", "staging", "local", "development", "", "dev-qa", "qa2"]
+    "value", ["prod", "production", "stage", "staging", "development", "", "dev-qa", "qa2"]
 )
 def test_it_does_nothing_anywhere_else(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ENVIRONMENT", value)
@@ -74,4 +83,4 @@ def test_the_revision_chains_after_the_current_one_and_is_gated_in_one_place() -
     module: Any = _load(_Recorder())
     assert module.revision == "PWLOGIN_0001"
     assert module.down_revision == "RULE_0001"
-    assert module.ALLOWED_ENVIRONMENTS == ("dev", "qa")
+    assert module.ALLOWED_ENVIRONMENTS == ("local", "dev", "qa")

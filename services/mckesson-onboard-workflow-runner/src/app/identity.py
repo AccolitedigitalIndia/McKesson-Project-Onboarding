@@ -174,6 +174,10 @@ class UserDirectory(Protocol):
         """The tenants with these uids, by uid. A uid no tenant has is not in the answer."""
         ...
 
+    async def tenants_named(self, name: str) -> list[TenantInfo]:
+        """The customer tenants with this name (case and surrounding spaces ignored)."""
+        ...
+
     async def role_members(
         self, role: str, tenant_uids: Iterable[uuid.UUID] | None
     ) -> list[RoleMember]:
@@ -475,6 +479,15 @@ class UserServiceClient:
                 uid = uuid.UUID(item["uid"])
                 found[uid] = TenantInfo(uid, str(item["tenant_code"]), str(item["name"]))
         return found
+
+    async def tenants_named(self, name: str) -> list[TenantInfo]:
+        response = await self._send("GET", "/tenants/by-name", params={"name": name.strip()})
+        if response.status_code != 200:
+            raise self._unavailable(response)
+        return [
+            TenantInfo(uuid.UUID(i["uid"]), str(i["tenant_code"]), str(i["name"]))
+            for i in response.json().get("items", [])
+        ]
 
     async def role_members(
         self, role: str, tenant_uids: Iterable[uuid.UUID] | None
