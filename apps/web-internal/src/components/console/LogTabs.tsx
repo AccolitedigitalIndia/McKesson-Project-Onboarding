@@ -97,13 +97,11 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
               </span>,
               <EventTag key="e" type={i.event_type} />,
               i.actions.length > 0 ? (
-                <div key="a">
-                  {i.actions.map((action) => (
-                    <div key={action}>{action}</div>
-                  ))}
-                </div>
+                <span key="a" className="whitespace-nowrap text-xs" title={i.actions.join(", ")}>
+                  {i.actions.join(", ")}
+                </span>
               ) : (
-                <span key="a" className="text-slate-80">
+                <span key="a" className="text-slate-80 whitespace-nowrap text-xs">
                   none (recorded only)
                 </span>
               ),
