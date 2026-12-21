@@ -146,7 +146,7 @@ async def test_a_record_that_cannot_be_stored_is_a_503(monkeypatch: pytest.Monke
 
 def test_an_unknown_action_is_refused_when_the_route_is_defined() -> None:
     with pytest.raises(ValueError):
-        decorator_module.audited(entity="x", action="rename")
+        decorator_module.audited(entity="x", action="rename", load=lambda: None)
 
 
 async def test_bookkeeping_fields_are_left_out_and_a_change_of_only_those_records_nothing(
@@ -237,7 +237,13 @@ async def test_a_tenant_that_is_not_an_id_does_not_fail_the_request(
 
     def make(app):  # type: ignore[no-untyped-def]
         @app.post("/x")
-        @audited(entity="thing", action="create", entity_uid=None, tenant_uid="code")
+        @audited(
+            entity="thing",
+            action="create",
+            load=lambda result: result,
+            entity_uid=None,
+            tenant_uid="code",
+        )
         async def create() -> dict[str, str]:
             return {"code": "ACME"}  # a tenant code, not a tenant uid
 
@@ -345,7 +351,22 @@ def _actor():  # type: ignore[no-untyped-def]
     return Actor(user_uid=ACTOR, service=None)
 
 
-def test_only_a_create_may_leave_out_the_loader() -> None:
-    decorator_module.audited(entity="x", action="create")
+def test_the_loader_is_required_because_it_is_where_the_record_is_cut_down() -> None:
+    with pytest.raises(TypeError):
+        decorator_module.audited(entity="x", action="create")  # type: ignore[call-arg]
     with pytest.raises(ValueError):
-        decorator_module.audited(entity="x", action="update")
+        decorator_module.audited(entity="x", action="create", load=None)  # type: ignore[arg-type]
+
+
+async def test_the_refusal_has_the_shape_the_services_use_and_says_whether_the_change_was_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def failing_write(target: object, record: AuditRecord) -> None:
+        raise AuditWriteError
+
+    monkeypatch.setattr(decorator_module, "write_record", failing_write)
+    async with client(build_app(Store(), Caller())) as c:
+        response = await c.post(f"/things/{THING}/disable")
+    assert response.status_code == 503
+    assert response.json()["code"] == "audit_unavailable"
+    assert response.json()["change_made"] is True

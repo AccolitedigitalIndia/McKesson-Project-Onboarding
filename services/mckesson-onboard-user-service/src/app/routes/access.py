@@ -40,6 +40,7 @@ from app.access_schemas import (
 )
 from app.access_service import AccessService
 from app.callers import BFF_INTERNAL, CONFIGURATOR_SERVICE, WORKFLOW_RUNNER
+from app.db import get_session
 from app.deps import get_access_service, get_actor_uid
 from app.errors import ApiError, map_integrity_error
 from app.refusals import log_refused
@@ -227,6 +228,7 @@ async def list_group_permissions(uid: uuid.UUID, service: Service) -> object:
     entity="role_permissions",
     action="update",
     load=load_role_permissions,
+    session=get_session,
     ignore_fields=AUDIT_IGNORE,
 )
 async def set_group_permissions(
@@ -248,6 +250,7 @@ async def set_group_permissions(
     entity="role_permissions",
     action="update",
     load=load_role_permissions,
+    session=get_session,
     ignore_fields=AUDIT_IGNORE,
 )
 async def add_group_permission(
@@ -268,6 +271,7 @@ async def add_group_permission(
     entity="role_permissions",
     action="update",
     load=load_role_permissions,
+    session=get_session,
     ignore_fields=AUDIT_IGNORE,
 )
 async def remove_group_permission(
@@ -290,6 +294,7 @@ user_groups_router = APIRouter(prefix="/user-groups", tags=["role assignments"])
     entity="user_group",
     action="create",
     load=load_created,
+    session=get_session,
     tenant_uid="tenant_uid",
     ignore_fields=AUDIT_IGNORE,
 )
@@ -357,6 +362,7 @@ async def get_assignment(uid: uuid.UUID, service: Service) -> object:
     entity="user_group",
     action="status_change",
     load=load_assignment,
+    session=get_session,
     tenant_uid="tenant_uid",
     ignore_fields=AUDIT_IGNORE,
 )

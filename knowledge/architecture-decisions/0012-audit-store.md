@@ -35,7 +35,8 @@
    decorator runs `load` (given the route's own arguments by name) before and after the handler,
    compares the snapshots and writes one row. It writes nothing when the handler fails or nothing
    changed (`ignore_fields` leaves out `updated_at` and the like). A create has no old value; the
-   record shows who created it. A loader must return a fresh read and only fields that are not
+   record shows who created it. `load` is required (a create too): it is where the record is cut
+   down, so a whole API model is never stored by default. A loader must return a fresh read and only fields that are not
    personal data.
 4. **D4: who.** From the authorization interceptor (`request.state.caller`): the signed-in person; for
    a trusted service the service name, plus the person it names in `X-Actor-Uid`. Never a name, an
@@ -52,25 +53,30 @@
    tenant list (not the email, the name or the Okta login), the task routes the case, the role and
    the state.
 6. **D6: tenants.** `tenant_uid` is set when the route knows one tenant (a task, a role assignment);
-   a user belongs to several, so user rows have none. `case_history` and `entity_history` take a
+   a user belongs to several, and a user's snapshot lists all of them, so user rows have none (a
+   row tagged with one tenant would show that tenant the ids of the others). `case_history` and `entity_history` take a
    required `TenantScope` (ADR-0008): an empty scope sees nothing, and a row with no tenant is
    seen only by the super tenant. The export route must build the scope with
    `mckesson_db.access.tenant_scope` and be tested for cross-tenant reads.
 7. **D7: failure is not silent.** The row is written in its own transaction after the handler has
    committed (the repositories commit for themselves). If it cannot be made or stored the client gets
-   503 `audit_unavailable` that says the change was made, and `audit_record_failed` is logged at
+   503 `{"code": "audit_unavailable", "change_made": true}` (the services' own error shape), and `audit_record_failed` is logged at
    ERROR. **A retry does not write the missing row** (the change is already there, so nothing
    differs), so that log line is the only trace.
 
 ## 3. Consequences
 
 - **A crash between the handler's commit and the audit write loses the record**, and so does a failed
-  write. Writing the row on the handler's own session would close the gap; it needs each repository
-  to share its session with the decorator and is not built.
+  write. Writing the row in the handler's own transaction, before its commit, would close the gap;
+  it needs each repository to leave the commit to the decorator and is not built. (The row is
+  already written on the route's own session, but after the handler's commit.)
 - The before and the after are read outside the handler's transaction: two requests that change the
   same entity at the same moment can each be recorded with the other's field changes (and two
   concurrent identical status changes can both be recorded).
-- One extra read before the handler and one after, per audited call.
+- One extra read before the handler and one after, per audited call. The audit row is written on the
+  route's own session (`session=`), so a request needs one connection, not two.
+- `idp_user_id` (the identity provider's user id, not an email) is stored on every row: it is an id,
+  like the user ids in the record.
 - `config.config_change_log` stays as it is; the configurator routes are not decorated here.
 
 ## 4. Adopted so far
@@ -79,8 +85,7 @@
 role assignment and revoke; a role's permissions (set, add, remove).
 `workflow-runner`: task approve and assign (the case is the `case_ref`).
 A role assignment that is switched back on (it had been revoked) is recorded as a `create` with no
-old value. User rows carry a `tenant_uid` only for add and remove tenant (the tenant the call
-names, when it names it by uid).
+old value. User rows have no `tenant_uid` (D6).
 Not yet: creating, changing or deleting a role or a permission itself, tenant create, the Okta status
 event and invitation-bounce routes, and the runner's outbox retry, document upload, event and timer
 routes. A route that changes data without `@audited` leaves no audit record.

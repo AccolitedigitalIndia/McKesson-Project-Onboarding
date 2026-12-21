@@ -82,6 +82,7 @@ def audited_task(action: str) -> Any:
         entity="task",
         action=action,
         load=load_task_for_audit,
+        session=get_session,
         entity_uid="task_id",
         case_ref="onboarding_case_uid",
         tenant_uid="tenant_uid",

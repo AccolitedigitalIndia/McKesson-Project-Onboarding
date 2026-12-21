@@ -12,6 +12,7 @@ from mckesson_logging import get_logger
 from sqlalchemy.exc import IntegrityError
 
 from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE, WORKFLOW_RUNNER
+from app.db import get_session
 from app.deps import get_actor_uid, get_user_service
 from app.errors import (
     ApiError,
@@ -157,6 +158,7 @@ async def check_runner_create(service: UserService, body: UserCreate) -> UserCre
     entity="user",
     action="create",
     load=load_created_user,
+    session=get_session,
     redact_fields=AUDIT_REDACT,
 )
 async def create_user(
@@ -383,6 +385,7 @@ async def list_users(
     entity="user",
     action="update",
     load=load_user,
+    session=get_session,
     redact_fields=AUDIT_REDACT,
 )
 async def update_user(uid: uuid.UUID, body: UserUpdate, service: Service, actor: Actor) -> object:
@@ -402,6 +405,7 @@ async def update_user(uid: uuid.UUID, body: UserUpdate, service: Service, actor:
     entity="user",
     action="update",
     load=load_user,
+    session=get_session,
     redact_fields=AUDIT_REDACT,
 )
 async def update_okta_details(
@@ -424,6 +428,7 @@ async def update_okta_details(
     entity="user",
     action="status_change",
     load=load_user,
+    session=get_session,
     redact_fields=AUDIT_REDACT,
 )
 async def mark_invited(uid: uuid.UUID, service: Service, actor: Actor) -> object:
@@ -458,6 +463,7 @@ async def clear_invitation_bounce(uid: uuid.UUID, service: Service, actor: Actor
     entity="user",
     action="status_change",
     load=load_user,
+    session=get_session,
     redact_fields=AUDIT_REDACT,
 )
 async def disable_user(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
@@ -473,6 +479,7 @@ async def disable_user(uid: uuid.UUID, service: Service, actor: Actor) -> Respon
     entity="user",
     action="status_change",
     load=load_user,
+    session=get_session,
     redact_fields=AUDIT_REDACT,
 )
 async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
@@ -488,8 +495,8 @@ async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
     entity="user",
     action="update",
     load=load_user,
+    session=get_session,
     redact_fields=AUDIT_REDACT,
-    tenant_uid=lambda ctx: ctx.kwargs["body"].tenant_uid,  # None when the tenant is named by code
 )
 async def add_tenant(
     uid: uuid.UUID,
@@ -550,8 +557,8 @@ async def add_tenant(
     entity="user",
     action="update",
     load=load_user,
+    session=get_session,
     redact_fields=AUDIT_REDACT,
-    tenant_uid="tenant_uid",
 )
 async def remove_tenant(
     uid: uuid.UUID, tenant_uid: uuid.UUID, service: Service, actor: Actor

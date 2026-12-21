@@ -78,18 +78,27 @@ async def add_record(session: AsyncSession, record: AuditRecord) -> uuid.UUID:
 
 
 async def write_record(
-    factory: async_sessionmaker[AsyncSession] | None, record: AuditRecord
+    target: AsyncSession | async_sessionmaker[AsyncSession] | None, record: AuditRecord
 ) -> None:
-    """Store ``record`` in its own transaction. Raises ``AuditWriteError`` when the store refuses
-    it or is unreachable, or the app has no ``session_factory`` (logged here; the caller decides
-    what the client is told)."""
+    """Store ``record`` and commit it. ``target`` is the request's own session (the connection it
+    already holds is used, so the request needs no second one), or a session factory (a transaction
+    of its own). Raises ``AuditWriteError`` when the store refuses it or is unreachable, or there is
+    no ``target`` (logged here; the caller decides what the client is told)."""
     started = time.perf_counter()
-    if factory is None:
+    if target is None:
         log.error("audit_record_failed", outcome="failure", reason="no_session_factory")
         raise AuditWriteError("the app has no session_factory")
     try:
-        async with factory() as session, session.begin():
-            uid = await add_record(session, record)
+        if isinstance(target, AsyncSession):
+            try:
+                uid = await add_record(target, record)
+                await target.commit()
+            except BaseException:
+                await target.rollback()  # leave the request's session clean
+                raise
+        else:
+            async with target() as session, session.begin():
+                uid = await add_record(session, record)
     except (SQLAlchemyError, OSError, TimeoutError) as exc:
         log.error(
             "audit_record_failed",

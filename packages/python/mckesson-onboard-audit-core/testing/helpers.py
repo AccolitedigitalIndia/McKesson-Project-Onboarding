@@ -46,6 +46,11 @@ class Body(BaseModel):
     reason: str | None = None
 
 
+def load_result(result: dict[str, Any]) -> dict[str, Any]:
+    """What a create route returned, as the record of it."""
+    return result
+
+
 def build_app(store: Store, caller: Caller | None = None) -> FastAPI:
     app = FastAPI()
     app.state.session_factory = object()  # never used: the tests replace write_record
@@ -75,7 +80,7 @@ def build_app(store: Store, caller: Caller | None = None) -> FastAPI:
         store.rows[uid]["status"] = "disabled"
 
     @app.post("/things")
-    @audited(entity="thing", action="create", entity_uid="uid")
+    @audited(entity="thing", action="create", load=load_result)
     async def create(body: Body) -> dict[str, Any]:
         new = uuid.uuid4()
         store.rows[new] = {"uid": new, "status": "active", "name": body.name}

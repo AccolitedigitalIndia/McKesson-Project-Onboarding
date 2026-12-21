@@ -112,4 +112,28 @@ def audit_records(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
             records.append(audit_record)
 
         monkeypatch.setattr(decorator, "write_record", record)
+        # the audited routes ask for the request's session (a dependency): there is no database,
+        # so every app built in a unit test gets a factory of stand-in sessions
+        from fastapi import FastAPI
+
+        real_init = FastAPI.__init__
+
+        def init_with_stand_in(self: FastAPI, *args: Any, **kwargs: Any) -> None:
+            real_init(self, *args, **kwargs)
+            self.state.session_factory = StandInSession
+
+        monkeypatch.setattr(FastAPI, "__init__", init_with_stand_in)
     return records
+
+
+class StandInSession:
+    """What ``get_session`` opens in a unit test: nothing, there is no database."""
+
+    async def __aenter__(self) -> StandInSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None

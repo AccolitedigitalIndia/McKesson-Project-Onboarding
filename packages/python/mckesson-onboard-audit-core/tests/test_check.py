@@ -20,7 +20,7 @@ def test_an_audited_route_with_a_declaration_passes() -> None:
     app = FastAPI()
 
     @app.post("/x")
-    @audited(entity="x", action="create")
+    @audited(entity="x", action="create", load=lambda result: result)
     async def create() -> dict[str, str]:
         return {"a": "b"}
 
