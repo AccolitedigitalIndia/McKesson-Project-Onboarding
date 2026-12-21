@@ -86,6 +86,8 @@ export type CaseNotice = z.infer<typeof CaseNoticeSchema>;
 export const CaseNextStepSchema = z.object({
   title: z.string(),
   text: z.string().nullable().optional(),
+  // The step is a task of the viewer's: the page links it to the Tasks page.
+  hasTask: z.boolean().default(false),
 });
 export type CaseNextStep = z.infer<typeof CaseNextStepSchema>;
 

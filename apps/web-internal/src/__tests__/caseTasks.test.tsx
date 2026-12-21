@@ -65,6 +65,8 @@ const tasksBody = {
 // What the server answers next; each test may change these.
 let postReply: () => Response;
 let tasksReply: () => Response;
+// What a test changes about the case the server sends.
+let caseOverride: Record<string, unknown> = {};
 
 const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
@@ -97,12 +99,14 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
           hasTask: true,
         },
       ],
+      ...caseOverride,
     });
   if (url.startsWith("/api/notifications")) return json({ items: [], unread: 0 });
   return json({}, 404);
 });
 
 beforeEach(() => {
+  caseOverride = {};
   posts.length = 0;
   postReply = () => json({ ...engineTask, status: "done", canAnswer: false });
   tasksReply = () => json(tasksBody);
@@ -182,6 +186,37 @@ describe("Case Details action items", () => {
     await act(async () => review.click());
     await settle();
     expect(container.textContent).toContain(TASKS.openTitle);
+  });
+});
+
+describe("Case Details next step", () => {
+  it("links to the Tasks page when the viewer's next step is a task of theirs", async () => {
+    // A case reached through a task (MDM's shell account): nothing else needs the viewer.
+    caseOverride = {
+      attention: [],
+      nextStep: { title: "Respond to a task", hasTask: true },
+    };
+    const router = createRouter({
+      routeTree,
+      history: createMemoryHistory({
+        initialEntries: ["/internal/cases/c05?role=onboarding-specialist"],
+      }),
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+      await router.load();
+    });
+    await settle();
+    expect(container.textContent).toContain("Respond to a task");
+    const reviews = Array.from(container.querySelectorAll("a")).filter(
+      (a) => a.textContent === "Review",
+    );
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]!.getAttribute("href")).toContain("tab=tasks");
   });
 });
 

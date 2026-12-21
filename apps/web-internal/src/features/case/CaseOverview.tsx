@@ -146,6 +146,7 @@ function actionItems(detail: CaseDetailResponse, extra: ExtraActionItem[]): Acti
       title: detail.nextStep.title,
       detail: detail.nextStep.text,
       next: true,
+      hasTask: detail.nextStep.hasTask,
     });
   // The page's own items follow the viewer's next step.
   const after = items.findIndex((i) => i.next) + 1;

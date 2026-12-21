@@ -390,9 +390,19 @@ def test_the_team_lead_does_not_open_a_case_before_release_that_has_no_task_for_
 def test_mdm_opens_a_case_to_create_the_shell_account_before_it_is_handed_to_mdm() -> None:
     mdm = client_for(MDM, MDM_ROLE)
     assert mdm.get("/api/cases/c01", params={"role": MDM_ROLE.value}).status_code == 200
+    # The page says what there is to do, as the dashboard does, and points at the Tasks page.
+    detail = mdm.get("/api/cases/c01", params={"role": MDM_ROLE.value}).json()
+    assert detail["nextStep"] == {"title": "Respond to a task", "text": None, "hasTask": True}
+    assert detail["case"]["nextAction"]["mine"] is True
     body = _tasks(MDM, MDM_ROLE, "c01")
     assert _ids(body["open"]) == ["c01-S02-10"] and body["open"][0]["canAnswer"] is True
     assert _answer(MDM, MDM_ROLE, "c01", "c01-S02-10", answer="created").status_code == 200
+    # Answered: nothing is left for MDM on this case.
+    after = mdm.get("/api/cases/c01", params={"role": MDM_ROLE.value}).json()
+    assert after["nextStep"] is None
+    # A case handed to MDM keeps its own next step, which is not a task.
+    handed = mdm.get("/api/cases/c06", params={"role": MDM_ROLE.value}).json()
+    assert handed["nextStep"]["hasTask"] is False
     assert _ids(_tasks(MDM, MDM_ROLE, "c01")["completed"]) == ["c01-S02-10"]
 
 

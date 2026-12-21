@@ -1362,6 +1362,8 @@ class CaseNextStep(BaseModel):
 
     title: str
     text: str | None = None
+    # The step is a task of the viewer's: the page links it to the Tasks page.
+    has_task: bool = False
 
 
 class CaseWaiting(BaseModel):

@@ -188,11 +188,14 @@ def notices(c: CaseRecord, role: StaffRole, me: StaffRecord, owner: str) -> list
     return out
 
 
-def next_step(case: QueueCase, locked: bool) -> CaseNextStep | None:
-    """The viewer's next step, only when the next action is theirs to take."""
+def next_step(case: QueueCase, locked: bool, *, has_task: bool = False) -> CaseNextStep | None:
+    """The viewer's next step, only when the next action is theirs to take. `has_task`: the step
+    is a task of theirs on the Tasks page (the case's blocker is then someone else's, not said)."""
     action = case.next_action
     if locked or not action.mine or action.label == NO_ACTION:
         return None
+    if has_task:
+        return CaseNextStep(title=action.label, has_task=True)
     return CaseNextStep(title=action.label, text=case.blocker.text if case.blocker else None)
 
 
@@ -815,13 +818,16 @@ def build_case_detail(
     now: datetime | None = None,
     stale_after_minutes: int = 60,
     open_tasks: int | None = None,
+    task_next: bool = False,
 ) -> CaseDetailResponse:
+    """`task_next`: the role has the case only through an open task of its own (it is in none
+    of the role's tabs), so that task is the viewer's next step, as on the dashboard."""
     now = now or datetime.now(UTC)
-    ctx = queue_context(role, me, staff, permissions)
+    ctx = queue_context(role, me, staff, permissions, task_only=[case.id] if task_next else ())
     row = to_queue_case(case, ctx)
     owner = ctx.owner_name(case)
     locked = read_only(case, role, me)
-    step = next_step(row, locked)
+    step = next_step(row, locked, has_task=task_next)
     functions = detail_functions(role)
     activity = extras.activity
     latest = activity[0] if activity else None

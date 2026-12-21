@@ -94,6 +94,8 @@ class _Opened:
     me: StaffRecord
     case: CaseRecord
     cases: list[CaseRecord]
+    # Opened through a task of the role, not through one of its dashboard tabs.
+    by_task: bool = False
 
 
 async def _open_case(
@@ -126,10 +128,11 @@ async def _open_case(
             no_record = exc  # no staff record in this role: try the next one
             continue
         case = visible_cases(candidate, cases, me, staff.permissions).get(case_id)
+        by_task = case is None
         if case is None:
             case = await _through_a_task(source, candidate, cases, case_id)
         if case is not None:
-            return _Opened(role=candidate, me=me, case=case, cases=cases)
+            return _Opened(role=candidate, me=me, case=case, cases=cases, by_task=by_task)
     if no_record is not None and len(roles) == 1:
         raise no_record
     log.warning(
@@ -194,6 +197,9 @@ async def _detail(
         last_synced_at=await source.last_synced_at(),
         permissions=staff.permissions,
         open_tasks=open_task_count(tasks, opened.role),
+        # A case the role has only through a task: while that task is open it is the role's
+        # next step, as on the dashboard.
+        task_next=opened.by_task and any(is_open(t) and t.role == opened.role.value for t in tasks),
     )
 
 
