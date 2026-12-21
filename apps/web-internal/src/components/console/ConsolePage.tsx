@@ -10,6 +10,7 @@ import {
 } from "../../lib/wfConsoleApi";
 import { InternalTopNav } from "../InternalTopNav";
 import { ActionRegisterTab } from "./ActionRegisterTab";
+import { BusyOverlay } from "./BusyOverlay";
 import { ConfiguratorTab } from "./ConfiguratorTab";
 import { ConsoleReadme } from "./ConsoleReadme";
 import { ConsoleTabs, panelId, tabId, type TabKey } from "./ConsoleTabs";
@@ -89,6 +90,7 @@ function ConsoleScreen() {
   return (
     <div className="flex min-h-screen flex-col">
       <InternalTopNav />
+      <BusyOverlay />
       <main className="text-slate mx-auto w-full max-w-7xl flex-1 px-6 py-8">
         <h1 className="text-2xl font-semibold">Workflow Test Console</h1>
         <p className="text-error-text mb-4 text-sm">
@@ -101,7 +103,9 @@ function ConsoleScreen() {
             {probe.isError ? (
               <div role="alert" className="mb-4 flex flex-wrap items-center gap-3">
                 <Muted>{`The runner could not be reached: ${errorText(probe.error)}`}</Muted>
-                {probeReference !== undefined ? <Muted>{`Reference: ${probeReference}`}</Muted> : null}
+                {probeReference !== undefined ? (
+                  <Muted>{`Reference: ${probeReference}`}</Muted>
+                ) : null}
                 <ConsoleButton onClick={() => void probe.refetch()}>Try again</ConsoleButton>
               </div>
             ) : null}
