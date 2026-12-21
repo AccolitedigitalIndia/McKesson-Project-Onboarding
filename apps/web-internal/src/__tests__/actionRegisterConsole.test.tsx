@@ -122,9 +122,9 @@ describe("the Action Register tab", () => {
     expect(rows()).toHaveLength(2);
     expect(rows()[1]?.textContent).toContain("lexisnexis.lookup");
     expect(rows()[1]?.textContent).toContain("waiting");
-    expect(rows()[1]?.className).toContain("bg-purple-50");
-    expect(rows()[0]?.className).not.toContain("bg-purple-50");
-    expect(container.textContent).toContain("Purple rows involve a mock.");
+    expect(rows()[1]?.className).toContain("bg-red-100");
+    expect(rows()[0]?.className).not.toContain("bg-red-100");
+    expect(container.textContent).toContain("Light red rows involve a mock.");
   });
 
   it("shows only the actions of the selected steps", async () => {

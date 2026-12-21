@@ -8,8 +8,9 @@ import {
   Muted,
   Problem,
   errorText,
-  when,
+  when24,
 } from "./consoleParts";
+import { ErrorPopup, SelectedCase } from "./LogParts";
 import { shown, type Selection } from "./WorkflowDetailView";
 
 function RetryAction({ action }: { action: WfActionQueued }) {
@@ -46,9 +47,10 @@ export function ActionRegisterTab({
   const queued = d.actions_queued.filter((a) => shown(selected, a.step));
   return (
     <div>
-      <Muted>
-        Onboarding {d.opportunity_id}. The steps chosen in the Workflows tab filter this list.
-      </Muted>
+      <div className="flex flex-wrap items-center gap-3">
+        <SelectedCase selectedId={onboardingId} />
+        <Muted>The steps chosen in the Workflows tab filter this list.</Muted>
+      </div>
       <Card title="Action Register">
         {d.actions_queued.length === 0 ? (
           <Muted>No action has been created yet.</Muted>
@@ -57,8 +59,8 @@ export function ActionRegisterTab({
         ) : (
           <>
             {queued.some((a) => a.mock) ? (
-              <div className="mb-2 rounded bg-purple-50 p-2 text-sm">
-                <b>Purple rows involve a mock. </b>
+              <div className="mb-2 rounded bg-red-100 p-2 text-sm">
+                <b>Light red rows involve a mock. </b>
                 The action is simulated, or a task stands in for an outside system that is not
                 connected. Hover the tag to see why.
               </div>
@@ -75,13 +77,26 @@ export function ActionRegisterTab({
                   <span key="what">
                     <b>{a.what ?? ""}</b> <MockTag why={a.mock} />
                   </span>,
-                  a.description,
+                  <span
+                    key="description"
+                    title={a.description}
+                    className="block max-w-md truncate text-xs"
+                  >
+                    {a.description}
+                  </span>,
                   a.goes_to ?? "",
                   <span key="progress" title={`delivery status: ${a.status}`}>
-                    {(a.progress || a.status) +
-                      (a.status === "dead_letter" && a.error ? ` (${a.error})` : "")}
+                    {a.progress || a.status}
+                    {a.status === "dead_letter" && a.error ? (
+                      <>
+                        {" "}
+                        <ErrorPopup text={a.error} />
+                      </>
+                    ) : null}
                   </span>,
-                  when(a.created_at),
+                  <span key="created" className="whitespace-nowrap text-xs">
+                    {when24(a.created_at)}
+                  </span>,
                   <RetryAction key="retry" action={a} />,
                 ],
               }))}

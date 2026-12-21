@@ -67,10 +67,7 @@ export function Tag({ children, title }: { children: ReactNode; title?: string }
 /** A tag on anything that is simulated; `why` is the reason, shown on hover. */
 export function MockTag({ why }: { why: string | null }) {
   return why ? (
-    <span
-      title={why}
-      className="mr-1 inline-block rounded bg-purple-100 px-1.5 text-xs text-purple-900"
-    >
+    <span title={why} className="mr-1 inline-block rounded bg-red-200 px-1.5 text-xs text-red-900">
       mock
     </span>
   ) : null;
@@ -108,7 +105,7 @@ export function DataTable({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.key} className={highlight && row.mock ? "bg-purple-50" : undefined}>
+            <tr key={row.key} className={highlight && row.mock ? "bg-red-100" : undefined}>
               {row.cells.map((cell, index) => (
                 <td
                   key={columnKey(head[index], index)}
