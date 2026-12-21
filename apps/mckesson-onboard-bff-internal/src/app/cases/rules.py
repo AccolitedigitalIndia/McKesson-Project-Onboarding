@@ -159,6 +159,28 @@ DECLINES_WINDOW_DAYS = 30  # Credit's "Declines This Month"
 # ── case facts ────────────────────────────────────────────────────────────────────────────────
 
 
+# One copy of each, for every Case Details page and the mock source.
+ONBOARDING_ROLES = frozenset({StaffRole.onboarding_specialist, StaffRole.onboarding_team_lead})
+# The function each function role works in.
+ROLE_FUNCTION: dict[StaffRole, WorkFunction] = {
+    StaffRole.credit_specialist: WorkFunction.credit,
+    StaffRole.gpo_specialist: WorkFunction.gpo,
+    StaffRole.mdm_specialist: WorkFunction.mdm,
+}
+
+
+def is_closed(c: CaseRecord) -> bool:
+    """Finished, declined, cancelled or otherwise archived: the engine cancels a closed case's
+    open tasks, so none is raised, none may be answered and nothing on the case changes."""
+    return c.archived is not None or c.status in (CaseStatus.complete, CaseStatus.declined)
+
+
+def returned_by_credit(c: CaseRecord) -> bool:
+    return c.status is CaseStatus.returned and bool(
+        c.blocker and c.blocker.team is WorkFunction.credit
+    )
+
+
 def is_live(c: CaseRecord) -> bool:
     """Open and in onboarding (not waiting for Sales, finished or declined)."""
     return c.archived is None and c.status not in (
@@ -225,14 +247,14 @@ def _other_issues(c: CaseRecord) -> list[str]:
     """Issues besides the blocker, for the "+N" next to it."""
     blocker_team = c.blocker.team if c.blocker else None
     issues = [
-        f"{_issue_label(i.kind)}: {i.reason}"
+        f"{issue_label(i.kind)}: {i.reason}"
         for i in c.issues
         if not i.resolved and not (i.team is not None and i.team is blocker_team)
     ]
     return issues + [f"Missing document: {d}" for d in c.missing_documents]
 
 
-def _issue_label(kind: IssueKind) -> str:
+def issue_label(kind: IssueKind) -> str:
     return {
         IssueKind.data_discrepancy: "Data discrepancy",
         IssueKind.gpo_answers_conflict: "GPO answers conflict",

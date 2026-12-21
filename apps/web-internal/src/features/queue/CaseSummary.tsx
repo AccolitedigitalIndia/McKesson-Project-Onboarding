@@ -118,7 +118,7 @@ export function CaseSummary({
                         text={c.otherIssues.join("\n")}
                         label={COLUMNS.moreIssues(c.otherIssues.length)}
                       >
-                        <CountTag active>+{c.otherIssues.length}</CountTag>
+                        <CountTag>+{c.otherIssues.length}</CountTag>
                       </Toggletip>
                     </span>
                   )}

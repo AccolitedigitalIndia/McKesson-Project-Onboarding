@@ -176,6 +176,15 @@ describe("Drawer", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("is the 372px sheet by default and the 607px sheet when wide", () => {
+    const { container, rerender } = render(<Drawer open onClose={() => {}} title="Filters" />);
+    const dialog = () => container.querySelector("dialog");
+    expect(dialog()?.className).toContain("w-(--drawer-width)");
+    rerender(<Drawer open size="wide" onClose={() => {}} title="Filters" />);
+    expect(dialog()?.className).toContain("w-(--drawer-width-wide)");
+    expect(dialog()?.className).not.toContain("w-(--drawer-width)");
+  });
+
   it("stops the page behind from scrolling while it is open, and gives it back", () => {
     const { rerender, unmount } = render(
       <Drawer open={false} onClose={() => {}} title="Filters" />,

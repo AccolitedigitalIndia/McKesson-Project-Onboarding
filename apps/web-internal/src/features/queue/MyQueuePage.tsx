@@ -25,7 +25,7 @@ import { InternalTopNav } from "../../components/InternalTopNav";
 import { ACTIONS, COLUMNS, QUEUE, TAB_LABELS } from "../../content/queueCopy";
 import { forgetAccess, loadAccess } from "../../lib/access";
 import { QueueApiError, useCaseAction, useRoleQueue } from "../../lib/queueApi";
-import { DetailsLink, RowActions, rowCallToAction, type CaseActionHandlers } from "./CaseActions";
+import { DetailsLink, RowActions, rowCallToAction } from "./CaseActions";
 import { AssignOwnerDrawer } from "./CaseDialogs";
 import { CaseSummary } from "./CaseSummary";
 import { buildColumn, INCOMING_COLUMNS, sortIncoming } from "./columns";
@@ -43,6 +43,7 @@ import { clockTime } from "./format";
 import { IncomingCards, QueueCards } from "./QueueCards";
 import { QueueHero } from "./QueueHero";
 import { QueueToolbar } from "./QueueToolbar";
+import { endReturn, rememberQueue, returningTo } from "./returnTo";
 import {
   applyTarget,
   queueData,
@@ -98,17 +99,46 @@ function RoleQueuePage() {
   const action = useCaseAction();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [paging, setPaging] = useState({ list: "", page: 1 });
+  // Back to page 1 whenever what is listed changes (not for the List / Cards switch). The page
+  // number is kept with the list it belongs to, so a new list starts at 1 with no extra render.
+  const listKey = JSON.stringify({ ...search, view: undefined });
+  // Coming back from a case to the view it was opened from: the same page of the list and the
+  // same scroll position (see returnTo.ts).
+  const [returned] = useState(() => returningTo(role, search));
+  const [paging, setPaging] = useState(() =>
+    returned ? { list: listKey, page: returned.page } : { list: "", page: 1 },
+  );
   const [assignCase, setAssignCase] = useState<QueueCase | null>(null);
   const [assignError, setAssignError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const data = useMemo(() => (queue ? queueData(queue) : null), [queue]);
-  // Back to page 1 whenever what is listed changes (not for the List / Cards switch). The page
-  // number is kept with the list it belongs to, so a new list starts at 1 with no extra render.
-  const listKey = JSON.stringify({ ...search, view: undefined });
   const page = paging.list === listKey ? paging.page : 1;
   const setPage = (p: number) => setPaging({ list: listKey, page: p });
+  // Keep the dashboard's place up to date for the case page's way back.
+  const scrollY = useRef(returned?.scrollY ?? 0);
+  const placeNow = useRef({ role, search, page });
+  useEffect(() => {
+    placeNow.current = { role, search, page };
+    rememberQueue({ ...placeNow.current, scrollY: scrollY.current });
+  });
+  useEffect(() => {
+    endReturn();
+    const onScroll = () => {
+      scrollY.current = window.scrollY;
+      rememberQueue({ ...placeNow.current, scrollY: scrollY.current });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  // Scroll back to where the list was left, once its rows are on screen.
+  const loaded = !!query.data;
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!returned || !loaded || restored.current) return;
+    restored.current = true;
+    window.scrollTo(0, returned.scrollY);
+  }, [returned, loaded]);
   // A 403 from the queue: re-read access once for that error. If the role is gone, the landing
   // rule sends the person where they now belong. If they still hold it (no staff record, a
   // missing permission), going anywhere would only come back here, so the page stays and shows
@@ -188,6 +218,9 @@ function RoleQueuePage() {
         return next;
       },
       replace,
+      // The page stays where it is: switching List / Cards, a tab, a sort or a search changes
+      // what the list shows, not where the person is looking.
+      resetScroll: false,
     });
   }
 
@@ -201,6 +234,7 @@ function RoleQueuePage() {
         tab: target === firstTab.id ? undefined : target,
         ...a.filters,
       },
+      resetScroll: false, // the list is scrolled into view just below
     });
     requestAnimationFrame(() =>
       panel.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
@@ -236,20 +270,6 @@ function RoleQueuePage() {
           : fallback;
     setNotice({ type: "error", text });
   }
-
-  const handlers: CaseActionHandlers = {
-    role,
-    busyId: action.isPending ? (action.variables?.caseId ?? null) : null,
-    pending: action.isPending,
-    onRelease: (c) =>
-      action.mutate(
-        { kind: "release", caseId: c.id },
-        {
-          onSuccess: () => setNotice({ type: "success", text: ACTIONS.released(c.practice) }),
-          onError: (e) => report(e),
-        },
-      ),
-  };
 
   function onAssign(c: QueueCase, owner: QueueStaffMember) {
     setAssignError(null);
@@ -474,7 +494,6 @@ function RoleQueuePage() {
                 <QueueCards
                   cases={pageRows}
                   columns={columns}
-                  handlers={handlers}
                   label={QUEUE.tableLabel(TAB_LABELS[tab.id])}
                 />
               ) : (
@@ -490,13 +509,13 @@ function RoleQueuePage() {
                     onToggle: toggle,
                     label: (c) => c.practice,
                     title: (c) => c.practice,
-                    action: (c) => <DetailsLink c={c} handlers={handlers} label="full" />,
+                    action: (c) => <DetailsLink c={c} label="full" />,
                     // The open row shows the panel in place of its cells: all of them, not only
                     // the columns hidden for lack of space.
                     render: (c) => <CaseSummary c={c} columns={columns} />,
                   }}
                   rowAction={(c) => <RowActions c={c} />}
-                  rowOverlay={(c) => rowCallToAction(c, handlers)}
+                  rowOverlay={rowCallToAction}
                 />
               )}
             </div>

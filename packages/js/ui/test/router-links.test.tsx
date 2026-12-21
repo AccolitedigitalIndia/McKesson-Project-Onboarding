@@ -13,7 +13,7 @@ import {
 } from "@tanstack/react-router";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ButtonLink, TextLink, UnauthFooter } from "../src";
+import { ButtonLink, SideNavLink, TextLink, UnauthFooter } from "../src";
 
 beforeAll(() => {
   // The router restores scroll on navigation; jsdom has no scrolling.
@@ -81,7 +81,27 @@ describe("TextLink", () => {
     ));
     const link = await screen.findByRole("link", { name: "Onboarding" });
     expect(link.getAttribute("href")).toBe("/onboarding");
-    expect(link.className).toContain("type-body-m");
+    expect(link.className).toContain("--link-secondary-font-size");
+  });
+});
+
+describe("SideNavLink", () => {
+  it("resolves `to` into an href and marks the page that is open", async () => {
+    renderWithRouter(() => (
+      <>
+        <SideNavLink to="/" active count={2}>
+          Overview
+        </SideNavLink>
+        <SideNavLink to="/onboarding">Tasks</SideNavLink>
+      </>
+    ));
+    const open = await screen.findByRole("link", { name: /Overview/ });
+    expect(open.getAttribute("href")).toBe("/");
+    expect(open.getAttribute("aria-current")).toBe("page");
+    expect(open.textContent).toContain("2");
+    const other = screen.getByRole("link", { name: /Tasks/ });
+    expect(other.getAttribute("href")).toBe("/onboarding");
+    expect(other.getAttribute("aria-current")).toBeNull();
   });
 });
 

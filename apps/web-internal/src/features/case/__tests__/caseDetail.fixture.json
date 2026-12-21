@@ -1,0 +1,587 @@
+{
+  "specialist": {
+    "role": "onboarding.specialist",
+    "me": {
+      "id": "stf-sam",
+      "name": "Sam Specialist",
+      "openCases": null
+    },
+    "generatedAt": "2026-12-04T12:00:00Z",
+    "case": {
+      "id": "c05",
+      "caseNumber": "OB-10388",
+      "practice": "Lakeshore Orthopedics",
+      "specialty": "Orthopedics",
+      "priority": "high",
+      "estimatedValue": 15000000.0,
+      "owner": {
+        "id": "stf-sam",
+        "name": "Sam Specialist",
+        "openCases": null
+      },
+      "ownerIsMe": true,
+      "reassigned": false,
+      "salesRep": "Max Manager",
+      "status": "waiting_on_customer",
+      "health": "on_track",
+      "slaPaused": true,
+      "goLiveDate": "2026-12-29",
+      "nextActionDate": "2026-12-06",
+      "daysInQueue": 4,
+      "progress": 24,
+      "functionProgress": [
+        {
+          "function": "customer",
+          "percent": 40,
+          "state": "at_risk"
+        },
+        {
+          "function": "credit",
+          "percent": 50,
+          "state": "ok"
+        },
+        {
+          "function": "mdm",
+          "percent": 0,
+          "state": "ok"
+        },
+        {
+          "function": "gpo",
+          "percent": 0,
+          "state": "ok"
+        },
+        {
+          "function": "tech",
+          "percent": 30,
+          "state": "ok"
+        }
+      ],
+      "blocker": {
+        "team": "customer",
+        "text": "Waiting on customer: corrected bank reference"
+      },
+      "stalled": false,
+      "openIssueCount": 1,
+      "overdueIssue": false,
+      "otherIssues": [
+        "Data discrepancy: Tax ID on W-9 does not match the application",
+        "Missing document: W-9",
+        "Missing document: Financial statements",
+        "Missing document: Bank reference letter"
+      ],
+      "waitingOn": {
+        "party": "customer",
+        "team": "customer",
+        "label": "Customer"
+      },
+      "nextAction": {
+        "label": "Follow up with customer",
+        "ownerLabel": "You",
+        "mine": true
+      },
+      "stage": null,
+      "packets": [],
+      "releaseIssueCount": 0,
+      "dataPackage": null,
+      "outcome": null,
+      "closedOn": null,
+      "actions": []
+    },
+    "readOnly": false,
+    "notices": [],
+    "nextStep": {
+      "title": "Follow up with customer",
+      "text": "Waiting on customer: corrected bank reference"
+    },
+    "waiting": {
+      "party": "customer",
+      "title": "Customer · 3 items",
+      "days": 4,
+      "items": 3,
+      "slaPaused": true,
+      "reason": "Waiting on customer: corrected bank reference"
+    },
+    "attention": [
+      {
+        "id": "issue-0",
+        "kind": "issue",
+        "tone": "amber",
+        "title": "Data discrepancy: Tax ID on W-9 does not match the application",
+        "detail": "Owner Sam Specialist · open 1d of 3d limit",
+        "next": true
+      },
+      {
+        "id": "missing-documents",
+        "kind": "waiting_on_customer",
+        "tone": "gray",
+        "title": "Waiting on customer: 3 documents",
+        "detail": "W-9 · Financial statements · Bank reference letter",
+        "next": false
+      }
+    ],
+    "functionProgress": [
+      {
+        "function": "customer",
+        "label": "Customer Response",
+        "percent": 40,
+        "tone": "amber",
+        "note": "At risk · Tax ID on W-9 does not match the application"
+      },
+      {
+        "function": "credit",
+        "label": "Credit & Underwriting",
+        "percent": 50,
+        "tone": "default",
+        "note": null
+      },
+      {
+        "function": "mdm",
+        "label": "MDM & Identity",
+        "percent": 0,
+        "tone": "default",
+        "note": null
+      },
+      {
+        "function": "gpo",
+        "label": "GPO Enrollment",
+        "percent": 0,
+        "tone": "default",
+        "note": null
+      },
+      {
+        "function": "tech",
+        "label": "Technology",
+        "percent": 30,
+        "tone": "default",
+        "note": null
+      }
+    ],
+    "handoff": [
+      {
+        "function": "credit",
+        "title": "Credit",
+        "status": "not_started",
+        "done": 0,
+        "total": 5,
+        "steps": [
+          {
+            "label": "Customer intake complete",
+            "state": "current",
+            "note": null
+          },
+          {
+            "label": "Credit documents received",
+            "state": "todo",
+            "note": null
+          },
+          {
+            "label": "Ready for credit review",
+            "state": "todo",
+            "note": null
+          },
+          {
+            "label": "Credit review in-progress",
+            "state": "todo",
+            "note": null
+          },
+          {
+            "label": "Credit decision complete",
+            "state": "todo",
+            "note": null
+          }
+        ]
+      },
+      {
+        "function": "gpo",
+        "title": "GPO enrollment",
+        "status": "not_started",
+        "done": 0,
+        "total": 5,
+        "steps": [
+          {
+            "label": "Customer intake complete",
+            "state": "current",
+            "note": null
+          },
+          {
+            "label": "GPO enrollment form signed",
+            "state": "todo",
+            "note": null
+          },
+          {
+            "label": "Manufacturer declarations signed",
+            "state": "todo",
+            "note": null
+          },
+          {
+            "label": "GPO enrollment complete",
+            "state": "todo",
+            "note": null
+          },
+          {
+            "label": "Manufacturer responses received",
+            "state": "todo",
+            "note": null
+          }
+        ]
+      },
+      {
+        "function": "mdm",
+        "title": "MDM account setup",
+        "status": "not_started",
+        "done": 0,
+        "total": 3,
+        "steps": [
+          {
+            "label": "Customer intake complete",
+            "state": "current",
+            "note": null
+          },
+          {
+            "label": "Credit complete",
+            "state": "todo",
+            "note": null
+          },
+          {
+            "label": "Pricing complete",
+            "state": "todo",
+            "note": null
+          }
+        ]
+      }
+    ],
+    "contacts": [
+      {
+        "id": "c05-contact-0",
+        "name": "Dana Lee",
+        "title": "Office manager",
+        "primary": true,
+        "access": "active",
+        "accessDetail": "signed in 1d ago",
+        "lastActivity": "Submitted business information · 6d ago",
+        "email": "dana.lee@lakeshore-orthopedics.example",
+        "phone": "+1-312-555-0105"
+      },
+      {
+        "id": "c05-contact-1",
+        "name": "Dr. Samuel Ortega",
+        "title": "Physician owner",
+        "primary": false,
+        "access": "invited",
+        "accessDetail": "sent 3d ago, not signed in",
+        "lastActivity": null
+      },
+      {
+        "id": "c05-contact-2",
+        "name": "Tom Reilly",
+        "title": "Authorized signer",
+        "primary": false,
+        "access": "signer_only",
+        "accessDetail": "via DocuSign, no portal account",
+        "lastActivity": null
+      }
+    ],
+    "dates": {
+      "createdOn": "2026-11-27",
+      "daysWithTeam": 4,
+      "slaNote": "Clock paused · waiting on customer",
+      "lastUpdatedAt": "2026-12-03T12:00:00Z",
+      "lastUpdatedBy": "System"
+    },
+    "records": [
+      {
+        "label": "Opportunity",
+        "value": "OPP-10388",
+        "url": null
+      },
+      {
+        "label": "Pricing proposal",
+        "value": "Draft",
+        "url": null
+      },
+      {
+        "label": "Project",
+        "value": "PRJ-10388",
+        "url": null
+      },
+      {
+        "label": "Underwriting case",
+        "value": null,
+        "url": null
+      },
+      {
+        "label": "GPO case",
+        "value": null,
+        "url": null
+      }
+    ],
+    "recentActivity": [
+      {
+        "id": "c05-act-0",
+        "at": "2026-12-03T12:00:00Z",
+        "actor": "System",
+        "text": "Exception opened: Tax ID on W-9 does not match the application"
+      },
+      {
+        "id": "c05-act-1",
+        "at": "2026-12-03T09:00:00Z",
+        "actor": "Customer",
+        "text": "Uploaded 4 of 9 documents"
+      },
+      {
+        "id": "c05-act-2",
+        "at": "2026-12-03T00:00:00Z",
+        "actor": "System",
+        "text": "SLA clock paused: waiting on customer"
+      }
+    ],
+    "source": {
+      "stale": false,
+      "lastSyncedAt": "2026-12-04T11:58:00Z"
+    }
+  },
+  "credit": {
+    "role": "credit.specialist",
+    "me": {
+      "id": "stf-uma",
+      "name": "Uma Underwriter",
+      "openCases": null
+    },
+    "generatedAt": "2026-12-04T12:00:00Z",
+    "case": {
+      "id": "c04",
+      "caseNumber": "OB-10402",
+      "practice": "Hartwell Pediatrics",
+      "specialty": "Pediatrics",
+      "priority": "high",
+      "estimatedValue": 8600000.0,
+      "owner": {
+        "id": "stf-sam",
+        "name": "Sam Specialist",
+        "openCases": null
+      },
+      "ownerIsMe": false,
+      "reassigned": false,
+      "salesRep": "Max Manager",
+      "status": "with_credit",
+      "health": "at_risk",
+      "slaPaused": false,
+      "goLiveDate": "2026-12-16",
+      "nextActionDate": null,
+      "daysInQueue": 5,
+      "progress": 54,
+      "functionProgress": [
+        {
+          "function": "customer",
+          "percent": 100,
+          "state": "ok"
+        },
+        {
+          "function": "credit",
+          "percent": 70,
+          "state": "at_risk"
+        },
+        {
+          "function": "mdm",
+          "percent": 30,
+          "state": "ok"
+        },
+        {
+          "function": "gpo",
+          "percent": 20,
+          "state": "ok"
+        },
+        {
+          "function": "tech",
+          "percent": 50,
+          "state": "ok"
+        }
+      ],
+      "blocker": {
+        "team": "credit",
+        "text": "Awaiting credit decision"
+      },
+      "stalled": false,
+      "openIssueCount": 0,
+      "overdueIssue": false,
+      "otherIssues": ["Missing document: Manufacturer declarations"],
+      "waitingOn": {
+        "party": "mckesson",
+        "team": "credit",
+        "label": "Credit"
+      },
+      "nextAction": {
+        "label": "Review",
+        "ownerLabel": "You",
+        "mine": true
+      },
+      "stage": {
+        "key": "in_process",
+        "label": "In process",
+        "description": "Credit is reviewing the package."
+      },
+      "packets": [],
+      "releaseIssueCount": 0,
+      "dataPackage": null,
+      "outcome": null,
+      "closedOn": null,
+      "actions": []
+    },
+    "readOnly": false,
+    "notices": [],
+    "nextStep": {
+      "title": "Review",
+      "text": "Awaiting credit decision"
+    },
+    "waiting": {
+      "party": "mckesson",
+      "title": "Credit",
+      "days": 5,
+      "items": 0,
+      "slaPaused": false,
+      "reason": "Awaiting credit decision"
+    },
+    "attention": [
+      {
+        "id": "my-work",
+        "kind": "action",
+        "tone": "blue",
+        "title": "Ready for your credit decision",
+        "detail": "Package complete and validated.",
+        "next": true
+      }
+    ],
+    "functionProgress": [
+      {
+        "function": "customer",
+        "label": "Customer Response",
+        "percent": 100,
+        "tone": "default",
+        "note": null
+      },
+      {
+        "function": "credit",
+        "label": "Credit & Underwriting",
+        "percent": 70,
+        "tone": "amber",
+        "note": "At risk · Awaiting credit decision"
+      },
+      {
+        "function": "mdm",
+        "label": "MDM & Identity",
+        "percent": 30,
+        "tone": "default",
+        "note": null
+      },
+      {
+        "function": "gpo",
+        "label": "GPO Enrollment",
+        "percent": 20,
+        "tone": "default",
+        "note": null
+      },
+      {
+        "function": "tech",
+        "label": "Technology",
+        "percent": 50,
+        "tone": "default",
+        "note": null
+      }
+    ],
+    "handoff": [
+      {
+        "function": "credit",
+        "title": "Credit",
+        "status": "in_progress",
+        "done": 4,
+        "total": 5,
+        "steps": [
+          {
+            "label": "Customer intake complete",
+            "state": "done",
+            "note": null
+          },
+          {
+            "label": "Credit documents received",
+            "state": "done",
+            "note": null
+          },
+          {
+            "label": "Ready for credit review",
+            "state": "done",
+            "note": null
+          },
+          {
+            "label": "Credit review in-progress",
+            "state": "done",
+            "note": null
+          },
+          {
+            "label": "Credit decision complete",
+            "state": "current",
+            "note": null
+          }
+        ]
+      }
+    ],
+    "contacts": null,
+    "dates": {
+      "createdOn": "2026-11-26",
+      "daysWithTeam": 5,
+      "slaNote": "Clock running",
+      "lastUpdatedAt": "2026-12-03T09:00:00Z",
+      "lastUpdatedBy": "Customer"
+    },
+    "records": [
+      {
+        "label": "Opportunity",
+        "value": "OPP-10402",
+        "url": null
+      },
+      {
+        "label": "Pricing proposal",
+        "value": "In review",
+        "url": null
+      },
+      {
+        "label": "Project",
+        "value": "PRJ-10402",
+        "url": null
+      },
+      {
+        "label": "Underwriting case",
+        "value": "UW-10402",
+        "url": null
+      },
+      {
+        "label": "GPO case",
+        "value": null,
+        "url": null
+      }
+    ],
+    "recentActivity": [
+      {
+        "id": "c04-act-0",
+        "at": "2026-12-03T09:00:00Z",
+        "actor": "Customer",
+        "text": "Uploaded 7 of 9 documents"
+      },
+      {
+        "id": "c04-act-1",
+        "at": "2026-11-27T12:00:00Z",
+        "actor": "System",
+        "text": "Invitation sent to customer"
+      },
+      {
+        "id": "c04-act-2",
+        "at": "2026-11-26T14:00:00Z",
+        "actor": "Max Manager",
+        "text": "Onboarding started"
+      }
+    ],
+    "source": {
+      "stale": false,
+      "lastSyncedAt": "2026-12-04T11:58:00Z"
+    }
+  }
+}

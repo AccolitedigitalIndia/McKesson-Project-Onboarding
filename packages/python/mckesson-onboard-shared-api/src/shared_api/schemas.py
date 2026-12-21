@@ -5,7 +5,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 from pydantic.alias_generators import to_camel
 
 _UNICODE_CONTROL_RE = re.compile("[​-‍‪-‮⁦-⁩﻿]")
@@ -1047,6 +1047,9 @@ class PacketStatus(StrEnum):
 class CaseOutcome(StrEnum):
     completed = "completed"
     declined = "declined"
+    # Ended by a person (the workflow's `command_center.onboarding.cancelled`, reason
+    # `terminated_by_person`): Sales cancelled it at review, or Onboarding terminated it.
+    cancelled = "cancelled"
 
 
 class CaseAction(StrEnum):
@@ -1272,3 +1275,415 @@ class MarkNotificationsReadRequest(BaseModel):
     model_config = _CAMEL
 
     ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(max_length=100)
+
+
+# ---------------------------------------------------------------------------
+# Command Center Case Details (bff-internal GET /api/cases/{case_id})
+# ---------------------------------------------------------------------------
+# One case as the role it is opened in sees it. The BFF decides what that role may see: a part
+# the role does not get is left out (an empty list, or null), never sent and hidden.
+
+
+class CaseTone(StrEnum):
+    """The colour family of a status: the web app's pill tones."""
+
+    blue = "blue"
+    amber = "amber"
+    red = "red"
+    teal = "teal"
+    gray = "gray"
+
+
+class CaseProgressTone(StrEnum):
+    default = "default"
+    amber = "amber"  # at risk, and the viewer has to act
+    red = "red"  # overdue, and the viewer has to act
+
+
+class CaseNoticeTone(StrEnum):
+    info = "info"
+    warning = "warning"
+    error = "error"
+    success = "success"
+
+
+class AttentionKind(StrEnum):
+    issue = "issue"  # an open exception inside its time limit
+    overdue_issue = "overdue_issue"  # an open exception past its limit
+    waiting_on_customer = "waiting_on_customer"
+    customer_access = "customer_access"  # invitation or account problem
+    unassigned = "unassigned"
+    action = "action"  # the viewer's own next piece of work
+    declined = "declined"
+    waiting_on_team = "waiting_on_team"
+
+
+class HandoffStepState(StrEnum):
+    done = "done"
+    current = "current"  # the next milestone
+    todo = "todo"
+    blocked = "blocked"
+
+
+class HandoffStatus(StrEnum):
+    not_started = "not_started"
+    in_progress = "in_progress"
+    complete = "complete"
+    blocked = "blocked"
+    declined = "declined"
+
+
+class CustomerAccessState(StrEnum):
+    """A customer contact's portal access (Okta invitation and account), as one state."""
+
+    active = "active"
+    invited = "invited"
+    not_invited = "not_invited"
+    invitation_expired = "invitation_expired"
+    locked = "locked"
+    provisioning_failed = "provisioning_failed"
+    signer_only = "signer_only"  # signs documents, has no portal account
+
+
+class CaseNotice(BaseModel):
+    """A banner above the page: read-only, closed, credit declined."""
+
+    model_config = _CAMEL
+
+    tone: CaseNoticeTone
+    title: str
+    body: str
+
+
+class CaseNextStep(BaseModel):
+    """What the viewer should do next. Sent only when the next action is theirs."""
+
+    model_config = _CAMEL
+
+    title: str
+    text: str | None = None
+
+
+class CaseWaiting(BaseModel):
+    """Who holds the case now, for how long and why."""
+
+    model_config = _CAMEL
+
+    party: WaitingOnParty
+    title: str
+    days: int
+    # Customer side: documents and answers the customer still owes.
+    items: int = 0
+    sla_paused: bool = False
+    reason: str | None = None
+
+
+class CaseAttentionItem(BaseModel):
+    model_config = _CAMEL
+
+    id: str
+    kind: AttentionKind
+    tone: CaseTone
+    title: str
+    detail: str | None = None
+    # The item the viewer's next step is about.
+    next: bool = False
+
+
+class CaseFunctionProgress(BaseModel):
+    """Progress of one function, coloured for the viewer: a risk shows only to the people who
+    have to act on it (the Team Lead sees all)."""
+
+    model_config = _CAMEL
+
+    function: WorkFunction
+    label: str
+    percent: int = Field(ge=0, le=100)
+    tone: CaseProgressTone = CaseProgressTone.default
+    note: str | None = None
+
+
+class HandoffStep(BaseModel):
+    model_config = _CAMEL
+
+    label: str
+    state: HandoffStepState
+    note: str | None = None
+
+
+class HandoffCard(BaseModel):
+    """The milestones a function needs before the case reaches it."""
+
+    model_config = _CAMEL
+
+    function: WorkFunction
+    title: str
+    status: HandoffStatus
+    done: int
+    total: int
+    steps: list[HandoffStep]
+
+
+class CaseContact(BaseModel):
+    """A person on the customer's side. `email` and `phone` are how staff reach them (the Email
+    and Call buttons); they are sent only to the roles that see the customer's people, and are
+    never logged."""
+
+    model_config = _CAMEL
+
+    id: str
+    name: str
+    title: str | None = None
+    primary: bool = False
+    access: CustomerAccessState
+    access_detail: str | None = None
+    last_activity: str | None = None
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=32)
+
+
+class CaseDates(BaseModel):
+    model_config = _CAMEL
+
+    created_on: date
+    days_with_team: int
+    sla_note: str
+    last_updated_at: datetime | None = None
+    last_updated_by: str | None = None
+
+
+class CaseRecordLink(BaseModel):
+    """A record in the system of record (Salesforce). `value` null: not created yet; `url` null:
+    no link to open."""
+
+    model_config = _CAMEL
+
+    label: str
+    value: str | None = None
+    url: str | None = None
+
+
+class CaseActivityEntry(BaseModel):
+    model_config = _CAMEL
+
+    id: str
+    at: datetime
+    actor: str
+    text: str
+
+
+class ReleaseCheck(StrEnum):
+    """How a field of the opportunity compares with what the lookups found."""
+
+    match = "match"
+    differs = "differs"
+    resolved = "resolved"
+    overridden = "overridden"
+
+
+class ReleaseField(BaseModel):
+    model_config = _CAMEL
+
+    label: str
+    opportunity: str
+    external: str
+    # Where the other value came from ("LexisNexis", "NPI registry").
+    source: str
+    check: ReleaseCheck
+
+
+class ReleaseIssue(BaseModel):
+    """A difference Sales should look at before releasing. It does not stop a release."""
+
+    model_config = _CAMEL
+
+    id: str
+    field: str
+    text: str
+    opportunity: str
+    external: str
+    source: str
+    # Set once settled: `resolved` (one value chosen) or `overridden` (kept, with a reason).
+    settled: ReleaseCheck | None = None
+    note: str | None = None
+
+
+class ReleaseConfigItem(BaseModel):
+    """One onboarding setting the system preset from the opportunity."""
+
+    model_config = _CAMEL
+
+    key: str
+    label: str
+    value: str
+    options: list[str]
+
+
+class CaseReleaseReview(BaseModel):
+    """Case Details "Review & release" (Sales): the opportunity beside the lookups' data, the
+    differences to look at and the onboarding configuration."""
+
+    model_config = _CAMEL
+
+    fields: list[ReleaseField] = Field(default_factory=list)
+    issues: list[ReleaseIssue] = Field(default_factory=list)
+    config: list[ReleaseConfigItem] = Field(default_factory=list)
+    open_issues: int = 0
+    # The viewer may settle a difference and change the configuration.
+    can_edit: bool = False
+    # Who the invitation goes to on release.
+    contact: str | None = None
+
+
+class ReleaseIssueAction(StrEnum):
+    resolve = "resolve"
+    override = "override"
+
+
+class ReleaseValueSource(StrEnum):
+    opportunity = "opportunity"
+    external = "external"
+
+
+class SettleReleaseIssueRequest(BaseModel):
+    """POST /api/cases/{case_id}/release-review/issues/{issue_id}. Resolve: the value to use
+    (a note optional). Override: the opportunity's value stays, with a reason."""
+
+    model_config = _CAMEL
+
+    action: ReleaseIssueAction
+    use: ReleaseValueSource | None = None
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class ChangeReleaseConfigRequest(BaseModel):
+    """POST /api/cases/{case_id}/release-review/config/{key}."""
+
+    model_config = _CAMEL
+
+    value: str = Field(min_length=1, max_length=120)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class CaseDetailResponse(BaseModel):
+    """GET /api/cases/{case_id}?role=: one case, for the role it is opened in."""
+
+    model_config = _CAMEL
+
+    role: StaffRole
+    me: QueueStaffMember
+    generated_at: datetime
+    case: QueueCase
+    # Closed, or not the viewer's to work on: nothing on the page can be changed.
+    read_only: bool = False
+    notices: list[CaseNotice] = Field(default_factory=list)
+    next_step: CaseNextStep | None = None
+    waiting: CaseWaiting
+    attention: list[CaseAttentionItem] = Field(default_factory=list)
+    function_progress: list[CaseFunctionProgress]
+    handoff: list[HandoffCard] = Field(default_factory=list)
+    # Null: this role does not see the customer's people.
+    contacts: list[CaseContact] | None = None
+    dates: CaseDates
+    records: list[CaseRecordLink] = Field(default_factory=list)
+    # The newest entries only; the full history is the Activity page.
+    recent_activity: list[CaseActivityEntry] = Field(default_factory=list)
+    # Open tasks the role sees on the Tasks page (its navigation count). Null: no Tasks page.
+    open_tasks: int | None = None
+    # Sales, on a case waiting for its release: what to review first. Null for everyone else.
+    release_review: CaseReleaseReview | None = None
+    source: QueueSourceStatus
+
+
+# ── Case Details: tasks ───────────────────────────────────────────────────────────────────────
+
+
+class TaskStatus(StrEnum):
+    """A task's status, as the workflow engine keeps it (`workflow.task.status`)."""
+
+    open = "open"
+    in_progress = "in_progress"
+    done = "done"
+    cancelled = "cancelled"
+
+
+class CaseTaskAnswer(BaseModel):
+    """One answer a person may give a task (the engine's `answer_options`)."""
+
+    model_config = _CAMEL
+
+    status: str
+    label: str
+    # The answer needs a text giving the reason.
+    requires_note: bool = False
+    # Data fields to type in with this answer (e.g. the corrected legal name).
+    ask_values: list[str] = Field(default_factory=list)
+    # The person picks the Onboarding Specialist who owns the case.
+    ask_owner: bool = False
+    # The answer ends the onboarding (cancel, terminate): it cannot be undone.
+    ends_case: bool = False
+
+
+class CaseTask(BaseModel):
+    model_config = _CAMEL
+
+    id: str
+    title: str
+    # The workflow step, e.g. "Step 1".
+    step: str | None = None
+    # Who the task is for: the team as people know it ("Sales", "Onboarding Team Lead",
+    # "Customer"), never the role key.
+    team: str
+    status: TaskStatus
+    # What is not decided about the task yet (the workflow's open items).
+    open_question: str | None = None
+    note: str | None = None
+    answers: list[CaseTaskAnswer] = Field(default_factory=list)
+    # What the viewer may do with it now.
+    can_answer: bool = False
+    # Done: how and by whom.
+    outcome: str | None = None
+    completed_by: str | None = None
+    completed_at: datetime | None = None
+
+
+class CaseTasksResponse(BaseModel):
+    """GET /api/cases/{case_id}/tasks?role=: the tasks of one case the role sees."""
+
+    model_config = _CAMEL
+
+    role: StaffRole
+    read_only: bool = False
+    # The function a function role is shown (its tasks only); null: every team's.
+    function: WorkFunction | None = None
+    open: list[CaseTask] = Field(default_factory=list)
+    completed: list[CaseTask] = Field(default_factory=list)
+    # The Onboarding Specialists a task or the case may go to, with their open cases.
+    assignees: list[QueueStaffMember] = Field(default_factory=list)
+
+
+TaskValueKey = Annotated[str, StringConstraints(min_length=1, max_length=60)]
+TaskValue = Annotated[str, StringConstraints(max_length=500)]
+
+
+class AnswerTaskRequest(BaseModel):
+    """POST /api/cases/{case_id}/tasks/{task_id}/answer: what the engine's approve takes."""
+
+    model_config = _CAMEL
+
+    answer: str = Field(min_length=1, max_length=60)
+    note: str | None = Field(default=None, max_length=1000)
+    values: dict[TaskValueKey, TaskValue] = Field(default_factory=dict, max_length=20)
+    owner_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+# ── Case Details: the Credit, GPO and MDM views ───────────────────────────────────────────────
+
+
+# ── Case Details: Documents (step 4 of the workflow) ─────────────────────────────────────────────
+
+
+# ── Case Details: Activity ───────────────────────────────────────────────────────────────────────
+
+
+# ── Case Details: Data verification ──────────────────────────────────────────────────────────────

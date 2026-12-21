@@ -249,6 +249,8 @@ importers:
 
   services/mckesson-onboard-rules: {}
 
+  services/mckesson-onboard-timer-listener: {}
+
   services/mckesson-onboard-user-service: {}
 
   services/mckesson-onboard-workflow-runner: {}

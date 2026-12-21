@@ -25,6 +25,7 @@ import {
 } from "react";
 import { IconButton } from "./Controls";
 import { Toggletip } from "./Toggletip";
+import { SimpleDropdown } from "./SimpleDropdown";
 import { cx } from "./cx";
 import { ChevronDownGlyph } from "./glyphs";
 
@@ -227,7 +228,7 @@ export function DataTable<T>({
           <span
             role="cell"
             data-table-cta
-            className="bg-(image:--table-cta-fade) absolute inset-y-0 right-0 flex items-center pl-6 pr-5"
+            className="bg-(image:--table-cta-fade) min-w-(--table-cta-fade-width) absolute inset-y-0 right-0 flex items-center justify-end pl-6 pr-5"
           >
             {content}
           </span>,
@@ -270,23 +271,20 @@ export function DataTable<T>({
                   aria-sort={ariaSort}
                   className="inline-flex min-w-0 items-center gap-0.5"
                 >
-                  <span className="py-2">{col.header}</span>
-                  {col.info && <Toggletip text={col.info} label={`About ${col.header}`} />}
-                  {col.sortable && onSort && (
-                    <button
-                      type="button"
+                  {col.sortable && onSort ? (
+                    // The DS Dropdown: the whole header is the control (7536:2698).
+                    <SimpleDropdown
                       onClick={() => onSort(col.key)}
                       aria-label={`Sort by ${col.header}`}
-                      className="focus-visible:outline-(--link-focus-ring) ml-0.5 inline-flex cursor-pointer items-center rounded-sm py-2 focus-visible:outline-2"
+                      flipped={active && sort?.direction === "asc"}
+                      className="my-0"
                     >
-                      <ChevronDownGlyph
-                        className={cx(
-                          "transition-transform",
-                          active && sort?.direction === "asc" && "rotate-180",
-                        )}
-                      />
-                    </button>
+                      {col.header}
+                    </SimpleDropdown>
+                  ) : (
+                    <span className="py-2">{col.header}</span>
                   )}
+                  {col.info && <Toggletip text={col.info} label={`About ${col.header}`} />}
                 </span>
               );
             })}
