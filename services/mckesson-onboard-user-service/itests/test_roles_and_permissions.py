@@ -73,8 +73,12 @@ async def test_permission_crud(client: httpx.AsyncClient) -> None:
     inactive = await client.get("/auth-permissions", params={"q": code, "is_active": "true"})
     assert inactive.json()["total"] == 0
 
+    # already inactive (patched above): a delete finds nothing to deactivate
+    assert (await client.delete(f"/auth-permissions/{body['uid']}")).status_code == 404
+    await client.patch(f"/auth-permissions/{body['uid']}", json={"is_active": True})
     assert (await client.delete(f"/auth-permissions/{body['uid']}")).status_code == 204
-    assert (await client.get(f"/auth-permissions/{body['uid']}")).status_code == 404
+    gone = (await client.get(f"/auth-permissions/{body['uid']}")).json()
+    assert gone["is_active"] is False and gone["deactivated_at"] is not None  # kept, not deleted
     assert (await client.delete(f"/auth-permissions/{body['uid']}")).status_code == 404
 
 
@@ -88,14 +92,23 @@ async def test_permission_code_is_unique_and_cannot_change(client: httpx.AsyncCl
     assert bad.status_code == 422
 
 
-async def test_a_mapped_permission_cannot_be_deleted(client: httpx.AsyncClient) -> None:
+async def test_deleting_a_permission_deactivates_it_and_keeps_the_row(
+    client: httpx.AsyncClient,
+) -> None:
     perm, group = await new_permission(client), await new_group(client)
     added = await client.post(
         f"/auth-groups/{group['uid']}/permissions", json={"permission_uid": perm["uid"]}
     )
     assert added.status_code == 201
-    blocked = await client.delete(f"/auth-permissions/{perm['uid']}")
-    assert blocked.status_code == 409 and blocked.json()["code"] == "in_use"
+    deleted = await client.delete(f"/auth-permissions/{perm['uid']}")
+    assert deleted.status_code == 204
+    kept = (await client.get(f"/auth-permissions/{perm['uid']}")).json()
+    assert kept["is_active"] is False and kept["deactivated_at"] is not None
+    # already inactive: counts as gone
+    assert (await client.delete(f"/auth-permissions/{perm['uid']}")).status_code == 404
+    # switching it back on clears the date
+    back = await client.patch(f"/auth-permissions/{perm['uid']}", json={"is_active": True})
+    assert back.json()["is_active"] is True and back.json()["deactivated_at"] is None
 
 
 # --- roles -------------------------------------------------------------------------------------
@@ -117,7 +130,7 @@ async def test_group_crud(client: httpx.AsyncClient) -> None:
     assert listed.json()["total"] == 1
 
     assert (await client.delete(f"/auth-groups/{uid}")).status_code == 204
-    assert (await client.get(f"/auth-groups/{uid}")).status_code == 404
+    assert (await client.get(f"/auth-groups/{uid}")).json()["is_active"] is False  # kept
 
 
 async def test_group_name_is_unique_and_patch_rejects_nulls(client: httpx.AsyncClient) -> None:
@@ -210,7 +223,7 @@ async def test_assign_list_and_revoke(client: httpx.AsyncClient) -> None:
     assert by_group.json()["total"] == 0
 
     assert (await client.delete(f"/user-groups/{body['uid']}")).status_code == 204
-    assert (await client.get(f"/user-groups/{body['uid']}")).status_code == 404
+    assert (await client.get(f"/user-groups/{body['uid']}")).json()["is_active"] is False  # kept
 
 
 async def test_assign_rules(client: httpx.AsyncClient, new_tenant: NewTenant) -> None:
@@ -293,11 +306,50 @@ async def test_the_same_role_is_assigned_once_it_carries_a_permission(
     assert (await client.post("/user-groups", json=payload)).status_code == 201
 
 
-async def test_an_assigned_group_cannot_be_deleted(client: httpx.AsyncClient) -> None:
-    staff, group = await new_staff(client), await new_usable_group(client)
+async def test_deleting_an_assigned_group_deactivates_it_and_it_grants_nothing(
+    client: httpx.AsyncClient,
+) -> None:
+    staff, group = await new_staff(client), await new_group(client)
+    perm = await new_permission(client)
+    await client.put(
+        f"/auth-groups/{group['uid']}/permissions", json={"permission_uids": [perm["uid"]]}
+    )
     await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
-    blocked = await client.delete(f"/auth-groups/{group['uid']}")
-    assert blocked.status_code == 409 and blocked.json()["code"] == "in_use"
+    assert (await client.delete(f"/auth-groups/{group['uid']}")).status_code == 204
+    kept = (await client.get(f"/auth-groups/{group['uid']}")).json()
+    assert kept["is_active"] is False and kept["deactivated_at"] is not None
+    assert (await client.delete(f"/auth-groups/{group['uid']}")).status_code == 404
+    access = (await client.get(f"/users/{staff}/access")).json()
+    assert group["group_name"] not in access["groups"] and perm["code"] not in access["permissions"]
+
+
+async def test_removed_mapping_and_revoked_assignment_are_kept_and_can_come_back(
+    client: httpx.AsyncClient,
+) -> None:
+    staff, group, perm = (
+        await new_staff(client),
+        await new_group(client),
+        await new_permission(client),
+    )
+    base = f"/auth-groups/{group['uid']}/permissions"
+    mapping = (await client.post(base, json={"permission_uid": perm["uid"]})).json()
+    assert (await client.delete(f"{base}/{perm['uid']}")).status_code == 204
+    assert (await client.get(base)).json()["items"] == []  # lists show active rows only
+    assert (await client.delete(f"{base}/{perm['uid']}")).status_code == 404
+    again = await client.post(base, json={"permission_uid": perm["uid"]})  # same row, switched on
+    assert again.status_code == 201 and again.json()["uid"] == mapping["uid"]
+    assert again.json()["is_active"] is True and again.json()["deactivated_at"] is None
+
+    given = (
+        await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    ).json()
+    assert (await client.delete(f"/user-groups/{given['uid']}")).status_code == 204
+    assert (await client.delete(f"/user-groups/{given['uid']}")).status_code == 404
+    revoked = (await client.get(f"/user-groups/{given['uid']}")).json()
+    assert revoked["is_active"] is False and revoked["deactivated_at"] is not None
+    regiven = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    assert regiven.status_code == 201 and regiven.json()["uid"] == given["uid"]
+    assert regiven.json()["is_active"] is True
 
 
 # --- effective access --------------------------------------------------------------------------
@@ -325,6 +377,29 @@ async def test_access_is_the_union_of_active_roles_and_permissions(
     access = (await client.get(f"/users/{staff}/access")).json()
     assert access["groups"] == sorted([reviewer["group_name"], viewer["group_name"]])
     assert access["permissions"] == [view["code"]]  # review is inactive, edit's role is inactive
+
+
+async def test_a_disabled_staff_member_has_no_access(client: httpx.AsyncClient) -> None:
+    """Another service (the configurator) reads this on every call as its only permission check:
+    a staff member who is disabled keeps no permission (a customer: see test_runner_reads)."""
+    permission = await new_permission(client)
+    group = await new_group(client)
+    await client.put(
+        f"/auth-groups/{group['uid']}/permissions", json={"permission_uids": [permission["uid"]]}
+    )
+    staff = await new_staff(client)
+    await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    before = (await client.get(f"/users/{staff}/access")).json()
+    assert before["permissions"] == [permission["code"]]
+
+    assert (await client.patch(f"/users/{staff}", json={"status": "disabled"})).status_code == 200
+    gone = await client.get(f"/users/{staff}/access")
+    assert gone.status_code == 200  # the user exists: an empty answer, which callers read as 403
+    assert gone.json()["groups"] == [] and gone.json()["permissions"] == []
+
+    assert (await client.post(f"/users/{staff}/enable")).status_code == 200
+    back = (await client.get(f"/users/{staff}/access")).json()
+    assert back["permissions"] == [permission["code"]]
 
 
 async def test_a_user_without_roles_has_no_access(client: httpx.AsyncClient) -> None:
@@ -413,6 +488,45 @@ async def test_a_customer_contact_role_cannot_be_given_to_staff(
     assert entry["reason"] == "role_not_for_staff"
     assert str(entry["user_uid"]) == staff and str(entry["group_uid"]) == group["uid"]
     assert (await client.delete(f"/auth-groups/{group['uid']}")).status_code == 204
+
+
+async def test_a_customer_contact_holds_a_customer_contact_role_and_staff_cannot(
+    client: httpx.AsyncClient, new_tenant: NewTenant
+) -> None:
+    """The external teams of workflow v2.2: a contact of a customer holds an external role in that
+    customer's tenant, and role_members lists them for it. Staff cannot hold the role and a contact
+    cannot hold a staff role."""
+    tenant = await new_tenant()
+    name = unique("t.team")
+    created = await client.post("/auth-groups", json={"group_name": name, "role_type": "external"})
+    assert created.status_code == 201, created.text
+    group = created.json()
+    contact = (
+        await client.post("/users", json=external(tenant, f"{uuid.uuid4().hex[:8]}@acme.com"))
+    ).json()["uid"]
+
+    given = await client.post(
+        "/user-groups", json={"user_uid": contact, "group_uid": group["uid"], "tenant_uid": tenant}
+    )
+    assert given.status_code == 201, given.text
+    held = await client.get("/role-members", params={"role": name, "tenant_uids": tenant})
+    assert [m["user_uid"] for m in held.json()["items"]] == [contact]
+    again = await client.post(
+        "/user-groups", json={"user_uid": contact, "group_uid": group["uid"], "tenant_uid": tenant}
+    )
+    assert again.status_code == 409 and again.json()["code"] == "already_assigned"
+
+    staff = await new_staff(client)
+    refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
+    assert refused.status_code == 422 and refused.json()["code"] == "role_not_for_staff"
+
+    staff_role = await new_group(client)
+    wrong = await client.post(
+        "/user-groups",
+        json={"user_uid": contact, "group_uid": staff_role["uid"], "tenant_uid": tenant},
+    )
+    assert wrong.status_code == 422 and wrong.json()["code"] == "not_staff"
+    assert (await client.get("/user-groups", params={"user_uid": contact})).json()["total"] == 1
 
 
 async def test_the_type_of_a_role_cannot_be_changed_through_the_api(

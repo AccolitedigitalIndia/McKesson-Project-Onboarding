@@ -81,11 +81,11 @@ async def test_updates_log_field_names_only_and_nothing_for_unknown_or_empty(
 @pytest.mark.parametrize(
     ("method", "event", "field"),
     [
-        ("delete_permission", "permission_deleted", "permission_uid"),
-        ("delete_group", "group_deleted", "group_uid"),
+        ("deactivate_permission", "permission_deactivated", "permission_uid"),
+        ("deactivate_group", "group_deactivated", "group_uid"),
     ],
 )
-async def test_deletes_are_logged_only_when_something_was_deleted(
+async def test_deactivations_are_logged_only_when_something_was_deactivated(
     service: AccessService,
     repo: Any,
     logs: list[dict[str, Any]],
@@ -94,12 +94,12 @@ async def test_deletes_are_logged_only_when_something_was_deleted(
     field: str,
 ) -> None:
     getattr(repo, method).return_value = False
-    assert await getattr(service, method)(UID) is False
+    assert await getattr(service, method)(UID, ACTOR) is False
     assert logs == []
 
     getattr(repo, method).return_value = True
-    assert await getattr(service, method)(UID) is True
-    assert events(logs) == [{"event": event, field: UID}]
+    assert await getattr(service, method)(UID, ACTOR) is True
+    assert events(logs) == [{"event": event, field: UID, "actor_uid": ACTOR}]
 
 
 async def test_group_permission_add_and_remove_are_logged_on_success_only(
@@ -108,16 +108,16 @@ async def test_group_permission_add_and_remove_are_logged_on_success_only(
     repo.add_group_permission.return_value = None
     repo.remove_group_permission.return_value = False
     await service.add_group_permission(GROUP, UID, None)
-    await service.remove_group_permission(GROUP, UID)
+    await service.remove_group_permission(GROUP, UID, None)
     assert logs == []
 
     repo.add_group_permission.return_value = SimpleNamespace()
     repo.remove_group_permission.return_value = True
     await service.add_group_permission(GROUP, UID, None)
-    await service.remove_group_permission(GROUP, UID)
+    await service.remove_group_permission(GROUP, UID, None)
     assert events(logs) == [
         {"event": "group_permission_added", "group_uid": GROUP, "permission_uid": UID},
-        {"event": "group_permission_removed", "group_uid": GROUP, "permission_uid": UID},
+        {"event": "group_permission_deactivated", "group_uid": GROUP, "permission_uid": UID},
     ]
 
 
@@ -173,7 +173,7 @@ async def test_a_refused_assignment_is_not_logged_as_assigned(
     assert events(logs) == []
 
 
-async def test_revoking_logs_the_ids_the_repository_reports_it_deleted(
+async def test_revoking_logs_the_ids_the_repository_reports_it_deactivated(
     service: AccessService, repo: Any, logs: list[dict[str, Any]]
 ) -> None:
     repo.revoke.return_value = RevokedAssignment(USER, GROUP, TENANT)
@@ -182,7 +182,7 @@ async def test_revoking_logs_the_ids_the_repository_reports_it_deleted(
 
     assert events(logs) == [
         {
-            "event": "role_revoked",
+            "event": "role_assignment_deactivated",
             "user_uid": USER,
             "group_uid": GROUP,
             "tenant_uid": TENANT,
@@ -194,14 +194,14 @@ async def test_revoking_logs_the_ids_the_repository_reports_it_deleted(
 async def test_revoking_an_assignment_that_is_not_there_is_false_and_silent(
     service: AccessService, repo: Any, logs: list[dict[str, Any]]
 ) -> None:
-    """Also the loser of two simultaneous revokes: its delete matched nothing."""
+    """Also the loser of two simultaneous revokes: its update matched nothing."""
     repo.revoke.return_value = None
 
     assert await service.revoke(UID, ACTOR) is False
     assert logs == []
 
 
-async def test_revoke_is_one_repository_call_not_a_read_then_a_delete(
+async def test_revoke_is_one_repository_call_not_a_read_then_an_update(
     service: AccessService, repo: Any
 ) -> None:
     repo.revoke.return_value = RevokedAssignment(USER, GROUP, TENANT)
@@ -209,7 +209,7 @@ async def test_revoke_is_one_repository_call_not_a_read_then_a_delete(
     await service.revoke(UID, ACTOR)
 
     repo.get_assignment.assert_not_called()
-    repo.revoke.assert_awaited_once_with(UID)
+    repo.revoke.assert_awaited_once_with(UID, ACTOR)
 
 
 async def test_reads_pass_straight_through(service: AccessService, repo: Any) -> None:

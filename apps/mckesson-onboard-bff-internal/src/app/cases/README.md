@@ -69,8 +69,9 @@ What the workflow design (WF v2.1, `WF_V2_Flow 10.html`) settles, and these rule
   Credit, GPO, Technology and Customer Success. Nobody picks it up, so the MDM queue holds only
   the cases assigned to the caller (`mdm.owner_id`), and MDM has no dashboard action.
 - **A staff member who loses access gives their open cases back** (AC8). In the real workflow
-  runner (not this mock), each pass of the inbox bridge (an event arriving, and every 30 s) clears the owner of every open case whose owner is
-  disabled or no longer holds an active role in the case's tenant
+  runner (not this mock), the inbox bridge (at start and then every 30 s) clears the owner of
+  every open case whose owner is disabled, has no active role, or is no longer a member of the
+  case's tenant (the user-service's staff check, the rule the assign task applies too)
   (`services/mckesson-onboard-workflow-runner/src/app/runtime/owner_release.py`). An unowned case
   is the Team Lead's, as above. The mock's `reassigned` flag and its notification are still mock:
   nothing in the runner records "reassigned because the owner left" yet.

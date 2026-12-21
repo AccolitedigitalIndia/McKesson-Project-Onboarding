@@ -77,6 +77,9 @@ class OutboxItem:
     payload: dict[str, Any]
     retry_count: int
     idempotency_key: str
+    # how long the row has existed, and the outage note of its last deferral (see ``_defer``)
+    age_seconds: float = 0.0
+    last_error: str | None = None
 
 
 @dataclass

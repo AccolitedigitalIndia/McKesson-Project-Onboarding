@@ -87,3 +87,12 @@ def fresh_workflow_schema(database_url: str) -> str:
     _alembic(database_url, "downgrade", "MTIS_0001")
     _alembic(database_url, "upgrade", "head")
     return database_url
+
+
+@pytest.fixture(autouse=True)
+def _service_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``get_settings()`` needs the user-service and configurator-service addresses and keys."""
+    monkeypatch.setenv("USER_SERVICE_URL", "http://user-service:8003/")
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "u" * 24)
+    monkeypatch.setenv("CONFIGURATOR_SERVICE_URL", "http://configurator-service:8010/")
+    monkeypatch.setenv("CONFIGURATOR_SERVICE_TOKEN", "c" * 24)

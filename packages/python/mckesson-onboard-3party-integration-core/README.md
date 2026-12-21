@@ -204,7 +204,7 @@ $env:NPI_MODE = 'live'; $env:WORKER_ADAPTERS = 'simulated'
 .\scripts\dev-stop.ps1; .\scripts\dev-start.ps1
 ```
 
-Open `http://localhost:8004/wf-runner`, start an onboarding with an NPI, and read the **Inbox** tab: each lookup
+Open the Workflow Test Console (web-internal, `/internal/admin/console`, through bff-internal's `/wfr`; start the runner with `WORKER_CONSOLE_API=true`), start an onboarding with an NPI, and read the case's events: each lookup
 shows "... lookup answered: found / not found" and the fields it recorded. `1467949560` is found, `1000000000` is
 not found, `abc` is answered without a call. To force a failure, set `NPI_BASE_URL` to a path that answers
 something other than the registry's JSON.

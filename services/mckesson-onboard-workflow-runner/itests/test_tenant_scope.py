@@ -240,6 +240,33 @@ async def test_a_start_event_lands_in_a_tenant_the_caller_may_see_or_nothing_is_
         assert (await post(ps_user, start_event("006-ps-start"))).status_code == 202
 
 
+async def test_a_refused_start_event_leaves_no_tenant_and_no_marker(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """The owner of a new case is known before any action runs: a person whose scope excludes
+    Provider Solutions is refused up front, so ``create_tenant`` never makes a tenant in the
+    user-service (a rollback would not undo it) and no Salesforce account is marked."""
+    body = start_event(
+        "006-ses-leak",
+        tenant={
+            "code": "SESLEAK",
+            "name": "Leak Co",
+            "salesforce_account_id": "001-ses-leak",
+        },
+    )
+    async with build_client(db, scope=SES) as ses_user:
+        refused = await post(ses_user, body)
+    assert refused.status_code == 404
+    assert refused.json()["error"]["code"] == "onboarding_not_found"
+    tenants = "SELECT count(*) FROM onboard.tenant WHERE tenant_code = 'SESLEAK'"
+    markers = "SELECT count(*) FROM runtime.tenant_id WHERE id_value = '001-ses-leak'"
+    assert (await db.exec_driver_sql(tenants)).scalar_one() == 0
+    assert (await db.exec_driver_sql(markers)).scalar_one() == 0
+    async with build_client(db, scope=PS) as ps_user:  # the same event from Provider Solutions
+        assert (await post(ps_user, body)).status_code == 202
+    assert (await db.exec_driver_sql(tenants)).scalar_one() == 1
+
+
 async def test_a_repeated_dedupe_key_does_not_reveal_a_case_of_another_tenant(
     db: AsyncConnection,  # noqa: F811
 ) -> None:

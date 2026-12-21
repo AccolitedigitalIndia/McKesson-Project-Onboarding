@@ -114,11 +114,14 @@ async def run_bridge(
     adopt_on_start: bool = False,
     overdue_grace_seconds: float = DEFAULT_OVERDUE_GRACE_SECONDS,
     alert_every_seconds: float = DEFAULT_ALERT_EVERY_SECONDS,
+    release_every_seconds: float | None = None,
 ) -> None:
     """Wake the due cases at start, on each signal and on the fallback timer, until ``stop``."""
     log.info("inbox_bridge_started", fallback_seconds=fallback_seconds)
     first = True
     last_alert: float | None = None
+    last_release: float | None = None
+    release_every = fallback_seconds if release_every_seconds is None else release_every_seconds
     while not stop.is_set():
         began = time.monotonic()
         try:
@@ -131,11 +134,15 @@ async def run_bridge(
         except Exception:
             log.exception("inbox_bridge_failed")  # the database is away: the next pass retries
         # A case whose owner lost access goes back to the Team Lead (AC8). Its own step, so a fault
-        # in waking the cases or in the alert does not keep it from running, nor it from them.
-        try:
-            await release_cases_of_lost_owners(sessions)
-        except Exception:
-            log.exception("owner_release_failed")  # the next pass retries
+        # in waking the cases or in the alert does not keep it from running, nor it from them. It
+        # asks the user-service about every owner, so it runs at the fallback interval, not on
+        # every event.
+        if last_release is None or began - last_release >= release_every:
+            last_release = began
+            try:
+                await release_cases_of_lost_owners(sessions)
+            except Exception:
+                log.exception("owner_release_failed")  # the next scan retries
         first = False
         await signal.wait(fallback_seconds)
     log.info("inbox_bridge_stopped")

@@ -73,6 +73,6 @@ async def test_two_simultaneous_revokes_are_one_204_one_404_and_one_log_line(
     )
 
     assert sorted(r.status_code for r in results) == [204, 404]  # never a 500
-    revoked = [e for e in events(logs, timed=False) if e["event"] == "role_revoked"]
+    revoked = [e for e in events(logs, timed=False) if e["event"] == "role_assignment_deactivated"]
     assert len(revoked) == 1
     assert str(revoked[0]["user_uid"]) == user

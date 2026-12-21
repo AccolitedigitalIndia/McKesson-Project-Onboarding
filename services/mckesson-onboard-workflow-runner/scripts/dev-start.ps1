@@ -13,7 +13,7 @@
   Settings it applies, unless you set them yourself first:
     WORKFLOW_RUNNER_TOKEN        dev-token-0123456789-abcdefgh (the staff BFF's key; a local development token only)
     WORKFLOW_RUNNER_TOKENS       built from it: {"bff-internal": <it>, "event-source": a dev key}
-    WORKER_TEST_UI               true   the Workflow Runner at /wf-runner
+    WORKER_CONSOLE_API           true   the console APIs (/cases, /inbox, ...) for web-internal
     ENVIRONMENT                  local  the Runner is refused in any other environment
     WORKER_ENGINE                temporal   the workflows (evaluation, sends, timers). Needs a Temporal server at
                                             TEMPORAL_ADDRESS (localhost:7233): run `temporal server start-dev`
@@ -49,8 +49,14 @@ if (-not $env:WORKFLOW_RUNNER_TOKEN) { $env:WORKFLOW_RUNNER_TOKEN = 'dev-token-0
 if (-not $env:WORKFLOW_RUNNER_TOKENS) {
     $env:WORKFLOW_RUNNER_TOKENS = '{"bff-internal": "' + $env:WORKFLOW_RUNNER_TOKEN + '", "event-source": "dev-event-source-0123456789-abcd"}'
 }
-if (-not $env:WORKER_TEST_UI) { $env:WORKER_TEST_UI = 'true' }
+if (-not $env:WORKER_CONSOLE_API) { $env:WORKER_CONSOLE_API = 'true' }
 if (-not $env:ENVIRONMENT) { $env:ENVIRONMENT = 'local' }  # the Runner is refused anywhere else
+# The runner reads no onboard.* or config.* table: it needs the user-service (8003) and the
+# configurator-service (8010) running, with these keys in their token lists (local dev keys only).
+if (-not $env:USER_SERVICE_URL) { $env:USER_SERVICE_URL = 'http://localhost:8003' }
+if (-not $env:USER_SERVICE_TOKEN) { $env:USER_SERVICE_TOKEN = 'dev-runner-user-service-0123456789' }
+if (-not $env:CONFIGURATOR_SERVICE_URL) { $env:CONFIGURATOR_SERVICE_URL = 'http://localhost:8010' }
+if (-not $env:CONFIGURATOR_SERVICE_TOKEN) { $env:CONFIGURATOR_SERVICE_TOKEN = 'dev-runner-configurator-0123456789' }
 if ($NoTemporal) {
     Remove-Item Env:WORKER_ENGINE -ErrorAction SilentlyContinue
     Remove-Item Env:WORKER_TEMPORAL_ENABLED -ErrorAction SilentlyContinue
@@ -88,6 +94,7 @@ if (-not $ready) {
 
 Write-Host "workflow-runner is running on port $Port (database: $((($env:DATABASE_URL -split '/')[-1]) -replace '\?.*',''))"
 Write-Host "  engine   : $(if ($env:WORKER_ENGINE) { $env:WORKER_ENGINE } else { 'none (HTTP only)' }) (adapters: $env:WORKER_ADAPTERS, rules: $env:WORKER_RULES)"
-Write-Host "  test page: http://localhost:$Port/wf-runner#token=$env:WORKFLOW_RUNNER_TOKEN"
+Write-Host "  console  : web-internal /internal/admin/console (needs bff-internal with WF_RUNNER_UI=true; the runner serves no page)"
+Write-Host "  api      : http://localhost:$Port (X-Service-Token: $env:WORKFLOW_RUNNER_TOKEN)"
 Write-Host "  log      : $out"
 Write-Host "Stop it with scripts/dev-stop.ps1"

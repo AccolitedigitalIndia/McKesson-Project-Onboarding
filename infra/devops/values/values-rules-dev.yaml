@@ -1,32 +1,30 @@
 # The rule service (services/mckesson-onboard-rules) and the MCP server (services/mckesson-onboard-mcp) on the
 # Bounteous dev cluster, namespace bounteous-mack-onboard-dev. Non-secret values only.
 #
-# NOT DEPLOYABLE YET: the three REPLACE-ME client IDs below are identities nobody has created, and the chart refuses
-# to render while a REPLACE-ME is left (that is the point: a pod without its identity cannot read the vault).
-# Before this release can run, in this order:
-#   1. Identities: id-onboard-rules-dev and id-onboard-mcp-dev, each federated to the ServiceAccount of the same
-#      name as its service in this namespace (infra/devops/docs/internal-services-dev.md steps 1 and 2, with these
-#      two names), and "Key Vault Secrets User" on kv-mckesson-dev01. Put their client IDs (not secret) below.
-#   2. Secrets in kv-mckesson-dev01 (the values are made up by whoever sets them up, never written in this repo):
+# Deployed by the dev pipeline (EXTRA_RELEASES in environments/dev.conf), at the same tag as the rest. First installed
+# by hand on 2026-12-15 (release onboarding-rules, revision 1) with these values; the pipeline upgrades that release.
+# What it needs, all in place in dev:
+#   - Identities id-onboard-rules-dev and id-onboard-mcp-dev (created by hand 2026-12-13; Terraform declares them in
+#     infra/terraform/envs/dev/workloads.tfvars), each federated to the ServiceAccount of the same name as its service
+#     in this namespace, with "Key Vault Secrets User" on kv-mckesson-dev01. Their client IDs (not secret) are below.
+#   - Secrets in kv-mckesson-dev01 (the values are made up by whoever sets them up, never written in this repo):
 #        dev-onboard-rules-tokens   JSON {"onboard-mcp": "<key>", "bff-internal": "<key>"}, each key 24+ characters
 #        dev-onboard-mcp-service-key  the same <key> as onboard-mcp's entry above
 #        dev-onboard-mcp-client-tokens  JSON {"<credential, 24+ characters>": "<that person's user uid>"}
-#      dev-database-url already exists (shared by every service).
-#   3. Add this file to EXTRA_RELEASES in environments/dev.conf:
-#        onboarding-rules=infra/devops/values/values-rules-dev.yaml
+#      dev-database-url is shared by every service.
 #
 # STANDALONE and its OWN release, onboarding-rules, like values-workflow-dev.yaml: it is not layered on the customer
 # values, it switches the customer parts off, and it must never be used with the `onboarding` release.
 #
 #   helm upgrade --install onboarding-rules infra/devops/charts/onboarding -n bounteous-mack-onboard-dev \
 #     -f infra/devops/values/values-rules-dev.yaml \
-#     --set global.registry=acrmckessononboarardingdev.azurecr.io --set global.imageTag=<short SHA> \
+#     --set global.registry=acrmckessononboarardingdev.azurecr.io --set-string global.imageTag=<short SHA> \
 #     --rollback-on-failure --timeout 10m
 #
 # Both services are internal-only (ClusterIP, no ingress). Nothing calls them yet: bff-internal has no setting for
-# the rule service, and the worker has WORKER_RULES off. The MCP server is reached from a developer's machine with
-# `kubectl port-forward svc/onboard-mcp 8005:8005` (its Host check allows localhost; the in-cluster name is added
-# below for other pods).
+# the rule service, and the worker has WORKER_RULES: mock (values-workflow-dev.yaml). The MCP server is reached from
+# a developer's machine with `kubectl port-forward svc/onboard-mcp 8005:8005` (its Host check allows localhost; the
+# in-cluster name is added below for other pods).
 
 global:
   environment: dev
@@ -41,12 +39,12 @@ keyVault:
   name: kv-mckesson-dev01
   tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
   # The chart's guard requires it with keyVault.enabled; nothing reads it here (bff-customer is off).
-  workloadIdentityClientId: REPLACE-ME # id-onboard-rules-dev
+  workloadIdentityClientId: 51092135-712d-4f32-b351-9525268b59eb # id-onboard-rules-dev
 
 services:
   onboard-rules:
     enabled: true
-    workloadIdentityClientId: REPLACE-ME # id-onboard-rules-dev
+    workloadIdentityClientId: 51092135-712d-4f32-b351-9525268b59eb # id-onboard-rules-dev
     config:
       LOG_FORMAT: json
       SERVICE_NAME: onboard-rules
@@ -55,7 +53,7 @@ services:
       - { objectName: dev-onboard-rules-tokens, envName: ONBOARD_RULES_TOKENS }
   onboard-mcp:
     enabled: true
-    workloadIdentityClientId: REPLACE-ME # id-onboard-mcp-dev
+    workloadIdentityClientId: 74e81767-8dcb-4baa-aa47-6ae5fa3d17f5 # id-onboard-mcp-dev
     config:
       LOG_FORMAT: json
       SERVICE_NAME: onboard-mcp

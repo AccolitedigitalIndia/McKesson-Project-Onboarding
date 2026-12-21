@@ -63,8 +63,16 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
         "email_conflict",
         "An internal user with that email already exists",
     ),
-    "auth_group_name_uk": (409, "name_conflict", "A role with that name already exists"),
-    "auth_permission_code_uk": (409, "code_conflict", "A permission with that code already exists"),
+    "auth_group_name_uk": (
+        409,
+        "name_conflict",
+        "A role with that name already exists (it may be deactivated: reactivate it instead)",
+    ),
+    "auth_permission_code_uk": (
+        409,
+        "code_conflict",
+        "A permission with that code already exists (it may be deactivated: reactivate it instead)",
+    ),
     "auth_group_permission_pair_uk": (
         409,
         "already_mapped",
@@ -79,7 +87,8 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
     "user_group_user_fk": (
         422,
         "not_staff",
-        "The user does not exist or is not internal staff; only staff hold roles",
+        "The user does not exist, or its type does not match the role's type "
+        "(staff hold internal roles, customer contacts external ones)",
     ),
     "user_group_membership_fk": (422, "not_a_member", "The user does not belong to that tenant"),
     "user_group_group_fk": (422, "role_not_found", "No such role"),

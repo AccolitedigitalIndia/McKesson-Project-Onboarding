@@ -22,7 +22,7 @@ from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 
 from app.errors import ApiError
-from app.repository.intake import CaseRef, Definition, IntakeRepository
+from app.repository.intake import CallerKind, CaseRef, Definition, IntakeRepository
 from app.schemas import EventIn
 
 log = get_logger(__name__)
@@ -38,11 +38,19 @@ class Context:
     case_uid: uuid.UUID | None = None
     tenant_uid: uuid.UUID | None = None
     created: bool = False  # this event created the onboarding
-    tenant_created: bool = False
-    user_created: bool = False
+    tenant_created: bool = False  # this try made it (a retry finds it: False)
+    user_created: bool = False  # this try made it (a retry finds it: False)
     values_recorded: int = 0
     identifiers_recorded: int = 0
     accounts_created: int = 0
+    # who posted the event: "system" (Salesforce, the executor's own re-run, a schedule),
+    # "super_tenant" (a person who sees every tenant) or "scoped_person" (a signed-in person whose
+    # scope is LIMITED, forwarded by a BFF): only the last may not link a contact to a tenant.
+    caller_kind: CallerKind = "system"
+
+    @property
+    def scoped_person(self) -> bool:
+        return self.caller_kind == "scoped_person"
 
     @property
     def case(self) -> CaseRef | None:

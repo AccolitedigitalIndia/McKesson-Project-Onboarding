@@ -94,7 +94,7 @@ async def evaluate_onboarding(
 ) -> None:
     started = time.perf_counter()
     repo = ViewRepository(session)
-    case = await repo.workflow(case_uid)
+    case = await repo.workflow_unscoped(case_uid)
     if case is None:
         raise LookupError("the onboarding does not exist")
     loaded = await repo.state(case_uid)

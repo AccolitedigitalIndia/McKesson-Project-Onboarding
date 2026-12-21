@@ -9,8 +9,9 @@ from datetime import UTC, datetime
 import httpx
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
+from app.config_client import current as current_catalog
 from app.repository.tasks import TaskRepository
-from app.task_types import AssignmentAlerts, TaskTypeRepository
+from app.task_types import AssignmentAlerts
 from itests.helpers import (  # noqa: F401  (fixtures)
     ALL_PERMISSIONS,
     build_client,
@@ -24,7 +25,6 @@ from itests.test_task_visibility import (
     CREDIT_LEAD,
     CREDIT_SPECIALIST,
     PEOPLE,
-    PORTAL_ADMIN,
     owning_tenant,
 )
 from testing.seed_defaults import seed_defaults
@@ -37,7 +37,7 @@ async def seeded(db: AsyncConnection) -> None:  # noqa: F811
 
 async def credit_task(db: AsyncConnection, case: str, title: str = "Credit review") -> str:  # noqa: F811
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
-        kind = await TaskTypeRepository(session).resolve("credit.specialist", title)
+        kind = await current_catalog().task_type_code("credit.specialist", title)
         uid = await TaskRepository(session).create(
             uuid.UUID(case),
             title,
@@ -71,19 +71,19 @@ async def test_a_new_task_gets_the_longest_matching_type_of_its_department(
 ) -> None:
     case = await begin(client, "008-type-1")
     await seeded(db)
-    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
-        repo = TaskTypeRepository(session)
-        assert await repo.resolve("credit.specialist", "Credit review") == "credit_review"
-        assert await repo.resolve("credit.specialist", "Review the W-9") == "credit_document_review"
-        assert await repo.resolve("mdm.specialist", "Review and create the SAP account") == (
+    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint"):
+        resolve = current_catalog().task_type_code
+        assert await resolve("credit.specialist", "Credit review") == "credit_review"
+        assert await resolve("credit.specialist", "Review the W-9") == "credit_document_review"
+        assert await resolve("mdm.specialist", "Review and create the SAP account") == (
             "mdm_account_review"
         )
-        assert await repo.resolve("mdm.specialist", "Lift refused: the HIN is missing") == (
+        assert await resolve("mdm.specialist", "Lift refused: the HIN is missing") == (
             "mdm_lift_refused"
         )
-        assert await repo.resolve("onboarding.specialist", "Credit review") is None
-        assert await repo.resolve("bd.sales_ae", "Credit review") is None
-        assert await repo.resolve("credit.specialist", "Something else") is None
+        assert await resolve("onboarding.specialist", "Credit review") is None
+        assert await resolve("bd.sales_ae", "Credit review") is None
+        assert await resolve("credit.specialist", "Something else") is None
     task = await credit_task(db, case)
     assert await one(db, f"SELECT task_type FROM runtime.task WHERE uid = '{task}'") == (
         "credit_review"
@@ -179,38 +179,6 @@ async def test_a_task_goes_back_to_the_lead_when_the_assignee_loses_the_role(
         f"DELETE FROM onboard.user_group WHERE user_uid = '{CREDIT_SPECIALIST}'"
     )
     assert (await sweep(db))[1] == 1
-
-
-async def test_the_configurator_lists_and_changes_task_types(
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    await seeded(db)
-    async with build_client(db, actor=PORTAL_ADMIN, also_permitted=PEOPLE) as admin:
-        listed = (await admin.get("/configurator/task-types")).json()
-        assert "credit_review" in {t["code"] for t in listed}
-        body = {
-            "name": "Credit review",
-            "department": "credit",
-            "match_title": "Credit review%",
-            "assign_within_minutes": 60,
-            "repeat_every_minutes": 120,
-            "business_hours_only": False,
-            "enabled": True,
-        }
-        put = await admin.put("/configurator/task-types/credit_review", json=body)
-        assert put.status_code == 200, put.text
-        assert put.json()["assign_within_minutes"] == 60
-        bad = await admin.put(
-            "/configurator/task-types/x_type", json={**body, "department": "onboarding"}
-        )
-        assert bad.status_code == 422
-        zero = await admin.put(
-            "/configurator/task-types/x_type", json={**body, "assign_within_minutes": 0}
-        )
-        assert zero.status_code == 422
-    assert await rows(
-        db, "SELECT action FROM config.config_change_log WHERE table_name = 'task_type'"
-    ) == [("update",)]
 
 
 async def test_a_task_given_by_round_robin_is_not_taken_back_by_the_sweep(

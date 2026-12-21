@@ -33,15 +33,34 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels import INBOX_CHANNEL
+from app.errors import MAX_OUTAGE_RETRY_SECONDS, OUTAGE_RETRY_SECONDS
 
 # An onboarding is due when it has an event the controller has not seen. Nothing here looks at
 # ``next_wake_up``: time does not make an onboarding due by itself (there is no poller). A
 # scheduled event is delivered as an event (runtime/scheduled.py), and that makes it due.
 # A finished onboarding (cancelled, complete) may still get an event: the controller reads it and
 # marks it processed.
-_DUE = """
+#
+# An event whose last failure was an OUTAGE of a service (``last_error`` ends in
+# "(outage N since ...)", written by ``inbox.record_outage``) waits before it is due again: 30 s,
+# doubling for each outage in a row, at most 10 minutes, counted from ``updated_at`` (the time of
+# that failure). There is no column for it: the note and ``updated_at`` are the back-off. An
+# onboarding is due if ANY of its new events is not waiting.
+# The back-off applies to ``claim_next`` (the scan) only. ``claim(case_uid)``, used by a trigger
+# that names the onboarding (a NOTIFY for a fresh event), ignores it on purpose: a fresh trigger
+# re-evaluates the events at once. Such a re-evaluation that fails by outage counts one more
+# deferral, so the one-hour give-up (``errors.OUTAGE_GIVE_UP_SECONDS``, measured in time, not in
+# counts) is unaffected, but the count (and so the wait) can grow faster than the schedule says.
+_OUTAGE_NOTE_SQL = r"' \(outage [0-9]+( since [^)]*)?\)$'"
+_OUTAGE_COUNT_SQL = r"' \(outage ([0-9]+)( since [^)]*)?\)$'"
+_DUE = rf"""
     EXISTS (SELECT 1 FROM runtime.event_inbox i
-            WHERE i.onboarding_case_uid = c.uid AND i.status = 'new')
+            WHERE i.onboarding_case_uid = c.uid AND i.status = 'new'
+              AND NOT (COALESCE(i.last_error ~ {_OUTAGE_NOTE_SQL}, false)
+                AND i.updated_at + make_interval(secs => LEAST(
+                      {OUTAGE_RETRY_SECONDS} * power(2, LEAST(GREATEST(CAST(
+                        substring(i.last_error from {_OUTAGE_COUNT_SQL}) AS integer) - 1, 0), 20)),
+                      {MAX_OUTAGE_RETRY_SECONDS})) > now()))
 """
 
 # The oldest event waiting, so a busy onboarding does not starve a quiet one.
@@ -58,6 +77,7 @@ class PendingEvent:
     received_at: datetime
     attempts: int
     envelope: dict[str, Any]
+    last_error: str | None = None  # the outage note of its last failure, if any
 
 
 async def claim_next(session: AsyncSession, exclude: Sequence[uuid.UUID] = ()) -> uuid.UUID | None:
@@ -102,12 +122,13 @@ async def pending_events(session: AsyncSession, case_uid: uuid.UUID) -> list[Pen
     """The onboarding's events the controller has not seen, oldest first. Call inside the lock."""
     rows = await session.execute(
         text(
-            "SELECT uid, event_type, received_at, attempts, payload FROM runtime.event_inbox "
+            "SELECT uid, event_type, received_at, attempts, payload, last_error "
+            "FROM runtime.event_inbox "
             "WHERE onboarding_case_uid = :u AND status = 'new' ORDER BY received_at, uid"
         ),
         {"u": case_uid},
     )
-    return [PendingEvent(r[0], r[1], r[2], r[3], r[4] or {}) for r in rows]
+    return [PendingEvent(r[0], r[1], r[2], r[3], r[4] or {}, r[5]) for r in rows]
 
 
 async def notify_pending(session: AsyncSession, case_uid: uuid.UUID) -> bool:

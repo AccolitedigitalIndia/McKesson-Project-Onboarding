@@ -31,3 +31,10 @@ def test_it_answers_by_itself_so_it_raises_no_task_and_is_a_mock() -> None:
 def test_it_needs_the_document_set() -> None:
     with pytest.raises(PermanentFailure, match="document_set"):
         default_adapters("simulated").create("intake.classify", {})
+
+
+async def test_the_two_team_set_of_flow_v2_2_goes_to_the_two_external_teams() -> None:
+    factory = default_adapters("simulated")
+    two = await factory.create("intake.classify", {"document_set": "two"}).call(CTX)
+    assert two.outcome == "classified"
+    assert set(two.data["groups"].values()) == {"Licensing and compliance", "Accounts payable"}

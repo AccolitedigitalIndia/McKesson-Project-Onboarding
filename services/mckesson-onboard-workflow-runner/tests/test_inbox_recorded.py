@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.testui.service import describe_prerequisite, describe_recorded
+from app.console.service import describe_prerequisite, describe_recorded
 
 LOOKUP_VALUES = {
     "action_type": "record_values",

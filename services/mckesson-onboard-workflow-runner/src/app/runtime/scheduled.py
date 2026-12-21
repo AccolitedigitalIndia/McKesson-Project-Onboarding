@@ -175,6 +175,7 @@ async def _raise(
         ),
         factory,
         commit=False,
+        caller_kind="system",
         description="Scheduled event arrived",
     )
 

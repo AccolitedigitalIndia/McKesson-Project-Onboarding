@@ -12,13 +12,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.deps import staff_permissions
-from app.permissions import ACT, VIEW
+from app.permissions import VIEW
 from itests.helpers import (  # noqa: F401  (fixtures)
-    TEST_ACTOR,
     build_client,
     db,
-    one,
-    rows,
 )
 
 STAFF_ROUTES = [
@@ -29,16 +26,7 @@ STAFF_ROUTES = [
     ("POST", f"/outbox/{uuid.uuid4()}/retry"),
     ("GET", f"/onboardings/{uuid.uuid4()}/milestones"),
     ("GET", f"/cases/{uuid.uuid4()}/view"),
-    ("GET", "/case-views"),
-    ("PUT", "/case-views/credit/draft"),
     ("POST", "/documents/upload"),
-    ("GET", "/configurator/workflows"),
-    ("POST", f"/configurator/versions/{uuid.uuid4()}/publish"),
-    ("GET", "/configurator/step2-settings"),
-    ("GET", "/configurator/step2-settings/history"),
-    ("PUT", "/configurator/step2-settings/timers"),
-    ("PUT", "/configurator/step2-settings/link-lifetime"),
-    ("PUT", "/configurator/step2-settings/sender"),
 ]
 
 
@@ -66,22 +54,13 @@ async def test_a_person_who_holds_no_permission_is_refused(
     assert response.json()["error"]["reference"] == response.headers["x-request-id"]
 
 
-async def test_a_reader_can_read_but_not_act_or_change_the_workflow(
+async def test_a_reader_can_read_but_not_act(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
     async with build_client(db, permissions=frozenset(VIEW[:1])) as reader:
         assert (await reader.get("/tasks")).status_code == 200
         assert (await reader.post(f"/tasks/{uuid.uuid4()}/approve", json={})).status_code == 403
         assert (await reader.post(f"/outbox/{uuid.uuid4()}/retry")).status_code == 403
-        assert (await reader.get("/configurator/workflows")).status_code == 403
-
-
-async def test_a_person_who_may_act_but_not_configure_cannot_publish(
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    async with build_client(db, permissions=frozenset(ACT)) as actor:
-        response = await actor.post(f"/configurator/versions/{uuid.uuid4()}/publish")
-    assert response.status_code == 403
 
 
 async def test_the_database_decides_when_the_permission_is_not_faked(
@@ -101,7 +80,7 @@ async def test_a_bad_actor_header_is_a_400_and_a_failing_lookup_is_never_an_allo
     async with build_client(db) as client:
         assert (await client.get("/tasks", headers={"X-Actor-Uid": "nobody"})).status_code == 400
 
-        async def broken(_session: object, _uid: uuid.UUID) -> frozenset[str]:
+        async def broken(_uid: uuid.UUID) -> frozenset[str]:
             raise ConnectionError("down")
 
         client._transport.app.state.permission_loader = broken  # type: ignore[attr-defined]
@@ -110,45 +89,26 @@ async def test_a_bad_actor_header_is_a_400_and_a_failing_lookup_is_never_an_allo
 
 async def test_the_local_runner_has_no_person_and_is_allowed_only_while_it_is_switched_on(
     db: AsyncConnection,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async with build_client(db, actor=None, test_ui_enabled=True) as runner:
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    async with build_client(db, actor=None, console_api_enabled=True) as runner:
         assert (await runner.get("/tasks")).status_code == 200
     async with build_client(db, actor=None) as other:
         assert (await other.get("/tasks")).status_code == 400
 
 
-async def test_a_draft_is_recorded_as_the_person_who_made_it_not_a_constant(
+@pytest.mark.parametrize("environment", ["dev", "qa", "", "prod"])
+async def test_a_call_with_no_person_is_refused_outside_a_local_machine(
     db: AsyncConnection,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
 ) -> None:
-    async with build_client(db) as client:
-        made = await client.post("/configurator/workflows/onboarding_v2/draft")
-        assert made.status_code == 200, made.text
-        version = made.json()["version_id"]
-    assert (
-        await one(
-            db, f"SELECT created_by::text FROM config.workflow_version WHERE uid = '{version}'"
-        )
-        == TEST_ACTOR
-    )
-    assert await rows(
-        db,
-        "SELECT DISTINCT created_by::text FROM config.workflow_step "
-        f"WHERE workflow_version_uid = '{version}'",
-    ) == [(TEST_ACTOR,)]
-
-
-async def test_a_person_cannot_approve_the_draft_they_made(
-    db: AsyncConnection,  # noqa: F811
-) -> None:
-    """Separation of duties now holds for real people: the database refuses the author's own
-    approval (before, the worker approved as a seeded second user)."""
-    async with build_client(db) as client:
-        version = (await client.post("/configurator/workflows/onboarding_v2/draft")).json()[
-            "version_id"
-        ]
-        refused = await client.post(f"/configurator/versions/{version}/approve")
-    assert refused.status_code == 409 and refused.json()["error"]["code"] == "approver_is_author"
-    assert (
-        await one(db, f"SELECT status FROM config.workflow_version WHERE uid = '{version}'")
-        == "draft"
-    )
+    """The console API is on in dev and QA, but a call that names nobody is not let through there:
+    it has no permission check at all, so it must not exist where real people work."""
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    async with build_client(db, actor=None, console_api_enabled=True) as runner:
+        for path in ("/tasks", "/cases", "/inbox"):
+            response = await runner.get(path)
+            assert response.status_code == 400
+            assert response.json()["error"]["code"] == "actor_required"

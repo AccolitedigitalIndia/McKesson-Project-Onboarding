@@ -60,6 +60,23 @@ az keyvault secret set --vault-name $kv -n dev-workflow-runner-token --value $k 
 az keyvault network-rule remove -n $kv --ip-address "$ip/32" -o none
 ```
 
+**The runner's key at the user-service.** The runner makes the customer tenant and its contact through the
+user-service (it no longer writes `onboard.*`), so it also needs `USER_SERVICE_URL` (in the values file) and its own
+key, `USER_SERVICE_TOKEN` (24+ characters; it refuses to start without them). Create the secret
+`dev-workflow-runner-user-service-token`, and add the same value to `dev-user-service-tokens` (the JSON the
+user-service reads) as the entry `"workflow-runner"`; deploy the NEW user-service image first and only then restart it so it reads the new
+key. **NOTE:** the `workflow-runner` and `configurator-service` entries were added to `dev-user-service-tokens` by hand
+and removed again on 2026-12-20, because the user-service image running in dev refuses unknown caller names (a restart
+would crash-loop it and take bff-customer and invitation-service with it). Add them back only after the new image is out,
+then restart user-service. Create the secret the same way as above (never in a file, never in git).
+
+**Its key at the configurator-service.** The runner reads the workflow definition and its catalogues (the `config`
+schema) through the configurator-service, so it also needs `CONFIGURATOR_SERVICE_URL` (in the values file) and its own
+key, `CONFIGURATOR_SERVICE_TOKEN` (24+ characters; it refuses to start without them). Create the secret
+`dev-workflow-runner-configurator-token` and add the same value to `dev-configurator-service-tokens` (JSON) as the entry
+`"workflow-runner"`. The configurator-service (`values-configurator-dev.yaml`, see
+`workflow-runner-environments.md`) is deployed together with the worker (the extra releases start in parallel); until it is up the worker answers 503 `config_unavailable`.
+
 ## 4. Images
 
 From a clean checkout of the commit you deploy; the tag is its short SHA. Two images: the worker, and `db-migrate`,
