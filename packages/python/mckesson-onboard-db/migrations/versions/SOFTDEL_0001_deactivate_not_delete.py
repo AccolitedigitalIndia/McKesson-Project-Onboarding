@@ -31,13 +31,13 @@ The revision id has the SOFTDEL prefix so it never collides with a revision of a
 another branch is merged first, point ``down_revision`` at that branch's head (a one-line change).
 
 Revision ID: SOFTDEL_0001
-Revises: WFR_0005
+Revises: PERM_0001
 """
 
 from alembic import op
 
 revision = "SOFTDEL_0001"
-down_revision = "WFR_0005"
+down_revision = "PERM_0001"
 branch_labels = None
 depends_on = None
 
