@@ -1,4 +1,4 @@
-"""Staff or customer: what the database says first, the staff-domain list only when it cannot say."""
+"""Staff or customer: the database decides first; the domain list only when it cannot say."""
 
 from __future__ import annotations
 
