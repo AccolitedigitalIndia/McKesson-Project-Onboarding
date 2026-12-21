@@ -1,7 +1,8 @@
 """MPL-1064 AC8: which dead letter tells the Team Lead. A failure for a reason other than a
 connection failure makes one Team Lead task; a connection failure, a failure the workflow models
-(its rules raise the Lead's task) and a failure of a closed case make none. Setup rows keep their
-own staff task. No database: the task repository and the case status are fakes."""
+(its rules raise the Lead's task), a failure of a closed case and a row whose sender owns the task
+keyed on it make none. Setup rows keep their own staff task. A replay closes only a task the
+executor made. No database: the task repository and the case status are fakes."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from app.executor import outbox
 from app.executor.base import OutboxItem, PermanentFailure, ValidationFailed, VendorFailure
 from app.executor.services import ExecutorServices
 from app.identity import IdentityUnavailable
+from app.invitation_client import InvitationServiceError
 
 
 def item(action_type: str = "call_adapter", operation: str | None = "npi.lookup") -> OutboxItem:
@@ -46,6 +48,11 @@ def item(action_type: str = "call_adapter", operation: str | None = "npi.lookup"
         TimeoutError(),  # the send ran past its timeout
         IdentityUnavailable("unreachable (ConnectError)"),  # an internal outage
         ConfigUnavailable("down"),
+        ServiceUnavailable("user-service", "status 429"),  # overloaded: not our setup
+        InvitationServiceError("timeout", retryable=True),
+        InvitationServiceError("unreachable", retryable=True),
+        InvitationServiceError("server_error", retryable=True, status_code=503),
+        InvitationServiceError("rate_limited", retryable=True, status_code=429),
     ],
 )
 def test_what_could_not_be_reached_is_a_connection_failure(exc: Exception) -> None:
@@ -61,6 +68,11 @@ def test_what_could_not_be_reached_is_a_connection_failure(exc: Exception) -> No
         VendorFailure(TIMEOUT_LABEL),  # a timeout of a call that may not be repeated: given up
         ApiError(409, "tenant_code_taken", "taken"),
         RuntimeError("a bug"),
+        # our token, permission or URL is wrong: a configuration failure
+        ServiceUnavailable("user-service", "status 401", misconfigured=True),
+        ServiceUnavailable("user-service", "status 403", misconfigured=True),
+        ServiceUnavailable("user-service", "status 404", misconfigured=True),
+        InvitationServiceError("bad_request", retryable=False, status_code=400),
     ],
 )
 def test_any_other_failure_is_not_a_connection_failure(exc: Exception) -> None:
@@ -95,13 +107,62 @@ def test_no_lead_task(
     )
 
 
-def test_a_failure_is_modelled_only_for_an_operation_whose_failure_the_workflow_answers() -> None:
+def test_a_row_whose_sender_owns_its_task_gets_no_lead_task_whatever_else() -> None:
+    assert (
+        outbox._why_no_lead_task(
+            connection_failure=False, modelled=False, case_closed=False, sender_task=True
+        )
+        == "sender_owns_task"
+    )
+
+
+# ------------------------------------------------------------------------ sender-owned tasks
+def services(*, manual: bool, live: tuple[str, ...] = ()) -> ExecutorServices:
     adapters = ExecutorServices().adapters
     adapters.register(NpiLookup, None)
-    services = ExecutorServices(adapters=adapters)
-    assert outbox._modelled(item(operation="npi.lookup"), services)
-    assert not outbox._modelled(item(operation="hibcc.request_hin"), services), "not registered"
-    assert not outbox._modelled(item("create_task", None), services)
+    adapters.manual = manual
+    adapters._live.update(live)
+    return ExecutorServices(adapters=adapters)
+
+
+@pytest.mark.parametrize(
+    ("row", "svc", "owned"),
+    [
+        (item("create_task", None), services(manual=False), True),  # always its own task
+        (item("invite_user", None), services(manual=True), True),  # a person's task
+        (item("invite_user", None), services(manual=False), False),
+        (item("call_adapter", "npi.lookup"), services(manual=True), True),
+        (item("call_adapter", "npi.lookup"), services(manual=True, live=("npi.lookup",)), False),
+        (item("call_adapter", "npi.lookup"), services(manual=False), False),
+        (item("send_notice", None), services(manual=True), False),
+        # the mode is not known: the rows that may own a task count as owning one
+        (item("create_task", None), None, True),
+        (item("invite_user", None), None, True),
+        (item("call_adapter", "npi.lookup"), None, True),
+        (item("send_notice", None), None, False),
+    ],
+)
+def test_which_sender_owns_the_task_keyed_on_its_row(
+    row: OutboxItem, svc: ExecutorServices | None, owned: bool
+) -> None:
+    assert outbox.sender_owns_task(row, svc) is owned
+
+
+@pytest.mark.parametrize(
+    ("row", "svc", "executors"),
+    [
+        (item("create_task", None), services(manual=False), False),  # the real workflow task
+        (item("call_adapter", "npi.lookup"), services(manual=True), False),  # a person's task
+        (item("call_adapter", "npi.lookup"), services(manual=False), True),  # the Lead's
+        (item("call_adapter", "onboard.create_user"), services(manual=True), True),  # setup
+        (item("call_adapter", "contact_email.check"), None, True),  # setup
+        (item("send_notice", None), None, True),
+    ],
+)
+def test_a_replay_closes_only_a_task_the_executor_made(
+    row: OutboxItem, svc: ExecutorServices | None, executors: bool
+) -> None:
+    assert outbox.executor_made_task(row, svc) is executors
 
 
 # ------------------------------------------------------------------------ _raise_staff_task
@@ -149,6 +210,7 @@ async def test_a_non_connection_failure_makes_one_task_for_the_team_lead(
     [
         ({"connection_failure": True}, False),
         ({"modelled": True}, False),
+        ({"sender_task": True}, False),
         ({}, True),
     ],
 )
@@ -180,3 +242,106 @@ async def test_a_setup_row_keeps_its_staff_task_even_for_a_connection_failure(
     assert raised
     [task] = made
     assert task["role"] == outbox.STAFF_ROLE == "onboarding.specialist"
+
+
+# ------------------------------------------------------------------------ _after_dead_letter
+class _Nested:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *exc: object) -> bool:
+        return False
+
+
+class _Session:
+    def begin_nested(self) -> _Nested:
+        return _Nested()
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_modelled_is_whether_a_new_failure_answer_went_in(
+    monkeypatch: pytest.MonkeyPatch, answered: bool
+) -> None:
+    """The answer is tried before the staff task. A refused or duplicate answer (False) falls
+    through to the executor's own Team Lead task; a new one (True) leaves it to the workflow."""
+    order: list[str] = []
+    seen: dict[str, Any] = {}
+
+    async def controller(session: Any, row: Any, error_type: str) -> None:
+        order.append("controller_event")
+
+    async def answer(session: Any, row: Any, svc: Any) -> bool:
+        order.append("failure_answer")
+        return answered
+
+    async def staff(session: Any, row: Any, error_type: str, **kwargs: Any) -> bool:
+        order.append("staff_task")
+        seen.update(kwargs)
+        return True
+
+    monkeypatch.setattr(outbox, "_tell_the_controller", controller)
+    monkeypatch.setattr(outbox, "_raise_failure_answer", answer)
+    monkeypatch.setattr(outbox, "_raise_staff_task", staff)
+    await outbox._after_dead_letter(
+        _Session(),  # type: ignore[arg-type]
+        item(),
+        "VendorFailure",
+        services=services(manual=False),
+        vendor_failure=True,
+    )
+    assert order == ["controller_event", "failure_answer", "staff_task"]
+    assert seen == {"connection_failure": False, "modelled": answered, "sender_task": False}
+
+
+async def test_a_create_task_row_is_told_its_sender_owns_the_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    async def nothing(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    async def staff(session: Any, row: Any, error_type: str, **kwargs: Any) -> bool:
+        seen.update(kwargs)
+        return False
+
+    monkeypatch.setattr(outbox, "_tell_the_controller", nothing)
+    monkeypatch.setattr(outbox, "_raise_staff_task", staff)
+    await outbox._after_dead_letter(
+        _Session(),  # type: ignore[arg-type]
+        item("create_task", None),
+        "RuntimeError",
+        services=services(manual=False),
+    )
+    assert seen["sender_task"] is True and seen["modelled"] is False
+
+
+# ------------------------------------------------------------------------ _tell_replay_succeeded
+@pytest.mark.parametrize(
+    ("row", "closes"),
+    [(item("create_task", None), False), (item("call_adapter", "npi.lookup"), True)],
+)
+async def test_a_replay_leaves_a_senders_task_open(
+    monkeypatch: pytest.MonkeyPatch, row: OutboxItem, closes: bool
+) -> None:
+    resolved: list[uuid.UUID] = []
+
+    class Tasks:
+        def __init__(self, session: Any) -> None:
+            pass
+
+        async def resolve_for_outbox(self, uid: uuid.UUID, note: str) -> int:
+            resolved.append(uid)
+            return 1
+
+    async def generations(session: Any, row: Any, kind: str) -> int:
+        return 1 if kind == "dead_letter" else 0
+
+    async def no_event(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(outbox, "TaskRepository", Tasks)
+    monkeypatch.setattr(outbox, "_generations", generations)
+    monkeypatch.setattr(outbox, "_raise_event", no_event)
+    await outbox._tell_replay_succeeded(None, row, services(manual=False))  # type: ignore[arg-type]
+    assert resolved == ([row.uid] if closes else [])

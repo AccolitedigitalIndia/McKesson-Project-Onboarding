@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 import structlog.testing
 from integration_core import RetryableError
+from mckesson_db.workflow_constants import ActionType
 
 from app.adapters.base import AdapterContext, AdapterResult
 from app.adapters.factory import default_adapters
@@ -24,8 +25,10 @@ from app.clients import ServiceClients
 from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
 from app.config_client import use as use_catalog
-from app.executor.factory import default_factory
+from app.executor.base import ActionSender, SendContext
+from app.executor.factory import SenderFactory, default_factory
 from app.executor.outbox import LEAD_ROLE, raise_missing_staff_tasks, scan_outbox
+from app.executor.senders.task import CreateTaskPayload
 from app.executor.services import ExecutorServices
 from app.identity import UserDirectory
 from app.identity import current as current_identity
@@ -35,7 +38,7 @@ from itests.conftest import World
 from itests.helpers import live_clients
 from itests.test_adapter_failure_answer import RefusedNpi, services_with
 from itests.test_adapters import events, lookup_row
-from itests.test_executor import queue_row, row, scalar
+from itests.test_executor import TASK_PAYLOAD, queue_row, row, scalar
 
 pytestmark = pytest.mark.usefixtures("clean", "services")
 
@@ -173,8 +176,13 @@ class UnreachableNpi(NpiLookup):
         raise RetryableError("unreachable", code="http_503")
 
 
-async def test_a_connection_failure_that_dead_letters_makes_no_lead_task(world: World) -> None:
-    """The last attempt of a call that could not reach its system: dead, and nobody is tasked."""
+async def test_the_executor_makes_no_generic_lead_task_for_a_connection_failure(
+    world: World,
+) -> None:
+    """The last attempt of a call that could not reach its system: dead, and the executor makes no
+    task of its own. NPI's failure is modelled by the workflow, so in a running case the step's
+    rules still give the Team Lead their Retry / Ignore task after the retries (ADR-0011, as
+    before this change); the world's case runs no controller here, so no task at all is seen."""
     case = await world.case()
     uid = await queue_row(
         world,
@@ -209,6 +217,66 @@ async def test_a_failure_of_a_closed_case_makes_no_lead_task(world: World) -> No
     _case, uid = await _dead_letter_npi_lookup(world, case)
     assert (await row(world, uid))["status"] == "dead_letter"
     assert await scalar(world, _tasks_of(case)) == 0
+
+
+async def _back_to_pending(world: World, uid: uuid.UUID) -> None:
+    """What ``POST /outbox/{id}/retry`` does: the row back to pending."""
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "UPDATE runtime.outbox_action SET status = 'pending', retry_count = 0, "
+            "last_error = NULL, next_attempt_at = now(), claimed_at = NULL, claimed_by = NULL "
+            f"WHERE uid = '{uid}'"
+        )
+
+
+async def test_a_second_modelled_failure_whose_answer_is_a_duplicate_tells_the_team_lead(
+    world: World,
+) -> None:
+    """After a replay the row fails again. Its failure answer has the same key as the first, so it
+    is dropped and the workflow raises nothing new: the executor's own Team Lead task is made."""
+    case = await world.case()
+    uid = await lookup_row(world, case, "npi.lookup", "1467949560")
+    await scan_outbox(world.sessions, default_factory(), services_with(RefusedNpi))
+    count = f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'"
+    assert await scalar(world, count) == 0, "the first answer went in: the workflow's task"
+    await _back_to_pending(world, uid)
+    result = await scan_outbox(world.sessions, default_factory(), services_with(RefusedNpi))
+    assert result.dead == 1
+    assert await scalar(world, _lead_tasks(uid)) == "open|"
+
+
+class FailsBeforeWriting(ActionSender):
+    """A ``create_task`` row whose send fails before it makes its task (a bug)."""
+
+    action_type = ActionType.CREATE_TASK
+    payload_model = CreateTaskPayload
+    payload: CreateTaskPayload
+
+    async def send(self, ctx: SendContext) -> None:
+        raise RuntimeError("a bug")
+
+
+async def test_a_replayed_create_task_row_makes_the_real_task_and_leaves_it_open(
+    world: World,
+) -> None:
+    """The row's sender keys its own task on the row (``outbox_action_uid`` is unique). A Team Lead
+    task on that key would make the replay find it, skip the real task, and close it: so a
+    dead-lettered ``create_task`` row gets no Team Lead task, and the replay's real task stays
+    open."""
+    case = await world.case()
+    uid = await queue_row(world, case, status="failed", retry_count=4)  # the seed allows 5
+    result = await scan_outbox(world.sessions, SenderFactory([FailsBeforeWriting]))
+    assert result.dead == 1
+    assert await scalar(world, _tasks_of(case)) == 0, "no Team Lead task on the sender's key"
+    await _back_to_pending(world, uid)
+    replayed = await scan_outbox(world.sessions, default_factory())
+    assert replayed.sent == 1
+    assert (await row(world, uid))["status"] == "done"
+    task = await scalar(
+        world,
+        f"SELECT title || '|' || status FROM runtime.task WHERE outbox_action_uid = '{uid}'",
+    )
+    assert task == f"{TASK_PAYLOAD['title']}|open"
 
 
 async def _replay(world: World, uid: uuid.UUID, inputs: dict[str, Any]) -> None:
