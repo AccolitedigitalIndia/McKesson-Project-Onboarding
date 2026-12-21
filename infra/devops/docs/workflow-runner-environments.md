@@ -295,7 +295,8 @@ Today there is one: `job-inactive-users` (the users with no sign-in for `INACTIV
   run the job from a service that already has `onboard` access.
 - **The flag.** `true` creates the Schedule (and updates it, keeping a pause made in the Temporal UI, each time the worker
   connects). `false`, **set on purpose**, deletes it. **Not set** leaves everything alone, so QA, prod and a developer's
-  runner never delete anything. The Schedule id has no environment in it: it relies on the namespace being one per
+  runner never delete anything (to remove a Schedule: set `false` once and roll out, then unset; from `true` straight to
+  unset the Schedule stays and its ticks fail with `JobsOff`). The Schedule id has no environment in it: it relies on the namespace being one per
   environment (`TEMPORAL_NAMESPACE`). Two runners in one namespace with different settings (a rolling deploy that flips the
   flag) can create and delete it in turn for the minutes the rollout takes, and a tick that lands on a runner where jobs are
   off fails with `JobsOff` and no run row. Both end when the rollout ends.

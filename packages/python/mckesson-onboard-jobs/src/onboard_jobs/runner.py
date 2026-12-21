@@ -190,11 +190,25 @@ async def run_job(
         return RunOutcome(run_uid, JobStatus.FAILED, error_type=error_type)
     # shielded: if the budget runs out or the worker stops during this last update, a run that
     # finished is still recorded as finished (the update goes on without us)
-    await asyncio.shield(
-        _finish(
-            factory, name, run_uid, status=JobStatus.SUCCEEDED, finished_at=clock(), result=result
+    try:
+        await asyncio.shield(
+            _finish(
+                factory,
+                name,
+                run_uid,
+                status=JobStatus.SUCCEEDED,
+                finished_at=clock(),
+                result=result,
+            )
         )
-    )
+    except asyncio.CancelledError:
+        # cancelled while closing a run that had finished: the update goes on and the row ends
+        # 'succeeded'; say so, because the caller sees a cancellation
+        log.warning(
+            "job_run_succeeded_late", job=name, run_id=str(run_uid), counts=dict(result),
+            duration_ms=_ms(started), outcome="ok_cancelled_late",
+        )  # fmt: skip
+        raise
     # the counts go under one key: a job's own key must never clash with a log field
     log.info(
         "job_run_succeeded",

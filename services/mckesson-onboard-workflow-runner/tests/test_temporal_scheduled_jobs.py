@@ -292,6 +292,32 @@ def test_only_a_flag_that_says_false_removes_the_schedule(monkeypatch: pytest.Mo
 
 
 @pytest.mark.usefixtures("runner_env")
+@pytest.mark.parametrize(
+    ("value", "enabled", "removes"),
+    [
+        (" TRUE ", True, False),
+        ("False", False, True),
+        (" false ", False, True),
+        ("0", False, False),  # not "false": nothing is removed (and a warning says why)
+        ("no", False, False),
+        ("yes", False, False),
+        ("", False, False),
+    ],
+)
+def test_the_flag_ignores_case_and_spaces_and_not_other_words(
+    monkeypatch: pytest.MonkeyPatch, value: str, enabled: bool, removes: bool
+) -> None:
+    monkeypatch.setenv("SCHEDULED_JOBS_ENABLED", value)
+
+    settings = get_settings()
+
+    assert (settings.scheduled_jobs_enabled, settings.scheduled_jobs_remove_when_off) == (
+        enabled,
+        removes,
+    )
+
+
+@pytest.mark.usefixtures("runner_env")
 def test_a_cron_that_is_not_five_fields_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SCHEDULED_JOBS_ENABLED", "true")
     monkeypatch.setenv("INACTIVE_USERS_CRON", "0 2 * *")

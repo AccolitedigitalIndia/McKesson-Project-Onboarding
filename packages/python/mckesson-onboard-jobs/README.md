@@ -96,7 +96,10 @@ The jobs run in the workflow runner's worker (ADR-0010, `infra/devops/docs/tempo
   02:00 UTC**, decided with the team) and `INACTIVE_USER_DAYS`. Needs the `JOBS_0001` migration.
   **`false`, set on purpose, is a real off switch**: the runner deletes the Schedule if it exists, and a tick that still
   reaches it fails with `JobsOff` (no run row). With the flag **not set** the runner touches no Schedule and sends nothing
-  to Temporal (QA, prod, a developer's runner). Turning it on again creates a new Schedule.
+  to Temporal (QA, prod, a developer's runner). Turning it on again creates a new Schedule. **To remove a Schedule that
+  exists, set `false` once and roll out, then unset it**: going from `true` straight to unset leaves the Schedule, and
+  every tick then fails with `JobsOff`. Anything other than `true`/`false` (`0`, `no`) counts as not set and logs
+  `scheduled_jobs_flag_unrecognised`.
 - **Overlap policy `SKIP`**: a tick that finds the job still running is dropped.
 - **One try per tick**: Temporal does not retry a failed job inside a tick. The failure is in `job_run` and in the
   Temporal UI (the workflow `job-inactive-users-<time>` fails); the next tick runs the job again (AC2).

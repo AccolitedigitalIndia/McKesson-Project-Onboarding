@@ -45,7 +45,8 @@ services:
       TEMPORAL_UI_URL: https://mck.dev-bounteous.com/temporal
       # Scheduled jobs (MPL-1172, packages/python/mckesson-onboard-jobs/README.md). Each time the runner's worker connects it
       # creates the Temporal Schedule "job-inactive-users", or updates it if the cron changed (a Schedule paused in the
-      # Temporal UI stays paused). "true" = create it, "false" (said on purpose) = delete it, not set = touch nothing. The
+      # Temporal UI stays paused). "true" = create it, "false" (said on purpose) = delete it, not set = touch nothing (to
+      # remove a Schedule: set "false" once, roll out, then remove the line; going from "true" to nothing leaves it). The
       # job lists the users with no sign-in for INACTIVE_USER_DAYS days into onboard.inactive_user_report_item (rows of
       # runs older than INACTIVE_REPORT_KEEP_DAYS, default 30, are deleted) and records each run in onboard.job_run; it
       # deactivates nobody. The cron is UTC, five fields; "0 2 * * *" runs it once a day at 02:00 UTC. Needs the JOBS_0001
