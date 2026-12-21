@@ -497,13 +497,11 @@ describe("the Outbox tab", () => {
     expect(container.textContent).toContain("queued again");
   });
 
-  it("shows all onboardings when the box is cleared", async () => {
+  it("is limited to the selected onboarding: it never asks for all of them", async () => {
     await render(<OutboxTab selectedId="o1" />);
-    await act(async () =>
-      (container.querySelector('input[type="checkbox"]') as HTMLInputElement).click(),
-    );
-    await quiet();
-    expect(calls.some((c) => c.url === `${CONSOLE}/outbox`)).toBe(true);
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(calls.some((c) => c.url === `${CONSOLE}/outbox`)).toBe(false);
+    expect(calls.some((c) => c.url.startsWith(`${CONSOLE}/outbox?onboarding_id=o1`))).toBe(true);
   });
 });
 

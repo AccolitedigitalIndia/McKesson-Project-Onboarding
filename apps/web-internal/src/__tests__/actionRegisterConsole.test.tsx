@@ -149,7 +149,12 @@ describe("the Action Register tab", () => {
     ];
     await render("o1");
 
-    expect(rows()[0]?.textContent).toContain("failed (timeout)");
+    expect(rows()[0]?.textContent).toContain("failed");
+    // the error is an icon that opens a popup with the text
+    const icon = rows()[0]?.querySelector('button[aria-label="Show the error"]') as HTMLElement;
+    expect(icon).not.toBeNull();
+    await act(async () => icon.click());
+    expect(document.body.textContent).toContain("timeout");
     const retries = [...container.querySelectorAll("button")].filter(
       (b) => b.textContent === "Retry",
     );
