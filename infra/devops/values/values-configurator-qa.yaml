@@ -1,0 +1,55 @@
+# The configurator-service (services/mckesson-onboard-configurator-service) on the QA cluster, namespace
+# bounteous-mack-onboard-qa. Non-secret values only. It owns the `config` schema; workflow-runner and bff-internal call it.
+#
+# STANDALONE and its OWN release, onboarding-configurator (an entry of EXTRA_RELEASES in environments/qa.conf), like
+# values-workflow-qa.yaml: it is not layered on the customer values, it switches the customer parts off, and it must never be
+# used with the `onboarding` release.
+#
+# BEFORE THIS RELEASE CAN START (the QA deploy refuses to run while the CLIENT_ID marker below is still there: delete the marker comment when you put the ID in):
+#   1. Terraform: apply `30-cluster` for QA (the `configurator-service` entry of infra/terraform/envs/qa/workloads.tfvars
+#      creates id-configurator-service-qa, its federated credential and its Key Vault role). Then put the identity's client ID
+#      (`terraform output workload_identity_client_ids`; not a secret) in the two places marked CLIENT_ID below.
+#   2. Key Vault kv-mckesson-onboard-qa, secrets (random values, never written in this repo): qa-configurator-service-tokens,
+#      qa-configurator-service-user-service-token, qa-workflow-runner-configurator-token, qa-staff-configurator-token.
+#      qa-database-url already exists (shared by every service).
+#   3. qa-user-service-tokens (JSON) gains the "configurator-service" and "workflow-runner" entries; restart user-service.
+# Full checklist: infra/devops/docs/workflow-runner-environments.md ("Doing it in QA").
+#
+# Internal-only (ClusterIP, no ingress). networkPolicy.enabled below limits who can reach it to bff-internal and
+# workflow-runner (needs a cluster whose network plugin enforces NetworkPolicy; otherwise the key is the only boundary).
+
+global:
+  environment: qa
+
+# This release owns only this service.
+bffCustomer: { enabled: false }
+webCustomer: { enabled: false }
+ingress: { enabled: false }
+
+keyVault:
+  enabled: true
+  name: kv-mckesson-onboard-qa
+  tenantId: 9d343c00-4814-47eb-abcd-e3a0761d628b
+  # The chart's guard requires it with keyVault.enabled; nothing reads it here (bff-customer is off).
+  workloadIdentityClientId: 00000000-0000-0000-0000-000000000000 # CLIENT_ID of id-configurator-service-qa
+
+# Pods of the other releases are matched by their app.kubernetes.io/name label.
+networkPolicy:
+  enabled: true
+
+services:
+  configurator-service:
+    enabled: true
+    allowIngressFrom: [bff-internal, workflow-runner]
+    workloadIdentityClientId: 00000000-0000-0000-0000-000000000000 # CLIENT_ID of id-configurator-service-qa
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: configurator-service
+      # Who may configure comes from user-service (configurator.access), asked on every call. Same namespace.
+      USER_SERVICE_URL: http://user-service:8003
+      # CONFIGURATOR_ALLOW_DEV_ACTOR is deliberately not set: the service refuses it unless ENVIRONMENT=local (dev is a
+      # deployed environment), and bff-internal always forwards the signed-in person in X-Actor-Uid.
+    secrets:
+      - { objectName: qa-database-url, envName: DATABASE_URL } # shared: same database
+      - { objectName: qa-configurator-service-tokens, envName: CONFIGURATOR_SERVICE_TOKENS }
+      - { objectName: qa-configurator-service-user-service-token, envName: USER_SERVICE_TOKEN }
