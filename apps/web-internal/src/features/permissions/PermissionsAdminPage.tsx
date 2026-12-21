@@ -271,9 +271,10 @@ function RolePermissions({
       ) : null}
       {role && carried.isError ? <Alert type="error">{messageFor(carried.error)}</Alert> : null}
       {role && carried.data ? (
-        // Keyed by role and by what the server holds: a role change or a reload starts afresh.
+        // Keyed by role only: a refetch that changes what the server holds neither drops the ticks nor
+        // the "saved" notice (dirty is worked out against the server list as it is now).
         <RoleEditor
-          key={`${role.uid}:${[...carriedUids].sort().join(",")}`}
+          key={role.uid}
           role={role}
           permissions={permissions}
           carriedUids={carriedUids}

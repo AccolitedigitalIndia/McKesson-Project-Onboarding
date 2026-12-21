@@ -81,11 +81,19 @@ describe("PermissionsAdminPage", () => {
   });
 
   it("saves exactly the ticked permissions for the chosen role", async () => {
+    let saved = false;
     const fetchMock = mount((url, init) => {
-      if (url === "/api/admin/access/auth-groups/r1/permissions" && init?.method === "PUT")
+      if (url === "/api/admin/access/auth-groups/r1/permissions" && init?.method === "PUT") {
+        saved = true;
         return json(200, { items: [] });
+      }
       if (url === "/api/admin/access/auth-groups/r1/permissions")
-        return json(200, { items: [{ uid: "m1", group_uid: "r1", permission_uid: "p1" }] });
+        return json(200, {
+          items: [
+            { uid: "m1", group_uid: "r1", permission_uid: "p1" },
+            ...(saved ? [{ uid: "m2", group_uid: "r1", permission_uid: "p2" }] : []),
+          ],
+        });
       if (url.startsWith("/api/admin/access/auth-permissions"))
         return json(200, { items: permissions, total: 3 });
       return json(200, { items: [role], total: 1 });
@@ -138,7 +146,7 @@ describe("PermissionsAdminPage", () => {
     expect((screen.getByRole("checkbox", { name: /old\.one/ }) as HTMLInputElement).checked).toBe(
       false,
     );
-    expect(screen.getByText(new RegExp(T.unsaved))).toBeTruthy();
+    expect(screen.getByText(new RegExp(T.unsaved.replace(".", "\\.")))).toBeTruthy();
   });
 
   it("does not let roles.manage be taken from the administrator role or switched off", async () => {
