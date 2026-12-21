@@ -212,4 +212,3 @@ async def test_owner_roundtrip(
     await bring_back_specialists(db)
     await answer_task(client, db, case, ASSIGN, "assign", owner_user_uid=OWNER)
     assert (await as_lead(db, case))["owner_user_uid"] == OWNER
-
