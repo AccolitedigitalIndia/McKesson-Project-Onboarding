@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import hmac
-import logging
 import uuid
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
+from mckesson_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.access_repository import AccessRepository
@@ -15,7 +15,7 @@ from app.errors import ApiError
 from app.repository import UserRepository
 from app.service import UserService
 
-logger = logging.getLogger("user_service")
+log = get_logger(__name__)
 
 
 def get_actor_uid(x_actor_uid: Annotated[uuid.UUID | None, Header()] = None) -> uuid.UUID | None:
@@ -63,7 +63,7 @@ def require_service_token(
     if not expected:
         # Never an allow: with no key configured nothing can prove it, so every call is refused.
         route = getattr(request.scope.get("route"), "path_format", None) or "unmatched"
-        logger.error("service_token_unconfigured route=%s", route)  # the setting, never a value
+        log.error("service_token_unconfigured", route=route)  # the setting, never a value
         raise ApiError(401, "unauthorized", "A valid service token is required")
     presented = (x_service_token or "").encode()
     caller: str | None = None
