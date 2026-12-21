@@ -1,0 +1,49 @@
+---
+name: reset-local-db
+description: Drop the local development database (mckesson_dev), recreate it, run the Alembic migrations to head and seed and publish the workflow. Use when the user says "reset local db", "reset the DB", "drop mckesson_dev", or before testing the Workflow Test Console from a clean state.
+tags:
+  - database
+  - local-dev
+---
+
+# Reset the local database
+
+Wipes the **local** development database and rebuilds it: terminate connections, `DROP DATABASE`, `CREATE DATABASE`,
+`alembic upgrade head`, then `scripts/dev_db.py seed` (the workflow is loaded and published). Every onboarding, task and
+user in it is lost.
+
+## Rules
+
+- **Local only.** The script refuses a host that is not this machine and a database whose name lacks `dev` or `local`.
+- **The password stays out of everything.** The URL is read from `DATABASE_URL`, else from the `DATABASE_URL` line of
+  `apps/mckesson-onboard-bff-internal/.env`, inside the script. Never print it, write it to a file or put it in an answer
+  (host, port and database name only). If neither exists, ask the user to set `DATABASE_URL` in the shell.
+- The user asked for the reset by invoking this skill, so no second confirmation is needed. Never point it at a shared database.
+- Stop only the processes you started. A running runner or service holds connections: the script terminates them, but tell
+  the user to stop the worker first (`services/mckesson-onboard-workflow-runner/scripts/dev-stop.ps1`) and restart it afterwards.
+
+## Run
+
+```bash
+cd services/mckesson-onboard-workflow-runner
+poetry run python ../../.claude/skills/reset-local-db/reset_local_db.py --yes
+```
+
+It prints `done: <host>:<port>/<db> is at head with the workflow seeded and published`. A failure in `alembic` or the
+seed stops it with the error; the database is then dropped and empty or half built: fix the cause and run it again.
+
+## What the local database does not have
+
+Locally `APPLY_WORKFLOW_RELEASES` is not true and `ENVIRONMENT` is not dev or QA, so the migrations log, and skip:
+
+- the workflow release revisions (`workflow_release_skipped ... APPLY_WORKFLOW_RELEASES_not_true`): the workflow comes from the seed instead;
+- the case-view templates (`case_views_seed_skipped`): department users get 404 `no_case_view` until they are seeded;
+- the password test users (`PWLOGIN_*`, dev and QA only): there are none, so sign in with the mock gateway
+  (`SIGNIN_GATEWAY=mock`, see `apps/mckesson-onboard-bff-internal/README.md`).
+
+To get the releases and case views locally, run the migration once with `APPLY_WORKFLOW_RELEASES=true` (the release needs an active `portal.admin`).
+
+## After the reset
+
+Start user-service (8003), configurator-service (8010), the runner (`dev-start.ps1`, 8004), bff-internal (8001) and web-internal (5174);
+the Workflow Test Console is at `/internal/admin/console`.
