@@ -101,6 +101,9 @@ Guards every case route shares (`tests/test_case_guards.py`):
 - **Checked again with the change.** The source checks a task's and a case's state again, under
   its lock, with every answer (`task_not_open`, `not_live`). A real source must do the same in
   its transaction.
+- **A case opens through a tab or a task.** A role opens the cases of its dashboard tabs. The
+  Team Lead and the function roles also open a case that has, or once had, a task for the role,
+  inside their tenants (the workflow runner's rule). An Onboarding Specialist and Sales do not.
 - **A release needs the open Sales review.** "Start onboarding" is the review task's answer, so
   a case with something before the review (a missing mandatory field, a failed lookup) or one
   cancelled at the review is refused (`review_not_open`, `not_live`). The review itself stays on
@@ -203,11 +206,13 @@ Answering needs one of the codes the runner's proxy asks for on an approve
   `case.release` in the runner too is open.
 - **The runner does not ask for `task.reassign` on the assign task either**; here it is needed,
   as for the dashboard's "Assign owner".
-- **The Team Lead's lookup-failure tasks are on cases before their release**, which no Team Lead
-  tab lists (`rules.visible_cases`), so the Team Lead cannot open them in the Command Center yet.
-- **MDM cannot open a case whose shell-account task is open.** MDM's queue lists a case only once
-  it is handed to MDM (`mdm.owner_id`), which is later than step 2, so the "Create the shell
-  account in SAP" task cannot be reached by MDM in the Command Center yet.
+- **A case reached through a task is not on the dashboard.** The Team Lead opens a case before
+  its release when it has, or once had, a task for them (a failed lookup), and a function role
+  one that has, or once had, a task for it (MDM's shell account), as the workflow runner's
+  visibility has it (`_through_a_task` in `routes/cases.py`). No dashboard tab lists those cases
+  yet, so they are reached by their address only. The runner also shows a department specialist
+  only the tasks assigned to them by the department's team lead; the Command Center has no such
+  assignment yet, so the task shows to anyone in the role.
 - **A case with no owner is read-only for a Specialist**, so the step 2 invitation tasks (48
   hours, failed call, 72 hours) cannot be answered until the Team Lead assigns an owner, though
   the engine raises them for the Specialist role at once.

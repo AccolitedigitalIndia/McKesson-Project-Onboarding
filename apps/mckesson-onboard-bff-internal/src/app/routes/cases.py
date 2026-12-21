@@ -11,7 +11,9 @@ POST /api/cases/{id}/release-review/config/{key}       Sales: change a preset on
 Access (MPL-351): the shared interceptor has already verified the staff member and
 `queue.view_own` (answering: one of the codes the workflow runner asks for on an
 approve). A case exists for a role only if it is in one of the tabs that role may see
-(`rules.visible_cases`, the same rule as the dashboard and its actions); anything else is a 404,
+(`rules.visible_cases`, the same rule as the dashboard and its actions) or, for the Team Lead and
+the function roles, if it has or once had a task for the role (`_through_a_task`, as the workflow
+runner's visibility has it); anything else is a 404,
 so a role cannot probe for other people's case ids. With no role named, the case opens in the
 first of the caller's roles that may see it (a link from a notification or an email names none).
 What the role then sees of the case is decided in `app.cases.detail` and of its tasks in
@@ -26,7 +28,7 @@ from dataclasses import dataclass
 from app.cases import CaseNotFoundError
 from app.cases.detail import build_case_detail, read_only, release_review
 from app.cases.records import CaseRecord, StaffRecord, TaskRecord
-from app.cases.rules import visible_cases
+from app.cases.rules import ROLE_FUNCTION, visible_cases
 from app.cases.source import CaseActionRefusedError, CaseSource
 from app.cases.tasks import (
     ANSWER_PERMISSIONS,
@@ -124,6 +126,8 @@ async def _open_case(
             no_record = exc  # no staff record in this role: try the next one
             continue
         case = visible_cases(candidate, cases, me, staff.permissions).get(case_id)
+        if case is None:
+            case = await _through_a_task(source, candidate, cases, case_id)
         if case is not None:
             return _Opened(role=candidate, me=me, case=case, cases=cases)
     if no_record is not None and len(roles) == 1:
@@ -137,6 +141,32 @@ async def _open_case(
         duration_ms=_ms(started),
     )
     raise HTTPException(status_code=404, detail="Case not found")
+
+
+# The roles that also reach a case through a task, as the workflow runner lets them
+# (`app/visibility.py` there): the Onboarding Team Lead, and the function roles (the runner's
+# departments), who may open a case that has, or once had, a task for them. An Onboarding
+# Specialist sees the cases they own and Sales their own cases: neither is widened.
+TASK_ACCESS_ROLES = frozenset({StaffRole.onboarding_team_lead, *ROLE_FUNCTION})
+
+
+async def _through_a_task(
+    source: CaseSource, role: StaffRole, cases: list[CaseRecord], case_id: str
+) -> CaseRecord | None:
+    """A case that is in none of the role's dashboard tabs but has, or once had, a task for the
+    role: the Team Lead's failed lookup on a case before its release, MDM's shell account on a
+    case not yet handed to MDM. `cases` is already the caller's tenant scope, so a case of
+    another tenant is not found here either."""
+    if role not in TASK_ACCESS_ROLES:
+        return None
+    case = next((c for c in cases if c.id == case_id), None)
+    if case is None:
+        return None
+    try:
+        tasks = await _tasks(source, case.id)
+    except CaseNotFoundError:
+        return None
+    return case if any(t.role == role.value for t in tasks) else None
 
 
 async def _tasks(source: CaseSource, case_id: str) -> list[TaskRecord]:

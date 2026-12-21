@@ -75,7 +75,9 @@ def test_a_function_role_opens_only_cases_ready_for_it() -> None:
     assert credit.get("/api/cases/c05").status_code == 404  # still with the customer
     mdm = client_for(MDM, MDM_ROLE)
     assert mdm.get("/api/cases/c06").status_code == 200
-    assert mdm.get("/api/cases/c05").status_code == 404
+    # Not handed to MDM yet, but it has MDM's step 2 task (the shell account): it opens.
+    assert mdm.get("/api/cases/c05").status_code == 200
+    assert mdm.get("/api/cases/c12").status_code == 404  # before its release: no task for MDM
 
 
 def test_a_role_the_caller_does_not_hold_is_refused() -> None:

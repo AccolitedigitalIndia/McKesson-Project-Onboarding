@@ -19,6 +19,7 @@ from app.routes.workflow import ACT_PERMISSIONS
 from mckesson_db.constants import SES_TENANT_UID
 from shared_api import CaseOutcome, StaffRole
 from testing.staff_client import (
+    CREDIT,
     LEAD,
     MCKESSON,
     MDM,
@@ -294,6 +295,71 @@ async def test_mdm_creates_the_shell_account(source: MockCaseSource) -> None:
     done = await source.answer_task("c01", "c01-S02-10", answer="created", actor_id="stf-mo")
     assert done.status == "done" and done.completed_by == "Mo MDM"
     assert not [t for t in await source.tasks("c01") if t.status == "open" and "S02-10" in t.id]
+
+
+# ── a case reached through a task (the workflow runner's visibility) ─────────────────────────
+
+
+def test_the_team_lead_opens_a_case_before_its_release_to_answer_a_failed_lookup() -> None:
+    """c14 waits for Sales' review, so it is in none of the Team Lead's tabs. Its NPI lookup
+    failed, and that task is the Team Lead's: the case opens for them, and the answer raises the
+    review for Sales."""
+    sales = client_for(SALES, SALES_ROLE)
+    values = {
+        k: "x"
+        for k in ("legal_name", "address", "primary_contact_email", "specialty", "location_count")
+    }
+    assert _answer(SALES, SALES_ROLE, "c14", "c14-S01-11", answer="corrected", values=values)
+    lead = client_for(LEAD, L)
+    queue = lead.get("/api/queue", params={"role": L.value}).json()
+    assert "c14" not in {c["id"] for c in queue["cases"]}
+    detail = lead.get("/api/cases/c14", params={"role": L.value})
+    assert detail.status_code == 200 and detail.json()["case"]["status"] == "ready_for_review"
+    assert _ids(_tasks(LEAD, L, "c14")["open"]) == ["c14-S01-22"]
+    assert _answer(LEAD, L, "c14", "c14-S01-22", answer="retry").status_code == 200
+    # Still theirs to read once answered (it once had their task), and Sales has the review.
+    assert lead.get("/api/cases/c14", params={"role": L.value}).status_code == 200
+    assert _ids(_tasks(SALES, SALES_ROLE, "c14")["open"]) == ["c14-S01-30"]
+    assert sales.get("/api/cases/c14").status_code == 200
+
+
+def test_the_team_lead_does_not_open_a_case_before_release_that_has_no_task_for_them() -> None:
+    # c12 waits for Sales' review and nothing failed: no task of the Team Lead's, so no case.
+    res = client_for(LEAD, L).get("/api/cases/c12", params={"role": L.value})
+    assert res.status_code == 404
+
+
+def test_mdm_opens_a_case_to_create_the_shell_account_before_it_is_handed_to_mdm() -> None:
+    mdm = client_for(MDM, MDM_ROLE)
+    queue = mdm.get("/api/queue", params={"role": MDM_ROLE.value}).json()
+    assert "c01" not in {c["id"] for c in queue["cases"]}
+    assert mdm.get("/api/cases/c01", params={"role": MDM_ROLE.value}).status_code == 200
+    body = _tasks(MDM, MDM_ROLE, "c01")
+    assert _ids(body["open"]) == ["c01-S02-10"] and body["open"][0]["canAnswer"] is True
+    assert _answer(MDM, MDM_ROLE, "c01", "c01-S02-10", answer="created").status_code == 200
+    assert _ids(_tasks(MDM, MDM_ROLE, "c01")["completed"]) == ["c01-S02-10"]
+
+
+def test_a_task_opens_a_case_only_for_the_team_lead_and_the_function_roles() -> None:
+    """An Onboarding Specialist sees the cases they own and Sales their own: a task for the role
+    on someone else's case does not open it. Credit has no task on c01."""
+    # c14 waits for Sales' review: its tasks are Sales' and the Team Lead's, none a Specialist's.
+    specialist = client_for(SPECIALIST, S)
+    assert specialist.get("/api/cases/c14", params={"role": S.value}).status_code == 404
+    credit = client_for(CREDIT, CREDIT_ROLE)
+    assert credit.get("/api/cases/c01", params={"role": CREDIT_ROLE.value}).status_code == 404
+
+
+@pytest.mark.parametrize("tenants", [(), (SES,)])
+def test_a_task_does_not_open_a_case_of_another_tenant(tenants: tuple) -> None:
+    mdm = client_for(MDM, MDM_ROLE, tenants=tenants)
+    assert mdm.get("/api/cases/c01", params={"role": MDM_ROLE.value}).status_code == 404
+    res = mdm.post(
+        "/api/cases/c01/tasks/c01-S02-10/answer",
+        params={"role": MDM_ROLE.value},
+        json={"answer": "created"},
+    )
+    assert res.status_code == 404
 
 
 # ── read-only ─────────────────────────────────────────────────────────────────────────────────
