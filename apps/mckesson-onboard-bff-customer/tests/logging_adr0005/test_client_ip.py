@@ -48,6 +48,27 @@ def test_behind_two_proxies_the_address_is_the_second_from_the_right() -> None:
     assert client_ip(headers, PEER, trusted_proxies=2) == "192.0.2.44"
 
 
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ("192.0.2.44:51234", "192.0.2.44"),
+        ("[2001:db8::1]:443", "2001:db8::1"),
+        ("[2001:db8::1]", "2001:db8::1"),
+        ("2001:db8::1", "2001:db8::1"),
+    ],
+)
+def test_a_port_or_brackets_on_the_proxys_entry_are_dropped(entry: str, expected: str) -> None:
+    # Azure Application Gateway writes "ip:port"; without this every client fell back to the
+    # proxy's own address and shared one rate-limit bucket.
+    headers = _headers(x_forwarded_for=f"198.51.100.9, {entry}")
+    assert client_ip(headers, PEER, trusted_proxies=1) == expected
+
+
+def test_an_entry_with_text_after_the_colon_still_falls_back_to_the_peer() -> None:
+    headers = _headers(x_forwarded_for="192.0.2.44:evil")
+    assert client_ip(headers, PEER, trusted_proxies=1) == "203.0.113.7"
+
+
 def test_a_header_shorter_than_the_proxy_count_falls_back_to_the_peer() -> None:
     headers = _headers(x_forwarded_for="198.51.100.9")
     assert client_ip(headers, PEER, trusted_proxies=2) == "203.0.113.7"
