@@ -345,10 +345,11 @@ async def run_missing_staff_tasks(
 
 
 async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
-    """Make the staff task of every dead-lettered setup row that has none (the user-service or the
-    configurator-service was down when the row dead-lettered, or the step failed). Returns how many
-    were made. Repeat-safe: a row with a task is not selected, and ``_raise_staff_task`` itself
-    makes none for a row that has one.
+    """Make the staff task of every dead-lettered row that has none (the user-service or the
+    configurator-service was down when the row dead-lettered, or the step failed): a setup row's
+    task for ``STAFF_ROLE``, any other row's for ``LEAD_ROLE`` (``_raise_staff_task`` chooses).
+    Returns how many were made. Repeat-safe: a row with a task is not selected, and
+    ``_raise_staff_task`` itself makes none for a row that has one.
 
     Two replicas may run it at once: the rows are locked (``FOR UPDATE SKIP LOCKED``) until the pass
     commits, so each row is worked by one replica and gets one task. A row whose task cannot be made
@@ -381,13 +382,12 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                     "action_type, payload, retry_count, idempotency_key, "
                     "extract(epoch FROM now() - created_at), last_error "
                     "FROM runtime.outbox_action o WHERE status = 'dead_letter' "
-                    "AND action_type = 'call_adapter' AND payload->>'operation' LIKE :prefix "
                     "AND NOT EXISTS "
                     "(SELECT 1 FROM runtime.task t WHERE t.outbox_action_uid = o.uid) "
                     "AND NOT (o.uid = ANY(CAST(:skip AS uuid[]))) "
                     "ORDER BY updated_at, uid LIMIT :n FOR UPDATE OF o SKIP LOCKED"
                 ),
-                {"prefix": f"{SETUP_OPERATION_PREFIX}%", "n": limit, "skip": skip},
+                {"n": limit, "skip": skip},
             )
         ).all()
         made = 0
@@ -415,7 +415,7 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                 if raised:
                     made += 1
                 else:
-                    # nothing was made (no such onboarding, not a setup row): same as a failure,
+                    # nothing was made (no such onboarding): same as a failure,
                     # the row goes to the back of the line so it cannot starve the ones behind it
                     not_made.append(item.uid)
                     backed_off.append(item.uid)
@@ -541,7 +541,7 @@ _STAFF_TASK_DEFAULT = (
     None,
 )
 _LEAD_TASK = (
-    "An outside call failed: {operation}",
+    "An action failed: {operation}",
     "Fix the cause, then replay the action (Retry in the Workflow Runner). "
     "The replay closes this task.",
     None,

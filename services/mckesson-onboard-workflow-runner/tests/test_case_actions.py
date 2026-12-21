@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import uuid
+from typing import Any
+
 import pytest
 from authz_core import declaration_of
+from structlog.testing import capture_logs
 
+from app.deps import Actor
+from app.errors import ApiError
+from app.routes import case_actions
 from app.routes.case_actions import _status_refusal, case_action, effective_status
 
 
@@ -51,3 +58,35 @@ def test_an_action_applies_only_to_its_statuses(
 def test_the_route_admits_only_the_staff_bff() -> None:
     declaration = declaration_of(case_action)
     assert declaration is not None and declaration.callers == ("bff-internal",)
+
+
+async def test_a_refused_task_answer_logs_who_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The approve_task pass-through logs the refusal with the user, as ``_refuse`` does."""
+    case_id, task_id, me = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    class _Result:
+        def scalar_one_or_none(self) -> uuid.UUID:
+            return case_id
+
+    class _Session:
+        async def execute(self, *args: Any, **kwargs: Any) -> _Result:
+            return _Result()
+
+    async def refused(**kwargs: Any) -> None:
+        raise ApiError(409, "task_closed", "The task is closed")
+
+    monkeypatch.setattr(case_actions, "approve_task", refused)
+    body = case_actions.CaseActionIn(action="answer_task", task_id=task_id, answer="ok")
+    with capture_logs() as logs, pytest.raises(ApiError):
+        await case_actions._answer_task(
+            case_id,
+            body,
+            object(),
+            _Session(),
+            object(),
+            Actor(uid=me),  # type: ignore[arg-type]
+        )
+    [line] = [x for x in logs if x["event"] == "case_action_refused"]
+    assert line["reason"] == "task_closed"
+    assert line["user_id"] == str(me)
+    assert line["task_id"] == str(task_id)

@@ -5,7 +5,9 @@ published template of their role: the header fields and the data fields it lists
 (mode ``department``). The Onboarding Team Lead, an administrator, a super-tenant member and the
 owner of the case get mode ``full``: the caller shows the whole case, and ``detail`` carries what
 Step 1 produced (``app.case_detail``: status reason, owner, released, readiness, HIN, a summary of
-each lookup, the notes of the tasks). A department view never has a ``detail``. 404: no such case,
+each lookup, the notes of the tasks). A department view never has a ``detail``; a full view whose
+detail cannot be built now (the configurator is down, the pinned snapshot is not valid) is still
+answered, with ``detail`` null (``case_detail_unavailable``). 404: no such case,
 one the caller may not open, or a role with no template.
 
 The templates (and their editing, ``/case-views`` on the staff API) are the configurator-service's:
@@ -25,16 +27,18 @@ from mckesson_logging import get_logger
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from workflow_engine.snapshot import SnapshotError
 
 from app.callers import BFF_INTERNAL
 from app.case_detail import CaseDetail, build_case_detail
+from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
 from app.permissions import VIEW
 from app.repository.case_views import CaseViewRepository
-from app.visibility import build_viewer, case_visible
+from app.visibility import Viewer, build_viewer, case_visible
 
 log = get_logger(__name__)
 router = APIRouter(tags=["case-views"])
@@ -49,6 +53,23 @@ class CaseViewOut(BaseModel):
     header: dict[str, Any]
     fields: list[dict[str, Any]] = []
     detail: CaseDetail | None = None  # full mode only
+
+
+async def detail_or_none(
+    session: AsyncSession, case_id: uuid.UUID, viewer: Viewer
+) -> CaseDetail | None:
+    """The case's detail, or None when it cannot be built now: the rest of the full view is still
+    shown. Only the known "not now" failures are absorbed; anything else stays an error."""
+    try:
+        return await build_case_detail(session, case_id, viewer)
+    except (ConfigUnavailable, SnapshotError) as exc:
+        error_type = type(exc).__name__
+    except ApiError as exc:
+        if exc.code != "snapshot_invalid":
+            raise
+        error_type = exc.code
+    log.warning("case_detail_unavailable", case_id=str(case_id), error_type=error_type)
+    return None
 
 
 # what a role with no template of its own sees of a case (no progress, no data fields)
@@ -84,7 +105,7 @@ async def case_view(
     if viewer.full or (viewer.uid is not None and owner == viewer.uid):
         header = await repo.header(case_id, None)
         shown = {k: v for k, v in header.items() if k != "own_progress"}
-        detail = await build_case_detail(session, case_id)
+        detail = await detail_or_none(session, case_id, viewer)
         log.info(
             "case_view_read",
             case_id=str(case_id),

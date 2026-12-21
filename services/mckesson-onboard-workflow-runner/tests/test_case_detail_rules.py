@@ -6,17 +6,21 @@ import json
 import uuid
 
 import pytest
+from mckesson_db.access import tenant_scope
 
 from app.case_detail import (
+    SYSTEM_LABELS,
     CaseDetail,
     conflicting_fields,
     lookup_summary,
     missing_fields,
+    notes_query,
     pick_hin,
     readiness,
     safe_by,
 )
 from app.repository.identifiers import IdentifierRow
+from app.visibility import Viewer
 
 MANDATORY = {
     "all": [
@@ -146,3 +150,26 @@ def test_the_detail_has_the_fields_of_the_interface() -> None:
         "lookups",
         "notes",
     }
+
+
+_CASE = uuid.UUID("0b6f2a4e-8c1d-4f3a-9e7b-2d5c6a1f0e34")
+_ME = uuid.UUID("00000000-0000-0000-0002-000000000101")
+
+
+def test_the_notes_leave_out_what_the_runner_closed_itself() -> None:
+    """A replay's resolution (completed_by 'system') and the engine's own completions are not a
+    person's note."""
+    lead = Viewer(uid=_ME, roles=frozenset({"onboarding.team_lead"}), scope=tenant_scope([]))
+    sql, params = notes_query(_CASE, lead)
+    assert "t.completed_by <> ALL(CAST(:system AS text[]))" in sql
+    assert set(params["system"]) == SYSTEM_LABELS >= {"system", "workflow engine"}
+    assert params["c"] == _CASE
+
+
+def test_the_notes_are_only_of_tasks_the_viewer_may_see() -> None:
+    owner = Viewer(uid=_ME, roles=frozenset({"onboarding.specialist"}), scope=tenant_scope([]))
+    sql, params = notes_query(_CASE, owner)
+    assert "c.owner_user_uid = :me" in sql and "t.for_user_uid = :me" in sql
+    assert params["me"] == _ME
+    nobody = Viewer(uid=None, roles=frozenset(), scope=tenant_scope([]))
+    assert "AND FALSE" in notes_query(_CASE, nobody)[0]

@@ -1,5 +1,6 @@
 """``raise_missing_staff_tasks``: a row that gets no task goes to the back of the line, whether the
-task failed (an error) or was simply not made (no such onboarding, not a setup row). No database:
+task failed (an error) or was simply not made (no such onboarding). Every dead-lettered row is
+swept, not only setup rows. No database:
 the session and ``_raise_staff_task`` are fakes."""
 
 from __future__ import annotations
@@ -171,3 +172,34 @@ async def test_a_failed_commit_backs_nothing_off(monkeypatch: pytest.MonkeyPatch
         await outbox.raise_missing_staff_tasks(sessions_of(session))  # type: ignore[arg-type]
 
     assert outbox._sweep_tried == {}
+
+
+async def test_the_sweep_takes_every_dead_letter_without_a_task_not_only_setup_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed immediate Team Lead task (an outside call, a notice, a task) is repaired too: the
+    SELECT does not narrow to setup operations, and each row reaches ``_raise_staff_task``."""
+    seen: list[str] = []
+    selects: list[str] = []
+
+    class Recording(FakeSession):
+        async def execute(self, statement: Any, params: dict[str, Any] | None = None) -> Any:
+            if str(statement).lstrip().upper().startswith("SELECT"):
+                selects.append(" ".join(str(statement).split()))
+            return await super().execute(statement, params)
+
+    async def fake_raise(session: Any, item: Any, error_type: str) -> bool:
+        seen.append(item.action_type)
+        return True
+
+    monkeypatch.setattr(outbox, "_raise_staff_task", fake_raise)
+    monkeypatch.setattr(outbox, "_sweep_tried", {})
+    notice = (uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), None, "send_notice", {}, 3, "k", 5.0, "X")
+    session = Recording([row(uuid.uuid4()), notice])
+
+    assert await outbox.raise_missing_staff_tasks(sessions_of(session)) == 2  # type: ignore[arg-type]
+    assert seen == ["call_adapter", "send_notice"]
+    [select] = selects
+    assert "status = 'dead_letter'" in select
+    assert "action_type" not in select.split("FROM runtime.outbox_action o", 1)[1]
+    assert "operation" not in select

@@ -88,6 +88,10 @@ class CaseActionOut(BaseModel):
     accepted: bool
 
 
+def _user_id(person: Actor | None) -> str | None:
+    return str(person.uid) if person is not None and person.uid is not None else None
+
+
 def _refuse(
     status_code: int, code: str, message: str, action: str, case_id: uuid.UUID, person: Actor | None
 ) -> ApiError:
@@ -96,7 +100,7 @@ def _refuse(
         reason=code,
         action=action,
         case_id=str(case_id),
-        user_id=str(person.uid) if person is not None and person.uid is not None else None,
+        user_id=_user_id(person),
     )
     return ApiError(status_code, code, message)
 
@@ -186,7 +190,7 @@ async def case_action(
         "case_action_accepted",
         action=action,
         case_id=str(case_id),
-        user_id=str(person.uid) if person is not None and person.uid is not None else None,
+        user_id=_user_id(person),
         duration_ms=round((time.perf_counter() - started) * 1000),
     )
     return CaseActionOut(case_id=case_id, action=action, accepted=True)
@@ -282,5 +286,6 @@ async def _answer_task(
             action=action,
             case_id=str(case_id),
             task_id=str(body.task_id),
+            user_id=_user_id(person),
         )
         raise

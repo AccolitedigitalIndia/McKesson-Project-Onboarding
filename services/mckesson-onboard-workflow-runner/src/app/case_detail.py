@@ -8,7 +8,10 @@ every read.
 What it never carries: a lookup result's values (only, per source, whether it answered, did not
 answer in time, or knew the customer, and the NAMES of the fields it disagrees on), and any value
 of a data field (only the NAMES of the mandatory fields with no value). A task's ``completed_by``
-is shown only when it is a user uid or a system label, never free text a caller typed.
+is shown only when it is a user uid or a system label, never free text a caller typed. The notes
+are the people's: a task the runner closed itself (``SYSTEM_LABELS``, for example a dead-lettered
+action resolved by its replay) is left out, and so is a task the viewer may not see
+(``visibility.task_condition``).
 
 The rules are pure functions (``readiness``, ``lookup_summary``, ``conflicting_fields``,
 ``missing_fields``, ``pick_hin``, ``safe_by``) so they are tested without a database.
@@ -35,6 +38,7 @@ from workflow_engine.steps import derive_steps
 from app.errors import ApiError
 from app.repository.identifiers import IdentifierRow, TenantIdRepository
 from app.repository.view import ViewRepository
+from app.visibility import Viewer, task_condition
 
 log = get_logger(__name__)
 
@@ -223,15 +227,24 @@ async def _status_reason(
     return (row[2] if row[1] else None), row[0]
 
 
-async def _notes(session: AsyncSession, case_uid: uuid.UUID) -> list[OverrideNote]:
-    found = await session.execute(
-        text(
-            "SELECT uid, title, outcome, completion_note, completed_by, completed_at "
-            "FROM runtime.task WHERE onboarding_case_uid = :c AND completion_note IS NOT NULL "
-            "ORDER BY completed_at DESC NULLS LAST, created_at DESC, uid"
-        ),
-        {"c": case_uid},
+def notes_query(case_uid: uuid.UUID, viewer: Viewer) -> tuple[str, dict[str, Any]]:
+    """The SQL of the notes: the tasks of the case with a completion note, completed by a person
+    (not by the runner, ``SYSTEM_LABELS``), that the viewer may see."""
+    role_sql, role_params = task_condition(viewer)
+    sql = (
+        "SELECT t.uid, t.title, t.outcome, t.completion_note, t.completed_by, t.completed_at "
+        "FROM runtime.task t JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
+        "WHERE t.onboarding_case_uid = :c AND t.completion_note IS NOT NULL "
+        "AND (t.completed_by IS NULL OR t.completed_by <> ALL(CAST(:system AS text[]))) "
+        f"AND {role_sql} "
+        "ORDER BY t.completed_at DESC NULLS LAST, t.created_at DESC, t.uid"
     )
+    return sql, {"c": case_uid, "system": sorted(SYSTEM_LABELS), **role_params}
+
+
+async def _notes(session: AsyncSession, case_uid: uuid.UUID, viewer: Viewer) -> list[OverrideNote]:
+    sql, params = notes_query(case_uid, viewer)
+    found = await session.execute(text(sql), params)
     return [
         OverrideNote(task_id=r[0], title=r[1], outcome=r[2], note=r[3], by=safe_by(r[4]), at=r[5])
         for r in found
@@ -252,7 +265,9 @@ async def _latest_missing_line(session: AsyncSession, case_uid: uuid.UUID) -> di
     return context if isinstance(context, dict) else {}
 
 
-async def build_case_detail(session: AsyncSession, case_uid: uuid.UUID) -> CaseDetail:
+async def build_case_detail(
+    session: AsyncSession, case_uid: uuid.UUID, viewer: Viewer
+) -> CaseDetail:
     """The detail of a case the caller may open (the route has checked it)."""
     started = time.perf_counter()
     status, owner, tenant_uid = (
@@ -282,7 +297,7 @@ async def build_case_detail(session: AsyncSession, case_uid: uuid.UUID) -> CaseD
         context = await _latest_missing_line(session, case_uid)
     results = [values.get(f"{s}_result") for s in SOURCES]
     reason, note = await _status_reason(session, case_uid, status)
-    notes = await _notes(session, case_uid)
+    notes = await _notes(session, case_uid, viewer)
     detail = CaseDetail(
         status=status,
         status_reason=reason,

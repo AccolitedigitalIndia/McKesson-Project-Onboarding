@@ -1,4 +1,5 @@
-"""When an action of S01 (``onboard.*``) is dead-lettered, staff get a task.
+"""When an action of S01 (``onboard.*``) is dead-lettered, staff get a task; any other dead letter
+makes a task for the Onboarding Team Lead.
 
 Committed rows, so these use the ``world`` of ``conftest`` like ``test_executor``.
 """
@@ -144,7 +145,7 @@ async def test_a_dead_letter_of_an_outside_call_makes_a_task_for_the_team_lead(
     assert task is not None
     assert task.onboarding_case_uid == case
     assert task.for_role == LEAD_ROLE == "onboarding.team_lead"
-    assert task.title.startswith("An outside call failed")
+    assert task.title == "An action failed: npi.lookup"
     assert task.status == "open"
     assert task.context["What failed"] == "npi.lookup"
     count = await scalar(
@@ -289,6 +290,22 @@ async def test_the_sweep_makes_the_missing_task_of_a_dead_lettered_setup_row(wor
         world, f"SELECT context::text FROM runtime.task WHERE outbox_action_uid = '{uid}'"
     )
     assert "Attempts" in context and "onboard.create_user" in context
+
+
+async def test_the_sweep_makes_the_missing_lead_task_of_any_dead_lettered_row(
+    world: World,
+) -> None:
+    """Not only setup rows: a dead letter whose Team Lead task was not made at once (the step
+    failed) gets it from the sweep, for the Team Lead."""
+    _case, uid = await _dead_letter_npi_lookup(world)
+    await _delete_task(world, uid)
+    assert await raise_missing_staff_tasks(world.sessions) == 1
+    async with world.sessions() as session:
+        task = await TaskRepository(session).for_outbox(uid)
+    assert task is not None
+    assert task.for_role == LEAD_ROLE
+    assert task.title == "An action failed: npi.lookup"
+    assert await raise_missing_staff_tasks(world.sessions) == 0  # repeat-safe
 
 
 async def test_an_error_that_is_not_an_outage_still_records_the_dead_letter(
