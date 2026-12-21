@@ -237,7 +237,13 @@ retry loads only version 4 (its release folder is self-contained).
 
 ## QA today
 
-QA has the full stack in code (`environments/qa.conf`): `onboarding-configurator` (`values-configurator-qa.yaml`),
+**The stack is held back in QA.** `qa.conf` and `values-staff-qa.yaml` are as before #131 (staff and rules only), because
+a QA deploy with the stack failed in Prepare (no configurator identity yet) and the staff pods would fail on the missing Key Vault
+secrets. The values files below are kept. When steps 1 to 4 are done, restore the entries in one pull request: add the four releases and
+the `TEMPORAL_*` settings to `qa.conf` and the `/wfr`, `/temporal`, `WF_RUNNER_UI`, runner and configurator settings to
+`values-staff-qa.yaml` (see #131 for the exact lines).
+
+The QA files describe this target (`environments/qa.conf`): `onboarding-configurator` (`values-configurator-qa.yaml`),
 `onboarding-workflow` (`values-workflow-qa.yaml` + `values-workflow-temporal-qa.yaml`), `onboarding-staff` and
 `onboarding-rules`, and a Temporal server in namespace `onboard-qa` (`TEMPORAL_*` in `qa.conf`, `values-temporal-server-qa.yaml`).
 `values-staff-qa.yaml` routes `/wfr` and `/temporal` and sets `WF_RUNNER_UI`, `WORKFLOW_RUNNER_URL/TOKEN` and
