@@ -74,7 +74,13 @@ export function ActionRegisterTab({
                   a.step ?? "",
                   a.action_type,
                   <span key="what">
-                    <b>{a.what ?? ""}</b> <MockTag why={a.mock} />
+                    <span
+                      className="inline-block max-w-sm truncate align-bottom text-xs"
+                      title={a.what ?? ""}
+                    >
+                      {a.what ?? ""}
+                    </span>{" "}
+                    <MockTag why={a.mock} />
                   </span>,
                   <span
                     key="description"

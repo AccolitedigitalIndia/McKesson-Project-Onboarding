@@ -105,7 +105,13 @@ export function OutboxTab({ selectedId }: { selectedId: string }) {
               a.step ?? "",
               a.action_type,
               <span key="w">
-                <b>{a.what ?? ""}</b> {a.mock ? <Tag title={a.mock}>mock</Tag> : null}
+                <span
+                  className="inline-block max-w-sm truncate align-bottom text-xs"
+                  title={a.what ?? ""}
+                >
+                  {a.what ?? ""}
+                </span>{" "}
+                {a.mock ? <Tag title={a.mock}>mock</Tag> : null}
               </span>,
               a.goes_to ?? "",
               a.status,
