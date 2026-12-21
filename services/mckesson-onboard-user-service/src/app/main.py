@@ -18,7 +18,7 @@ from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.errors import register_error_handlers
 from app.guard import build_interceptor
-from app.routes import access, users
+from app.routes import access, tenants, users
 
 VERSION = "0.1.0"
 
@@ -63,6 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # before any route, because a router copies the app's dependencies when a route is added.
     app.router.dependencies.append(Depends(build_interceptor(app, resolved)))
     app.include_router(users.router)
+    app.include_router(tenants.router)
     for router in access.routers:
         app.include_router(router)
 

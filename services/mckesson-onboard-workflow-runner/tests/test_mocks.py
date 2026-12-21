@@ -1,4 +1,4 @@
-"""Which actions involve a mock, for the Workflow Runner to highlight."""
+"""Which actions involve a mock, for the Workflow Test Console to highlight."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from workflow_engine.snapshot.models import Action
 
 from app.adapters.factory import default_adapters
 from app.adapters.onboarding import ENTITY_OPERATIONS
-from app.mocks import SENDER_MOCKS, STAND_IN_TASKS, mock_reason, step_mocks
+from app.mocks import SENDER_MOCKS, STAND_IN_TASKS, mock_reason, set_live, step_mocks
 
 SEED = Path(__file__).resolve().parents[1] / "itests" / "db" / "v2" / "100_workflow_v2.sql"
 
@@ -29,6 +29,7 @@ SEED = Path(__file__).resolve().parents[1] / "itests" / "db" / "v2" / "100_workf
         "salesforce.complete_account",
         "docusign.send_prefilled_form",
         "docusign.send_declarations",
+        "docusign.check_signature",
     ],
 )
 def test_a_simulated_adapter_operation_is_a_mock(key: str) -> None:
@@ -38,6 +39,16 @@ def test_a_simulated_adapter_operation_is_a_mock(key: str) -> None:
 def test_the_operations_that_write_real_records_are_not_mocks() -> None:
     for operation in ENTITY_OPERATIONS:
         assert mock_reason("call_adapter", operation.key) is None, operation.key
+
+
+def test_an_operation_the_app_calls_for_real_is_not_a_mock() -> None:
+    assert mock_reason("call_adapter", "npi.lookup") is not None
+    set_live(frozenset({"npi.lookup"}))
+    try:
+        assert mock_reason("call_adapter", "npi.lookup") is None
+        assert mock_reason("call_adapter", "hibcc.lookup") is not None, "only the live one"
+    finally:
+        set_live(frozenset())
 
 
 def test_an_operation_with_no_adapter_yet_is_said_to_have_none() -> None:

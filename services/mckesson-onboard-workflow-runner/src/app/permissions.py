@@ -7,9 +7,9 @@ from __future__ import annotations
 VIEW = ("queue.view_own", "queue.view_team", "case.view_cross_team")
 ACT = ("document.review", "signoff.business_unit", "task.reassign", "validation.override")
 RETRY = ("task.reassign", "validation.override")
-# The workflow definition is shared by every tenant: draft, edit, approve and publish.
-CONFIGURATOR = ("configurator.access",)
-# The Runner (events, clock, configurator, ...): a development and demo tool, for administrators
+# The Runner (events, clock, ...): a development and demo tool, for administrators
 # and for the system.wf_runner role. WFRUNNER_0001 creates that permission in dev and QA only.
 # The staff API lists the same two codes (RUNNER_PERMISSIONS, routes/wf_runner.py): keep equal.
 RUNNER = ("roles.manage", "wf_runner.access")
+# Edit and publish the department case views: the administrator's permission (as for the Runner).
+CASE_VIEW_MANAGE = ("roles.manage",)

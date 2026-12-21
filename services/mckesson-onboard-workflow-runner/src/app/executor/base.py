@@ -50,6 +50,21 @@ class ValidationFailed(PermanentFailure):
         super().__init__(self.label)
 
 
+class VendorFailure(PermanentFailure):
+    """An outside system cannot do what was asked, and asking again cannot change that (it refused
+    the request, rejected our credentials, answered in a shape we cannot read, or may already have
+    acted on a call that must not be repeated).
+
+    Unlike a ``PermanentFailure`` for a mistake in our own configuration, the onboarding is told:
+    a lookup answers ``error`` (see ``outbox._raise_failure_answer``). ``label`` is the class of the
+    integration error and its short code (``PermanentError: http_400``), never a value.
+    """
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+        super().__init__(label)
+
+
 @dataclass(frozen=True)
 class OutboxItem:
     """A claimed outbox row."""
@@ -62,6 +77,9 @@ class OutboxItem:
     payload: dict[str, Any]
     retry_count: int
     idempotency_key: str
+    # how long the row has existed, and the outage note of its last deferral (see ``_defer``)
+    age_seconds: float = 0.0
+    last_error: str | None = None
 
 
 @dataclass

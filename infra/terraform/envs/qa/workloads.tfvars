@@ -31,10 +31,25 @@ workloads = {
     key_vault       = "secrets_user"
   }
 
-  # The workflow runner: its own Helm release (onboarding-workflow). Reads the database URL and its token map.
+  # The workflow runner: its own Helm release (onboarding-workflow). Reads the database URL, its token map and its keys at the user-service and the configurator-service (secret values are set by hand).
   workflow-runner = {
     namespace       = "bounteous-mack-onboard-qa"
     service_account = "workflow-runner"
+    key_vault       = "secrets_user"
+
+    # Writes the archive of third-party API calls (INTEGRATION_AUDIT_*, ADR-0011 D8). The container is created
+    # in data.tfvars (storage_archive.containers).
+    storage_containers = {
+      "3-party-api-logs" = "blob_contributor"
+    }
+  }
+
+  # The configurator-service: owns the `config` schema; its own Helm release (onboarding-configurator). Reads the database URL, its
+  # token map and its key at the user-service (secret values are set by hand).
+  # Expected: the QA identity does not exist yet; it is created by the next apply of 30-cluster (nothing to import).
+  configurator-service = {
+    namespace       = "bounteous-mack-onboard-qa"
+    service_account = "configurator-service"
     key_vault       = "secrets_user"
   }
 

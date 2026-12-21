@@ -57,8 +57,11 @@ async def test_downgrading_removes_exactly_those_mappings_and_upgrading_takes_th
         for role in THREE:
             now = RENAMED.get(role, role)
             # Sales holds only what CCD_0002 gave it afterwards.
-            expected = ["case.release"] if now == "bd.sales_ae" else []
-            assert await column(c, _CODES_OF_ROLE, g=now) == expected, now
+            codes = await column(c, _CODES_OF_ROLE, g=now)
+            if now.endswith(".specialist"):  # TASK_0001 maps the two a specialist needs
+                assert set(codes) == {"queue.view_own", "signoff.business_unit"}, now
+            else:
+                assert codes == (["case.release"] if now == "bd.sales_ae" else []), now
 
 
 def _upgrade_head() -> subprocess.CompletedProcess[str]:

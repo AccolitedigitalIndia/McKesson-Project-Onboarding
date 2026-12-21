@@ -99,8 +99,10 @@ def test_the_modes() -> None:
             "document_ai.validate_document",
             "salesforce.request_account_number",
             "salesforce.complete_account",
+            "salesforce.unlock_account",
             "docusign.send_prefilled_form",
             "docusign.send_declarations",
+            "docusign.check_signature",
             "value_sources.check_value",
             "intake.classify",
         }

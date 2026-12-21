@@ -25,6 +25,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from workflow_engine.actions import PlannedAction
 from workflow_engine.decision.models import Decision, StatusChange
 
+from app.config_client import StepInfo
+from app.config_client import current as current_catalog
+from app.identity import current as current_identity
 from app.repository.intake import SYSTEM
 
 log = get_logger(__name__)
@@ -38,6 +41,17 @@ class Saved:
 
 
 class DecisionWriter:
+    """Writes a decision into the database inside the evaluation's transaction.
+
+    Calls to the configurator-service and the user-service (``steps_of_version``, the milestone and
+    reason lookups, ``parent_account``'s tenant name) are made while that transaction and the
+    case's claim lock are open. They cannot be moved before the lock: which case is evaluated is
+    known only once it is claimed. They are cheap by design: a published version's steps are kept
+    for good, the rest for ``CACHE_SECONDS``, so only a cold cache (the first evaluation of a
+    version, one a minute) waits for the network, bounded by the client's timeout (5 s); the lock
+    is on that one case alone (other cases are claimed with SKIP LOCKED). An outage raises, the
+    transaction rolls back and the attempt is not counted (``runtime.inbox``)."""
+
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
@@ -59,29 +73,22 @@ class DecisionWriter:
             )
         ).one()
         tenant_uid, version_uid = row[0], row[1]
-        step_uids = {
-            r[0]: r[1]
-            for r in await self.session.execute(
-                text("SELECT code, uid FROM config.workflow_step WHERE workflow_version_uid = :v"),
-                {"v": version_uid},
-            )
-        }
+        steps = {s.code: s for s in await current_catalog().steps_of_version(version_uid)}
         for change in decision.changes:
-            await self._write_step(
-                case_uid, tenant_uid, version_uid, step_uids[change.code], change
-            )
+            await self._write_step(case_uid, tenant_uid, version_uid, steps[change.code], change)
+        code_of = {s.uid: s.code for s in steps.values()}
         instances = {
-            r[0]: r[1]
+            code_of[r[0]]: r[1]
             for r in await self.session.execute(
                 text(
-                    "SELECT s.code, i.uid FROM runtime.workflow_step_instance i "
-                    "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
+                    "SELECT i.workflow_step_uid, i.uid FROM runtime.workflow_step_instance i "
                     "WHERE i.onboarding_case_uid = :c "
                     "AND i.scope IN ('onboarding', 'account', 'form') "
                     "ORDER BY i.run_no"
                 ),
                 {"c": case_uid},
             )
+            if r[0] in code_of
         }
         queued: set[str] = set()
         for planned in decision.actions:
@@ -131,10 +138,7 @@ class DecisionWriter:
         scope = {"on_hold": "hold", "cancelled": "cancel"}.get(change.status)
         reason_uid = None
         if scope is not None and reason_key is not None:
-            reason_uid = await self._one(
-                "SELECT uid FROM config.reason_code WHERE scope = :s AND code_key = :k",
-                {"s": scope, "k": reason_key},
-            )
+            reason_uid = await current_catalog().reason_code_uid(scope, reason_key)
         await self.session.execute(
             text(
                 "UPDATE runtime.onboarding_case SET status = :s, reason_code_uid = :r, "
@@ -161,8 +165,54 @@ class DecisionWriter:
                 "note": note,
             },
         )
+        if change.status == "on_hold":
+            await self._pause_task_clocks(case_uid)
+        elif change.previous == "on_hold":
+            await self._resume_task_clocks(case_uid)
         if change.status == "cancelled":
             await self._end_open_work(case_uid)
+
+    async def _pause_task_clocks(self, case_uid: uuid.UUID) -> None:
+        """The case is on hold: its tasks' clocks stop and keep the time that was left (wall-clock
+        seconds, whatever calendar counted them). Nothing escalates while a case is held."""
+        paused = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'paused', "
+                "paused_remaining_seconds = greatest(0, extract(epoch FROM due_at - now())), "
+                "updated_by = :sys WHERE onboarding_case_uid = :c AND status = 'scheduled' "
+                "AND source_kind = 'task_clock' RETURNING uid"
+            ),
+            {"sys": SYSTEM, "c": case_uid},
+        )
+        count = len(paused.all())
+        if count:
+            log.info("task_clocks_paused", onboarding_case_uid=str(case_uid), clocks=count)
+
+    async def _resume_task_clocks(self, case_uid: uuid.UUID) -> None:
+        """The hold is over: each stopped clock runs again for the time it had left."""
+        resumed = await self.session.execute(
+            text(
+                "UPDATE runtime.scheduled_event SET status = 'scheduled', "
+                "due_at = now() + make_interval(secs => paused_remaining_seconds), "
+                "paused_remaining_seconds = NULL, updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND status = 'paused' RETURNING uid"
+            ),
+            {"sys": SYSTEM, "c": case_uid},
+        )
+        count = len(resumed.all())
+        if count:
+            await self.session.execute(
+                text(
+                    "UPDATE runtime.task t SET due_at = (SELECT min(e.due_at) FROM "
+                    "runtime.scheduled_event e WHERE e.workflow_step_instance_uid = "
+                    "t.workflow_step_instance_uid AND e.source_kind = 'task_clock' "
+                    "AND e.source_name = t.clock_name AND e.status = 'scheduled') "
+                    "WHERE t.onboarding_case_uid = :c AND t.clock_name IS NOT NULL "
+                    "AND t.status IN ('open', 'in_progress')"
+                ),
+                {"c": case_uid},
+            )
+            log.info("task_clocks_resumed", onboarding_case_uid=str(case_uid), clocks=count)
 
     async def _end_open_work(self, case_uid: uuid.UUID) -> None:
         """The case ended (cancelled): what was open is cancelled with it. Nothing is deleted, and
@@ -178,8 +228,10 @@ class DecisionWriter:
         )
         scheduled = await self.session.execute(
             text(
-                "UPDATE runtime.scheduled_event SET status = 'cancelled', updated_by = :sys "
-                "WHERE onboarding_case_uid = :c AND status = 'scheduled' RETURNING uid"
+                "UPDATE runtime.scheduled_event SET status = 'cancelled', "
+                "paused_remaining_seconds = NULL, updated_by = :sys "
+                "WHERE onboarding_case_uid = :c AND status IN ('scheduled', 'paused') "
+                "RETURNING uid"
             ),
             {"sys": SYSTEM, "c": case_uid},
         )
@@ -207,13 +259,15 @@ class DecisionWriter:
     ) -> None:
         """An SLA clock starts or stops because a step moved. The key makes a repeat harmless."""
         for cc in decision.clock_changes:
+            milestone = await current_catalog().sla_milestones_by_key(cc.milestone)
+            if milestone is None:  # a milestone nobody defined starts and stops nothing
+                continue
             await self.session.execute(
                 text(
                     "INSERT INTO runtime.sla_clock_event (created_by, tenant_uid, "
                     "onboarding_case_uid, sla_milestone_uid, workflow_step_instance_uid, effect, "
                     "occurred_at, idempotency_key) "
-                    "SELECT :sys, :t, :c, m.uid, :i, :effect, :at, :key "
-                    "FROM config.sla_milestone m WHERE m.milestone_key = :m "
+                    "VALUES (:sys, :t, :c, :m, :i, :effect, :at, :key) "
                     "ON CONFLICT (idempotency_key) DO NOTHING"
                 ),
                 {
@@ -224,21 +278,16 @@ class DecisionWriter:
                     "effect": cc.effect,
                     "at": cc.occurred_at,
                     "key": f"{case_uid}:{cc.idempotency_key}",
-                    "m": cc.milestone,
+                    "m": milestone.uid,
                 },
             )
 
     async def _account_of_the_run(
-        self, case_uid: uuid.UUID, tenant_uid: uuid.UUID, step_uid: uuid.UUID
+        self, case_uid: uuid.UUID, tenant_uid: uuid.UUID, step: StepInfo
     ) -> uuid.UUID | None:
         """The account an instance of this step belongs to: the parent account for an account-scope
         step, none for the others."""
-        scope = (
-            await self.session.execute(
-                text("SELECT scope FROM config.workflow_step WHERE uid = :s"), {"s": step_uid}
-            )
-        ).scalar_one()
-        return await self.parent_account(case_uid, tenant_uid) if scope == "account" else None
+        return await self.parent_account(case_uid, tenant_uid) if step.scope == "account" else None
 
     async def parent_account(self, case_uid: uuid.UUID, tenant_uid: uuid.UUID) -> uuid.UUID:
         """The parent account of the onboarding, the one an account-scope step runs for. A start
@@ -255,15 +304,17 @@ class DecisionWriter:
         ).scalar_one_or_none()
         if found is not None:
             return uuid.UUID(str(found))
+        tenants = await current_identity().tenants([tenant_uid])
+        if tenant_uid not in tenants:
+            raise LookupError("the tenant of the onboarding does not exist")
         made = (
             await self.session.execute(
                 text(
                     "INSERT INTO runtime.onboarding_case_account (created_by, updated_by, "
                     "tenant_uid, onboarding_case_uid, account_key, name) "
-                    "SELECT :sys, :sys, t.uid, :c, 'parent', t.name FROM onboard.tenant t "
-                    "WHERE t.uid = :t RETURNING uid"
+                    "VALUES (:sys, :sys, :t, :c, 'parent', :name) RETURNING uid"
                 ),
-                {"sys": SYSTEM, "c": case_uid, "t": tenant_uid},
+                {"sys": SYSTEM, "c": case_uid, "t": tenant_uid, "name": tenants[tenant_uid].name},
             )
         ).scalar_one()
         return uuid.UUID(str(made))
@@ -273,9 +324,10 @@ class DecisionWriter:
         case_uid: uuid.UUID,
         tenant_uid: uuid.UUID,
         version_uid: uuid.UUID,
-        step_uid: uuid.UUID,
+        step: StepInfo,
         change: Any,
     ) -> None:
+        step_uid = step.uid
         params = {
             "sys": SYSTEM,
             "t": tenant_uid,
@@ -293,15 +345,18 @@ class DecisionWriter:
                     "tenant_uid, onboarding_case_uid, workflow_version_uid, workflow_step_uid, "
                     "scope, onboarding_case_account_uid, scope_document_key, status, "
                     "run_no, waiting_on, started_at, done_at) "
-                    "SELECT :sys, :sys, :t, :c, :v, :s, w.scope, "
-                    "CASE WHEN w.scope = 'account' THEN CAST(:a AS uuid) END, "
-                    "CASE WHEN w.scope = 'form' THEN w.step_key END, "
+                    "VALUES (:sys, :sys, :t, :c, :v, :s, :scope, "
+                    "CAST(:a AS uuid), :form, "
                     ":status, :run, :wait, "
                     "CASE WHEN :status <> 'needs_attention' THEN now() END, "
-                    "CASE WHEN :status = 'done' THEN now() END "
-                    "FROM config.workflow_step w WHERE w.uid = :s"
+                    "CASE WHEN :status = 'done' THEN now() END)"
                 ),
-                {**params, "a": await self._account_of_the_run(case_uid, tenant_uid, step_uid)},
+                {
+                    **params,
+                    "scope": step.scope,
+                    "a": await self._account_of_the_run(case_uid, tenant_uid, step),
+                    "form": step.step_key if step.scope == "form" else None,
+                },
             )
         else:
             await self.session.execute(
@@ -322,8 +377,9 @@ class DecisionWriter:
         self, case_uid: uuid.UUID, step_uid: uuid.UUID, run_no: int
     ) -> None:
         """The step is done: the reminders and expiries it scheduled (Step 2's 48 hour reminder
-        and 72 hour lock-out, once the customer signed in) are cancelled. They no longer arrive, so
-        there is no event to ignore and nothing left to show as scheduled. Only what the step's own
+        and 72 hour lock-out, once the customer signed in) are cancelled. The Service Bus message
+        is not taken back (its sequence number is not kept), so the event still arrives; the door
+        answers it and stores nothing (``is_cancelled_timer``). Only what the step's own
         actions scheduled: an SLA clock has its own stop, and an event already delivered stays
         delivered."""
         cancelled = await self.session.execute(
@@ -351,27 +407,11 @@ class DecisionWriter:
         found: dict[str, Any] = {"op": None, "tpl": None, "aud": None}
         if planned.action_type == "call_adapter":
             adapter, _, operation = str(payload["operation"]).partition(".")
-            found["op"] = await self._one(
-                "SELECT o.uid FROM config.adapter_operation o JOIN config.adapter a "
-                "ON a.uid = o.adapter_uid WHERE a.adapter_key = :a AND o.operation_key = :o",
-                {"a": adapter, "o": operation},
-            )
+            found["op"] = await current_catalog().adapter_operation_uid(adapter, operation)
         elif planned.action_type == "send_notice":
-            found["tpl"] = await self._one(
-                "SELECT uid FROM config.notification_template WHERE template_key = :k",
-                {"k": payload["template"]},
-            )
-            found["aud"] = await self._one(
-                "SELECT uid FROM config.notification_audience WHERE audience_key = :k",
-                {"k": payload["audience"]},
-            )
+            found["tpl"] = await current_catalog().notification_template_uid(payload["template"])
+            found["aud"] = await current_catalog().notification_audience_uid(payload["audience"])
         return found
-
-    async def _one(self, sql: str, params: dict[str, Any]) -> uuid.UUID | None:
-        value: uuid.UUID | None = (
-            await self.session.execute(text(sql), params)
-        ).scalar_one_or_none()
-        return value
 
     async def _queue(
         self,

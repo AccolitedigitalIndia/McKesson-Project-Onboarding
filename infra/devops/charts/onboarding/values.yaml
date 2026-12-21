@@ -94,6 +94,16 @@ webInternal:
 # Staff app ingress (templates/internal-ingress.yaml): its own hostname, like the customer app has its own.
 # /auth and /api go to bff-internal UNCHANGED (its routes already start with /api, unlike bff-customer's),
 # everything else to web-internal. Needs webInternal and services.bff-internal enabled.
+# Network policies (ingress only; the cluster enforces them). temporal: closes the self-hosted Temporal pods to everything
+# but themselves, the workflow runner (7233) and bff-internal (the web UI, 8080). Installed with the release that has the
+# workflow runner; `release` is the Temporal Helm release name (TEMPORAL_RELEASE in the environment's .conf).
+networkPolicies:
+  temporal:
+    enabled: false
+    release: temporal
+    runnerName: workflow-runner
+    uiClientName: bff-internal
+
 internalIngress:
   enabled: false
   name: onboarding-internal
@@ -101,9 +111,12 @@ internalIngress:
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: 25m
   host: ""
-  # Also send /wf-runner (the workflow runner page and its /wf-runner/api calls) to bff-internal. Only with the
-  # runner on (bff-internal WF_RUNNER_UI=true and the worker's WORKER_TEST_UI=true): test environments only.
+  # Also send /wfr (the Workflow Test Console's /wfr calls) to bff-internal. Only with the
+  # runner on (bff-internal WF_RUNNER_UI=true and the worker's WORKER_CONSOLE_API=true): test environments only.
   wfRunner: false
+  # Also send /temporal (the Temporal web UI, read only) to bff-internal, which checks the staff session and the runner
+  # permission before it passes the request on. Only with bff-internal TEMPORAL_UI_PROXY=true.
+  temporalUi: false
   tls:
     enabled: false
     secretName: ""
@@ -123,6 +136,11 @@ keyVault:
 # Internal-only backends (no ingress), templates/internal-services.yaml. Each needs Key Vault (keyVault.enabled)
 # and its own workload identity; its secrets are synced into the Secret <name>-env. ENVIRONMENT comes from
 # global.environment and must not be set in config.
+# Optional NetworkPolicy per internal service (a service opts in with allowIngressFrom: [<app.kubernetes.io/name>, ...]).
+# Without it (or on a cluster that does not enforce NetworkPolicy) the service key is the only boundary.
+networkPolicy:
+  enabled: false
+
 services:
   user-service:
     enabled: false
@@ -137,6 +155,33 @@ services:
       LOG_FORMAT: json
       SERVICE_NAME: user-service
     secrets: [] # - { objectName: qa-database-url, envName: DATABASE_URL }
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 384Mi }
+  # The configurator-service owns the `config` schema (the workflow definition and its catalogues). Internal-only;
+  # workflow-runner (read API) and bff-internal (the Configurator) call it with their own keys. It runs no migrations
+  # (the db-migrate image owns the schema). Its database role needs `config` only; it asks user-service who may configure.
+  configurator-service:
+    enabled: false
+    image:
+      repository: configurator-service
+      tag: ""
+    port: 8010
+    readinessPath: /ready # checks the database
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    allowIngressFrom: [] # with networkPolicy.enabled: names of the pods that may call it, e.g. [bff-internal, workflow-runner]
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: configurator-service
+      USER_SERVICE_URL: http://user-service:8003
+    # - { objectName: dev-database-url, envName: DATABASE_URL }
+    # The five new secrets of this feature (dev-database-url is shared and already existed): dev-configurator-service-tokens,
+    # dev-configurator-service-user-service-token (this release) and dev-workflow-runner-configurator-token,
+    # dev-staff-configurator-token, dev-workflow-runner-user-service-token (read by the runner and staff releases, not this one).
+    # - { objectName: dev-configurator-service-tokens, envName: CONFIGURATOR_SERVICE_TOKENS } # JSON: {"bff-internal": <key>, "workflow-runner": <key>}, each 24+ characters
+    # - { objectName: dev-configurator-service-user-service-token, envName: USER_SERVICE_TOKEN } # its key at user-service ("configurator-service" entry of USER_SERVICE_TOKENS)
+    secrets: []
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }

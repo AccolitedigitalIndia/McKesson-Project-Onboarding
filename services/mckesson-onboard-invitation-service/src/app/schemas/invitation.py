@@ -78,6 +78,10 @@ class InvitationResend(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
+    # Used only when the Okta user has to be made again (a resume): the person's name, as for the
+    # first invitation. Left out: the same placeholders (``Test User``) as there.
+    first_name: PersonName | None = None
+    last_name: PersonName | None = None
 
 
 class InvitationResult(BaseModel):

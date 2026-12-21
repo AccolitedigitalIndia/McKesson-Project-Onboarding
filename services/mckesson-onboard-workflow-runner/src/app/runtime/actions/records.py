@@ -11,6 +11,7 @@ from mckesson_db.workflow_constants import (
     TenantIdType,
     ValueSource,
 )
+from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.errors import ApiError
@@ -20,13 +21,15 @@ from app.repository.intake import coerce
 from app.runtime.actions.base import ActionExecutor, Context, NoParams
 from app.schemas import KEY
 
+log = get_logger(__name__)
+
 
 class RecordValuesParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source: ValueSource
     # The data fields this event type may write. Left out: any field. A field outside the list
-    # refuses the event, and the Workflow Runner offers the event only for these fields.
+    # refuses the event, and the Workflow Test Console offers the event only for these fields.
     fields: list[str] | None = Field(default=None, min_length=1)
 
 
@@ -194,6 +197,7 @@ _CHECK_STATUS: dict[str, tuple[str | None, str | None]] = {
     "passed": (None, "passed"),
     "failed": (None, "discrepancy"),
     "resolved": (None, "resolved"),
+    "rejected": (None, "rejected"),
 }
 
 
@@ -209,6 +213,9 @@ class RecordDocumentParams(BaseModel):
     # has one, is kept in the file name. E14 is the manufacturer's response.
     mode: Literal["uploaded", "checked", "signed", "received"]
     document_type: str | None = Field(default=None, pattern=KEY, max_length=60)
+    # Record only when the event's status is this (the signed mark: only for ``passed``). Any
+    # other status does nothing. Left out: always record.
+    only_status: str | None = None
 
     @model_validator(mode="after")
     def _type_for_received_only(self) -> Self:
@@ -233,6 +240,14 @@ class RecordDocument(ActionExecutor):
 
     async def execute(self, ctx: Context) -> None:
         case = ctx.require_onboarding()
+        if self.params.only_status is not None and ctx.event.status != self.params.only_status:
+            log.info(
+                "document_not_recorded",
+                mode=self.params.mode,
+                reason="status_not_matched",
+                onboarding_case_uid=str(case.uid),
+            )
+            return
         repo = DocumentRepository(ctx.repo.session)
         if self.params.mode == "received":
             received_key = self.params.document_type or ""
@@ -275,7 +290,9 @@ class RecordDocument(ActionExecutor):
             raise ApiError(422, "invalid_status", "This event type records the check as its status")
         scan, validation = _CHECK_STATUS[status]
         reviewer = (
-            (ctx.event.actor or ctx.definition.source_system) if status == "resolved" else None
+            (ctx.event.actor or ctx.definition.source_system)
+            if status in ("resolved", "rejected")
+            else None
         )
         if not await repo.set_status(
             case, key, scan=scan, validation=validation, reviewed_by=reviewer

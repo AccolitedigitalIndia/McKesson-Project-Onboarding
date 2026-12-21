@@ -59,6 +59,9 @@ bffCustomer:
     # Bounced invitation emails are recorded through user-service (X-Service-Token = dev-user-service-token).
     # Dev has no ACS email service yet (ACS_* unset), so nothing bounces until one exists.
     USER_SERVICE_URL: http://user-service:8003
+    # A bounce is passed on to the workflow runner (needs the `bff-customer` entry in its tokens). The app
+    # refuses to start outside local without WORKFLOW_RUNNER_URL and WORKFLOW_RUNNER_TOKEN.
+    WORKFLOW_RUNNER_URL: http://workflow-runner:8004
     # invitation-service by its in-cluster Service name (plain http, accepted only for that name: the key travels
     # unencrypted and no NetworkPolicy limits who can reach it yet, see internal-services-dev.md). Used for
     # "request a new invitation" and to close a password reset. The key is INVITATION_SERVICE_API_KEY (below,
@@ -112,6 +115,7 @@ keyVault:
     - { objectName: dev-okta-client-secret, envName: OKTA_CLIENT_SECRET }
     - { objectName: dev-signin-audit-hmac-key, envName: SIGNIN_AUDIT_HMAC_KEY }
     - { objectName: dev-user-service-token, envName: USER_SERVICE_TOKEN }
+    - { objectName: dev-customer-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
     - { objectName: dev-invitation-api-key, envName: INVITATION_SERVICE_API_KEY }
     # Okta event hook (/api/webhooks/okta/events): the hook's "Authentication secret". Unset = the route answers 503.
     - { objectName: dev-okta-event-hook-secret, envName: OKTA_EVENT_HOOK_SECRET }
@@ -128,7 +132,7 @@ services:
     workloadIdentityClientId: aa2e350c-82a4-4589-be85-c04d473efa48 # id-user-service-dev
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL }
-      # One key per caller, JSON: {"bff-customer": <dev-user-service-token>, "invitation-service": <dev-invitation-user-service-token>}
+      # One key per caller, JSON: {"bff-customer": <dev-user-service-token>, "invitation-service": <dev-invitation-user-service-token>, "workflow-runner": <dev-workflow-runner-user-service-token>, "configurator-service": <dev-configurator-service-user-service-token>}
       - { objectName: dev-user-service-tokens, envName: USER_SERVICE_TOKENS }
   invitation-service:
     enabled: true
@@ -166,3 +170,5 @@ webCustomer:
 # from singleHost then). Kept, equal to singleHost, so a re-park of the customer app needs no extra edit.
 webInternal:
   customerAppUrl: https://mck-customer.dev-bounteous.com
+  # Serve the design documents at /docs/ without sign-in (dev and QA only; the build refuses it elsewhere)
+  designDocs: true

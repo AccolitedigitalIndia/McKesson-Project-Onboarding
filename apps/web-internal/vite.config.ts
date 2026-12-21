@@ -16,6 +16,8 @@ export default defineConfig({
       "/auth": "http://localhost:8001",
       "/api": "http://localhost:8001",
       "/workflow": "http://localhost:8001",
+      // The Workflow Test Console (dev and QA): bff-internal proxies it to the workflow runner.
+      "/wfr": "http://localhost:8001",
     },
   },
   test: {

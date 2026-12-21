@@ -22,7 +22,11 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from app.config_client import use as use_catalog
+from app.identity import use as use_identity
 from itests.helpers import client, db  # noqa: F401  (fixtures for every integration test)
+from testing.fake_configurator_service import FakeConfiguratorService
+from testing.fake_user_service import FakeUserService
 from testing.sql_files import SCRIPTS_DIR, scripts, statements
 
 SYSTEM = "ffffffff-ffff-ffff-ffff-ffffffffffff"
@@ -188,7 +192,15 @@ async def world(database_url: str) -> AsyncIterator[World]:
         tenant,
         [],
     )
+    # the user-service stand-in reads the same tables, with no transaction held open
+    identity_conn = await engine.connect()
+    await identity_conn.execution_options(isolation_level="AUTOCOMMIT")
+    use_identity(FakeUserService(identity_conn))
+    use_catalog(FakeConfiguratorService(identity_conn))  # the configurator-service's stand-in
     yield w
+    use_identity(None)
+    use_catalog(None)
+    await identity_conn.close()
     await w.forget()
     async with engine.begin() as conn:
         await conn.exec_driver_sql("DELETE FROM onboard.tenant WHERE tenant_code = 'WORLD_TEST'")

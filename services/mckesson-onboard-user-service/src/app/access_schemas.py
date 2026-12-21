@@ -181,6 +181,26 @@ class UserGroupPage(_Page):
 # --- effective access --------------------------------------------------------------------------
 
 
+class RoleMemberOut(BaseModel):
+    """A user who holds a role: the id and the display name, never an email."""
+
+    user_uid: uuid.UUID
+    display_name: str
+
+
+class RoleMemberList(BaseModel):
+    role: str
+    items: list[RoleMemberOut]
+
+
+class StaffCheckOut(BaseModel):
+    """Whether the user is active internal staff with a role and a member of the tenant."""
+
+    user_uid: uuid.UUID
+    tenant_uid: uuid.UUID
+    eligible: bool
+
+
 class AccessOut(BaseModel):
     """What a staff member can do: active roles and the permissions they carry, in one tenant
     (``tenant_uid`` set) or added together over every internal tenant they belong to (``None``)."""

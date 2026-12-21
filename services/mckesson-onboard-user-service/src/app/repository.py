@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from mckesson_db.constants import (
     OktaStatusEventOutcome,
@@ -16,7 +16,7 @@ from mckesson_db.constants import (
     UserType,
 )
 from mckesson_db.models import Tenant, User, UserAddonInfo, UserOktaStatusEvent, UserTenant
-from sqlalchemy import ColumnElement, Select, delete, func, or_, select
+from sqlalchemy import ColumnElement, Select, delete, func, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -49,6 +49,21 @@ class StatusResult(NamedTuple):
 
     user: User | None
     changed: bool
+
+
+class BouncedInvitation(NamedTuple):
+    user_uid: uuid.UUID
+    okta_event_id: str
+    bounced_at: datetime
+    is_primary: bool
+    tenant_uids: list[uuid.UUID]
+
+
+class ContactMembership(NamedTuple):
+    user_uid: uuid.UUID
+    status: str
+    is_primary: bool
+    tenant_uids: list[uuid.UUID]
 
 
 class BounceResult(NamedTuple):
@@ -259,6 +274,86 @@ class UserRepository:
         await self._session.flush()
         return BounceResult(await self._commit_and_load(user.uid), BounceOutcome.RECORDED)
 
+    async def bounced_invitations(
+        self, limit: int, after: tuple[datetime, uuid.UUID] | None
+    ) -> list[BouncedInvitation]:
+        """The external users whose invitation bounce is on record and not cleared by a later send,
+        oldest bounce first. ``after`` (bounced at, user) of the last one of the page before starts
+        the next page past it."""
+        stmt = (
+            select(
+                UserAddonInfo.user_uid,
+                UserAddonInfo.invitation_bounce_event_id,
+                UserAddonInfo.invitation_bounced_at,
+                UserAddonInfo.is_primary,
+            )
+            .join(User, User.uid == UserAddonInfo.user_uid)
+            .where(
+                User.user_type == UserType.EXTERNAL,
+                UserAddonInfo.invitation_bounced_at.is_not(None),
+                UserAddonInfo.invitation_bounce_event_id.is_not(None),
+                or_(
+                    UserAddonInfo.invitation_bounce_cleared_at.is_(None),
+                    UserAddonInfo.invitation_bounce_cleared_at
+                    < UserAddonInfo.invitation_bounced_at,
+                ),
+            )
+            .order_by(UserAddonInfo.invitation_bounced_at, UserAddonInfo.user_uid)
+            .limit(limit)
+        )
+        if after is not None:
+            stmt = stmt.where(
+                tuple_(UserAddonInfo.invitation_bounced_at, UserAddonInfo.user_uid)
+                > tuple_(after[0], after[1])
+            )
+        rows = (await self._session.execute(stmt)).all()
+        sites = await self._tenant_uids([r[0] for r in rows])
+        return [
+            BouncedInvitation(
+                r[0], str(r[1]), cast(datetime, r[2]), bool(r[3]), sites.get(r[0], [])
+            )
+            for r in rows
+        ]
+
+    async def display_names(self, uids: list[uuid.UUID]) -> list[tuple[uuid.UUID, str]]:
+        """The display name of each user found (staff or customer contact); an unknown uid is left
+        out. Nothing else about the person."""
+        if not uids:
+            return []
+        rows = await self._session.execute(
+            select(User.uid, User.display_name).where(User.uid.in_(uids)).order_by(User.uid)
+        )
+        return [(r[0], str(r[1])) for r in rows]
+
+    async def contact_membership(self, uid: uuid.UUID) -> ContactMembership | None:
+        """An external user's status, primary flag and tenants; ``None`` for an unknown uid or a
+        staff member (the caller answers 404: one answer for both)."""
+        row = (
+            await self._session.execute(
+                select(User.status, UserAddonInfo.is_primary)
+                .outerjoin(UserAddonInfo, UserAddonInfo.user_uid == User.uid)
+                .where(User.uid == uid, User.user_type == UserType.EXTERNAL)
+            )
+        ).first()
+        if row is None:
+            return None
+        sites = await self._tenant_uids([uid])
+        return ContactMembership(uid, str(row[0]), bool(row[1]), sites.get(uid, []))
+
+    async def _tenant_uids(self, users: list[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """The tenants of each user, oldest membership first."""
+        if not users:
+            return {}
+        found: dict[uuid.UUID, list[uuid.UUID]] = {}
+        rows = await self._session.execute(
+            select(UserTenant.user_uid, UserTenant.tenant_uid)
+            .where(UserTenant.user_uid.in_(users))
+            .order_by(UserTenant.created_at, UserTenant.tenant_uid)
+        )
+        for user_uid, tenant_uid in rows:
+            found.setdefault(user_uid, []).append(tenant_uid)
+        return found
+
     async def clear_invitation_bounce(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
         """Forget the recorded bounce: a new invitation email has gone out.
 
@@ -296,8 +391,101 @@ class UserRepository:
             return StatusResult(await self._commit_and_load(uid), False)
         return StatusResult(await self._apply(user, {"status": status}, actor), True)
 
+    async def ensure_external_tenant(
+        self, tenant_code: str, name: str, actor: uuid.UUID | None
+    ) -> tuple[Tenant, bool]:
+        """The customer tenant with this code, and whether this call made it (committed).
+
+        An existing external tenant is returned as it is (its name is not changed). A code that
+        belongs to an internal tenant is a 409 ``tenant_code_taken``: a customer can never be put
+        into an internal tenant.
+        """
+        find = select(Tenant).where(Tenant.tenant_code == tenant_code)
+        tenant = await self._session.scalar(find)
+        created = False
+        if tenant is not None and tenant.tenant_type != TenantType.EXTERNAL:
+            # Only an existing row can be of another type (one made here is external).
+            raise ApiError(
+                409, "tenant_code_taken", "This tenant code already belongs to another tenant"
+            )
+        if tenant is None:
+            tenant = Tenant(
+                tenant_code=tenant_code,
+                tenant_type=TenantType.EXTERNAL,
+                name=name,
+                created_by=actor,
+                updated_by=actor,
+            )
+            try:
+                async with self._session.begin_nested():
+                    self._session.add(tenant)
+                created = True
+            except IntegrityError:
+                # A simultaneous request made it first: use theirs.
+                tenant = await self._session.scalar(find)
+                if tenant is None:
+                    raise
+        await self._session.commit()
+        await self._session.refresh(tenant)
+        return tenant, created
+
+    async def get_tenant(self, uid: uuid.UUID) -> Tenant | None:
+        return await self._session.scalar(select(Tenant).where(Tenant.uid == uid))
+
+    async def list_tenants(self, uids: list[uuid.UUID]) -> list[Tenant]:
+        """The tenants with these uids (one that does not exist is left out), by code."""
+        if not uids:
+            return []
+        rows = await self._session.scalars(
+            select(Tenant).where(Tenant.uid.in_(uids)).order_by(Tenant.tenant_code)
+        )
+        return list(rows)
+
+    async def external_tenants_named(self, name: str) -> list[Tenant]:
+        """The customer (external) tenants whose name equals ``name``, ignoring case and the
+        spaces at both ends, by code. An internal tenant never counts."""
+        wanted = name.strip().lower()
+        if not wanted:
+            return []
+        rows = await self._session.scalars(
+            select(Tenant)
+            .where(
+                Tenant.tenant_type == TenantType.EXTERNAL,
+                func.lower(func.btrim(Tenant.name)) == wanted,
+            )
+            .order_by(Tenant.tenant_code)
+            .limit(5)
+        )
+        return list(rows)
+
+    async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> StatusResult:
+        """Move an external user from ``pending_approval`` to ``invited``.
+
+        ``pending_approval`` is what the onboarding makes the contact: recorded, not yet invited.
+        The invitation-service calls this when it sends the first invitation. ``user`` is ``None``
+        for an unknown uid or an internal user. ``changed`` is False, with the user as it is, when
+        the user was not pending (already ``invited``, or ``active`` / ``disabled``): the caller
+        reads the status to tell them apart. The row is locked first, so two simultaneous calls
+        report the change once.
+        """
+        user = await self._session.scalar(
+            self._select()
+            .where(User.uid == uid, User.user_type == UserType.EXTERNAL)
+            .with_for_update(of=User)
+        )
+        if user is None:
+            return StatusResult(None, False)
+        if user.status != UserStatus.PENDING_APPROVAL:
+            return StatusResult(await self._commit_and_load(uid), False)
+        return StatusResult(await self._apply(user, {"status": UserStatus.INVITED}, actor), True)
+
     async def tenant_uid_for_code(
-        self, tenant_code: str, *, create: bool, actor: uuid.UUID | None
+        self,
+        tenant_code: str,
+        *,
+        create: bool,
+        actor: uuid.UUID | None,
+        name: str | None = None,
     ) -> tuple[uuid.UUID, bool]:
         """The uid of the tenant with this code, and whether this call created it.
 
@@ -314,7 +502,7 @@ class UserRepository:
         tenant = Tenant(
             tenant_code=tenant_code,
             tenant_type=TenantType.EXTERNAL,
-            name=tenant_code,
+            name=name or tenant_code,
             created_by=actor,
             updated_by=actor,
         )
