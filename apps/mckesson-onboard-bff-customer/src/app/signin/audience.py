@@ -9,7 +9,7 @@ not know, or cannot be asked about.
 from __future__ import annotations
 
 from app.data import onboard_users
-from app.signin.config import SigninConfig
+from app.signin.config import EnumerationMode, SigninConfig
 
 
 async def is_staff_signin(config: SigninConfig, email: str) -> bool:
@@ -18,6 +18,10 @@ async def is_staff_signin(config: SigninConfig, email: str) -> bool:
         return False  # nowhere to send staff
     kind = await onboard_users.user_kind(email)
     if kind == "internal":
+        # Generic mode never reveals whether an account exists: only the domain list may say
+        # "staff" there, so a stranger cannot learn that an address on another domain is staff.
+        if config.enumeration_mode is EnumerationMode.GENERIC:
+            return config.is_staff_email(email)
         return True
     if kind == "external":
         return False

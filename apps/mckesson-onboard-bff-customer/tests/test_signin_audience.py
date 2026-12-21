@@ -5,14 +5,19 @@ from __future__ import annotations
 import pytest
 from app.data import onboard_users
 from app.signin.audience import is_staff_signin
-from app.signin.config import SigninConfig
+from app.signin.config import EnumerationMode, SigninConfig
 
 STAFF_DOMAIN = "mckesson.example"
 
 
-def _config(staff_signin_url: str = "http://localhost:5174/auth/login") -> SigninConfig:
+def _config(
+    staff_signin_url: str = "http://localhost:5174/auth/login",
+    mode: EnumerationMode = EnumerationMode.EXPLICIT,
+) -> SigninConfig:
     return SigninConfig(
-        staff_email_domains=frozenset({STAFF_DOMAIN}), staff_signin_url=staff_signin_url
+        staff_email_domains=frozenset({STAFF_DOMAIN}),
+        staff_signin_url=staff_signin_url,
+        enumeration_mode=mode,
     )
 
 
@@ -46,3 +51,14 @@ async def test_a_staff_user_has_nowhere_to_go_without_a_staff_sign_in_url(
 ) -> None:
     _kind(monkeypatch, "internal")
     assert await is_staff_signin(_config(staff_signin_url=""), f"a@{STAFF_DOMAIN}") is False
+
+
+async def test_in_generic_mode_the_database_never_says_staff_for_an_unlisted_domain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Generic mode never reveals whether an account exists: a stranger must not learn that an
+    # address on another domain is a staff member's.
+    _kind(monkeypatch, "internal")
+    config = _config(mode=EnumerationMode.GENERIC)
+    assert await is_staff_signin(config, "contractor@other.example") is False
+    assert await is_staff_signin(config, f"staff@{STAFF_DOMAIN}") is True
