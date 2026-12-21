@@ -25,7 +25,7 @@
 --   Step 5 Order block (S05) and Step 6 First order and close (S06): built (the order block lift, the test order, the master data
 --     rejection, the first order, the 10 day support period and the hand-over), taken from the flow v2.1 build of Steps 6 and 7.
 --   The step codes S04 and S07 are not used any more: the old "Documents" step went away and the old Steps 5 to 7 became Steps 4 to 6.
---   This script builds version 4 of onboarding_v2 (versions 1 to 3 are the releases WFR_0001, WFR_0002 and WFR_0004).
+--   This script builds version 5 of onboarding_v2 (versions 1 to 4 are the releases WFR_0001, WFR_0002, WFR_0004 and WFR_0005).
 --
 -- Placeholders (marked in the text as TODO):
 --   * TODO(external-teams): an external team is an external role (WFV22_0001); the member is typed in, picking a real user needs the team members to exist.
@@ -42,7 +42,7 @@ VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-fffffff
 ON CONFLICT (workflow_key) DO NOTHING;
 
 INSERT INTO config.workflow_version (created_by, updated_by, workflow_uid, version_no, status)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 4, 'draft'
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', w.uid, 5, 'draft'
 FROM config.workflow w WHERE w.workflow_key = 'onboarding_v2'
 ON CONFLICT (workflow_uid, version_no) DO NOTHING;
 
@@ -216,6 +216,8 @@ INSERT INTO config.event_prerequisite_action
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, x.position, x.action_type, x.params::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
 FROM (VALUES
   ('portal.team_lic.assigned', 1, 'record_values', '{"source": "customer", "fields": ["team_lic_member"]}'),
+  ('portal.team_lic.answers_submitted', 1, 'record_values', '{"source": "customer", "fields": ["license_state"]}'),
+  ('portal.team_ap.answers_submitted', 1, 'record_values', '{"source": "customer", "fields": ["number_of_owners", "existing_customer"]}'),
   ('portal.team_lic.rejected', 1, 'restart_step', '{"step": "S31", "forget_events": ["portal.team_lic.answers_submitted", "portal.team_lic.rejected"], "cancel_open_tasks": true}'),
   ('portal.team_ap.assigned', 1, 'record_values', '{"source": "customer", "fields": ["team_ap_member"]}'),
   ('portal.team_ap.rejected', 1, 'restart_step', '{"step": "S32", "forget_events": ["portal.team_ap.answers_submitted", "portal.team_ap.rejected"], "cancel_open_tasks": true}'),
@@ -266,7 +268,7 @@ ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDE
 -- ---------------------------------------------------------------- facts
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -335,7 +337,7 @@ ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
 -- the facts of flow v2.2
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -404,6 +406,57 @@ ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
   label = EXCLUDED.label, scope = EXCLUDED.scope, expression = EXCLUDED.expression, rule_uid = EXCLUDED.rule_uid,
   description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
 
+-- ---------------------------------------------------------------- rules this version pins
+-- The rule engine reads the pinned markdown. The rule ids use dashes (credit-application), the keys here underscores.
+-- Approved by the dev approver, who is not the author (rule_version_approved_by_ck). required_documents also reads the list
+-- documents-per-archetype, which is not pinned yet: the local engine reads it from the seed files (see app/rules/engine.py).
+INSERT INTO config.rule (created_by, updated_by, rule_key, name, kind, owner_function, description)
+VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'credit_application', 'Credit application', 'decision', 'Credit', 'Pinned by onboarding_v2 version 5 (the rule engine evaluates it).')
+ON CONFLICT (rule_key) DO NOTHING;
+INSERT INTO config.rule_version (created_by, updated_by, rule_uid, version_no, expression, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', r.uid, 1, '{"format": "markdown", "markdown": "---\nid: credit-application\nname: Credit application by number of owners\nkind: decision rule\nowner: Credit\nversion: 1\neffective: 2026-01-01\nuses: [existing_customer, number_of_owners]\nproduces: [credit_application]\n---\n\n## What It Does\n\nDecides which credit application a customer is asked to complete, based on whether they already have an account and how many owners they have.\n\n## Rule\n\n1. If the customer is an existing customer with more than 1 owner, ask for a Full application.\n2. If the customer is an existing customer, ask for None.\n3. If the number of owners is 1, ask for a Short form.\n4. Otherwise, ask for a Full application.\n\n## Examples\n\n| Example              | Existing customer | Number of owners | Credit application |\n| -------------------- | ----------------- | ---------------- | ------------------ |\n| Existing, one owner  | Yes               | 1                | None               |\n| Existing, two owners | Yes               | 2                | Full application   |\n| New, one owner       | No                | 1                | Short form         |\n| New, three owners    | No                | 3                | Full application   |\n\n## Notes\n\nSample data: the owner bands and application names are placeholders.\n", "effective_date": "2026-01-01", "author": "Credit"}'::jsonb, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM config.rule r WHERE r.rule_key = 'credit_application'
+ON CONFLICT (rule_uid, version_no) DO NOTHING;
+INSERT INTO config.workflow_version_rule (created_by, updated_by, workflow_version_uid, rule_uid, rule_version_uid)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', wv.uid, r.uid, rv.uid
+FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid, config.rule r
+JOIN config.rule_version rv ON rv.rule_uid = r.uid AND rv.version_no = 1
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5 AND r.rule_key = 'credit_application'
+ON CONFLICT (workflow_version_uid, rule_uid) DO NOTHING;
+
+INSERT INTO config.rule (created_by, updated_by, rule_key, name, kind, owner_function, description)
+VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'required_documents', 'Required documents', 'decision', 'Onboarding', 'Pinned by onboarding_v2 version 5 (the rule engine evaluates it).')
+ON CONFLICT (rule_key) DO NOTHING;
+INSERT INTO config.rule_version (created_by, updated_by, rule_uid, version_no, expression, status, approved_by, approved_at)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', r.uid, 1, '{"format": "markdown", "markdown": "---\nid: required-documents\nname: Required documents\nkind: data requirement\nowner: Onboarding\nversion: 1\neffective: 2026-01-01\nuses: [archetype, license_state]\nproduces: [required_documents]\nlists: [documents-per-archetype]\n---\n\n## What It Does\n\nDecides which documents a customer is asked to provide, from the documents for their customer type and the license state.\n\n## Rule\n\n1. Always ask for the documents listed for the customer''s archetype in the Documents per archetype list.\n2. For every license state, ask for a State license copy.\n\n## Examples\n\n| Example                 | Customer type        | License state | Required documents                                          |\n| ----------------------- | -------------------- | ------------- | ----------------------------------------------------------- |\n| Pharmacy in Texas       | Independent pharmacy | Texas         | W-9, Bank statement, State license copy                     |\n| Pharmacy in Ohio        | Independent pharmacy | Ohio          | W-9, Bank statement, State license copy                     |\n| GPO in Colorado         | GPO                  | Colorado      | W-9, State license copy                                     |\n| LTC facility in Florida | LTC facility         | Florida       | W-9, Bank statement, Credit application, State license copy |\n\n## Notes\n\nSample data: document names are placeholders. This rule does not ask Ohio customers for the TDDD license yet.\n", "effective_date": "2026-01-01", "author": "Onboarding"}'::jsonb, 'approved', '00000000-0000-0000-0002-000000000001', now()
+FROM config.rule r WHERE r.rule_key = 'required_documents'
+ON CONFLICT (rule_uid, version_no) DO NOTHING;
+INSERT INTO config.workflow_version_rule (created_by, updated_by, workflow_version_uid, rule_uid, rule_version_uid)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', wv.uid, r.uid, rv.uid
+FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid, config.rule r
+JOIN config.rule_version rv ON rv.rule_uid = r.uid AND rv.version_no = 1
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5 AND r.rule_key = 'required_documents'
+ON CONFLICT (workflow_version_uid, rule_uid) DO NOTHING;
+
+-- the facts that read the rules (a fact that names a rule is satisfied when the engine has an answer for it)
+WITH v AS (
+  SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5
+)
+INSERT INTO config.fact_definition
+  (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, f.fact_key, f.label, 'onboarding', f.expression::jsonb, r.uid, f.description
+FROM v
+CROSS JOIN (VALUES
+  ('credit_application_decided', 'The credit application is decided', 'credit_application', '{"rule_satisfied": "credit_application"}', 'The rule credit_application has an answer: short form, full application or none.'),
+  ('required_documents_known', 'The required documents are decided', 'required_documents', '{"rule_satisfied": "required_documents"}', 'The rule required_documents has an answer for the intake answers: Step 4 asks for those documents.')
+) AS f(fact_key, label, rule_key, expression, description)
+JOIN config.rule r ON r.rule_key = f.rule_key
+ON CONFLICT (workflow_version_uid, fact_key) DO UPDATE SET
+  label = EXCLUDED.label, expression = EXCLUDED.expression, rule_uid = EXCLUDED.rule_uid,
+  description = EXCLUDED.description, updated_by = EXCLUDED.updated_by;
+
+
 -- ---------------------------------------------------------------- handoff readiness
 -- The milestones each function needs, in order. Done when its fact is true; the next one is the first not done.
 -- The functions are listed for Provider Solutions (phase 1 has one internal tenant); product may vary them by customer type later.
@@ -411,7 +464,7 @@ INSERT INTO config.milestone
   (created_by, updated_by, workflow_version_uid, function_key, function_label, function_position, position, milestone_key, label, fact_key)
 SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', v.uid, m.function_key, m.function_label, m.function_position, m.position, m.milestone_key, m.label, m.fact_key
 FROM (SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4) v
+      WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5) v
 CROSS JOIN (VALUES
   ('credit', 'Credit', 1, 1, 'intake_complete', 'Customer intake complete', 'milestone_intake_complete'),
   ('credit', 'Credit', 1, 2, 'credit_documents_received', 'Credit documents received', 'milestone_credit_documents_received'),
@@ -437,17 +490,17 @@ ON CONFLICT (workflow_version_uid, function_key, milestone_key) DO UPDATE SET
 DELETE FROM config.dependency_fact WHERE dependency_uid IN (
   SELECT d.uid FROM config.dependency d JOIN config.workflow_step s ON s.uid = d.workflow_step_uid
   JOIN config.workflow_version v ON v.uid = s.workflow_version_uid JOIN config.workflow w ON w.uid = v.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 4);
+  WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 5);
 DELETE FROM config.dependency WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 4);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 5);
 DELETE FROM config.workflow_step_action WHERE workflow_step_uid IN (
   SELECT s.uid FROM config.workflow_step s JOIN config.workflow_version v ON v.uid = s.workflow_version_uid
-  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 4);
+  JOIN config.workflow w ON w.uid = v.workflow_uid WHERE w.workflow_key = 'onboarding_v2' AND v.version_no = 5);
 
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5
 )
 INSERT INTO config.workflow_step
   (created_by, updated_by, workflow_version_uid, step_key, code, name, scope, who, done_when, group_label, position, description, documents)
@@ -500,7 +553,7 @@ WITH d AS (
     ('step_5', 'The gate is open: Credit and MDM green, pricing loaded', 'gate_open'),
     ('step_6', 'Step 5 is done', 'step5_done')
   ) AS x(step_key, label, fact_key) ON x.step_key = s.step_key
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5
   RETURNING uid, workflow_step_uid, condition
 )
 INSERT INTO config.dependency_fact (created_by, updated_by, dependency_uid, fact_definition_uid)
@@ -555,7 +608,7 @@ LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
 LEFT JOIN config.queue q ON q.queue_key = x.queue_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4 AND s.code = 'S01';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5 AND s.code = 'S01';
 
 -- ---------------------------------------------------------------- the actions of S02 (the invitation)
 INSERT INTO config.notification_template (created_by, updated_by, template_key, channel, language, subject, body)
@@ -593,7 +646,7 @@ JOIN (VALUES
 ) AS x(position, action_type, template_key, audience_key, params) ON true
 LEFT JOIN config.notification_template t ON t.template_key = x.template_key AND t.channel = 'email' AND t.language = 'en'
 LEFT JOIN config.notification_audience au ON au.audience_key = x.audience_key
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4 AND s.code = 'S02';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5 AND s.code = 'S02';
 
 -- ---------------------------------------------------------------- the actions of S03 and of Steps 3 and 4 (the team intakes, the functions, the signing)
 -- All fire on an event: once their "when" is true while the step runs, queued once. A rework or a retry restarts the step (a new run), which queues them again,
@@ -609,8 +662,8 @@ JOIN (VALUES
   ('S03', 3, 'create_task', NULL::text, '{"title": "Approve each contact the customer added", "when": {"all": [{"fact": "secondary_users_invited"}, {"not": {"fact": "secondary_users_approved"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "bd.sales_ae", "user_type": "internal", "answers": [{"status": "approved", "label": "Contacts approved", "event": "command_center.secondary_users.approved"}]}'),
   ('S03', 5, 'call_adapter', 'intake.classify', '{"when": {"fact": "intake_all_approved"}, "inputs": {"document_set": {"value": "two"}}}'),
   ('S31', 1, 'create_task', NULL::text, '{"title": "Licensing and compliance: assign this team''s intake to a member of the team, or answer it yourself", "when": {"all": [{"fact": "step2_done"}, {"not": {"fact": "t_lic_routed"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external", "answers": [{"status": "assign", "label": "Assign to a member of Licensing and compliance (type the member''s name)", "event": "portal.team_lic.assigned", "ask_values": ["team_lic_member"]}, {"status": "self", "label": "Answer this team''s questionnaire myself", "event": "portal.team_lic.self_answering"}], "open_question": "Open item Q10: the complete list of external teams is not decided (two are shown). The member is typed in: picking a real user needs the team members to exist as users of the customer."}'),
-  ('S31', 2, 'create_task', NULL::text, '{"title": "Licensing and compliance: answer the team''s questionnaire", "when": {"all": [{"fact": "t_lic_assigned"}, {"not": {"fact": "t_lic_submitted"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "State pharmacy licence"}}, "role": "external.licensing_compliance", "user_type": "external", "answers": [{"status": "submit", "label": "Submit the answers: the documents of this team are then asked for", "event": "portal.team_lic.answers_submitted"}]}'),
-  ('S31', 3, 'create_task', NULL::text, '{"title": "Licensing and compliance: answer the team''s questionnaire", "when": {"all": [{"fact": "t_lic_self"}, {"not": {"fact": "t_lic_submitted"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "State pharmacy licence"}}, "role": "primary", "user_type": "external", "answers": [{"status": "submit", "label": "Submit the answers: the documents of this team are then asked for", "event": "portal.team_lic.answers_submitted"}]}'),
+  ('S31', 2, 'create_task', NULL::text, '{"title": "Licensing and compliance: answer the team''s questionnaire", "when": {"all": [{"fact": "t_lic_assigned"}, {"not": {"fact": "t_lic_submitted"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "State pharmacy licence"}}, "role": "external.licensing_compliance", "user_type": "external", "answers": [{"status": "submit", "label": "Submit the answers: the documents of this team are then asked for", "event": "portal.team_lic.answers_submitted", "ask_values": ["license_state"]}]}'),
+  ('S31', 3, 'create_task', NULL::text, '{"title": "Licensing and compliance: answer the team''s questionnaire", "when": {"all": [{"fact": "t_lic_self"}, {"not": {"fact": "t_lic_submitted"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "State pharmacy licence"}}, "role": "primary", "user_type": "external", "answers": [{"status": "submit", "label": "Submit the answers: the documents of this team are then asked for", "event": "portal.team_lic.answers_submitted", "ask_values": ["license_state"]}]}'),
   ('S31', 4, 'create_task', NULL::text, '{"title": "Licensing and compliance: upload State pharmacy licence", "when": {"all": [{"fact": "t_lic_assigned"}, {"fact": "t_lic_submitted"}, {"not": {"fact": "d_lic_passed"}}, {"not": {"fact": "d_lic_failed"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "State pharmacy licence"}}, "role": "external.licensing_compliance", "user_type": "external", "open_question": "Upload by event: play portal.document.uploaded in the Runner (data.document_type = state_license_copy, data.file_name). The task closes by itself when the validations pass."}'),
   ('S31', 5, 'create_task', NULL::text, '{"title": "Licensing and compliance: upload State pharmacy licence", "when": {"all": [{"fact": "t_lic_self"}, {"fact": "t_lic_submitted"}, {"not": {"fact": "d_lic_passed"}}, {"not": {"fact": "d_lic_failed"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "State pharmacy licence"}}, "role": "primary", "user_type": "external", "open_question": "Upload by event: play portal.document.uploaded in the Runner (data.document_type = state_license_copy, data.file_name). The task closes by itself when the validations pass."}'),
   ('S31', 6, 'call_adapter', 'document_ai.validate_document', '{"when": {"fact": "d_lic_pending"}, "inputs": {"document_type": {"value": "state_license_copy"}}}'),
@@ -618,8 +671,8 @@ JOIN (VALUES
   ('S31', 8, 'create_task', NULL::text, '{"title": "Licensing and compliance: the validation of State pharmacy licence failed, upload it again", "when": {"all": [{"fact": "t_lic_self"}, {"fact": "d_lic_failed"}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "State pharmacy licence"}}, "role": "primary", "user_type": "external"}'),
   ('S31', 9, 'create_task', NULL::text, '{"title": "Licensing and compliance: approve this team''s intake, or send it back for rework", "when": {"all": [{"fact": "d_lic_passed"}, {"fact": "t_lic_submitted"}, {"not": {"fact": "t_lic_approved"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "State pharmacy licence"}}, "role": "primary", "user_type": "external", "answers": [{"status": "approve", "label": "Approve: this team''s intake goes back to the workflow engine", "event": "portal.team_lic.approved"}, {"status": "reject", "label": "Reject: send it back for rework (a reason is required)", "event": "portal.team_lic.rejected", "requires_note": true}]}'),
   ('S32', 1, 'create_task', NULL::text, '{"title": "Accounts payable: assign this team''s intake to a member of the team, or answer it yourself", "when": {"all": [{"fact": "step2_done"}, {"not": {"fact": "t_ap_routed"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}}, "role": "primary", "user_type": "external", "answers": [{"status": "assign", "label": "Assign to a member of Accounts payable (type the member''s name)", "event": "portal.team_ap.assigned", "ask_values": ["team_ap_member"]}, {"status": "self", "label": "Answer this team''s questionnaire myself", "event": "portal.team_ap.self_answering"}], "open_question": "Open item Q10: the complete list of external teams is not decided (two are shown). The member is typed in: picking a real user needs the team members to exist as users of the customer."}'),
-  ('S32', 2, 'create_task', NULL::text, '{"title": "Accounts payable: answer the team''s questionnaire", "when": {"all": [{"fact": "t_ap_assigned"}, {"not": {"fact": "t_ap_submitted"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "Voided cheque"}}, "role": "external.accounts_payable", "user_type": "external", "answers": [{"status": "submit", "label": "Submit the answers: the documents of this team are then asked for", "event": "portal.team_ap.answers_submitted"}]}'),
-  ('S32', 3, 'create_task', NULL::text, '{"title": "Accounts payable: answer the team''s questionnaire", "when": {"all": [{"fact": "t_ap_self"}, {"not": {"fact": "t_ap_submitted"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "Voided cheque"}}, "role": "primary", "user_type": "external", "answers": [{"status": "submit", "label": "Submit the answers: the documents of this team are then asked for", "event": "portal.team_ap.answers_submitted"}]}'),
+  ('S32', 2, 'create_task', NULL::text, '{"title": "Accounts payable: answer the team''s questionnaire", "when": {"all": [{"fact": "t_ap_assigned"}, {"not": {"fact": "t_ap_submitted"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "Voided cheque"}}, "role": "external.accounts_payable", "user_type": "external", "answers": [{"status": "submit", "label": "Submit the answers: the documents of this team are then asked for", "event": "portal.team_ap.answers_submitted", "ask_values": ["number_of_owners", "existing_customer"]}]}'),
+  ('S32', 3, 'create_task', NULL::text, '{"title": "Accounts payable: answer the team''s questionnaire", "when": {"all": [{"fact": "t_ap_self"}, {"not": {"fact": "t_ap_submitted"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "Voided cheque"}}, "role": "primary", "user_type": "external", "answers": [{"status": "submit", "label": "Submit the answers: the documents of this team are then asked for", "event": "portal.team_ap.answers_submitted", "ask_values": ["number_of_owners", "existing_customer"]}]}'),
   ('S32', 4, 'create_task', NULL::text, '{"title": "Accounts payable: upload Voided cheque", "when": {"all": [{"fact": "t_ap_assigned"}, {"fact": "t_ap_submitted"}, {"not": {"fact": "d_ap_passed"}}, {"not": {"fact": "d_ap_failed"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "Voided cheque"}}, "role": "external.accounts_payable", "user_type": "external", "open_question": "Upload by event: play portal.document.uploaded in the Runner (data.document_type = voided_check, data.file_name). The task closes by itself when the validations pass."}'),
   ('S32', 5, 'create_task', NULL::text, '{"title": "Accounts payable: upload Voided cheque", "when": {"all": [{"fact": "t_ap_self"}, {"fact": "t_ap_submitted"}, {"not": {"fact": "d_ap_passed"}}, {"not": {"fact": "d_ap_failed"}}]}, "context": {"Customer": {"case": "tenant_name"}, "Opportunity": {"case": "opportunity_id"}, "Documents this team must upload": {"value": "Voided cheque"}}, "role": "primary", "user_type": "external", "open_question": "Upload by event: play portal.document.uploaded in the Runner (data.document_type = voided_check, data.file_name). The task closes by itself when the validations pass."}'),
   ('S32', 6, 'call_adapter', 'document_ai.validate_document', '{"when": {"fact": "d_ap_pending"}, "inputs": {"document_type": {"value": "voided_check"}}}'),
@@ -657,7 +710,7 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4;
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5;
 
 -- ---------------------------------------------------------------- Step 5: the order block, and Step 6: the first order (built for flow v2.1, renumbered S05 and S06)
 -- Step 5 starts at the gate of Step 4 (Credit and MDM green, pricing loaded). MDM confirms the lift: the server check (facts lift_ready, with what
@@ -697,7 +750,7 @@ ON CONFLICT (event_definition_uid, position) DO UPDATE SET action_type = EXCLUDE
 
 WITH v AS (
   SELECT wv.uid FROM config.workflow_version wv JOIN config.workflow w ON w.uid = wv.workflow_uid
-  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4
+  WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5
 )
 INSERT INTO config.fact_definition
   (created_by, updated_by, workflow_version_uid, fact_key, label, scope, expression, rule_uid, description)
@@ -746,7 +799,7 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4 AND s.code = 'S05';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5 AND s.code = 'S05';
 
 -- the actions of S06
 INSERT INTO config.workflow_step_action
@@ -764,7 +817,14 @@ JOIN (VALUES
 LEFT JOIN config.adapter_operation o ON o.uid = (
   SELECT ao.uid FROM config.adapter_operation ao JOIN config.adapter ad ON ad.uid = ao.adapter_uid
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
-WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 4 AND s.code = 'S06';
+WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 5 AND s.code = 'S06';
+
+-- S03: the documents come from the rule. One upload task per document required_documents asks for, once the team questionnaires
+-- gave it the license state (before that the rule has no answer and asks for nothing). A step's documents do not gate its done_when.
+UPDATE config.workflow_step s SET documents = '[{"from_rule": "required_documents"}]'::jsonb, updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+FROM config.workflow_version wv, config.workflow w
+WHERE wv.uid = s.workflow_version_uid AND w.uid = wv.workflow_uid
+  AND w.workflow_key = 'onboarding_v2' AND wv.version_no = 5 AND s.code = 'S03';
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type

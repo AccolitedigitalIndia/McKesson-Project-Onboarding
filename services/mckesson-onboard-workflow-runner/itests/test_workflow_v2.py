@@ -867,8 +867,17 @@ async def intake_to_approval(
         r = await answer(client, db, case, f"{team}: assign this team's intake", "self")
     assert r.status_code == 200, r.text
     await settle(db, case)
+    # the questionnaire asks for the values the rules read: the license state (Licensing and
+    # compliance), the number of owners and whether the customer is existing (Accounts payable)
+    answers = (
+        {"license_state": "Texas"}
+        if team == LIC
+        else {"number_of_owners": 1, "existing_customer": False}
+    )
     assert (
-        await answer(client, db, case, f"{team}: answer the team's questionnaire", "submit")
+        await answer(
+            client, db, case, f"{team}: answer the team's questionnaire", "submit", values=answers
+        )
     ).status_code == 200
     await settle(db, case)
     await upload(client, db, case, doc)
@@ -909,6 +918,42 @@ async def test_step_3_starts_one_intake_step_per_external_team_and_the_secondary
     assert not any(s in status for s in ("S04", "S07"))  # the old Documents step is gone
 
 
+async def test_the_rule_engine_decides_the_documents_step_3_asks_for(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """S03's documents come from the rule required_documents, fed by the questionnaires."""
+    from app.rules.engine import EngineRules
+
+    rules = EngineRules()
+    case = await signed_in(client, db, "v22-s3-rules")
+    await settle(db, case, rules=rules)
+    before = sorted(t for t in await open_tasks(db, case) if t.startswith("Upload "))
+    for team, values in (
+        (LIC, {"license_state": "Texas"}),
+        (AP, {"number_of_owners": 1, "existing_customer": False}),
+    ):
+        assert (
+            await answer(client, db, case, f"{team}: assign this team's intake", "self")
+        ).status_code == 200
+        await settle(db, case, rules=rules)
+        assert (
+            await answer(
+                client,
+                db,
+                case,
+                f"{team}: answer the team's questionnaire",
+                "submit",
+                values=values,
+            )
+        ).status_code == 200
+        await settle(db, case, rules=rules)
+    after = sorted(t for t in await open_tasks(db, case) if t.startswith("Upload "))
+    assert before == ["Upload Bank statement", "Upload W-9"], before  # the customer type's own
+    assert set(after) > set(before), (before, after)  # the license state added documents
+
+
 async def test_a_member_answers_uploads_and_the_primary_user_approves(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
@@ -931,7 +976,11 @@ async def test_a_member_answers_uploads_and_the_primary_user_approves(
     (questionnaire,) = titled(tasks, f"{LIC}: answer the team's questionnaire")
     assert tasks[questionnaire] == LIC_ROLE  # it left the primary user's queue
     assert not titled(tasks, f"{AP}: answer")  # the other team is untouched
-    assert (await answer(client, db, case, questionnaire[:30], "submit")).status_code == 200
+    assert (
+        await answer(
+            client, db, case, questionnaire[:30], "submit", values={"license_state": "Texas"}
+        )
+    ).status_code == 200
     await settle(db, case)
     tasks = await open_tasks(db, case)
     (upload_task,) = titled(tasks, f"{LIC}: upload")
@@ -990,7 +1039,11 @@ async def test_a_rejection_sends_the_intake_back_to_the_member_with_a_new_run(
     (again,) = titled(tasks, f"{LIC}: answer the team's questionnaire")
     assert tasks[again] == LIC_ROLE  # back to the same member's team
     assert not titled(tasks, f"{LIC}: approve")  # until the answers are given again
-    assert (await answer(client, db, case, f"{LIC}: answer the team", "submit")).status_code == 200
+    assert (
+        await answer(
+            client, db, case, f"{LIC}: answer the team", "submit", values={"license_state": "Texas"}
+        )
+    ).status_code == 200
     await settle(db, case)
     assert titled(await open_tasks(db, case), f"{LIC}: approve")  # the document still counts
 
