@@ -51,7 +51,12 @@ services:
       # the built-in mocks; the one call that leaves the cluster is the NPI registry lookup (NPI_MODE below).
       # This base file starts the worker with the HTTP side only; add values-workflow-temporal-dev.yaml (WORKER_ENGINE:
       # temporal) once a Temporal server is reachable, or nothing is evaluated or sent.
-      WORKER_ADAPTERS: manual
+      # "simulated" (was "manual"): the lookups are answered by a simulation, and invite_user makes the real call to
+      # the invitation service below, so Okta emails the primary contact. "manual" returns before the invitation
+      # client is used (executor/senders/invite.py), so it must not be set while real invitations are wanted.
+      WORKER_ADAPTERS: simulated
+      # Both or neither (the runner refuses to start with only one). The key is the invitation service's INTERNAL_API_KEY.
+      INVITATION_SERVICE_URL: http://invitation-service:8007
       WORKER_RULES: mock
       # The console APIs (allowed in local, dev and qa only; the worker refuses them elsewhere). They replace WORKER_TEST_UI:
       # redeploy with the new name, the worker stops at start-up while WORKER_TEST_UI=true is still set. Reached through the
@@ -87,6 +92,8 @@ services:
       # Its own key at the configurator-service (24+ characters): the same value as the "workflow-runner" entry of
       # dev-configurator-service-tokens (JSON). The runner refuses to start without it.
       - { objectName: dev-workflow-runner-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }
+      # Same secret as the invitation service's INTERNAL_API_KEY and bff-customer's INVITATION_SERVICE_API_KEY.
+      - { objectName: dev-invitation-api-key, envName: INVITATION_SERVICE_API_KEY }
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }
