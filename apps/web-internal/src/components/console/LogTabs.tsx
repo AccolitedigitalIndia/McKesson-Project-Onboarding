@@ -1,7 +1,13 @@
 import { ErrorIcon, Modal } from "@mckesson/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useConsoleKey, useInbox, useOutbox, useRetryAction } from "../../lib/wfConsoleApi";
+import {
+  useConsoleKey,
+  useInbox,
+  useOutbox,
+  useRetryAction,
+  useWorkflows,
+} from "../../lib/wfConsoleApi";
 import {
   ConsoleButton,
   DataTable,
@@ -39,27 +45,16 @@ function ErrorPopup({ text }: { text: string }) {
   );
 }
 
-function OnlyThis({
-  checked,
-  onChange,
-  disabled,
-  title,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  disabled: boolean;
-  title?: string;
-}) {
+/** The onboarding the tab is limited to: its customer name and opportunity id. */
+function SelectedCase({ selectedId }: { selectedId: string }) {
+  const list = useWorkflows(false);
+  const found = list.data?.find((w) => w.onboarding_id === selectedId);
+  if (!selectedId) return null;
   return (
-    <label className="text-sm" title={title}>
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-      />{" "}
-      only the selected workflow
-    </label>
+    <span className="text-sm" title="This tab shows only the selected case">
+      <b>Onboarding:</b>{" "}
+      {found ? `${found.customer_name ?? found.opportunity_id} (${found.opportunity_id})` : "..."}
+    </span>
   );
 }
 
@@ -75,12 +70,7 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
         <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
-        <OnlyThis
-          checked
-          onChange={() => undefined}
-          disabled
-          title="Fixed: the Inbox shows only the selected case's events"
-        />
+        <SelectedCase selectedId={selectedId} />
       </div>
       {!selectedId ? <Muted>Pick a workflow in the Workflows tab.</Muted> : null}
       {selectedId && inbox.isError ? <Problem>{errorText(inbox.error)}</Problem> : null}
@@ -138,12 +128,7 @@ export function OutboxTab({ selectedId }: { selectedId: string }) {
         <ConsoleButton onClick={() => void queryClient.invalidateQueries({ queryKey: consoleKey })}>
           Refresh
         </ConsoleButton>
-        <OnlyThis
-          checked
-          onChange={() => undefined}
-          disabled
-          title="Fixed: the Outbox shows only the selected case's actions"
-        />
+        <SelectedCase selectedId={selectedId} />
       </div>
       {!selectedId ? <Muted>Pick a workflow in the Workflows tab.</Muted> : null}
       {selectedId && outbox.isError ? <Problem>{errorText(outbox.error)}</Problem> : null}
