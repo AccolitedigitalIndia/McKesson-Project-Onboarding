@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import time
+from typing import Literal
 
 from app.data.customer_repo import CustomerLink
 from app.db.engine import get_sessionmaker, is_db_enabled
@@ -221,6 +222,48 @@ async def has_active_account(email: str) -> bool | None:
         duration_ms=round((time.perf_counter() - started) * 1000),
     )
     return found
+
+
+_KINDS_BY_EMAIL = text(
+    """
+    SELECT DISTINCT user_type FROM onboard."user"
+     WHERE user_type IN ('internal', 'external') AND lower(email) = lower(:email)
+    """
+)
+
+
+async def user_kind(email: str) -> Literal["internal", "external"] | None:
+    """What `onboard.user` says this address is: `internal` (staff) or `external` (a customer
+    contact, in any status, activated or not). A person is never both; if a data error gives both,
+    staff wins and a warning is logged (never the address).
+
+    None when no row matches, and when it cannot tell (no database, or a database error): the
+    caller falls back to the staff-domain list.
+    """
+    if not is_db_enabled() or not email:
+        return None
+    started = time.perf_counter()
+    try:
+        async with get_sessionmaker()() as session:
+            kinds = {row[0] for row in (await session.execute(_KINDS_BY_EMAIL, {"email": email}))}
+    except Exception as e:  # best effort; the domain rule still answers
+        logger.warning(
+            "onboard_user_lookup_failed",
+            error=type(e).__name__,
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
+        return None
+    if len(kinds) > 1:
+        logger.warning("onboard_user_kind_ambiguous")
+    kind: Literal["internal", "external"] | None = (
+        "internal" if "internal" in kinds else "external" if "external" in kinds else None
+    )
+    logger.info(
+        "onboard_user_looked_up",
+        outcome={"internal": "staff", "external": "customer", None: "not_found"}[kind],
+        duration_ms=round((time.perf_counter() - started) * 1000),
+    )
+    return kind
 
 
 async def may_offer_passkey_replacement(email: str) -> bool:
