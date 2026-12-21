@@ -1,3 +1,4 @@
+import { ErrorIcon, Modal } from "@mckesson/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useConsoleKey, useInbox, useOutbox, useRetryAction } from "../../lib/wfConsoleApi";
@@ -11,6 +12,32 @@ import {
   errorText,
   when,
 } from "./consoleParts";
+
+/** An error as an icon; clicking it opens the error text in a popup. */
+function ErrorPopup({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Show the error"
+        title="Show the error"
+        onClick={() => setOpen(true)}
+        className="text-error-text inline-flex cursor-pointer"
+      >
+        <ErrorIcon size={20} />
+      </button>
+      {open ? (
+        <Modal open onClose={() => setOpen(false)} title="Error">
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap font-mono text-xs">{text}</pre>
+          <div className="mt-3">
+            <ConsoleButton onClick={() => setOpen(false)}>Close</ConsoleButton>
+          </div>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
 
 function OnlyThis({
   checked,
@@ -60,11 +87,13 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
       {selectedId && inbox.isPending ? <Muted>Loading...</Muted> : null}
       {selectedId && inbox.data ? (
         <DataTable
-          head={["Received", "Event", "Action", "Status", "Attempts", "Error"]}
+          head={["Received", "Event", "Action", "Status", "Error"]}
           rows={inbox.data.map((i) => ({
             key: i.inbox_uid,
             cells: [
-              when(i.received_at),
+              <span key="r" className="whitespace-nowrap">
+                {when(i.received_at)}
+              </span>,
               <EventTag key="e" type={i.event_type} />,
               i.actions.length > 0 ? (
                 <div key="a">
@@ -78,8 +107,7 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
                 </span>
               ),
               i.status,
-              i.attempts,
-              i.last_error ?? "",
+              i.last_error ? <ErrorPopup key="x" text={i.last_error} /> : "",
             ],
           }))}
         />
