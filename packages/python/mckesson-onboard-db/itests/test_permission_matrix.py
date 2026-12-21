@@ -19,6 +19,7 @@ _ADDED_AFTER_0011 = {
 _CASE_ACTION_CODES = {"case.release"}
 # PERM_0001's codes that PERM_0002 maps to the Team Lead: they do not exist at 0011 either.
 _PERM_0002_CODES = {"case.hold", "case.cancel"}
+# (PERM_0003's codes are 0011's own: they exist at 0011 and the Team Lead holds them there.)
 _NOT_AT_0011 = _CASE_ACTION_CODES | _PERM_0002_CODES
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "

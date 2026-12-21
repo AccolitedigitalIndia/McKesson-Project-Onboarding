@@ -27,6 +27,13 @@ depends_on = None
 _GROUP = "onboarding.team_lead"
 _CODES = ["case.hold", "case.cancel"]
 
+_INSERT = (
+    "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+    "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+    "WHERE g.group_name = :n AND p.code = :c "
+    "ON CONFLICT (group_uid, permission_uid) DO NOTHING"
+)
+
 
 def upgrade() -> None:
     bind = op.get_bind()
@@ -51,15 +58,7 @@ $$
 """
     )
     for code in _CODES:
-        bind.execute(
-            sa.text(
-                "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
-                "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
-                "WHERE g.group_name = :n AND p.code = :c "
-                "ON CONFLICT (group_uid, permission_uid) DO NOTHING"
-            ),
-            {"n": _GROUP, "c": code},
-        )
+        bind.execute(sa.text(_INSERT), {"n": _GROUP, "c": code})
 
 
 def downgrade() -> None:

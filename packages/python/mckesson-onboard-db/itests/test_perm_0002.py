@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
+from types import ModuleType
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -23,6 +25,15 @@ _MAPPINGS = (
 )
 _TOTAL = "SELECT count(*) FROM onboard.auth_group_permission"
 _BEFORE = revision_before("PERM_0002")
+_FILE = MODULE_ROOT / "migrations" / "versions" / "PERM_0002_team_lead_hold_cancel.py"
+
+
+def _module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("perm_0002_it", _FILE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 async def test_only_the_team_lead_holds_the_two_codes(engine: AsyncEngine) -> None:
@@ -33,21 +44,26 @@ async def test_only_the_team_lead_holds_the_two_codes(engine: AsyncEngine) -> No
 
 
 async def test_running_the_upgrade_twice_changes_nothing(engine: AsyncEngine) -> None:
+    """The migration's own insert, run again on a database that already has its mappings."""
     alembic("upgrade", "head")
+    module = _module()
     async with engine.connect() as c:
         before = await scalar(c, _TOTAL)
-    alembic("downgrade", _BEFORE)
-    alembic("upgrade", "head")
+    async with engine.begin() as c:
+        for code in module._CODES:
+            await c.execute(text(module._INSERT), {"n": module._GROUP, "c": code})
     async with engine.connect() as c:
         assert await scalar(c, _TOTAL) == before
         assert await scalar(c, _MAPPINGS, codes=sorted(CODES)) == 2
 
 
 async def test_downgrading_removes_only_these_two_mappings(engine: AsyncEngine) -> None:
+    # Measured at PERM_0002 itself, so the migrations after it do not change the count.
     alembic("upgrade", "head")
-    async with engine.connect() as c:
-        before = await scalar(c, _TOTAL)
     try:
+        alembic("downgrade", "PERM_0002")
+        async with engine.connect() as c:
+            before = await scalar(c, _TOTAL)
         alembic("downgrade", _BEFORE)
         async with engine.connect() as c:
             assert await scalar(c, _MAPPINGS, codes=sorted(CODES)) == 0

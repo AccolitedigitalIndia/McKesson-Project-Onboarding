@@ -303,14 +303,17 @@ assign and release answering with the owner) need `CASE_SOURCE=db` on the staff 
 workflow runner in Temporal mode. With the mock source or a local-mode runner they cannot be
 tested end to end.
 
-Permissions: in a deployed database `onboarding.team_lead` holds only `case.hold` and
-`case.cancel` (migration `PERM_0002`). To read the case view or see the Team Lead's dead-letter
-tasks it also needs a `VIEW` code, to answer tasks an `ACT` code, and to resend (replay) a failed
-action a `RETRY` code (the runner's `app/permissions.py`: `queue.view_own`, `queue.view_team`,
-`case.view_cross_team`; `document.review`, `signoff.business_unit`, `task.reassign`,
-`validation.override`; `task.reassign`, `validation.override`). `PERM_0002` does NOT grant them:
-that is pending a product decision (an administrator can map them on the Permissions page
-meanwhile).
+Permissions: in a deployed database `onboarding.team_lead` holds `case.hold` and `case.cancel`
+(migration `PERM_0002`) and `queue.view_own`, `queue.view_team` and `task.reassign` (migration
+`PERM_0003`). The runner's `app/permissions.py` needs one `VIEW` code (`queue.view_own`,
+`queue.view_team`, `case.view_cross_team`) to read the case view and list the Team Lead's
+dead-letter tasks, one `ACT` code (`document.review`, `signoff.business_unit`, `task.reassign`,
+`validation.override`) to answer a task, and one `RETRY` code (`task.reassign`,
+`validation.override`) to replay a failed action: `queue.view_*` give the first, `task.reassign`
+the other two. `PERM_0003` is proposed, pending product confirmation (an administrator can move
+the codes on the Permissions page; its downgrade removes only these three mappings). The rest of
+the Team Lead's matrix set (`document.review`, `validation.override`, `case.view_cross_team`, the
+envelope and invitation codes) is still not mapped.
 
 ## Plugging in real data
 

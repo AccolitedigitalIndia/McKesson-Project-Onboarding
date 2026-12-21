@@ -7,7 +7,9 @@ credit.team_lead; ROLE_0002 then mapped the former credit.team_lead set to the t
 ROLE_0003 took that back and gave primary and secondary access.send_invitation; CCD_0002 then gave
 sales.account_manager case.release; ROLE_0004 renamed the role sales.account_manager to bd.sales_ae
 (the older migrations' frozen copies keep the name they ran with); PERM_0002 then gave
-onboarding.team_lead case.hold and case.cancel (codes PERM_0001 created).
+onboarding.team_lead case.hold and case.cancel (codes PERM_0001 created), and PERM_0003 gave it
+back queue.view_own, queue.view_team and task.reassign (part of its 0011 set) so it can list,
+answer and replay the alerts a dead letter raises for it.
 Every other role holds nothing in the database until a mapping is applied; the role x action tests
 of the services read the matrix from here and grant it themselves.
 
@@ -27,7 +29,9 @@ Nothing here is signed off yet.
 * Two more are not in the grid (migration PERM_0002, MPL-1064): ``case.hold`` and ``case.cancel``
   (the case action door's hold/resume and cancel), held by the Onboarding Team Lead. PERM_0001
   created them with ``document.upload``, which no role holds and which is not in this module yet.
-  In the database the Team Lead holds only these two (ROLE_0001 emptied its 0011 set).
+  In the database the Team Lead holds these two and, since PERM_0003, ``queue.view_own``,
+  ``queue.view_team`` and ``task.reassign`` (ROLE_0001 emptied its 0011 set; the rest of that set
+  is still not mapped).
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
   permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not
@@ -89,7 +93,7 @@ ROLES: dict[str, frozenset[str]] = {
             "invitation.resend",
         }
     )
-    | {"case.hold", "case.cancel"},  # PERM_0002
+    | {"case.hold", "case.cancel"},  # PERM_0002 (PERM_0003 maps three of the set above)
     "credit.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "mdm.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "gpo.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),

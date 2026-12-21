@@ -12,7 +12,7 @@ CUSTOMER = ("primary", "secondary")
 STAFF = ("sales.account_manager", "customer_success.specialist", "technology.specialist")
 RENAMED = {"sales.account_manager": "bd.sales_ae"}
 # What a staff role holds at head: only what CCD_0002 (after ROLE_0003) gave Sales and PERM_0002
-# gave the Onboarding Team Lead (the column helper does not sort: compare sorted).
+# and PERM_0003 gave the Onboarding Team Lead (the column helper does not sort: compare sorted).
 TEAM_LEADS = (
     "credit.team_lead",
     "mdm.team_lead",
@@ -30,7 +30,13 @@ DEPARTMENT_SPECIALISTS = (
 # CCD_0002 gave Sales case.release; SALES_0001 adds the queue and the sign-off
 AT_HEAD = {
     "bd.sales_ae": ["case.release", "queue.view_own", "signoff.business_unit"],
-    "onboarding.team_lead": ["case.cancel", "case.hold"],
+    "onboarding.team_lead": [
+        "case.cancel",
+        "case.hold",
+        "queue.view_own",
+        "queue.view_team",
+        "task.reassign",
+    ],
 }
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
@@ -60,7 +66,8 @@ async def test_the_permission_is_renamed_not_duplicated(conn: AsyncConnection) -
 async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
     """The three staff roles of ROLE_0002 hold nothing any more: only the customer roles do, Sales
     holds case.release, which CCD_0002 gave it after this migration, and the Onboarding Team Lead
-    holds case.hold and case.cancel (PERM_0002)."""
+    holds case.hold and case.cancel (PERM_0002) and queue.view_own, queue.view_team and
+    task.reassign (PERM_0003)."""
     others = await scalar(
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
