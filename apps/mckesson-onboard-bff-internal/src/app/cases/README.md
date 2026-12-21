@@ -106,7 +106,9 @@ Guards every case route shares (`tests/test_case_guards.py`):
   inside their tenants (the workflow runner's rule). An Onboarding Specialist and Sales do not.
 - **A release needs the open Sales review.** "Start onboarding" is the review task's answer, so
   a case with something before the review (a missing mandatory field, a failed lookup) or one
-  cancelled at the review is refused (`review_not_open`, `not_live`). The review itself stays on
+  cancelled at the review is refused (`review_not_open`, `not_live`). The case page offers it
+  only while the review is open (`release_withheld` in `tasks.py`), and a cancelled case leaves
+  Sales' dashboard. The review itself stays on
   record after the release; what Sales wrote about a setting stays with the review, not in the
   case's history.
 - **The database source** (`CASE_SOURCE=db`) opens the page with what the queue row gives: no
