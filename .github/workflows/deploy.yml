@@ -138,6 +138,17 @@ jobs:
             done
           fi
 
+          # A values file that still waits for a workload identity's client ID (the marker "CLIENT_ID of id-..." beside a
+          # placeholder; the ID exists only after Terraform created the identity) must not be deployed: stop before anything changes.
+          for spec in ${EXTRA_RELEASES:-}; do
+            for f in $(tr ',' '\n' <<<"${spec#*=}"); do
+              if grep -q "CLIENT_ID of id-" "infra/devops/values/$f"; then
+                echo "::error::${spec%%=*}: infra/devops/values/$f still has a CLIENT_ID placeholder: apply Terraform for this environment and put the identity's client ID there (docs: workflow-runner-environments.md, \"Doing it in QA\")."
+                exit 1
+              fi
+            done
+          done
+
           # The Azure identity trusts ALLOWED_REF only; fail here with a clear message instead of at the sign-in.
           if [ "$GITHUB_REF" != "$ALLOWED_REF" ]; then
             echo "::error::$ENVIRONMENT deploys run from $ALLOWED_REF only (this run is on $GITHUB_REF)."
@@ -527,6 +538,12 @@ jobs:
       # What a green pipeline does not prove (the post-deploy-check skill, automated): every deployment rolled out, no pod
       # crash-looping, every synced secret has every key, no service-to-service refusal in the logs, a skipped workflow
       # release reported. Read-only; a failure here fails the run (and rolls back, where rollback_on_failure is set).
+      # A synced secret can come back without a key a release added (see the mode's header in releases.sh): fix it here, so
+      # the check below is a check and not the first sign of it.
+      - name: Repair synced secrets that lack a key
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" repair-synced-secrets
+
       - name: Post-deploy check
         if: steps.current.outputs.deploy == 'true'
         run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" post-check

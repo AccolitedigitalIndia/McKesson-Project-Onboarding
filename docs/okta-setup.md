@@ -113,8 +113,10 @@ Okta-hosted redirect login (`/auth/login`) is unaffected.
 
 - Rate limits are per client IP. There is no per-account throttle in the BFF, so
   distributed guessing relies on Okta's lockout policy, which is the real control.
-- Transactions and sessions are in memory: they are lost on restart and are not shared
-  across replicas. Swap them for a shared store before running more than one instance.
+- Sign-in attempts (the transaction between the email and the session) are in memory: they
+  are lost on restart and are not shared across replicas. Swap them for a shared store before
+  running more than one instance. Sessions themselves are in the database
+  (`onboard.user_session`), so they survive a restart.
 
 ## 5. Staff (workforce org), Phase 2
 
@@ -124,44 +126,57 @@ Staff never use the customer password and code screens.
    `STAFF_EMAIL_DOMAINS` domain shows 1.1 "Taking you to McKesson sign-in…".
 2. The browser goes to the staff app's `/auth/login?login_hint=<email>` (bff-internal).
 3. bff-internal starts the Okta authorization code flow (PKCE, state, nonce)
-   against the **workforce org**, forwarding `login_hint`.
+   against the **workforce app**, forwarding `login_hint`. (In production the workforce
+   app is in its own org. In dev and QA it is a second app in the same org.)
 4. An Okta **IdP routing rule** sends the user to McKesson's corporate identity
    provider. McKesson's password and MFA apply there.
-5. Okta returns to `/auth/callback`. bff-internal creates the session and lands on 1.4
-   "Setting up your workspace…", then the Command Center (1.5), 1.6 or 1.7.
+   _Open: the sign-in flow diagram shows 1.3 as an Okta MFA push (Okta Verify), which
+   disagrees with "MFA is McKesson's" in 5.1. Confirm which with McKesson._
+5. Okta returns to `/auth/callback`. bff-internal verifies the ID token, matches the
+   person to their staff row by **verified email** (ID token, else `/userinfo`), loads
+   their permissions from the database and creates the session (`onboard.user_session`,
+   cookie `bff_internal_session`). It then lands on 1.4 "Setting up your workspace…" and
+   the Command Center (1.5). A person with no role yet gets no session and lands on the
+   "role being set up" page (1.7, `STAFF_PENDING_URL`).
 6. Any callback failure (IdP error, bad state, token or ID-token problem) lands on
-   1.10 with a support reference. The reason is logged against that reference; the
+   1.10 with a support reference. So does a sign-in that matches no staff row, or a
+   staff row that is not active. The reason is logged against that reference; the
    browser never sees it.
 7. `/auth/login` sets a short-lived HttpOnly cookie, and the callback is only
    accepted in the browser that holds it. A callback link opened in another
    browser lands on 1.10 (login CSRF protection).
-8. Each token refresh re-reads `groups` from the refreshed ID token, so a role
-   added or removed in Okta applies within one access-token lifetime. A refresh
-   that returns no valid ID token for the same user ends the session. The refresh
-   must request `openid` (it does by default).
+8. Roles are never read from the token. Permissions are read from the database on
+   every request, so a role added or removed in the portal applies on the next
+   request, and a person who loses every role loses staff access on the next request,
+   not at the end of the session. Only the Okta refresh token is kept (encrypted), and
+   only for staff.
 
 ### 5.1 Workforce org configuration (requested, see OKTA-CR-002)
 
-| Setting            | Value                                                                                        |
-| ------------------ | -------------------------------------------------------------------------------------------- |
-| Identity provider  | McKesson corporate IdP (SAML or OIDC; TBC)                                                   |
-| IdP routing rule   | Users whose login matches the McKesson domains → McKesson IdP                                |
-| App integration    | Existing staff Web app (bff-internal), Authorization Code + PKCE                             |
-| Groups claim       | ID token includes `groups` (filter: the OnBoard groups below)                                |
-| Groups (TBC names) | `OnBoard-Users` (app access), `OnBoard-Admins` (admin), `OnBoard-Specialists` (specialist)   |
-| App sign-on policy | Defer to the IdP's MFA. Do not add an Okta second factor (decision: staff MFA is McKesson's) |
+| Setting            | Value                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Identity provider  | McKesson corporate IdP (SAML or OIDC; TBC)                                                                            |
+| IdP routing rule   | Users whose login matches the McKesson domains → McKesson IdP                                                         |
+| App integration    | Existing staff Web app (bff-internal), Authorization Code + PKCE                                                      |
+| Email              | The staff app must receive `email` (scope `email`) and `email_verified`; staff are matched by it                      |
+| Groups claim       | **Not used.** The code ignores token groups for staff access and roles (see 5.2)                                      |
+| App sign-on policy | Defer to the IdP's MFA. Do not add an Okta second factor (decision: staff MFA is McKesson's; see the open point in 5) |
 
 ### 5.2 Authorization layers (bff-internal)
 
-| Layer      | Rule                                                                   | Screen         |
-| ---------- | ---------------------------------------------------------------------- | -------------- |
-| App access | In one of `STAFF_ACCESS_GROUPS`. None configured means nobody gets in. | 1.6            |
-| Role       | One of the user's groups maps to a role in `STAFF_ROLE_GROUPS`         | 1.7            |
-| Page / API | The route requires a role, e.g. Admin settings requires `admin`        | 1.8 (HTTP 403) |
+Staff access is decided in the database, not in Okta (ADR-0006, ADR-0007). Staff are
+**pre-provisioned**: bff-internal never creates a staff row at sign-in. An administrator
+(`roles.manage`) gives each person roles in the staff portal.
 
-Account type and roles are read from the `groups` claim today. If McKesson decides on a
-profile attribute instead, deliver it as a claim and change the configuration. The code
-does not need to change.
+| Layer      | Rule                                                                                   | Screen         |
+| ---------- | -------------------------------------------------------------------------------------- | -------------- |
+| Sign-in    | An active internal user with this verified email exists. Otherwise no session.         | 1.10           |
+| Role       | The person holds at least one permission through a portal role. Otherwise no session.  | 1.7            |
+| Page / API | Every route declares the permission it needs; permission codes are read on every call. | 1.8 (HTTP 403) |
+
+Okta only proves who the person is (and the email). It carries no staff account type, no
+role and no group that the app reads. `INTERNAL_GROUPS` still exists in `auth-core` but
+only matters for a Bearer-token caller of bff-customer, never for a staff cookie session.
 
 ## 6. Session timeout (both apps), Phase 2
 
@@ -251,7 +266,7 @@ the mock gateway stands in. Requested Okta changes are in
     `OKTA_ADMIN_CLIENT_ID`, `OKTA_ADMIN_PRIVATE_KEY` (from Key Vault when deployed), optional
     `OKTA_ADMIN_KEY_ID`, `OKTA_ADMIN_SCOPES` (default `okta.users.manage`).
   - **Limit what the app can touch.** `okta.users.manage` covers every user, staff included, and the
-    scope cannot be narrowed further. Narrow the app's *admin role* instead: assign it a **custom
+    scope cannot be narrowed further. Narrow the app's _admin role_ instead: assign it a **custom
     admin role** (Security > Administrators > Roles) with only the user-and-authenticator
     permissions needed (read users, manage a user's authenticators/factors), applied through a
     **resource set** containing only the customer group, so a bug or a leaked key cannot reach staff
@@ -365,14 +380,14 @@ bff-customer (`apps/mckesson-onboard-bff-customer/.env.local`):
 
 Phase 2 additions:
 
-| App          | Variable                                                                | Notes                                                                  |
-| ------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| bff-customer | `STAFF_EMAIL_DOMAINS`, `STAFF_SIGNIN_URL`                               | Staff domain discovery; off unless both are set (TBC domains)          |
-| bff-internal | `STAFF_ACCESS_GROUPS`, `STAFF_ROLE_GROUPS`                              | Authorization (TBC group names)                                        |
-| bff-internal | `LOGIN_FAILURE_URL`                                                     | 1.10 lives in the customer app: `<customer app>/login/error?who=staff` |
-| both BFFs    | `SESSION_WARNING_SECONDS`                                               | 1.9a lead time (default 300)                                           |
-| bff-internal | `SIGNIN_GATEWAY=mock`, `CUSTOMER_SIGNIN_URL`                            | LOCAL DEV ONLY mock McKesson sign-in                                   |
-| web-internal | `VITE_CUSTOMER_APP_URL`, `VITE_IT_SUPPORT_URL`, `VITE_REQUEST_ROLE_URL` | Links (TBC; contact links default to mckesson.com/contact-us)          |
+| App          | Variable                                                                | Notes                                                                    |
+| ------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| bff-customer | `STAFF_EMAIL_DOMAINS`, `STAFF_SIGNIN_URL`                               | Staff domain discovery; off unless both are set (TBC domains)            |
+| bff-internal | `STAFF_PENDING_URL`                                                     | Where a sign-in with no role lands (default `<web origin>/role-pending`) |
+| bff-internal | `LOGIN_FAILURE_URL`                                                     | 1.10 lives in the customer app: `<customer app>/login/error?who=staff`   |
+| both BFFs    | `SESSION_WARNING_SECONDS`                                               | 1.9a lead time (default 300)                                             |
+| bff-internal | `SIGNIN_GATEWAY=mock`, `CUSTOMER_SIGNIN_URL`                            | LOCAL DEV ONLY mock McKesson sign-in                                     |
+| web-internal | `VITE_CUSTOMER_APP_URL`, `VITE_IT_SUPPORT_URL`, `VITE_REQUEST_ROLE_URL` | Links (TBC; contact links default to mckesson.com/contact-us)            |
 
 web-customer (`apps/web-customer/.env.local`): `VITE_AUTH_PROVIDER=bff` turns on
 the screens. The `VITE_*_URL` link targets are TBC; unset links render as plain text.

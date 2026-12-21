@@ -161,7 +161,7 @@ async def test_without_the_flag_the_revision_is_recorded_and_loads_nothing(
         await _make_admin(engine)
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         alembic("downgrade", _PREVIOUS)
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         assert await _versions(engine) == []
         async with engine.connect() as c:
             assert await scalar(c, "SELECT version_num FROM alembic_version") == "SALES_0001"
@@ -267,7 +267,7 @@ async def test_a_draft_made_by_a_person_with_the_same_number_is_never_loaded_int
                 {"a": ADMIN},
             )
         alembic(
-            "upgrade", "head"
+            "upgrade", "WFR_0005"
         )  # no error: the revision records itself (it logs reason=draft_not_ours)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(2, "retired"), (3, "published"), (4, "draft")]

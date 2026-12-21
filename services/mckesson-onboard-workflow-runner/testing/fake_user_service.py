@@ -315,7 +315,8 @@ class FakeUserService:
                 text(
                     'SELECT 1 FROM onboard."user" u WHERE u.uid = :u AND u.user_type = '
                     "'internal' AND u.status = 'active' "
-                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug WHERE ug.user_uid = u.uid) "
+                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug JOIN onboard.auth_group g "
+                    "ON g.uid = ug.group_uid WHERE ug.user_uid = u.uid AND g.is_active) "
                     "AND EXISTS (SELECT 1 FROM onboard.user_tenant ut WHERE ut.user_uid = u.uid "
                     "AND ut.tenant_uid = :t)"
                 ),
