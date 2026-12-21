@@ -68,10 +68,17 @@ class ApiKeyResolver:
     @staticmethod
     def _refuse(reason: str, route: str, method: str) -> NoReturn:
         # The reason, route and method only: never the key that was sent or the one configured.
-        log.info(
+        # A missing key in the configuration is a misconfiguration, not a caller refused: it is an
+        # error with outcome failure, so a count of access_denied lines means callers refused
+        # (ADR-0007).
+        if reason == "api_key_unconfigured":
+            log_line, outcome = log.error, "failure"
+        else:
+            log_line, outcome = log.info, "denied"
+        log_line(
             "access_denied",
             category="security",
-            outcome="denied",
+            outcome=outcome,
             reason=reason,
             route=route,
             method=method,

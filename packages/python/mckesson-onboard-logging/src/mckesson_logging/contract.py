@@ -308,6 +308,37 @@ def resolve_explicit_aliases(
     return event_dict
 
 
+# Identity and call-site fields the logging machinery owns: a caller's kwarg of this name is data
+# about something else (the downstream service, an upload's file name), never the envelope. It is
+# kept under ``attributes`` with the same name. ``version`` is left out on purpose: a service's
+# start-up line sets the envelope version with ``version=``.
+_RESERVED_IDENTITY = ("service", "env", "filename", "lineno", "func_name")
+
+
+def reserve_identity_fields(
+    _logger: Any, _method: str, event_dict: dict[str, Any]
+) -> dict[str, Any]:
+    """structlog processor, first in the chain: keep an identity-named kwarg out of the envelope.
+
+    ``service``, ``env``, ``filename``, ``lineno`` and ``func_name`` passed by the call are moved
+    into ``attributes`` under the same name (merged into the call's own ``attributes`` object, in
+    which an entry already there wins). It sees only what the call passed, as it runs before the
+    context is merged and before the static and call-site fields are added. It never raises.
+    """
+    moved = {key: event_dict.pop(key) for key in _RESERVED_IDENTITY if key in event_dict}
+    if not moved:
+        return event_dict
+    given = event_dict.get("attributes")
+    merged: dict[str, Any] = dict(moved)
+    if isinstance(given, dict):
+        copied = _copy_mapping(given)
+        merged.update(copied if copied is not None else _unreadable(given))
+    elif given is not None:
+        merged["value"] = given
+    event_dict["attributes"] = merged
+    return event_dict
+
+
 def shape_contract(_logger: Any, _method: str, event_dict: dict[str, Any]) -> dict[str, Any]:
     """structlog processor: fix the envelope, move everything else into ``attributes``.
 

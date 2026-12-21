@@ -91,7 +91,14 @@ class Interceptor:
         declaration = declaration_of(getattr(route, "endpoint", None))
 
         if declaration is None:
-            log.error("access_denied", reason="route_undeclared", method=method, route=path)
+            log.error(
+                "access_denied",
+                category="security",
+                outcome="failure",
+                reason="route_undeclared",
+                method=method,
+                route=path,
+            )
             raise _forbidden()
         if declaration.kind == "public":
             return
@@ -143,6 +150,8 @@ class Interceptor:
         else:  # an unknown kind or a forged declaration with no codes: never an allow
             log.error(
                 "access_denied",
+                category="security",
+                outcome="failure",
                 reason="invalid_declaration",
                 kind=str(declaration.kind),
                 user_id=_user_id(caller),

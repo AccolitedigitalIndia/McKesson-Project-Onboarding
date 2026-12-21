@@ -237,7 +237,12 @@ class ServiceTokenResolver:
         check = self._trusted_check
         if check is None:
             log.error(
-                "access_denied", reason="trusted_service_unconfigured", route=path, method=method
+                "access_denied",
+                category="security",
+                outcome="failure",
+                reason="trusted_service_unconfigured",
+                route=path,
+                method=method,
             )
             raise _forbidden()
         try:
@@ -250,6 +255,8 @@ class ServiceTokenResolver:
         except _AsyncTrustedCheckError:
             log.error(
                 "access_denied",
+                category="security",
+                outcome="failure",
                 reason="trusted_check_failed",
                 error="AsyncTrustedCheck",
                 route=path,

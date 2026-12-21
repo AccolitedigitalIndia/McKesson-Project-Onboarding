@@ -14,6 +14,7 @@ from mckesson_logging.contract import (
     ActorType,
     Category,
     Outcome,
+    reserve_identity_fields,
 )
 from mckesson_logging.errors import (
     ACCESS_DENIED,
@@ -56,6 +57,7 @@ __all__ = [
     "log_context",
     "mask_text",
     "register_access_denied_handler",
+    "reserve_identity_fields",
     "scrub",
     "timed_call",
 ]
