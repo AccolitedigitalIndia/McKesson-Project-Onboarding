@@ -64,9 +64,9 @@ async def recreate(url: str, name: str) -> None:
 async def apply_matrix(url: str) -> None:
     """Give each role that holds no permission the PROPOSED matrix's permissions.
 
-    The matrix is mckesson_db.permission_matrix. A role that holds nothing gets no session, so without
-    this the onboarding team lead and specialist see "Your role is being set up". Local only; roles
-    that already hold a mapping are left exactly as they are.
+    The matrix is mckesson_db.permission_matrix. A role that holds nothing gets no session, so
+    without this the onboarding team lead and specialist see "Your role is being set up". Local
+    only; roles that already hold a mapping are left exactly as they are.
     """
     import asyncpg
     from mckesson_db.permission_matrix import ROLES
