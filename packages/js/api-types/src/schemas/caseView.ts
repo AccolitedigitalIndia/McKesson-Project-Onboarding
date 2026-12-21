@@ -58,7 +58,7 @@ export const LookupSummarySchema = z.object({
 export type LookupSummary = z.infer<typeof LookupSummarySchema>;
 
 export const OverrideNoteSchema = z.object({
-  task_id: z.string(),
+  task_id: z.string().uuid(),
   title: z.string(),
   outcome: z.string().nullable(),
   note: z.string().nullable(),
@@ -71,7 +71,7 @@ export const CaseDetailSchema = z.object({
   status: z.string(),
   status_reason: z.string().nullable().default(null),
   status_note: z.string().nullable().default(null),
-  owner_user_uid: z.string().nullable().default(null),
+  owner_user_uid: z.string().uuid().nullable().default(null),
   released: z.boolean(),
   readiness: z.enum(["ready", "missing_fields", "not_enriched", "pending"]),
   missing_fields: z.array(z.string()).default([]),

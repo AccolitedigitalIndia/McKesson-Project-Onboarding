@@ -7,25 +7,25 @@ import { z } from "zod";
 const reason = z.string().min(1).max(60);
 const note = z.string().max(1000).optional();
 
-export const CaseActionInputSchema = z.discriminatedUnion("action", [
+export const CaseDoorInputSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("hold"), reason, note }),
   z.object({ action: z.literal("resume"), note }),
   z.object({ action: z.literal("cancel"), reason, note }),
   z.object({
     action: z.literal("answer_task"),
-    task_id: z.string().min(1),
+    task_id: z.string().uuid(),
     answer: z.string().optional(),
     note,
     values: z.record(z.string(), z.unknown()).optional(),
     identifiers: z.record(z.string(), z.string()).optional(),
-    owner_user_uid: z.string().optional(),
+    owner_user_uid: z.string().uuid().optional(),
   }),
 ]);
-export type CaseActionInput = z.infer<typeof CaseActionInputSchema>;
+export type CaseDoorInput = z.infer<typeof CaseDoorInputSchema>;
 
-export const CaseActionResultSchema = z.object({
-  case_id: z.string(),
+export const CaseDoorResultSchema = z.object({
+  case_id: z.string().uuid(),
   action: z.enum(["hold", "resume", "cancel", "answer_task"]),
   accepted: z.boolean(),
 });
-export type CaseActionResult = z.infer<typeof CaseActionResultSchema>;
+export type CaseDoorResult = z.infer<typeof CaseDoorResultSchema>;

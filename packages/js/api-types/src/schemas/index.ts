@@ -1,8 +1,8 @@
 export {
-  CaseActionInputSchema,
-  CaseActionResultSchema,
-  type CaseActionInput,
-  type CaseActionResult,
+  CaseDoorInputSchema,
+  CaseDoorResultSchema,
+  type CaseDoorInput,
+  type CaseDoorResult,
 } from "./caseAction.js";
 
 export {
