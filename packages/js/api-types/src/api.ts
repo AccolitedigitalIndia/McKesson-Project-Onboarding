@@ -61,6 +61,8 @@ export const API_PATHS = {
   // caller's role sees it, and the case view templates an administrator edits.
   staffTaskAssign: "/workflow/tasks/:id/assign",
   staffCaseView: "/workflow/cases/:id/view",
+  // Hold, resume, cancel a case or answer one of its tasks (one door).
+  staffCaseActions: "/workflow/cases/:id/actions",
   staffCaseViews: "/workflow/case-views",
   staffCaseViewTemplate: "/workflow/case-views/:code",
   staffCaseViewDraft: "/workflow/case-views/:code/draft",
