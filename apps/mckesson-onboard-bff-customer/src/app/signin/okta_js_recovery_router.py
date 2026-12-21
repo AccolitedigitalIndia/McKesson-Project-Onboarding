@@ -108,7 +108,11 @@ async def start(
     # Explicit mode answers "not found" for anyone without an active account, so a reset is never
     # started for an invited-but-not-activated address (Okta may leave such an account frozen).
     if config.enumeration_mode is EnumerationMode.EXPLICIT:
-        if await onboard_users.has_active_account(email) is False:
+        active = await onboard_users.has_active_account(email)
+        # None with no database configured (local development) goes on; None with a database
+        # means it could not tell (an error, a timeout, or the lookup cap was hit), and an
+        # attacker can cause that on purpose, so it fails closed like "not active".
+        if active is False or (active is None and onboard_users.is_db_enabled()):
             audit("recovery_requested", email_fp=fingerprint, result="unknown")
             logger.info("okta_recovery_started", outcome="not_found", email_fingerprint=fingerprint)
             return OktaStartResponse(step="not_found")

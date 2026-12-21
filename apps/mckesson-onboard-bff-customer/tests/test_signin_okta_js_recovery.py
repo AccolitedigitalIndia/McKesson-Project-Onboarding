@@ -184,6 +184,41 @@ def test_start_for_a_non_active_account_in_explicit_mode_is_not_found(
     assert TXN_COOKIE not in client.cookies
 
 
+def test_start_in_explicit_mode_is_not_found_when_the_database_could_not_tell(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    async def could_not_tell(email: str) -> bool | None:
+        return None  # an error, a timeout, or the lookup cap
+
+    monkeypatch.setattr(onboard_users, "is_db_enabled", lambda: True)
+    monkeypatch.setattr(onboard_users, "has_active_account", could_not_tell)
+    client, _ = _client(EnumerationMode.EXPLICIT)
+
+    body = _start(client)
+
+    assert body["step"] == "not_found"
+    assert TXN_COOKIE not in client.cookies  # no reset was started
+
+
+def test_start_in_explicit_mode_goes_on_when_there_is_no_database_at_all(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    async def no_database(email: str) -> bool | None:
+        return None
+
+    monkeypatch.setattr(onboard_users, "is_db_enabled", lambda: False)
+    monkeypatch.setattr(onboard_users, "has_active_account", no_database)
+    client, _ = _client(EnumerationMode.EXPLICIT)
+
+    body = _start(client)
+
+    assert body["step"] == "idx"
+
+
 def test_start_shares_one_database_lookup_between_its_two_questions(
     account: FakeState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
