@@ -123,6 +123,10 @@ class Settings:
     invitation_service_url: str = ""
     invitation_service_api_key: str = field(default="", repr=False)  # a secret: never in a repr
     invitation_service_timeout_seconds: float = 20.0
+    # ``manual`` mode only: the invitation does not wait for a person to approve a task, the system
+    # answers it itself (the same as the mock, or the invitation service when it is set). The other
+    # adapters stay manual. Development and QA only (``INVITATION_AUTO_APPROVE``).
+    invitation_auto_approve: bool = False
     # How often the runner passes on invitation bounces that are on record (the BFF's record on the
     # contact) but never reached their case, for example because the runner was down when the BFF
     # called. Once at start-up as well. 0 switches it off. See ``runtime/bounces.py``.
@@ -327,6 +331,10 @@ def _event_source_oidc() -> EventSourceOidc | None:
         raise RuntimeError(str(exc)) from None
 
 
+# The environments that may let the system answer the invitation task itself.
+AUTO_APPROVE_ENVS = frozenset({"local", "dev", "development", "qa"})
+
+
 def _flag(name: str, default: str = "false") -> bool:
     return os.environ.get(name, default).strip().lower() == "true"
 
@@ -451,6 +459,16 @@ def get_settings() -> Settings:
             "INVITATION_SERVICE_URL is required when the executor is on and WORKER_ADAPTERS is "
             "off, outside ENVIRONMENT=local: the invitation would otherwise be a mock"
         )
+    auto_approve = _flag("INVITATION_AUTO_APPROVE")
+    if auto_approve and adapters != "manual":
+        raise RuntimeError(
+            "INVITATION_AUTO_APPROVE=true only means something with WORKER_ADAPTERS=manual "
+            "(in the other modes the invitation does not wait for a person)"
+        )
+    if auto_approve and os.environ.get("ENVIRONMENT", "").strip().lower() not in AUTO_APPROVE_ENVS:
+        raise RuntimeError(
+            "INVITATION_AUTO_APPROVE=true is allowed only in ENVIRONMENT=local|dev|development|qa"
+        )
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
@@ -477,6 +495,7 @@ def get_settings() -> Settings:
         invitation_service_url=invitation_url,
         invitation_service_api_key=invitation_key,
         invitation_service_timeout_seconds=invitation_timeout,
+        invitation_auto_approve=auto_approve,
         bounce_reconcile_seconds=_seconds_or_off("BOUNCE_RECONCILE_SECONDS", 300.0),
         npi=npi,
         audit=_audit_config(),

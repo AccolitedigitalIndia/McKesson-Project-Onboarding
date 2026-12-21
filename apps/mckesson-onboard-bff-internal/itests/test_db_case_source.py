@@ -3,6 +3,7 @@ the staff it offers and the sales rep."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 
@@ -227,3 +228,182 @@ async def test_the_rep_is_the_creator_only_when_a_sales_ae(world: dict[str, str]
     # The rep is a Sales AE of Provider Solutions, not of SES, which owns this case.
     assert cases[IDS["ses_case"]].sales_rep_id is None
     assert IDS["trashed"] not in cases
+
+
+# ───────────────────────── Sales review, release and the Review & release data ─────────────────
+_FIELDS = {
+    "legal": ("dbc_legal_name", "Legal name", "text", "internal", False),
+    "secret": ("dbc_tax_id", "Tax id", "text", "internal", True),
+    "restricted": ("dbc_credit", "Credit line", "text", "restricted", False),
+    "npi": ("dbc_npi_result", "Npi result", "json", "internal", False),
+}
+
+
+async def _review_task(
+    engine: AsyncEngine,
+    case: str,
+    by: str,
+    *,
+    status: str = "open",
+    outcome: str | None = None,
+    completed_by: str | None = None,
+    event: str = "command_center.case.released",
+) -> None:
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                "INSERT INTO runtime.task (created_by, updated_by, tenant_uid, "
+                "onboarding_case_uid, title, status, for_role, for_user_type, outcome, "
+                "completed_by, completed_at, answers) "
+                "VALUES (:by, :by, :practice, :case, 'Sales review', :status, :role, "
+                "'internal', :outcome, :completed_by, "
+                "CASE WHEN :status = 'done' THEN now() ELSE NULL END, "
+                "CAST(:answers AS jsonb))"
+            ),
+            {
+                "by": by,
+                "practice": IDS["practice"],
+                "case": case,
+                "status": status,
+                "role": SALES_REP_GROUP,
+                "outcome": outcome,
+                "completed_by": completed_by,
+                "answers": json.dumps([{"status": "release", "label": "Release", "event": event}]),
+            },
+        )
+
+
+async def _value(
+    engine: AsyncEngine, case: str, by: str, key: str, source: str, **column: object
+) -> None:
+    (name, label, kind, sensitivity, pii) = _FIELDS[key]
+    async with engine.begin() as c:
+        field = (
+            await c.execute(
+                text(
+                    "INSERT INTO config.data_field (created_by, updated_by, field_key, label, "
+                    "data_type, writer_role, sensitivity, is_pii) VALUES (:by, :by, :k, :l, :t, "
+                    "'system', :s, :p) ON CONFLICT (field_key) DO UPDATE SET label = :l "
+                    "RETURNING uid"
+                ),
+                {"by": by, "k": name, "l": label, "t": kind, "s": sensitivity, "p": pii},
+            )
+        ).scalar_one()
+        column_name, value = next(iter(column.items()))
+        await c.execute(
+            text(
+                "INSERT INTO runtime.onboarding_case_value (created_by, updated_by, tenant_uid, "
+                "onboarding_case_uid, data_field_uid, version_no, source, "
+                f"{column_name}) VALUES (:by, :by, :practice, :case, :field, 1, :source, "
+                f"{'CAST(:v AS jsonb)' if column_name == 'value_json' else ':v'})"
+            ),
+            {
+                "by": by,
+                "practice": IDS["practice"],
+                "case": case,
+                "field": field,
+                "source": source,
+                "v": value,
+            },
+        )
+
+
+@pytest_asyncio.fixture
+async def review_rows(engine: AsyncEngine, world: dict[str, str]) -> AsyncIterator[None]:
+    yield
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                "DELETE FROM runtime.onboarding_case_value WHERE data_field_uid IN "
+                "(SELECT uid FROM config.data_field WHERE field_key LIKE 'dbc\\_%')"
+            )
+        )
+        await c.execute(text("DELETE FROM config.data_field WHERE field_key LIKE 'dbc\\_%'"))
+
+
+async def test_a_case_with_an_open_sales_review_awaits_it_until_it_is_released(
+    engine: AsyncEngine, world: dict[str, str], review_rows: None
+) -> None:
+    await _review_task(engine, IDS["live"], world["lead"])
+    source = DbCaseSource()
+    [waiting] = [c for c in await source.cases() if c.id == IDS["live"]]
+    assert waiting.awaiting_sales_review and waiting.status.value == "ready_for_review"
+    assert waiting.sales_rep_id == world["rep"], "the creator is the rep"
+    # a case with no Sales task waits for no one
+    [other] = [c for c in await source.cases() if c.id == IDS["system"]]
+    assert not other.awaiting_sales_review
+
+
+async def test_the_person_who_released_the_case_is_its_rep_afterwards(
+    engine: AsyncEngine, world: dict[str, str], review_rows: None
+) -> None:
+    await _review_task(
+        engine,
+        IDS["system"],
+        world["lead"],
+        status="done",
+        outcome="release",
+        completed_by=world["rep"],
+    )
+    [released] = [c for c in await DbCaseSource().cases() if c.id == IDS["system"]]
+    assert not released.awaiting_sales_review
+    assert released.sales_rep_id == world["rep"]
+
+
+async def test_a_rerun_or_a_name_in_place_of_a_person_does_not_make_a_rep(
+    engine: AsyncEngine, world: dict[str, str], review_rows: None
+) -> None:
+    await _review_task(
+        engine,
+        IDS["system"],
+        world["lead"],
+        status="done",
+        outcome="rerun",
+        completed_by=world["rep"],
+    )
+    await _review_task(
+        engine,
+        IDS["system"],
+        world["lead"],
+        status="done",
+        outcome="release",
+        completed_by="console",
+    )
+    [case] = [c for c in await DbCaseSource().cases() if c.id == IDS["system"]]
+    assert case.sales_rep_id is None
+
+
+async def test_the_review_shows_only_fields_that_may_be_shown(
+    engine: AsyncEngine, world: dict[str, str], review_rows: None
+) -> None:
+    lead = world["lead"]
+    await _review_task(engine, IDS["live"], lead)
+    await _value(engine, IDS["live"], lead, "legal", "sales", value_text="Acme Pharmacy")
+    await _value(engine, IDS["live"], lead, "secret", "sales", value_text="12-3456789")
+    await _value(engine, IDS["live"], lead, "restricted", "sales", value_text="5000000")
+    await _value(
+        engine,
+        IDS["live"],
+        lead,
+        "npi",
+        "lookup",
+        value_json='{"found": false, "system": "npi"}',
+    )
+    with capture_logs() as logs:
+        extras = await DbCaseSource().case_extras(IDS["live"])
+    assert extras.release is not None
+    shown = {f.label: (f.opportunity, f.external) for f in extras.release.fields}
+    assert shown["Legal name"] == ("Acme Pharmacy", "Acme Pharmacy")
+    assert "Tax id" not in shown and "Credit line" not in shown, "personal or restricted"
+    assert shown["NPI registry"] == ("Submitted", "Not found")
+    assert [i.field for i in extras.release.issues] == ["NPI registry"]
+    line = [e for e in logs if e["event"] == "release_review_read"]
+    assert len(line) == 1 and line[0]["fields"] == 2
+    assert "Acme" not in str(logs), "customer data is never logged"
+
+
+async def test_a_case_that_is_not_awaiting_review_has_no_review_data(
+    engine: AsyncEngine, world: dict[str, str], review_rows: None
+) -> None:
+    await _value(engine, IDS["system"], world["lead"], "legal", "sales", value_text="Acme")
+    assert (await DbCaseSource().case_extras(IDS["system"])).release is None

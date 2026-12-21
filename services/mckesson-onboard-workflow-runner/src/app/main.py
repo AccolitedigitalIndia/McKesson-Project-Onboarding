@@ -184,6 +184,7 @@ def create_app(
             event_actions=app.state.action_factory,
             timers=timers,
             invitations=invitations,
+            auto_approve_invitation=resolved.invitation_auto_approve,
         )
         set_live(services.adapters.live_operations)  # the page must not call these mocks
         temporal: asyncio.Task[None] | None = None

@@ -109,8 +109,14 @@ Guards every case route shares (`tests/test_case_guards.py`):
   cancelled at the review is refused (`review_not_open`, `not_live`). The review itself stays on
   record after the release; what Sales wrote about a setting stays with the review, not in the
   case's history.
-- **The database source** (`CASE_SOURCE=db`) opens the page with what the queue row gives: no
-  contacts, history, tasks or review yet, and nothing to act on.
+- **The database source** (`CASE_SOURCE=db`) opens the page with what the queue row gives (no
+  contacts, history or review table yet) and works the tasks through the workflow runner, as the
+  signed-in person (`runner_client.py`, `acting.py`). A live case with an open Sales review task
+  (answers include `command_center.case.released`) is `ready_for_review`: Sales finds it under
+  Start Onboarding and "Start onboarding" answers that task with its release (a case with no known
+  rep is every Sales AE's of its tenant; after the release the releaser keeps it in Active). The
+  settle-difference and change-setting actions of the review are still `not_supported`. The
+  invitation is answered by the system in dev and QA (`INVITATION_AUTO_APPROVE` on the runner).
 - **Nothing a person writes is logged.** Notes, reasons and values never reach a log line,
   taken or refused.
 - **One copy of each rule.** `rules.py` owns "closed case" (`is_closed`), the Onboarding roles,

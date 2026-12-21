@@ -1,0 +1,194 @@
+"""The workflow runner's task API, for the database case source.
+
+A case's tasks live in the workflow runner (`GET /tasks`, `POST /tasks/{id}/approve`). The runner
+decides who may see and answer a task from the person's roles and tenants, so every call here is
+made for a person: their uid in `X-Actor-Uid` (the runner reads their permissions again) and their
+tenants in `X-Tenant-Scope`, with this service's own key in `X-Service-Token`. Nothing the browser
+sends is forwarded. Never logged: bodies, notes, values, names (ids, route, status, duration).
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+import httpx
+from app.cases.acting import Acting
+from app.cases.records import TaskAnswerDef, TaskRecord
+from app.cases.source import CaseActionRefusedError, CaseNotFoundError
+from app.routes.workflow import ACTOR_HEADER, SCOPE_HEADER, worker_token, worker_url
+from fastapi import HTTPException
+from mckesson_logging import get_logger
+
+log = get_logger(__name__)
+
+TIMEOUT_SECONDS = 15.0
+
+
+def _unavailable(status: int, text: str) -> HTTPException:
+    """The runner is not configured or not reachable: 503/502, never an allow."""
+    return HTTPException(status_code=status, detail=text)
+
+
+def _ms(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 2)
+
+
+def _error_code(response: httpx.Response) -> str:
+    try:
+        code = response.json()["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return "refused"
+    return code if isinstance(code, str) and code else "refused"
+
+
+def to_task_record(raw: Mapping[str, Any]) -> TaskRecord:
+    """One runner `TaskOut` as the BFF's `TaskRecord` (what the case pages and rules read)."""
+    answers = tuple(
+        TaskAnswerDef(
+            status=str(a["status"]),
+            label=str(a.get("label") or a["status"]),
+            event=a.get("event"),
+            requires_note=bool(a.get("requires_note")),
+            ask_values=tuple(str(v) for v in a.get("ask_values") or ()),
+            ask_owner=bool(a.get("ask_owner")),
+            owner_role=a.get("owner_role"),
+        )
+        for a in raw.get("answer_options") or ()
+    )
+    step = str(raw.get("step") or "")
+    return TaskRecord(
+        id=str(raw["task_id"]),
+        case_id=str(raw["onboarding_id"]),
+        title=str(raw["title"]),
+        role=str(raw.get("role") or ""),
+        user_type=str(raw.get("user_type") or "internal"),
+        status=str(raw["status"]),
+        created_at=datetime.fromisoformat(str(raw["created_at"])),
+        step=step,
+        key=step,
+        answers=answers,
+        open_question=raw.get("open_question"),
+        note=None,
+        outcome=raw.get("outcome"),
+        completed_by=raw.get("completed_by"),
+        completed_at=(
+            datetime.fromisoformat(str(raw["completed_at"])) if raw.get("completed_at") else None
+        ),
+    )
+
+
+class RunnerTasks:
+    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
+        self._client = client
+
+    def _headers(self, who: Acting) -> dict[str, str]:
+        token = worker_token()
+        if worker_url() is None or token is None:
+            log.error("upstream_not_configured", target="workflow_runner", route="case_tasks")
+            raise _unavailable(503, "The workflow service is not configured")
+        return {
+            "x-service-token": token,
+            ACTOR_HEADER: str(who.user_uid),
+            SCOPE_HEADER: ",".join(sorted(str(t) for t in who.tenant_uids)),
+        }
+
+    async def _send(
+        self,
+        who: Acting,
+        method: str,
+        path: str,
+        *,
+        route: str,
+        params: Mapping[str, str] | None = None,
+        json: Mapping[str, Any] | None = None,
+    ) -> httpx.Response:
+        headers = self._headers(who)
+        started = time.perf_counter()
+        try:
+            if self._client is not None:
+                response = await self._client.request(
+                    method, f"{worker_url()}{path}", params=params, json=json, headers=headers
+                )
+            else:
+                async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
+                    response = await client.request(
+                        method, f"{worker_url()}{path}", params=params, json=json, headers=headers
+                    )
+        except httpx.HTTPError as exc:
+            log.error(
+                "upstream_call_failed",
+                target="workflow_runner",
+                route=route,
+                method=method,
+                error_type=type(exc).__name__,
+                duration_ms=_ms(started),
+            )
+            raise _unavailable(502, "The workflow service is not reachable") from None
+        log.info(
+            "upstream_called",
+            target="workflow_runner",
+            route=route,
+            method=method,
+            status=response.status_code,
+            duration_ms=_ms(started),
+        )
+        if response.status_code >= 500:
+            raise _unavailable(503, "The workflow service is unavailable")
+        return response
+
+    async def open_tasks(self, who: Acting) -> list[TaskRecord]:
+        """Every open task the person may see (the runner applies their roles and tenants)."""
+        response = await self._send(
+            who, "GET", "/tasks", route="tasks.list", params={"status": "open"}
+        )
+        if response.status_code != 200:
+            raise CaseActionRefusedError(_error_code(response))
+        return [to_task_record(t) for t in response.json()]
+
+    async def tasks_of(self, who: Acting, case_id: str, *, status: str | None) -> list[TaskRecord]:
+        """The tasks of one case, open (the default) or one status, oldest first."""
+        params = {"onboarding_id": case_id}
+        if status:
+            params["status"] = status
+        response = await self._send(who, "GET", "/tasks", route="tasks.list", params=params)
+        if response.status_code != 200:
+            raise CaseActionRefusedError(_error_code(response))
+        return sorted((to_task_record(t) for t in response.json()), key=lambda t: t.created_at)
+
+    async def answer(
+        self,
+        who: Acting,
+        task_id: str,
+        *,
+        answer: str | None,
+        note: str | None = None,
+        values: Mapping[str, str] | None = None,
+        owner_id: str | None = None,
+    ) -> TaskRecord:
+        """Answer a task as the person. The runner checks what the answer asks for and refuses with
+        a stable code (`note_required`, `owner_required`, `task_not_open` ...)."""
+        try:
+            uuid.UUID(task_id)
+        except ValueError:
+            raise CaseNotFoundError(task_id) from None
+        body: dict[str, Any] = {"actor": str(who.user_uid)}
+        if answer is not None:
+            body["answer"] = answer
+        if note:
+            body["note"] = note
+        if values:
+            body["values"] = dict(values)
+        if owner_id:
+            body["owner_user_uid"] = owner_id
+        response = await self._send(
+            who, "POST", f"/tasks/{task_id}/approve", route="tasks.approve", json=body
+        )
+        if response.status_code == 404:
+            raise CaseNotFoundError(task_id)
+        if response.status_code != 200:
+            raise CaseActionRefusedError(_error_code(response))
+        return to_task_record(response.json()["task"])

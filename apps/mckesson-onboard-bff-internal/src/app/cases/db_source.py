@@ -2,9 +2,10 @@
 
 Selected with `CASE_SOURCE=db`. Reads cases from `runtime.onboarding_case` and staff from
 `onboard.user` / `user_group` / `auth_group`. Assign writes `owner_user_uid` with one conditional
-UPDATE. Release is still refused (`not_supported`) until the workflow owns it. Fields the database
-does not hold yet take neutral values (no made-up estimates): priority `standard`, estimated value
-0, no go-live date, no blocker, no issues, no team progress, no last sync.
+UPDATE. Release and task answers go to the workflow runner as the acting person (`RunnerTasks`).
+Fields the database does not hold yet take neutral values (no made-up estimates): priority
+`standard`, estimated value 0, no go-live date, no blocker, no issues, no team progress, no last
+sync.
 
 The sales rep: the database has no opportunity owner yet. Until it does, a case's rep is the user
 who created it only when that user is an active Sales AE (`bd.sales_ae`) in the tenant that owns
@@ -20,10 +21,22 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from app.cases.records import CaseExtras, CaseRecord, IncomingRecord, StaffRecord, TaskRecord
+from app.cases.acting import Acting, acting
+from app.cases.records import (
+    CaseExtras,
+    CaseRecord,
+    IncomingRecord,
+    ReleaseFieldRecord,
+    ReleaseIssueRecord,
+    ReleaseReview,
+    StaffRecord,
+    TaskAnswerDef,
+    TaskRecord,
+)
+from app.cases.runner_client import RunnerTasks
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
 from app.db.engine import get_sessionmaker
-from mckesson_db.models import AuthGroup, OnboardingCase, Tenant, User, UserGroup
+from mckesson_db.models import AuthGroup, OnboardingCase, Task, Tenant, User, UserGroup
 from mckesson_logging import get_logger
 from shared_api import (
     CaseHealth,
@@ -33,7 +46,7 @@ from shared_api import (
     WaitingOnParty,
     WorkFunction,
 )
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, Text, cast, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = get_logger(__name__)
@@ -67,6 +80,124 @@ def _holds_group_in_owning_tenant(user_uid: Any, group_name: str) -> Any:
     )
 
 
+# The workflow's Sales review of Step 1 is a task for `bd.sales_ae` whose answers include the
+# release. While one is open the case waits for Sales ("Start Onboarding").
+RELEASE_EVENT = "command_center.case.released"
+_OPEN_TASK = ("open", "in_progress")
+
+# The current values of a case that Sales may review: from Salesforce (`sales`) and from the
+# lookups. Personal data and anything classified above internal never leaves the database.
+_REVIEW_VALUES = text(
+    """
+    SELECT f.field_key, f.label, f.data_type, v.source, v.source_system,
+           v.value_text, v.value_numeric, v.value_boolean, v.value_json
+      FROM runtime.onboarding_case_value v
+      JOIN config.data_field f ON f.uid = v.data_field_uid
+     WHERE v.onboarding_case_uid = :case_uid
+       AND v.is_current
+       AND v.source IN ('sales', 'lookup')
+       AND NOT f.is_pii
+       AND f.sensitivity IN ('public', 'internal')
+     ORDER BY v.source, f.label
+    """
+)
+
+_LOOKUP_LABELS = {
+    "npi": "NPI registry",
+    "lexisnexis": "LexisNexis",
+    "hibcc": "HIBCC",
+}
+
+
+def _shown(row: Mapping[str, Any]) -> str:
+    """A value as text for the review table (no address or other JSON is flattened here: an
+    object shows as its values joined)."""
+    if row["value_text"] is not None:
+        return str(row["value_text"])
+    if row["value_numeric"] is not None:
+        return f"{row['value_numeric']:,.0f}"
+    if row["value_boolean"] is not None:
+        return "Yes" if row["value_boolean"] else "No"
+    value = row["value_json"]
+    if isinstance(value, dict):
+        return ", ".join(str(v) for v in value.values() if v not in (None, ""))
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value)
+    return "" if value is None else str(value)
+
+
+def build_release_review(rows: Iterable[Mapping[str, Any]]) -> ReleaseReview:
+    """The Review & release table from a case's current values. Salesforce fields show as the
+    opportunity's value; each lookup shows whether it found the customer, and one that did not
+    is an issue Sales sees. The simulated lookups carry no values of their own to compare, so
+    there is no field-by-field difference yet."""
+    fields: list[ReleaseFieldRecord] = []
+    issues: list[ReleaseIssueRecord] = []
+    for row in rows:
+        if row["source"] == "sales":
+            shown = _shown(row)
+            # Nothing third-party to set it against yet: shown as the opportunity has it, never
+            # as a difference.
+            fields.append(
+                ReleaseFieldRecord(
+                    label=row["label"],
+                    opportunity=shown,
+                    external=shown,
+                    source="Salesforce only",
+                )
+            )
+            continue
+        answer = row["value_json"] if isinstance(row["value_json"], dict) else {}
+        key = str(answer.get("system") or row["field_key"].removesuffix("_result"))
+        name = _LOOKUP_LABELS.get(key, row["label"])
+        found = answer.get("found") is True
+        fields.append(
+            ReleaseFieldRecord(
+                label=name,
+                opportunity="Submitted",
+                external="Submitted" if found else "Not found",
+                source=name,
+            )
+        )
+        if not found:
+            issues.append(
+                ReleaseIssueRecord(
+                    id=f"lookup-{key}",
+                    field=name,
+                    text=f"{name} did not find this customer.",
+                )
+            )
+    return ReleaseReview(fields=fields, issues=issues)
+
+
+_AWAITING_SALES_REVIEW = (
+    select(Task.uid)
+    .where(
+        Task.onboarding_case_uid == OnboardingCase.uid,
+        Task.for_role == SALES_REP_GROUP,
+        Task.status.in_(_OPEN_TASK),
+        cast(Task.answers, Text).like(f"%{RELEASE_EVENT}%"),
+    )
+    .correlate(OnboardingCase)
+    .exists()
+)
+
+# Who released the case: the person who answered the Sales review with its release. The database has
+# no opportunity owner, so after the release this is the Sales AE who keeps the case in "Active".
+_RELEASED_BY = (
+    select(Task.completed_by)
+    .where(
+        Task.onboarding_case_uid == OnboardingCase.uid,
+        Task.for_role == SALES_REP_GROUP,
+        Task.status == "done",
+        Task.outcome == "release",
+    )
+    .correlate(OnboardingCase)
+    .order_by(Task.completed_at.desc())
+    .limit(1)
+    .scalar_subquery()
+)
+
 _CASE_COLUMNS = (
     OnboardingCase.uid,
     OnboardingCase.opportunity_id,
@@ -79,6 +210,8 @@ _CASE_COLUMNS = (
     _holds_group_in_owning_tenant(OnboardingCase.created_by, SALES_REP_GROUP).label(
         "created_by_is_rep"
     ),
+    _AWAITING_SALES_REVIEW.label("awaiting_sales_review"),
+    _RELEASED_BY.label("released_by"),
 )
 
 
@@ -91,13 +224,26 @@ def _case_query() -> Select[Any]:
     )
 
 
-def _status(raw: str) -> CaseStatus:
+def _status(raw: str, awaiting_sales_review: bool = False) -> CaseStatus:
+    if awaiting_sales_review and raw == "active":
+        return CaseStatus.ready_for_review
     if raw == "complete":
         return CaseStatus.complete
     if raw == "cancelled":
         return CaseStatus.declined
     # active, on_hold and postponed all count as in onboarding until the workflow says more.
     return CaseStatus.in_progress
+
+
+def _sales_review(tasks: Sequence[TaskRecord]) -> tuple[TaskRecord, TaskAnswerDef] | None:
+    """The open Sales review task and its release answer, when the case has one."""
+    for t in tasks:
+        if t.role != SALES_REP_GROUP:
+            continue
+        for a in t.answers:
+            if a.event == RELEASE_EVENT:
+                return t, a
+    return None
 
 
 def _staff_roles(names: Iterable[str]) -> tuple[StaffRole, ...]:
@@ -146,6 +292,7 @@ def aggregate_staff(rows: Iterable[Mapping[str, Any]]) -> list[StaffRecord]:
 def to_case_record(r: Mapping[str, Any], today: date) -> CaseRecord:
     """A `runtime.onboarding_case` row (from `_case_query`) as the BFF's `CaseRecord`."""
     started_on = r["started_at"].astimezone(UTC).date()
+    awaiting = bool(r.get("awaiting_sales_review", False))
     return CaseRecord(
         id=str(r["uid"]),
         number=r["opportunity_id"],
@@ -156,15 +303,24 @@ def to_case_record(r: Mapping[str, Any], today: date) -> CaseRecord:
         owner_id=str(r["owner_user_uid"]) if r["owner_user_uid"] else None,
         # See the module docstring: the creator only when they are a Sales AE of the case's
         # tenant, otherwise unknown.
-        sales_rep_id=str(r["created_by"]) if r["created_by_is_rep"] else None,
-        status=_status(r["status"]),
+        sales_rep_id=(
+            str(r["created_by"]) if r["created_by_is_rep"] else _released_by(r.get("released_by"))
+        ),
+        status=_status(r["status"], awaiting),
         health=CaseHealth.on_track,
         go_live=None,
         days_in_queue=max((today - started_on).days, 0),
         stages={fn: 0 for fn in WorkFunction},
         waiting_party=WaitingOnParty.nobody,
         tenant_uid=r["owning_tenant_uid"],
+        awaiting_sales_review=awaiting and r["status"] == "active",
     )
+
+
+def _released_by(raw: str | None) -> str | None:
+    """The releaser, when the runner recorded a person (a user id) and not a name or a system."""
+    parsed = _parse_uuid(raw) if raw else None
+    return str(parsed) if parsed else None
 
 
 def _parse_uuid(raw: str) -> uuid.UUID | None:
@@ -319,9 +475,39 @@ class DbCaseSource:
             raise CaseNotFoundError(case_id)
         raise CaseActionRefusedError(reason)
 
+    def __init__(self, runner: RunnerTasks | None = None) -> None:
+        self._runner = runner or RunnerTasks()
+
+    @staticmethod
+    def _acting_as(actor_id: str) -> Acting:
+        """The person making this change, as the request's context says: the runner is asked as
+        them. No acting person, or another one than `actor_id`, is refused."""
+        who = acting()
+        if who is None or str(who.user_uid) != actor_id:
+            log.warning("case_action_refused", reason="no_acting_person")
+            raise CaseActionRefusedError("refused")
+        return who
+
     async def release(self, case_id: str, *, actor_id: str) -> CaseRecord:
-        log.warning("db_case_action_not_supported", action="release")
-        raise CaseActionRefusedError("not_supported")
+        """Sales "Start Onboarding": answer the Step 1 Sales review task with its release answer.
+        The workflow then launches Step 2 (the invitation, the shell account request)."""
+        started = time.perf_counter()
+        who = self._acting_as(actor_id)
+        await self._case(case_id)
+        review = _sales_review(await self._runner.tasks_of(who, case_id, status="open"))
+        if review is None:
+            log.warning("case_release_refused", case_id=case_id, reason="not_ready_for_review")
+            raise CaseActionRefusedError("not_ready_for_review")
+        task, answer = review
+        await self._runner.answer(who, task.id, answer=answer.status)
+        log.info(
+            "case_release_answered",
+            case_id=case_id,
+            task_id=task.id,
+            actor_id=actor_id,
+            duration_ms=_ms(started),
+        )
+        return await self._case(case_id)
 
     # ── Case Details ──────────────────────────────────────────────────────────────────────────
     # The database holds no contacts, history, system-of-record links, tasks or review for a case
@@ -350,14 +536,45 @@ class DbCaseSource:
     async def case_extras(self, case_id: str) -> CaseExtras:
         case = await self._case(case_id)
         opened = datetime.now(UTC).date() - timedelta(days=case.days_in_queue)
-        return CaseExtras(created_on=opened)
+        release = None
+        if case.status is CaseStatus.ready_for_review:
+            release = await self._release_review(case_id)
+        return CaseExtras(created_on=opened, release=release)
+
+    async def _release_review(self, case_id: str) -> ReleaseReview:
+        """The opportunity's shown fields and what each lookup answered, for Sales to review.
+        Only fields that are not personal data and are classified public or internal; the
+        values are customer data and are never logged."""
+        case_uid = _parse_uuid(case_id)
+        started = time.perf_counter()
+        async with get_sessionmaker()() as db:
+            rows = (await db.execute(_REVIEW_VALUES, {"case_uid": case_uid})).mappings().all()
+        log.info(
+            "release_review_read",
+            case_id=str(case_uid),
+            fields=len(rows),
+            duration_ms=_ms(started),
+        )
+        return build_release_review(rows)
 
     async def task_cases(self, role: StaffRole) -> Collection[str]:
-        return frozenset()  # no tasks in the database yet
+        who = acting()
+        if who is None:
+            return frozenset()
+        return frozenset(
+            t.case_id
+            for t in await self._runner.open_tasks(who)
+            if t.role == role.value and t.user_type == "internal"
+        )
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
         await self._case(case_id)  # an unknown case has no Tasks page, not an empty one
-        return ()
+        who = acting()
+        if who is None:
+            return ()
+        done = await self._runner.tasks_of(who, case_id, status="done")
+        open_ = await self._runner.tasks_of(who, case_id, status="open")
+        return sorted([*done, *open_], key=lambda t: t.created_at)
 
     async def answer_task(
         self,
@@ -370,8 +587,25 @@ class DbCaseSource:
         values: Mapping[str, str] | None = None,
         owner_id: str | None = None,
     ) -> TaskRecord:
-        log.warning("db_case_action_not_supported", action="answer_task")
-        raise CaseActionRefusedError("not_supported")
+        started = time.perf_counter()
+        who = self._acting_as(actor_id)
+        await self._case(case_id)
+        # Only a task of this case that the person sees is theirs to answer (the runner checks it
+        # again); anything else is "not found", as for a case.
+        open_ = await self._runner.tasks_of(who, case_id, status="open")
+        if not any(t.id == task_id for t in open_):
+            raise CaseNotFoundError(task_id)
+        done = await self._runner.answer(
+            who, task_id, answer=answer, note=note, values=values, owner_id=owner_id
+        )
+        log.info(
+            "case_task_answered_in_runner",
+            case_id=case_id,
+            task_id=task_id,
+            actor_id=actor_id,
+            duration_ms=_ms(started),
+        )
+        return done
 
     async def settle_release_issue(
         self,
