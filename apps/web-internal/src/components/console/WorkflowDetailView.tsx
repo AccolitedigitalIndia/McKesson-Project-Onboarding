@@ -85,7 +85,8 @@ function CaseStateCard({ detail }: { detail: WfWorkflowDetail }) {
             onClick={() => setCancelPayload(cancelCasePayload(detail.onboarding_id))}
           >
             Cancel the case...
-          </ConsoleButton>
+          </ConsoleButton>{" "}
+          <EventTag type="command_center.onboarding.cancelled" />
         </div>
       ) : null}
       {failed ? <Problem>{errorText(failed)}</Problem> : null}

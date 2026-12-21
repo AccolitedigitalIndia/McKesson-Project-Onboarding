@@ -446,6 +446,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
         <ConsoleButton primary disabled={send.isPending || nameTaken} onClick={() => void fire()}>
           Fire start event
         </ConsoleButton>
+        {startType ? <EventTag type={startType} /> : null}
         <ConsoleButton
           title="See and edit the whole event before it is sent"
           onClick={() => (built.event ? setPreview(built.event) : setMessage(built.error ?? null))}
