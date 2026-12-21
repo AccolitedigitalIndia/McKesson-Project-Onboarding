@@ -71,9 +71,7 @@ def main() -> None:
     if host not in ("localhost", "127.0.0.1", "::1"):
         sys.exit(f"{target} is not on this machine: refusing.")
     if not re.fullmatch(r"[A-Za-z0-9_]+", name) or not re.search(r"dev|local", name):
-        sys.exit(
-            f"database '{name}' needs dev or local in its name: refusing."
-        )
+        sys.exit(f"database '{name}' needs dev or local in its name: refusing.")
     if not args.yes:
         sys.exit(f"this drops {target} and everything in it. Run again with --yes.")
     print(f"dropping and recreating {target}")
