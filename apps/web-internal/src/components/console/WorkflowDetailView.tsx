@@ -442,9 +442,9 @@ export function WorkflowDetailView({
       <div>
         <CaseStateCard detail={d} />
         <StepsCard detail={d} selected={selected} onSelect={setSelected} />
+        <TasksCards onboardingId={d.onboarding_id} tasks={tasks} selected={selected} />
         <TimersCard detail={d} />
         <PlayEventCard detail={d} selected={selected} />
-        <TasksCards onboardingId={d.onboarding_id} tasks={tasks} selected={selected} />
         <DocumentsCard detail={d} selected={selected} />
       </div>
       <aside>
