@@ -15,6 +15,11 @@ result, and stop to ask when a step says to. The runner is for **development and
 
 Run every command from `services/mckesson-onboard-workflow-runner` unless it says otherwise.
 
+To bring up every service the Workflow Test Console needs (not only the runner), use the `start-wfc` skill
+(`python .claude/skills/start-wfc/start_wfc.py [--profile local|local_mock]`): profile `local` is the same as dev and
+QA (password sign-in, database cases; run the `reset-local-db` skill first), `local_mock` uses the mock sign-in and
+mock cases. See the root README.
+
 ## Rules for you
 
 1. **Never write the database password into a file, a script, a commit or your answer.** It goes only in the

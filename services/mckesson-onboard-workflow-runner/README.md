@@ -415,6 +415,20 @@ must not be used twice, and the person starting an onboarding needs to know that
 answer is a bare "taken": no name, no opportunity, no count, and the same for an id held by a customer with no
 onboarding the caller can see. Anything else about it is shown only to a caller whose tenants own the case.
 
+**A second deliberate exception, the same kind (ADR-0008).** `GET /customer-name?name=&code=` answers
+`{"name", "taken"}`: whether another customer already has that name (case and spaces ignored; a tenant with
+`code` is the customer itself, not another). The person starting an onboarding needs to know before they send
+the event. Only the bare fact leaves the tenant: no tenant, code or count. The same rule is enforced on a
+person's start event (not a system event such as Salesforce): a name another customer has is refused, 409
+`customer_name_taken`, before any tenant is made. The names come from the user-service
+(`GET /tenants/by-name`).
+
+`GET /workflows` also returns each case's `customer_name` (one user-service call for the page; the list still
+loads, without names, if the user-service cannot be reached), and `GET /inbox` returns, besides `actions`,
+the `action_codes` (the action types) and the `steps` whose actions the controller decided on because of
+the event (read from the evaluation log). The Workflow Test Console shows the Inbox and Outbox of the selected
+case only.
+
 A start event is checked against the caller's scope **before** any action runs: a new case is owned by
 Provider Solutions, so a person who may not see that tenant gets a 404 and no tenant is made in the
 user-service, because that call is not undone by a rollback (`routes/events.py`). Every reader of the console
@@ -1126,6 +1140,8 @@ A start event can carry the accounts of the onboarding, and name the customer's 
   (`salesforce_id_in_use`, 409, nothing of the event is kept): the external reference is unique, so it used to be dropped
   silently. The same event delivered again is not a duplicate. The Workflow Test Console checks each id as you type
   (`GET /salesforce-id?id=`): new, a known customer (this would be another onboarding of it) or already used.
+  The customer name is checked the same way (`GET /customer-name`), and the Start tab fills the Salesforce Account id,
+  customer code, opportunity id and contact email from the customer name until you type your own.
 - **A HIN for a child site**: an event with `account: "site_1"` and `identifiers: {"hin": ...}` records the HIN for that site.
   A site does not have to have one: `OnboardingState.identifier_for(account_key, "hin")` gives its own HIN, else the
   customer's. A site's HIN is not the customer's.
