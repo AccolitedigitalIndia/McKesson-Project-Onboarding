@@ -13,7 +13,7 @@ Three permission codes for actions that had none (proposed, pending product conf
 The codes are only created. No role holds them, so every action that already works keeps working
 and nothing is granted by this revision (a route still declares the code it checks today until
 the pairing is signed off); an administrator maps them to roles on the Permissions page. They are
-not in ``mckesson_db.permission_matrix`` yet, which is the matrix of the product document's grid.
+not in the permission matrix module of the models package yet, which is the matrix of the product document's grid.
 
 Every statement is guarded, so it is safe to run on a database that already holds a code.
 
