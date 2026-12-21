@@ -26,6 +26,7 @@ alert, is promoted into the envelope and ``LOG_SCHEMA_VERSION`` goes up.
 from __future__ import annotations
 
 import json
+import math
 from enum import Enum, StrEnum
 from itertools import islice
 from typing import Any
@@ -36,6 +37,9 @@ LOG_SCHEMA_VERSION = 1
 MAX_ATTRIBUTES_BYTES = 8_192
 MAX_ATTRIBUTES_DEPTH = 4
 _DEPTH_MARKER = "[TRUNCATED: too deep]"
+_OBJECT_COST = 64  # a flat cost for an object of any other type (its str() is cut, below)
+_OBJECT_CHARS = 256
+_MAX_INT_BITS = 12_000  # about 3,600 digits; json.dumps refuses more than 4,300
 _INVALID_VALUE_CHARS = 64  # a value outside a closed list is kept for debugging, not in full
 
 
@@ -53,7 +57,9 @@ class Category(StrEnum):
 
 class Outcome(StrEnum):
     SUCCESS = "success"
-    FAILURE = "failure"  # the operation failed and cannot go further (level error)
+    # the operation failed and cannot go further (normally level error; a cancelled call is a
+    # warning)
+    FAILURE = "failure"
     DENIED = "denied"  # refused by an access decision
     REJECTED = "rejected"  # refused because the input is not valid or not on a list
     RETRY = "retry"  # failed, and will be tried again (level warning)
@@ -143,23 +149,37 @@ class _Budget:
             raise _TooBig
 
 
+def _safe_str(value: Any) -> str:
+    """``str(value)`` that never raises: logging must not break the code that calls it."""
+    try:
+        return str(value)
+    except Exception:
+        return f"<{type(value).__name__}>"
+
+
 def _limit(value: Any, depth: int, budget: _Budget) -> Any:
     """A copy of ``value`` capped in depth, with keys coerced to ``str`` (JSON has no other).
 
     The cost is bounded: every key and scalar is charged to ``budget`` before it is copied, and
-    ``_TooBig`` stops the walk as soon as the cap is passed. A string is measured, never cut: a
-    cut secret could escape the masking patterns.
+    ``_TooBig`` stops the walk as soon as the cap is passed. A ``str`` is measured, never cut: a
+    cut secret could escape the masking patterns. Any other object is not a string the caller
+    built: it costs a flat amount and is written as its ``str()`` cut at ``_OBJECT_CHARS``.
     """
     if isinstance(value, dict):
         if depth >= MAX_ATTRIBUTES_DEPTH:
             return _DEPTH_MARKER
         out: dict[str, Any] = {}
         for k, v in value.items():
-            key = k if isinstance(k, str) else str(k)
+            key = k if isinstance(k, str) else _safe_str(k)
             budget.spend(len(key) + 4)
+            if key in out:  # 1 and "1" are one key after coercion: keep both, "1" then "1_2"
+                n = 2
+                while f"{key}_{n}" in out:
+                    n += 1
+                key = f"{key}_{n}"
             out[key] = _limit(v, depth + 1, budget)
         return out
-    if isinstance(value, list | tuple):
+    if isinstance(value, list | tuple | set | frozenset):
         if depth >= MAX_ATTRIBUTES_DEPTH:
             return _DEPTH_MARKER
         items: list[Any] = []
@@ -169,30 +189,54 @@ def _limit(value: Any, depth: int, budget: _Budget) -> Any:
         return items
     if isinstance(value, str | bytes | bytearray):
         budget.spend(len(value) + 2)
-    else:
-        budget.spend(8)  # a number, a bool, None; any other object is measured by the final dump
-    return value
+        return value
+    if value is None or isinstance(value, bool):
+        budget.spend(8)
+        return value
+    if isinstance(value, int):
+        if value.bit_length() > _MAX_INT_BITS:  # the JSON dump refuses a very long int
+            digits = int(value.bit_length() * 0.30103) + 1
+            budget.spend(digits)
+            return f"<int of {digits} digits>"
+        budget.spend(value.bit_length() // 3 + 2)  # at least the number of digits
+        return value
+    if isinstance(value, float):
+        budget.spend(8)
+        if math.isfinite(value):
+            return value
+        return "NaN" if math.isnan(value) else ("inf" if value > 0 else "-inf")
+    budget.spend(_OBJECT_COST)
+    return _safe_str(value)[:_OBJECT_CHARS]
 
 
 def limit_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
     """Cap depth and size. Too big: keep only the key names and say so (the values may be large).
 
     The walk stops once the cap is passed, so ``original_bytes`` of the summary is then a lower
-    bound (what was measured when it stopped), always above ``MAX_ATTRIBUTES_BYTES``.
+    bound (what was measured when it stopped), always above ``MAX_ATTRIBUTES_BYTES``. Whatever
+    goes wrong while measuring (an object that cannot be rendered) gives the summary too: this
+    function never raises.
     """
     budget = _Budget(MAX_ATTRIBUTES_BYTES)
+    keys_known = True
     try:
         limited = _limit(attributes, 0, budget)
-        # The walk counts raw lengths; the dump is the real size (escapes, ``default=str`` objects)
-        size = len(json.dumps(limited, default=str))
+        # The walk counts raw lengths; the dump is the real size (escapes, non-ASCII, quotes)
+        size = len(json.dumps(limited, default=str, allow_nan=False))
     except _TooBig:
         size = MAX_ATTRIBUTES_BYTES + 1 - budget.left  # the measured part, a lower bound
-    except (TypeError, ValueError):  # for example a circular reference
-        size = MAX_ATTRIBUTES_BYTES + 1
+    except Exception:  # an unrenderable object, a circular reference, ...
+        size = max(MAX_ATTRIBUTES_BYTES - budget.left, 1)
+        keys_known = False
     else:
         if size <= MAX_ATTRIBUTES_BYTES:
             return limited  # type: ignore[no-any-return]
-    keys = sorted(str(k) for k in islice(attributes, 50))
+    keys = ["<unrenderable>"]
+    if keys_known:
+        try:
+            keys = sorted(_safe_str(k) for k in islice(attributes, 50))
+        except Exception:
+            pass
     return {"truncated": True, "original_bytes": size, "keys": keys}
 
 
@@ -201,8 +245,28 @@ def _enum_value(field: str, value: Any) -> str | None:
     raw = value.value if isinstance(value, Enum) else value
     try:
         return str(_ENUM_FIELDS[field](raw).value)
-    except ValueError:
+    except Exception:  # not on the list (ValueError), or a value whose repr raises
         return None
+
+
+def resolve_explicit_aliases(
+    _logger: Any, _method: str, event_dict: dict[str, Any]
+) -> dict[str, Any]:
+    """structlog processor, first in the chain: an alias the call passed counts as the field.
+
+    It runs before the context is merged, so it sees only what the call itself passed. An explicit
+    ``tenant_uid=`` / ``customer_id=`` / ``onboarding_case_uid=`` is renamed to its standard name
+    (so it beats a value bound by ``log_context``, like an explicit ``tenant_id=`` does) unless the
+    call also passed the standard name: then ``shape_contract`` keeps the standard name and moves
+    the alias under ``attributes``. Aliases that come from the context are left to
+    ``shape_contract``.
+    """
+    for alias, canonical_name in _ALIASES.items():
+        value = event_dict.get(alias)
+        if value is not None and event_dict.get(canonical_name) is None:
+            event_dict[canonical_name] = value
+            del event_dict[alias]
+    return event_dict
 
 
 def shape_contract(_logger: Any, _method: str, event_dict: dict[str, Any]) -> dict[str, Any]:
@@ -228,9 +292,11 @@ def shape_contract(_logger: Any, _method: str, event_dict: dict[str, Any]) -> di
         elif key.startswith("_"):
             shaped[key] = value
         elif key in _ENUM_FIELDS:
+            if value is None:
+                continue
             canonical = _enum_value(key, value)
             if canonical is None:
-                attributes.setdefault(f"{key}_invalid", str(value)[:_INVALID_VALUE_CHARS])
+                attributes.setdefault(f"{key}_invalid", _safe_str(value)[:_INVALID_VALUE_CHARS])
             else:
                 shaped[key] = canonical
         elif key in ENVELOPE_FIELDS:
@@ -248,8 +314,10 @@ def shape_contract(_logger: Any, _method: str, event_dict: dict[str, Any]) -> di
             continue
         if shaped.get(canonical_name) is None:
             shaped[canonical_name] = aliased[alias]
-        else:
+        elif _safe_str(aliased[alias]) != _safe_str(shaped[canonical_name]):
             attributes.setdefault(alias, aliased[alias])
+        # the same value under both names (a bound ``onboarding_id`` and an explicit
+        # ``onboarding_case_uid``) is written once
 
     if request_fields:
         existing = attributes.get("http")

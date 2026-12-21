@@ -104,38 +104,48 @@ top level stays the same for the SIEM and the dashboards.
 | Correlation     | `trace_id`, `span_id`, `request_id`, `onboarding_id` (the case reference), `tenant_id` (a customer is a tenant) |
 | Actor           | `idp_user_id`, `user_id`, `actor_type` (`user`, `service`, `system`)                                            |
 | Call and result | `duration_ms`, `retry_count`, `target_system`, `error_code`, `error_type`, `exception`, `stack`                 |
+| Call site       | `filename`, `lineno`, `func_name` (added by structlog)                                                          |
 | Contract        | `log_schema_version` (now `1`), `attributes`                                                                    |
 
 - **`category`** (closed list): `request`, `security`, `business`, `domain_event`, `integration`, `data`, `job`,
   `system`, `error` (unhandled exceptions only; a failed call is its own category at level `error`).
 - **`outcome`** (closed list): `success`, `failure` (cannot go further, level `error`), `denied` (an access
   decision), `rejected` (input not valid or not on a list), `retry` (will be tried again, level `warning`), `skipped`.
-  `failure` is normally an `error`; `failure` at `warning` means the operation failed but processing carries on (an
-  adapter whose answer is `error`: the answer is still raised as an event).
+  `failure` is level `error`, except a cancelled call (a `warning`). A degraded success is `success` at
+  `warning`: an adapter whose answer is `error` (the call worked, the system could not look the subject up, and the
+  answer is still raised as an event). A failure that is expected and recovered (the invitation service answering
+  409 `already_member` on a retry) is `skipped` at `warning`.
   A value outside a closed list is not indexed: it is kept as `attributes.<field>_invalid` (cut to 64 characters),
   so a typo is visible.
 - **`attributes`**: a JSON object, nested values allowed, masked like every field, capped (depth 4, 8 KB). The
   cap bounds the work as well as the output: measuring stops at the first overrun and only the key names are kept,
-  with `original_bytes` as a lower bound. Keys are coerced to strings. Keep the type of a key stable, namespace
+  with `original_bytes` as a lower bound. Keys are coerced to strings (two keys that collide, `1` and `"1"`, are
+  written as `"1"` and `"1_2"`). `NaN` and `inf` are written as strings, an int of more than about 3,600 digits as
+  `"<int of N digits>"`, any other object as its `str()` cut at 256 characters, a set as a list. Logging never
+  raises: a value that cannot be rendered becomes `"<TypeName>"`, and a failed measurement gives the summary with
+  `keys=["<unrenderable>"]`. Keep the type of a key stable, namespace
   domain data (`workflow.step`), never put bodies, tokens or personal data in it. `method`, `path` and `status_code`
   go under `attributes.http` (a caller's own non-dict `http` stays as it is and these go under
   `attributes.http_request`). A key used by several services or needed for an alert is promoted into the envelope
   and `log_schema_version` goes up.
 - **Aliases:** `onboarding_case_uid` is written as `onboarding_id`, and `tenant_uid` and `customer_id` as `tenant_id`
-  (a customer is a tenant, ADR-0008), so one thing has one name in every service. The canonical field wins when it
-  is also present (for example from `log_context`); with several aliases the order is `tenant_uid`, then
-  `customer_id`; an alias value that is not used is kept under `attributes.<alias name>`, never dropped.
+  (a customer is a tenant, ADR-0008), so one thing has one name in every service. An alias passed on the call is as
+  strong as the canonical kwarg and beats a value bound with `log_context`; if the call passes both, the canonical
+  field wins; an alias that arrives from the bound context is resolved afterwards, canonical first. With several
+  aliases the order is `tenant_uid`, then `customer_id`. An alias value that is not used is kept under
+  `attributes.<alias name>` when it differs from the canonical value, and dropped when it is the same value.
 - **Open point:** in bff-customer the value bound as `tenant_id` is the route's `customer_id` path parameter (a
-  customer slug supplied by the client), not a tenant uid. A request for another customer's id is therefore logged
+  customer slug supplied by the client), not a tenant uid. It is bound in `app/auth.py` (the Bearer and the
+  cookie path), `app/authz_wiring.py` and `routes/onboarding.py`. A request for another customer's id is therefore logged
   under that id, and a join on `tenant_id` with the runner's lines (a uid) matches nothing. It becomes a real tenant
   uid when the BFF binds the resolved tenant (the customer-to-tenant mapping is planned).
 - **Helpers:** `log_context(onboarding_id=..., tenant_id=...)` binds the case to every line of a unit of work that
   is not an HTTP request: the runner's outbox and scheduler bind the case and the tenant, the inbox binds the case
   only (its claim carries no tenant), and `evaluate_case` binds nothing. `timed_call(log, event,
 target_system=..., retry_count=..., will_retry=...)` writes one outbound-call line with outcome, `duration_ms`
-  and `retry_count` at the right level and re-raises; its own keys override the caller's, and a cancelled call
-  logs a `warning` with `outcome=failure`. No call site uses it yet: the runner's outbound lines set the same
-  fields by hand.
+  and `retry_count` at the right level and re-raises; its own keys override the caller's, a cancelled call
+  logs a `warning` with `outcome=failure`, and a failure of the logger itself never replaces the caller's
+  exception. No call site uses it yet: the runner's outbound lines set the same fields by hand.
 - **Not in this contract:** the audit trail (a separate task), the AI-call record (a separate ADR), and the SIEM
   feed (AC6 of MPL-1183: deferred until the log format is agreed).
 - **Known follow-up:** 30 older call sites (21 in the bff-customer sign-in and Okta code, 7 in the
@@ -224,7 +234,9 @@ The test between `WARNING` and `ERROR` is one question: **can processing carry o
 
 One failing call can write both: `WARNING` with `outcome=retry` while it is retried, then one `ERROR`
 with `outcome=failure` when the retries run out (the outbox does this: `failed`, then `dead_letter`; so does
-the inbox evaluation: `retry` until `record_failure` gives up). A crash while deciding access (the permission
+the inbox evaluation: `retry` until `record_failure` gives up; the outage lines `action_outage_gave_up` and
+`inbox_outage_gave_up` are `retry` at `WARNING` and become `ERROR`/`failure` only when the row is dead-lettered
+or the events are failed for good). A crash while deciding access (the permission
 store down, a trusted-service check raising) is an `ERROR` with `outcome=failure`, not an `access_denied` at `INFO`.
 `CRITICAL` is not used.
 

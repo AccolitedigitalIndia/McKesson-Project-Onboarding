@@ -65,9 +65,16 @@ def timed_call(
             "duration_ms": round((time.monotonic() - started) * 1000, 2),
             **own,
         }
+        # the helper owns ``exc_info`` on every path: a caller's value never reaches the logger
+        entry.pop("exc_info", None)
+        if "exc_info" in own:
+            entry["exc_info"] = own["exc_info"]
         if "event" in entry:  # the log call takes the event positionally; keep the value
             entry["call_event"] = entry.pop("event")
-        getattr(logger, level)(event, **entry)
+        try:
+            getattr(logger, level)(event, **entry)
+        except Exception:  # a logging failure must never replace the caller's exception
+            pass
 
     try:
         yield extra

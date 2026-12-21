@@ -150,10 +150,14 @@ class CallAdapterSender(ActionSender):
             async with asyncio.timeout(policy.timeout_seconds):
                 result = await operation.call(adapter_ctx)
         except IntegrationError as exc:
-            log.warning(
+            err = to_executor_error(exc, idempotent=policy.idempotent)
+            # a PermanentFailure (VendorFailure) is dead-lettered at once: cannot go further
+            # (ERROR). Any other (VendorUnavailable) is an attempt the outbox retries (WARNING).
+            permanent = isinstance(err, PermanentFailure)
+            (log.error if permanent else log.warning)(
                 "adapter_call_failed",
                 category="integration",
-                outcome="failure",  # the executor decides retry or dead letter (WARNING here)
+                outcome="failure" if permanent else "retry",
                 target_system=operation.key.split(".")[0],
                 retry_count=ctx.item.retry_count,
                 operation=operation.key,
@@ -164,12 +168,14 @@ class CallAdapterSender(ActionSender):
                 onboarding_case_uid=str(ctx.item.onboarding_case_uid),
                 duration_ms=round((time.monotonic() - began) * 1000, 2),
             )
-            raise to_executor_error(exc, idempotent=policy.idempotent) from None
+            raise err from None
         except TimeoutError:
-            log.warning(
+            err = timeout_error(idempotent=policy.idempotent)
+            permanent = isinstance(err, PermanentFailure)
+            (log.error if permanent else log.warning)(
                 "adapter_call_timed_out",
                 category="integration",
-                outcome="failure",
+                outcome="failure" if permanent else "retry",
                 target_system=operation.key.split(".")[0],
                 retry_count=ctx.item.retry_count,
                 operation=operation.key,
@@ -178,14 +184,15 @@ class CallAdapterSender(ActionSender):
                 onboarding_case_uid=str(ctx.item.onboarding_case_uid),
                 duration_ms=round((time.monotonic() - began) * 1000, 2),
             )
-            raise timeout_error(idempotent=policy.idempotent) from None
+            raise err from None
         # the call got an answer. An "error" answer (the system could not look the subject up)
-        # becomes an event with status=error and the flow carries on: failure at WARNING.
+        # becomes an event with status=error and the flow carries on: a degraded success, at
+        # WARNING (``answer`` says why). ``failure`` would mean it cannot go further.
         answered_error = result.outcome == "error"
         (log.warning if answered_error else log.info)(
             "adapter_called",
             category="integration",
-            outcome="failure" if answered_error else "success",
+            outcome="success",
             target_system=operation.key.split(".")[0],
             retry_count=ctx.item.retry_count,
             operation=operation.key,

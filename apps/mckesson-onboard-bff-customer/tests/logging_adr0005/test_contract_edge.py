@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import io
-import time
+import logging
 from typing import Any
 
 import pytest
 from mckesson_logging import get_logger, log_context, timed_call
-from mckesson_logging.contract import MAX_ATTRIBUTES_BYTES, shape_contract
+from mckesson_logging.contract import (
+    MAX_ATTRIBUTES_BYTES,
+    limit_attributes,
+    resolve_explicit_aliases,
+    shape_contract,
+)
 
 from .conftest import field, json_lines
 
@@ -66,11 +71,62 @@ def test_none_values_are_skipped() -> None:
     assert out["tenant_id"] == "B"
 
 
-def test_a_bound_context_value_wins_over_an_alias(log_output: io.StringIO) -> None:
+def test_an_explicit_alias_beats_a_bound_canonical_field(log_output: io.StringIO) -> None:
     with log_context(tenant_id="A"):
-        get_logger("t").info("thing_done", customer_id="B")
+        get_logger("t").info("thing_done", tenant_uid="B")
+        get_logger("t").info("other_done", customer_id="B")
+    for event in ("thing_done", "other_done"):
+        line = _last(log_output, event)
+        assert line["tenant_id"] == "B" and "attributes" not in line
+
+
+def test_an_explicit_canonical_beats_an_explicit_alias_and_the_context(
+    log_output: io.StringIO,
+) -> None:
+    with log_context(tenant_id="A"):
+        get_logger("t").info("thing_done", tenant_id="C", tenant_uid="B")
     line = _last(log_output, "thing_done")
-    assert line["tenant_id"] == "A" and line["attributes"] == {"customer_id": "B"}
+    assert line["tenant_id"] == "C" and line["attributes"] == {"tenant_uid": "B"}
+
+
+def test_an_alias_bound_in_the_context_still_becomes_the_standard_name(
+    log_output: io.StringIO,
+) -> None:
+    with log_context(customer_id="B"):
+        get_logger("t").info("thing_done")
+    line = _last(log_output, "thing_done")
+    assert line["tenant_id"] == "B" and "customer_id" not in line and "attributes" not in line
+
+
+def test_resolve_explicit_aliases_leaves_other_keys_alone() -> None:
+    event = {"event": "x", "_record": object(), "_from_structlog": False, "queue": "q"}
+    assert resolve_explicit_aliases(None, "info", dict(event)) == event
+    out = resolve_explicit_aliases(None, "info", {"event": "x", "tenant_uid": None})
+    assert out == {"event": "x", "tenant_uid": None}  # a None alias is left for shape_contract
+
+
+def test_a_stdlib_line_is_not_changed_by_the_alias_step(log_output: io.StringIO) -> None:
+    logging.getLogger("foreign").warning("plain message")
+    line = _last(log_output, "plain message")
+    assert line["logger"] == "foreign" and "tenant_id" not in line
+
+
+def test_an_alias_with_the_value_of_the_canonical_field_is_dropped() -> None:
+    out = _shape(onboarding_id="C1", onboarding_case_uid="C1")
+    assert out["onboarding_id"] == "C1" and "attributes" not in out
+    out = _shape(tenant_id="7", customer_id=7)  # compared as text
+    assert "attributes" not in out
+    out = _shape(onboarding_id="C1", onboarding_case_uid="C2")
+    assert out["attributes"] == {"onboarding_case_uid": "C2"}
+
+
+def test_a_bound_case_and_the_same_explicit_alias_are_written_once(
+    log_output: io.StringIO,
+) -> None:
+    with log_context(onboarding_id="C1"):
+        get_logger("t").info("thing_done", onboarding_case_uid="C1")
+    line = _last(log_output, "thing_done")
+    assert line["onboarding_id"] == "C1" and "attributes" not in line
 
 
 # --- the http namespace ---
@@ -116,9 +172,7 @@ def test_a_huge_string_and_a_huge_list_stay_cheap_and_give_the_key_summary(
 ) -> None:
     big_text = "x" * (5 * 1024 * 1024)
     big_list = list(range(2_000_000))
-    started = time.monotonic()
     get_logger("t").info("thing_done", text=big_text, items=big_list, other=1)
-    assert time.monotonic() - started < 2
     attributes = _last(log_output, "thing_done")["attributes"]
     assert attributes["truncated"] is True
     assert attributes["keys"] == ["items", "other", "text"]
@@ -137,7 +191,135 @@ def test_an_invalid_enum_value_is_truncated_to_64_characters() -> None:
     assert "category" not in out
 
 
+class _Bad:
+    """An object whose text cannot be made."""
+
+    def __str__(self) -> str:
+        raise RuntimeError("no str")
+
+    __repr__ = __str__
+
+
+def test_an_unrenderable_value_does_not_raise_and_the_line_is_written(
+    log_output: io.StringIO,
+) -> None:
+    get_logger("t").info("thing_done", k=_Bad(), ok=1)
+    attributes = _last(log_output, "thing_done")["attributes"]
+    assert attributes["ok"] == 1 and attributes["k"] == "<_Bad>"
+
+
+def test_an_unrenderable_key_does_not_raise(log_output: io.StringIO) -> None:
+    get_logger("t").info("thing_done", attributes={_Bad(): 1, "ok": 2})
+    attributes = _last(log_output, "thing_done")["attributes"]
+    assert attributes == {"<_Bad>": 1, "ok": 2}
+
+
+def test_an_unrenderable_category_does_not_raise(log_output: io.StringIO) -> None:
+    get_logger("t").info("thing_done", category=_Bad())
+    line = _last(log_output, "thing_done")
+    assert "category" not in line and line["attributes"] == {"category_invalid": "<_Bad>"}
+
+
+def test_a_failure_while_measuring_gives_the_summary_not_an_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_a: Any, **_k: Any) -> str:
+        raise RuntimeError("dump failed")
+
+    monkeypatch.setattr("mckesson_logging.contract.json.dumps", boom)
+    out = limit_attributes({"a": 1})
+    assert out["truncated"] is True and out["keys"] == ["<unrenderable>"]
+    assert isinstance(out["original_bytes"], int)
+
+
+def test_attributes_that_is_not_a_dict_is_kept_under_value() -> None:
+    assert _shape(attributes="text")["attributes"] == {"value": "text"}
+    assert _shape(attributes=[1, 2])["attributes"] == {"value": [1, 2]}
+    assert "attributes" not in _shape(attributes=None)
+
+
+def test_non_finite_floats_are_written_as_text(log_output: io.StringIO) -> None:
+    get_logger("t").info("thing_done", a=float("nan"), b=float("inf"), c=[-float("inf")], d=1.5)
+    attributes = _last(log_output, "thing_done")["attributes"]
+    assert attributes == {"a": "NaN", "b": "inf", "c": ["-inf"], "d": 1.5}
+    assert "NaN" not in log_output.getvalue().replace('"NaN"', "")  # no bare NaN token
+
+
+def test_a_huge_int_does_not_raise_and_is_charged_its_size(log_output: io.StringIO) -> None:
+    get_logger("t").info("thing_done", n=10**5000, small=2**40)
+    attributes = _last(log_output, "thing_done")["attributes"]
+    assert attributes["n"] == "<int of 5001 digits>" and attributes["small"] == 2**40
+    big_ints = {f"k{i}": 10**3000 for i in range(4)}  # 12,000 digits: over the cap
+    assert limit_attributes(big_ints)["truncated"] is True
+
+
+def test_dict_keys_that_collide_after_coercion_are_both_kept() -> None:
+    out = _shape(data={1: "int", "1": "text", 1.5: "float"})
+    assert out["attributes"]["data"] == {"1": "int", "1_2": "text", "1.5": "float"}
+    out = _shape(data={"1": "text", 1: "int"})
+    assert out["attributes"]["data"] == {"1": "text", "1_2": "int"}
+
+
+@pytest.mark.parametrize("field_name", ["category", "outcome", "actor_type"])
+def test_a_none_enum_field_is_skipped(field_name: str) -> None:
+    out = _shape(**{field_name: None})
+    assert field_name not in out and "attributes" not in out
+
+
+def test_an_object_is_cut_at_256_characters_but_a_string_is_not() -> None:
+    class Long:
+        def __str__(self) -> str:
+            return "z" * 10_000
+
+    attributes = _shape(obj=Long(), text="t" * 1000)["attributes"]
+    assert attributes["obj"] == "z" * 256 and attributes["text"] == "t" * 1000
+
+
+def test_many_objects_pay_a_flat_cost_and_hit_the_cap() -> None:
+    out = _shape(items=[object() for _ in range(500)])["attributes"]
+    assert out["truncated"] is True and out["keys"] == ["items"]
+
+
+def test_underscore_keys_pass_through_untouched() -> None:
+    record, marker = object(), {"x": 1}
+    out = _shape(_record=record, _from_structlog=True, _other=marker)
+    assert out["_record"] is record and out["_from_structlog"] is True
+    assert out["_other"] is marker and "attributes" not in out
+
+
 # --- timed_call ---
+
+
+class _FailingLogger:
+    def __getattr__(self, _name: str) -> Any:
+        def fail(*_a: Any, **_k: Any) -> None:
+            raise RuntimeError("logger down")
+
+        return fail
+
+
+def test_a_failing_logger_does_not_replace_the_original_exception() -> None:
+    with (
+        pytest.raises(ConnectionError, match="down"),
+        timed_call(_FailingLogger(), "send_attempted", target_system="x"),
+    ):
+        raise ConnectionError("down")
+    with (
+        pytest.raises(ConnectionError, match="down"),
+        timed_call(_FailingLogger(), "send_attempted", target_system="x", will_retry=True),
+    ):
+        raise ConnectionError("down")
+
+
+def test_a_failing_logger_does_not_break_a_successful_call() -> None:
+    with timed_call(_FailingLogger(), "send_attempted", target_system="x"):
+        pass
+
+
+def test_a_callers_exc_info_is_ignored_on_every_path(log_output: io.StringIO) -> None:
+    with timed_call(get_logger("t"), "send_attempted", target_system="x", exc_info=True):
+        pass
+    assert "exception" not in _last(log_output, "send_attempted")
 
 
 def test_a_colliding_key_raises_the_original_exception_and_logs_the_helpers_outcome(

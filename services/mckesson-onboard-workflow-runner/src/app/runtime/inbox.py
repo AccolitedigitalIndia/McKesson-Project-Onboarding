@@ -207,6 +207,7 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
                 result.failed.append(case_uid)
                 reason = type(exc).__name__  # a failure that is not an outage ends the run
                 notes: dict[uuid.UUID, str] | None = None
+                outage_gave_up_age: int | None = None
                 if is_outage(exc):
                     # from the FIRST outage of the run (in the events' ``last_error``), not from
                     # the arrival of the events: one that waited long is not out of time at its
@@ -217,6 +218,8 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
                         # a later scan after a wait that doubles (``claim``)
                         log.warning(
                             "onboarding_evaluation_deferred",
+                            category="job",
+                            outcome="retry",
                             onboarding_case_uid=str(case_uid),
                             events=len(events),
                             error_type=type(exc).__name__,
@@ -229,12 +232,7 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
                                 "inbox_outage_record_failed", onboarding_case_uid=str(case_uid)
                             )
                         continue
-                    log.error(
-                        "inbox_outage_gave_up",  # counted as an attempt from now on
-                        onboarding_case_uid=str(case_uid),
-                        events=len(events),
-                        outage_age_seconds=round(age),
-                    )
+                    outage_gave_up_age = round(age)  # logged once the attempt is counted
                     reason = note
                     # each event keeps ITS OWN first outage (a fresh event batched with an old one
                     # does not inherit the old one's time and count): the next outage counts too
@@ -248,6 +246,17 @@ async def scan_inbox(sessions: Sessions, handler: Handler, limit: int | None = N
                     # recording must never abort the scan of the other onboardings
                     log.exception("inbox_failure_record_failed", onboarding_case_uid=str(case_uid))
                     gave_up = 0
+                if outage_gave_up_age is not None:
+                    # counted as an attempt from now on: ERROR only when an event ran out of
+                    # attempts, else it is tried again
+                    (log.error if gave_up else log.warning)(
+                        "inbox_outage_gave_up",
+                        category="job",
+                        outcome="failure" if gave_up else "retry",
+                        onboarding_case_uid=str(case_uid),
+                        events=len(events),
+                        outage_age_seconds=outage_gave_up_age,
+                    )
                 # events that will be tried again: WARNING (retry); out of attempts: ERROR
                 (log.error if gave_up else log.warning)(
                     "onboarding_evaluation_failed",

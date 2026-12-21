@@ -248,7 +248,7 @@ async def test_an_executor_event_that_is_not_on_the_list_is_flagged_but_still_wr
     assert session.params[0]["def"] is None and session.params[0]["src"] == "executor"
     [line] = [e for e in logs if e["event"] == "executor_event_not_listed"]
     assert line["log_level"] == "warning"
-    assert line["category"] == "domain_event" and "outcome" not in line
+    assert line["category"] == "domain_event" and line["outcome"] == "success"
     assert line["event_type"] == "made_up.thing.happened"
     assert line["outbox_action_uid"] == str(item.uid)
 
@@ -293,3 +293,4 @@ async def test_an_executor_event_is_still_raised_when_the_catalog_is_unreachable
         await outbox._raise_event(session, _item(), "executor.call.failed", "dk", "text", {})  # type: ignore[arg-type]
     assert session.statements == 1  # the event was written to the inbox, with no definition
     assert [e["event"] for e in logs] == ["event_definition_unavailable"]
+    assert logs[0]["category"] == "domain_event" and logs[0]["outcome"] == "success"

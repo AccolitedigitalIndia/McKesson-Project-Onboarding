@@ -645,6 +645,8 @@ async def _raise_event(
         # link and the source label (the executor's own)
         log.warning(
             "event_definition_unavailable",
+            category="domain_event",
+            outcome="success",  # the event is still written: a degraded success
             event_type=event_type,
             outbox_action_uid=str(item.uid),
         )
@@ -658,6 +660,7 @@ async def _raise_event(
             log.warning(
                 "executor_event_not_listed",
                 category="domain_event",
+                outcome="success",  # the event is still written: a degraded success
                 event_type=event_type,
                 outbox_action_uid=str(item.uid),
             )
@@ -741,17 +744,6 @@ async def execute_one(
                     retry_in_seconds=delay,
                 )
                 return "failed"
-            if is_outage(exc):
-                log.error(
-                    "action_outage_gave_up",  # counted as an attempt from now on
-                    category="job",
-                    outcome="failure",
-                    retry_count=item.retry_count,
-                    outbox_action_uid=str(item.uid),
-                    action_type=item.action_type,
-                    error_type=error_type,
-                    outage_age_seconds=round(outage_age),
-                )
             # a failure after the give-up time keeps the note (the time of the first outage), so
             # the next outage counts too; any other failure ends the run (plain error type)
             outcome = await _record_failure(
@@ -762,9 +754,22 @@ async def execute_one(
                 services,
                 vendor_failure=isinstance(exc, AdapterError | VendorFailure),
             )
+            dead = outcome == "dead_letter"
+            if is_outage(exc):
+                # gave up waiting out the outage: counted as an attempt from now on. ERROR only
+                # when that attempt was the last one (dead_letter), else the row is tried again
+                (log.error if dead else log.warning)(
+                    "action_outage_gave_up",
+                    category="job",
+                    outcome="failure" if dead else "retry",
+                    retry_count=item.retry_count,
+                    outbox_action_uid=str(item.uid),
+                    action_type=item.action_type,
+                    error_type=error_type,
+                    outage_age_seconds=round(outage_age),
+                )
             # failed: it will be tried again (WARNING, processing carries on). dead_letter: no more
             # tries, it cannot go further (ERROR).
-            dead = outcome == "dead_letter"
             (log.error if dead else log.warning)(
                 "action_send_failed",
                 category="job",

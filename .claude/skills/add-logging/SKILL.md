@@ -29,7 +29,7 @@ Do this as part of the feature, not as a follow-up. Don't wait to be asked.
    - An event the system receives or sends must be on `config.event_definition`; add a definition with a new Alembic revision, or `test_event_list.py` fails.
 6. **Where to log** (add logging to each that applies):
    - State changes and decisions: one `INFO` after success, with ids (`tenant_id`, `session_id`), not payloads.
-   - Every outbound call (DB, email, Claude, other service): `timed_call` (outcome, `duration_ms`, `retry_count`); `WARNING` when it will be retried, `ERROR` when it cannot go on. Never the request body.
+   - Every outbound call (DB, email, Claude, other service): `timed_call`, or set the same fields by hand (`category="integration"`, `outcome`, `duration_ms`, `retry_count`, `target_system`); `WARNING` + `outcome="retry"` when it will be retried, `ERROR` + `outcome="failure"` when it cannot go on. Never the request body.
    - Every `except` that handles an error: log it (`WARNING`/`ERROR`) or re-raise. No silent `except: pass`.
    - Do not log per-request lifecycle yourself; `CorrelationMiddleware` does it.
 7. **Unhandled errors**: don't catch `Exception` just to return a 500. Let it reach the middleware, which logs `unhandled_exception` and returns the standard envelope with a reference. Raise `HTTPException` for expected failures. Plain-language messages only, no exception text.
