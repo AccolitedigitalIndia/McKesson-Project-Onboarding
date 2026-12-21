@@ -660,7 +660,8 @@ class IntakeRepository:
         removed, so the case has no owner and is the Team Lead's. The rule is the one
         ``assign_owner`` applies (the user-service's staff check), asked once for each owner and
         tenant pair, so a case is never given to someone it would at once be taken from. If the
-        user-service cannot answer, nothing is released (the error propagates). Returns what was
+        user-service cannot answer for one owner, that owner's cases are kept and the rest are
+        still checked (the next pass asks again). Returns what was
         released, by case; a case with a valid owner is left alone, so a second call releases
         nothing. Does not commit."""
         pairs = (
@@ -675,7 +676,16 @@ class IntakeRepository:
         ).all()
         released: list[ReleasedCase] = []
         for owner, tenant in pairs:
-            if await self.identity.is_staff_of_tenant(owner, tenant):
+            try:
+                if await self.identity.is_staff_of_tenant(owner, tenant):
+                    continue
+            except IdentityUnavailable:
+                # no answer is never "no longer qualifies": keep this owner's cases, check the rest
+                log.warning(
+                    "owner_check_failed",
+                    owner_user_uid=str(owner),
+                    tenant_uid=str(tenant),
+                )
                 continue
             rows = await self.session.execute(
                 text(

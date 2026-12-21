@@ -188,6 +188,32 @@ async def test_an_owner_the_user_service_cannot_answer_for_keeps_every_case(
     assert await owner_of(db, case) == owner
 
 
+async def test_one_owner_the_user_service_fails_for_does_not_block_the_others(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """An answer that cannot be had keeps that owner's cases; every other owner is still checked."""
+    from app.identity import IdentityUnavailable
+    from app.identity import use as use_identity
+    from testing.fake_user_service import FakeUserService
+
+    unreachable = await staff(db, 12, status="disabled")
+    gone = await staff(db, 13, status="disabled")
+    kept = await owned_case(client, db, "rel-12", unreachable)
+    lost = await owned_case(client, db, "rel-13", gone)
+
+    class Flaky(FakeUserService):
+        async def is_staff_of_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
+            if str(user_uid) == unreachable:
+                raise IdentityUnavailable("down", transient=False)
+            return await super().is_staff_of_tenant(user_uid, tenant_uid)
+
+    use_identity(Flaky(db))
+    assert [r.case_uid for r in await release(db)] == [uuid.UUID(lost)]
+    assert await owner_of(db, kept) == unreachable
+    assert await owner_of(db, lost) is None
+
+
 async def test_a_deactivated_role_counts_as_no_role(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
