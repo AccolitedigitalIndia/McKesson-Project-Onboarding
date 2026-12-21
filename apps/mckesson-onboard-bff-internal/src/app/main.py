@@ -135,11 +135,12 @@ def create_app(
     @app.get("/api/access")
     @authenticated
     async def access(staff: Staff) -> dict[str, object]:
-        """Which staff screen applies: Command Center or 1.7 (role being set up). Read from the
+        """Which staff screen applies: Command Center or 1.7 (the role no longer gives access). Read from the
         portal's own tables on every call; the interceptor already refused anyone who is not an
         active, pre-provisioned staff member."""
         granted = bool(staff.permissions)
-        # No permission, no roles: the staff app shows the "role being set up" screen.
+        # No permission, no roles: someone already signed in whose role was taken away. A sign-in
+        # with no role gets no session at all; the staff app shows 1.7 for this one.
         roles = [*staff.groups, *([ADMIN_ROLE_LABEL] if staff.has(admin.ADMIN_PERMISSION) else [])]
         return {
             "status": "granted" if granted else "role_pending",

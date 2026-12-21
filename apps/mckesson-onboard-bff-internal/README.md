@@ -108,7 +108,7 @@ placeholder does for the client id and secret: the mock sign-in never calls Okta
 | `mdm.specialist`            | MDM Specialist                   | `/internal/dashboard/mdm-specialist`        |
 | `lead.and.specialist`       | Team Lead and Specialist         | first role, with the role switch            |
 | `admin`                     | Portal administrator             | `/internal/admin`                           |
-| `pending.role`              | no role yet                      | "Your role is being set up"                 |
+| `pending.role`              | no role                          | refused at sign-in (failure screen, `R01`)  |
 
 ## Tests
 

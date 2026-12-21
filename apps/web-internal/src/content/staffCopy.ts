@@ -25,8 +25,8 @@ export const NO_APP_ACCESS = {
 
 export const ROLE_PENDING = {
   // 1.7
-  title: "Your role is being set up",
-  body: "You can open McKesson OnBoard, but no role has been assigned to your account yet. Request a role to see your Command Center.",
+  title: "Your role no longer gives you access",
+  body: "You're signed in, but your account has no role that gives you access to McKesson OnBoard right now. Request a role to see your Command Center.",
   requestRole: "Request a role",
   contactItSupport: "Contact IT Support",
   signOut: "Sign out",

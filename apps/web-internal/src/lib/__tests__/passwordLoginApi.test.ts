@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { postPasswordLogin, postChoosePassword, postPasswordStatus } from "../passwordLoginApi";
 
 // The call to the dev/QA-only password route, with fetch replaced. The browser must never show
-// server text: only a well-formed support reference and the "role being set up" answer are kept.
+// server text: only a well-formed support reference is kept.
 const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 
 afterEach(() => {
