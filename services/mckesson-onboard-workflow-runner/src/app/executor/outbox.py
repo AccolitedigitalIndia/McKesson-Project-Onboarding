@@ -38,12 +38,13 @@ types only (ADR-0005).
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import socket
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
 from mckesson_logging import get_logger, log_context
@@ -52,6 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.adapters.base import AdapterError
 from app.channels import INBOX_CHANNEL, OUTBOX_CHANNEL
+from app.clients.errors import ServiceUnavailable
 from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
 from app.errors import OUTAGE_GIVE_UP_SECONDS, ApiError, is_outage, next_outage_note, outage_delay
@@ -88,12 +90,15 @@ REPLAY_SUCCEEDED_EVENT_TYPE = "executor.replay.succeeded"
 # When an action that creates the onboarding's own entities (S01's ``onboard.*``) is dead-lettered
 # the onboarding cannot go on, so staff get a task. TODO: an exception type for it, too.
 STAFF_ROLE, STAFF_USER_TYPE = "onboarding.specialist", "internal"
-# Any other dead letter (an outside call, a notice, a task) alerts the Team Lead (MPL-1064).
+# Any other action that fails for a reason other than a connection failure alerts the Team Lead
+# (MPL-1064 AC8); see ``_why_no_lead_task``.
 LEAD_ROLE = "onboarding.team_lead"
 SETUP_OPERATION_PREFIX = "onboard."
 # The contact email check holds the release (Sales already answered): a check that can never answer
 # must be seen too, so it is raised like a setup failure.
 STAFF_TASK_OPERATIONS = frozenset({"contact_email.check"})
+# a case in one of these raises no Team Lead task for a failed action
+CLOSED_STATUSES = frozenset({"cancelled", "complete"})
 
 # A row the sweep could not make a task for is left alone for this long by this process (so a row
 # that can never make one, such as a case that is gone, is tried and logged once an hour).
@@ -239,6 +244,7 @@ async def _record_failure(
     permanent: bool,
     services: ExecutorServices | None = None,
     vendor_failure: bool = False,
+    connection_failure: bool = False,
 ) -> str:
     """Count the failed attempt in a new transaction. Returns ``failed`` or ``dead_letter``.
 
@@ -247,12 +253,16 @@ async def _record_failure(
     that is logged and left out (the event goes in without its definition), and so is any other
     error of those two steps: each runs in a savepoint and never rolls the recording back, or the
     row would stay ``processing`` until its claim goes stale and never reach ``dead_letter``. A
-    staff task left out here is made later by ``raise_missing_staff_tasks`` (the executor's scan
-    runs it), since a row that reached ``dead_letter`` is never sent again by itself.
+    setup row's staff task left out here is made later by ``raise_missing_staff_tasks`` (the
+    executor's scan runs it), since a row that reached ``dead_letter`` is never sent again by
+    itself.
 
     ``vendor_failure``: the outside system could not do it (not a mistake in our own data or
     configuration). When such a call is dead-lettered, the onboarding is told with an ``error``
-    answer, so its rules can raise the task for the team lead."""
+    answer, so its rules can raise the task for the team lead.
+
+    ``connection_failure``: the action failed because something could not be reached
+    (``is_connection_failure``). Such a dead letter raises no Team Lead task."""
     async with sessions() as session:
         attempts = item.retry_count + 1
         # a failure is recorded even when the configurator-service is down: the defaults apply
@@ -291,21 +301,40 @@ async def _record_failure(
             },
         )
         if dead:
-            await _after_dead_letter(session, item, error_type)
+            modelled = vendor_failure and services is not None and _modelled(item, services)
+            await _after_dead_letter(
+                session,
+                item,
+                error_type,
+                connection_failure=connection_failure,
+                modelled=modelled,
+            )
             if vendor_failure and services is not None:
                 await _raise_failure_answer(session, item, services)
         await session.commit()
         return "dead_letter" if dead else "failed"
 
 
-async def _after_dead_letter(session: AsyncSession, item: OutboxItem, error_type: str) -> None:
+async def _after_dead_letter(
+    session: AsyncSession,
+    item: OutboxItem,
+    error_type: str,
+    *,
+    connection_failure: bool = False,
+    modelled: bool = False,
+) -> None:
     """The controller's event and the staff task of a dead letter, each in a savepoint (a failure
     leaves no half work). An outage of a dependency is a warning, any other error is logged with
-    its traceback (ERROR); neither stops the recording of the dead letter."""
-    for name, step in (
+    its traceback (ERROR); neither stops the recording of the dead letter. ``connection_failure``
+    and ``modelled`` go to ``_raise_staff_task``."""
+    staff_task = functools.partial(
+        _raise_staff_task, connection_failure=connection_failure, modelled=modelled
+    )
+    steps: tuple[tuple[str, Callable[[AsyncSession, OutboxItem, str], Awaitable[object]]], ...] = (
         ("controller_event", _tell_the_controller),
-        ("staff_task", _raise_staff_task),
-    ):
+        ("staff_task", staff_task),
+    )
+    for name, step in steps:
         try:
             async with session.begin_nested():
                 await step(session, item, error_type)
@@ -345,11 +374,10 @@ async def run_missing_staff_tasks(
 
 
 async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
-    """Make the staff task of every dead-lettered row that has none (the user-service or the
-    configurator-service was down when the row dead-lettered, or the step failed): a setup row's
-    task for ``STAFF_ROLE``, any other row's for ``LEAD_ROLE`` (``_raise_staff_task`` chooses).
-    Returns how many were made. Repeat-safe: a row with a task is not selected, and
-    ``_raise_staff_task`` itself makes none for a row that has one.
+    """Make the staff task of every dead-lettered setup row that has none (the user-service or the
+    configurator-service was down when the row dead-lettered, or the step failed). Returns how many
+    were made. Repeat-safe: a row with a task is not selected, and ``_raise_staff_task`` itself
+    makes none for a row that has one.
 
     Two replicas may run it at once: the rows are locked (``FOR UPDATE SKIP LOCKED``) until the pass
     commits, so each row is worked by one replica and gets one task. A row whose task cannot be made
@@ -382,12 +410,13 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                     "action_type, payload, retry_count, idempotency_key, "
                     "extract(epoch FROM now() - created_at), last_error "
                     "FROM runtime.outbox_action o WHERE status = 'dead_letter' "
+                    "AND action_type = 'call_adapter' AND payload->>'operation' LIKE :prefix "
                     "AND NOT EXISTS "
                     "(SELECT 1 FROM runtime.task t WHERE t.outbox_action_uid = o.uid) "
                     "AND NOT (o.uid = ANY(CAST(:skip AS uuid[]))) "
                     "ORDER BY updated_at, uid LIMIT :n FOR UPDATE OF o SKIP LOCKED"
                 ),
-                {"n": limit, "skip": skip},
+                {"prefix": f"{SETUP_OPERATION_PREFIX}%", "n": limit, "skip": skip},
             )
         ).all()
         made = 0
@@ -415,7 +444,7 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
                 if raised:
                     made += 1
                 else:
-                    # nothing was made (no such onboarding): same as a failure,
+                    # nothing was made (no such onboarding, not a setup row): same as a failure,
                     # the row goes to the back of the line so it cannot starve the ones behind it
                     not_made.append(item.uid)
                     backed_off.append(item.uid)
@@ -446,6 +475,14 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
     if made:
         log.info("staff_tasks_swept", made=made)
     return made
+
+
+def _modelled(item: OutboxItem, services: ExecutorServices) -> bool:
+    """The workflow models this call's failure: ``_raise_failure_answer`` answers it, and the
+    step's rules raise their own Team Lead task (Retry / Ignore)."""
+    if item.action_type != "call_adapter":
+        return False
+    return services.adapters.failure_answer(str(item.payload.get("operation", ""))) is not None
 
 
 async def _raise_failure_answer(
@@ -571,19 +608,79 @@ def _is_setup(item: OutboxItem) -> bool:
     )
 
 
-async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type: str) -> bool:
-    """A task for staff when an S01 action is dead-lettered: the onboarding sits at S01 until it
-    is replayed, and nobody would otherwise see it. Created once for the row (a second dead letter
-    after a replay finds it). It holds the operation, the error's type and the attempts: no
-    personal data. The caller keeps a failure here from stopping the failure being recorded.
-    Returns True when it made the task, False when it made none (the row has a
-    task already, or the onboarding is gone). A setup row's task is for ``STAFF_ROLE``; any other
-    dead letter makes one for ``LEAD_ROLE``."""
+def is_connection_failure(exc: BaseException) -> bool:
+    """The action failed because something could not be reached: an internal service's outage
+    (``is_outage``), an outside system or a service that did not answer (``AdapterError``, such as
+    ``VendorUnavailable``; ``ServiceUnavailable``), or the send ran out of time. A
+    ``PermanentFailure`` never is one, even when its label says timeout (``VendorFailure`` of a call
+    that may not be repeated)."""
+    if is_outage(exc):
+        return True
+    if isinstance(exc, PermanentFailure):
+        return False
+    return isinstance(exc, AdapterError | ServiceUnavailable | TimeoutError)
+
+
+def _why_no_lead_task(*, connection_failure: bool, modelled: bool, case_closed: bool) -> str | None:
+    """Why a dead letter that is not a setup row raises no Team Lead task, or None when it raises
+    one (MPL-1064 AC8: a failure for a reason other than a connection failure tells the Team Lead).
+
+    * ``connection_failure``: something could not be reached; that is not an AC8 failure.
+    * ``modelled``: the workflow models the failure, and its rules already raise the Team Lead's
+      task (``_raise_failure_answer``): a second one would be a duplicate.
+    * ``case_closed``: the case is cancelled or complete; nobody has anything left to do."""
+    if connection_failure:
+        return "connection_failure"
+    if modelled:
+        return "modelled_by_workflow"
+    if case_closed:
+        return "case_closed"
+    return None
+
+
+async def _case_closed(session: AsyncSession, case_uid: uuid.UUID) -> bool:
+    status = await session.scalar(
+        text("SELECT status FROM runtime.onboarding_case WHERE uid = :c"), {"c": case_uid}
+    )
+    return status in CLOSED_STATUSES
+
+
+async def _raise_staff_task(
+    session: AsyncSession,
+    item: OutboxItem,
+    error_type: str,
+    *,
+    connection_failure: bool = False,
+    modelled: bool = False,
+) -> bool:
+    """A task for staff when an action is dead-lettered. A setup row (S01) gets one for
+    ``STAFF_ROLE``: the onboarding sits at S01 until it is replayed, and nobody would otherwise see
+    it. Any other row gets one for ``LEAD_ROLE``, unless ``_why_no_lead_task`` says otherwise.
+    Created once for the row (a second dead letter after a replay finds it). It holds the
+    operation, the error's type and the attempts: no personal data. The caller keeps a failure here
+    from stopping the failure being recorded. Nothing is re-run: a dead letter is replayed only by
+    a person. Returns True when it made the task, False when it made none (the row has a task
+    already, no Team Lead task is wanted, or the onboarding is gone)."""
     repo = TaskRepository(session)
     if await repo.for_outbox(item.uid) is not None:
         return False
     setup = _is_setup(item)
     operation = str(item.payload.get("operation") or item.action_type)
+    if not setup:
+        reason = _why_no_lead_task(
+            connection_failure=connection_failure,
+            modelled=modelled,
+            case_closed=await _case_closed(session, item.onboarding_case_uid),
+        )
+        if reason is not None:
+            log.info(
+                "staff_task_not_raised",
+                reason=reason,
+                operation=operation,
+                outbox_action_uid=str(item.uid),
+                onboarding_case_uid=str(item.onboarding_case_uid),
+            )
+            return False
     if setup:
         title, what_to_do, completion_event = _STAFF_TASKS.get(operation, _STAFF_TASK_DEFAULT)
     else:
@@ -776,6 +873,7 @@ async def execute_one(
                 permanent,
                 services,
                 vendor_failure=isinstance(exc, AdapterError | VendorFailure),
+                connection_failure=is_connection_failure(exc),
             )
             dead = outcome == "dead_letter"
             if is_outage(exc):

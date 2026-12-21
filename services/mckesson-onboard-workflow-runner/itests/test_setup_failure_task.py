@@ -1,5 +1,7 @@
-"""When an action of S01 (``onboard.*``) is dead-lettered, staff get a task; any other dead letter
-makes a task for the Onboarding Team Lead.
+"""When an action of S01 (``onboard.*``) is dead-lettered, staff get a task. Any other action that
+fails for a reason other than a connection failure makes a task for the Onboarding Team Lead
+(MPL-1064 AC8), unless the workflow models the failure (its rules raise the Lead's task) or the
+case is closed.
 
 Committed rows, so these use the ``world`` of ``conftest`` like ``test_executor``.
 """
@@ -13,8 +15,11 @@ from typing import Any
 
 import pytest
 import structlog.testing
+from integration_core import RetryableError
 
+from app.adapters.base import AdapterContext, AdapterResult
 from app.adapters.factory import default_adapters
+from app.adapters.lookups import NpiLookup
 from app.clients import ServiceClients
 from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
@@ -28,6 +33,8 @@ from app.identity import use as use_identity
 from app.repository.tasks import TaskRepository
 from itests.conftest import World
 from itests.helpers import live_clients
+from itests.test_adapter_failure_answer import RefusedNpi, services_with
+from itests.test_adapters import events, lookup_row
 from itests.test_executor import queue_row, row, scalar
 
 pytestmark = pytest.mark.usefixtures("clean", "services")
@@ -119,8 +126,12 @@ async def test_a_dead_lettered_email_check_makes_a_task_for_staff(world: World) 
     )
 
 
-async def _dead_letter_npi_lookup(world: World) -> tuple[uuid.UUID, uuid.UUID]:
-    case = await world.case()
+async def _dead_letter_npi_lookup(
+    world: World, case: uuid.UUID | None = None
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """A failure that is not a connection failure and that the workflow does not model: the inputs
+    do not fit (a plain ``PermanentFailure``, not a ``VendorFailure``, so no failure answer)."""
+    case = case or await world.case()
     uid = await queue_row(
         world,
         case,
@@ -140,18 +151,64 @@ async def test_a_dead_letter_of_an_outside_call_makes_a_task_for_the_team_lead(
 ) -> None:
     case, uid = await _dead_letter_npi_lookup(world)
     assert (await row(world, uid))["status"] == "dead_letter"
-    async with world.sessions() as session:
-        task = await TaskRepository(session).for_outbox(uid)
-    assert task is not None
-    assert task.onboarding_case_uid == case
-    assert task.for_role == LEAD_ROLE == "onboarding.team_lead"
-    assert task.title == "An action failed: npi.lookup"
-    assert task.status == "open"
-    assert task.context["What failed"] == "npi.lookup"
-    count = await scalar(
-        world, f"SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = '{case}'"
+    task = await scalar(
+        world,
+        "SELECT t.for_role || '|' || t.title || '|' || t.status || '|' || "
+        "(t.context->>'What failed') FROM runtime.task t "
+        f"WHERE t.onboarding_case_uid = '{case}' AND t.outbox_action_uid = '{uid}'",
     )
-    assert count == 1
+    assert LEAD_ROLE == "onboarding.team_lead"
+    assert task == f"{LEAD_ROLE}|An action failed: npi.lookup|open|npi.lookup"
+    assert await scalar(world, _tasks_of(case)) == 1, "exactly one task: the Team Lead's"
+
+
+def _tasks_of(case: uuid.UUID) -> str:
+    return f"SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = '{case}'"
+
+
+class UnreachableNpi(NpiLookup):
+    """The registry cannot be reached: a connection failure (``VendorUnavailable``)."""
+
+    async def call(self, ctx: AdapterContext) -> AdapterResult:
+        raise RetryableError("unreachable", code="http_503")
+
+
+async def test_a_connection_failure_that_dead_letters_makes_no_lead_task(world: World) -> None:
+    """The last attempt of a call that could not reach its system: dead, and nobody is tasked."""
+    case = await world.case()
+    uid = await queue_row(
+        world,
+        case,
+        action_type="call_adapter",
+        payload={"operation": "npi.lookup", "inputs": {"npi": "1467949560"}},
+        status="failed",
+        retry_count=4,  # the seed allows 5
+    )
+    result = await scan_outbox(world.sessions, default_factory(), services_with(UnreachableNpi))
+    assert result.dead == 1
+    assert (await row(world, uid))["status"] == "dead_letter"
+    assert await scalar(world, _tasks_of(case)) == 0
+
+
+async def test_a_modelled_vendor_failure_makes_no_generic_lead_task(world: World) -> None:
+    """The workflow models the refusal: the lookup answers ``error`` and the step's rules raise the
+    Team Lead's task. The executor makes no second one."""
+    case = await world.case()
+    uid = await lookup_row(world, case, "npi.lookup", "1467949560")
+    result = await scan_outbox(world.sessions, default_factory(), services_with(RefusedNpi))
+    assert result.dead == 1
+    assert ("adapters.lookup.responded", "error") in await events(world, case)
+    assert (
+        await scalar(world, f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'")
+        == 0
+    )
+
+
+async def test_a_failure_of_a_closed_case_makes_no_lead_task(world: World) -> None:
+    case = await world.case(status="cancelled")
+    _case, uid = await _dead_letter_npi_lookup(world, case)
+    assert (await row(world, uid))["status"] == "dead_letter"
+    assert await scalar(world, _tasks_of(case)) == 0
 
 
 async def _replay(world: World, uid: uuid.UUID, inputs: dict[str, Any]) -> None:
@@ -292,20 +349,12 @@ async def test_the_sweep_makes_the_missing_task_of_a_dead_lettered_setup_row(wor
     assert "Attempts" in context and "onboard.create_user" in context
 
 
-async def test_the_sweep_makes_the_missing_lead_task_of_any_dead_lettered_row(
-    world: World,
-) -> None:
-    """Not only setup rows: a dead letter whose Team Lead task was not made at once (the step
-    failed) gets it from the sweep, for the Team Lead."""
+async def test_the_sweep_takes_only_setup_rows(world: World) -> None:
+    """A dead letter that is not a setup row is not swept: its Team Lead task is made at once or
+    not at all (the sweep cannot tell a connection failure from another one)."""
     _case, uid = await _dead_letter_npi_lookup(world)
     await _delete_task(world, uid)
-    assert await raise_missing_staff_tasks(world.sessions) == 1
-    async with world.sessions() as session:
-        task = await TaskRepository(session).for_outbox(uid)
-    assert task is not None
-    assert task.for_role == LEAD_ROLE
-    assert task.title == "An action failed: npi.lookup"
-    assert await raise_missing_staff_tasks(world.sessions) == 0  # repeat-safe
+    assert await raise_missing_staff_tasks(world.sessions) == 0
 
 
 async def test_an_error_that_is_not_an_outage_still_records_the_dead_letter(
