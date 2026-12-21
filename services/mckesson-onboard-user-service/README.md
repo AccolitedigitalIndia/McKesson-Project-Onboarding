@@ -22,6 +22,7 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | DELETE | `/users/{uid}/tenants/{tenant_uid}` | remove a tenant (204); 409 `last_tenant` for the user's only one              |
 | POST   | `/tenant`             | the customer tenant of a Salesforce Account (`workflow-runner` only): body `{"tenant_code", "name", "salesforce_account_id"}`; 201 made, 200 found (a returning customer, or the same event again); 409 `tenant_code_taken`. Safe to repeat |
 | PUT    | `/tenants/{tenant_uid}/primary-contact` | the customer's contact as a user of the tenant and its primary (`workflow-runner` only); 409 `user_disabled`, 422 `current_user_not_in_tenant`. Safe to repeat |
+| GET    | `/tenants/{tenant_uid}/staff/{user_uid}` | whether the user is an active staff member of the tenant and the roles they hold, for the runner's check before a case is given to them (`workflow-runner` only); 404 `user_not_found` |
 | GET    | `/tenants/{tenant_uid}/primary-users` | the primary users of the tenant and its member count (`workflow-runner` only)               |
 | GET    | `/users/{uid}/access` | staff access: active roles and permissions in a tenant (`tenant_uid`, default McKesson)            |
 | POST/GET | `/auth-permissions`, `/auth-permissions/{uid}` | permissions: create (409 `code_conflict`), list (`q`, `is_active`), one              |
@@ -110,7 +111,7 @@ Each caller's key admits only the routes below (`@trusted_service_for`); any oth
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `bff-customer`       | `POST /users/okta-status-events` (and its `/factors-reset`), `POST /users/invitation-bounces`                                                              |
 | `invitation-service` | `POST /users`, `GET /users`, `PATCH /users/{uid}/okta`, `DELETE /users/{uid}/invitation-bounce`                                 |
-| `workflow-runner`    | `POST /tenant`, `PUT /tenants/{uid}/primary-contact`, `GET /tenants/{uid}/primary-users` |
+| `workflow-runner`    | `POST /tenant`, `PUT /tenants/{uid}/primary-contact`, `GET /tenants/{uid}/primary-users`, `GET /tenants/{uid}/staff/{user_uid}` |
 | `bff-internal`       | the rest of `/users` (`GET /users/{uid}`, `GET /users/inactive`, `PATCH`, `DELETE`, `/enable`, tenants), `/auth-*`, `/user-groups` |
 
 **`bff-customer` can change any external user's status.** Before MPL344-D1 its key could only record an email bounce. `POST /users/okta-status-events` now lets it set any external user to `invited`, `active` or `disabled` (and clear their Okta id) for the Okta id it sends. The service does not check that the event came from Okta: it trusts the caller, and `bff-customer` accepts the call only from Okta's event hook, behind the hook secret. So the `bff-customer` key (`USER_SERVICE_TOKENS["bff-customer"]`) must be handled as a key that can disable or re-invite customers, and the hook secret (`OKTA_EVENT_HOOK_SECRET`) protects the same power from the other side. Every applied, duplicate and superseded event is kept in `onboard.user_okta_status_event`, so a change can be traced to the Okta event id.

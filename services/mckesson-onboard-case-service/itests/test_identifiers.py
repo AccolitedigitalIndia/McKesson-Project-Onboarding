@@ -7,7 +7,7 @@ import uuid
 
 import httpx
 
-from itests.helpers import make_case, sf_id
+from itests.helpers import make_case, parent, sf_id, site
 from itests.test_accounts import rows
 
 
@@ -66,6 +66,34 @@ async def test_the_opportunity_id_is_kept_against_the_case(
         e=ext,
     )
     assert found == [(case, None)]
+
+
+async def test_an_id_put_before_the_accounts_is_given_its_account_and_the_site_validates(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    """PUT /external-refs then PUT /accounts: the id was stored with no account, and the accounts
+    call must attach it, or the record check reports ``site_salesforce_id_missing``."""
+    case = (await make_case(client, tenant))["case_uid"]
+    site_id = sf_id()
+    ref = await client.put(
+        f"/cases/{case}/external-refs", json={"system": "salesforce", "id": site_id}
+    )
+    assert ref.status_code == 204
+    accounts = await client.put(
+        f"/cases/{case}/accounts",
+        json={"accounts": [parent(), site("site_1", site_id)]},
+    )
+    assert accounts.status_code == 200
+    found = await rows(
+        seeded_database,
+        "SELECT r.onboarding_case_uid::text, a.account_key FROM runtime.external_ref r "
+        "JOIN runtime.onboarding_case_account a ON a.uid = r.onboarding_case_account_uid "
+        "WHERE r.system = 'salesforce' AND r.external_id = :e",
+        e=site_id,
+    )
+    assert found == [(case, "site_1")]
+    problems = (await client.post(f"/cases/{case}/records/validate", json={})).json()["problems"]
+    assert "site_salesforce_id_missing" not in problems
 
 
 async def test_an_id_that_belongs_to_another_onboarding_is_a_409_not_a_silent_204(

@@ -10,6 +10,7 @@ database and rebuilds it afterwards.
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shutil
 from pathlib import Path
@@ -253,44 +254,6 @@ async def test_a_database_that_lost_the_system_user_gets_it_back_and_the_release
         await _rebuild()
 
 
-async def test_the_release_then_wfe_0011_give_the_start_event_its_final_rows(
-    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The real path: the release loads E01 (old creation rows disabled at 13 to 17), WFE_0011 adds the
-    gate and shifts the first two rows."""
-    try:
-        await _release_v1(engine, monkeypatch)
-        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)  # the later releases are not under test
-        alembic("upgrade", "WFE_0011")
-        async with engine.connect() as c:
-            got = [
-                tuple(r)
-                for r in (
-                    await c.execute(
-                        text(
-                            "SELECT a.position, a.action_type, a.enabled "
-                            "FROM config.event_prerequisite_action a "
-                            "JOIN config.event_definition d ON d.uid = a.event_definition_uid "
-                            "WHERE d.event_type = 'salesforce.opportunity.secure_voc' ORDER BY a.position"
-                        )
-                    )
-                ).all()
-            ]
-        assert got == [
-            (1, "check_start_event", True),
-            (2, "create_tenant", True),
-            (3, "create_onboarding", True),
-            (13, "record_values", False),
-            (14, "add_external_ref", False),
-            (15, "create_user", False),
-            (16, "record_identifier", False),
-            (17, "create_account", False),
-        ]
-    finally:
-        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
-        await _rebuild()
-
-
 async def test_running_it_again_changes_nothing_and_a_downgrade_keeps_the_workflow(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -359,11 +322,15 @@ def _run_revision(sync_conn: Connection, revision_file: Path) -> None:
 async def _release_v2(
     engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, replaces: int | None
 ) -> list[tuple[object, ...]]:
-    # The schema the local scripts need: the owner of a document type (DOCT_0002) and the start event's
-    # gate row, whose action type WFE_0011 allows. The flag is off: the later releases are not under test.
-    monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
-    alembic("upgrade", "WFE_0011")
-    monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")  # the generated release itself runs with it
+    # The schema the local scripts need (the owner of a document type, the start event gate). The
+    # releases on the way (WFR_0002 publishes version 2, WFR_0003 deletes version 1) are not what
+    # this test is about: they are passed over with the flag off, recorded and loading nothing.
+    flag = os.environ.pop("APPLY_WORKFLOW_RELEASES", None)
+    try:
+        alembic("upgrade", "WFE_0011")
+    finally:
+        if flag is not None:
+            os.environ["APPLY_WORKFLOW_RELEASES"] = flag
     migrations = tmp_path / "migrations"
     (migrations / "versions").mkdir(parents=True)
     _, revision_file = wr.generate(

@@ -8,10 +8,12 @@ from fastapi import APIRouter, Depends, Response
 
 from app.callers import WORKFLOW_RUNNER
 from app.deps import get_actor_uid, get_user_service
+from app.errors import ApiError
 from app.schemas import (
     PrimaryContact,
     PrimaryContactOut,
     PrimaryUsersOut,
+    StaffInTenantOut,
     TenantCreate,
     TenantOut,
 )
@@ -71,3 +73,23 @@ async def primary_users(tenant_uid: uuid.UUID, service: Service) -> PrimaryUsers
     onboarding has exactly one primary)."""
     user_uids, member_count = await service.primary_users_of_tenant(tenant_uid)
     return PrimaryUsersOut(user_uids=user_uids, member_count=member_count)
+
+
+@router.get("/tenants/{tenant_uid}/staff/{user_uid}", response_model=StaffInTenantOut)
+@trusted_service_for(WORKFLOW_RUNNER)
+async def staff_in_tenant(
+    tenant_uid: uuid.UUID, user_uid: uuid.UUID, service: Service
+) -> StaffInTenantOut:
+    """Is this user an active staff member of the tenant, and which roles do they hold? The runner
+    asks before it gives a case to a specialist and decides from the answer.
+    404 `user_not_found`."""
+    found = await service.staff_in_tenant(user_uid, tenant_uid)
+    if found is None:
+        raise ApiError(404, "user_not_found", "No user has that uid")
+    return StaffInTenantOut(
+        user_uid=user_uid,
+        tenant_uid=tenant_uid,
+        active_internal=found.active_internal,
+        member=found.member,
+        roles=found.roles,
+    )

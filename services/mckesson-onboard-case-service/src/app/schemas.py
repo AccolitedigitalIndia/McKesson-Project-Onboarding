@@ -2,11 +2,32 @@
 
 from __future__ import annotations
 
+import json
 import uuid
+from collections.abc import Callable
 from typing import Annotated, Any, Self
 
 from mckesson_db.workflow_constants import TenantIdStatus, TenantIdType, ValueSource
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
+
+
+def _small(limit: int) -> Callable[[Any], Any]:
+    """A validator: the value, serialised as JSON, is at most ``limit`` characters."""
+
+    def check(value: Any) -> Any:
+        if len(json.dumps(value, default=str)) > limit:
+            raise ValueError(f"too large (more than {limit} characters)")
+        return value
+
+    return check
+
 
 KEY = r"^[a-z0-9_]+$"
 Key = Annotated[str, StringConstraints(pattern=KEY, max_length=60)]
@@ -55,7 +76,11 @@ class AccountIn(BaseModel):
     parent: Key | None = None  # the parent's key
     salesforce_id: str | None = Field(default=None, min_length=1, max_length=100)
     # What the site brings itself: its own site-level values, kept against its account.
-    address: dict[str, Any] | None = None
+    # An address has a handful of short parts (line1, city, state, zip...): 20 keys is generous,
+    # and the serialised form is held to 4 KB (see ``_small``), far above a real address.
+    address: Annotated[dict[str, Any], AfterValidator(_small(4096))] | None = Field(
+        default=None, max_length=20
+    )
     dea_number: str | None = Field(default=None, min_length=1, max_length=40)
     license_state: str | None = Field(default=None, min_length=1, max_length=40)
     license_type: str | None = Field(default=None, min_length=1, max_length=60)
@@ -92,7 +117,11 @@ class StartValuesPut(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    values: dict[Annotated[str, StringConstraints(pattern=KEY)], Any] = Field(max_length=200)
+    # At most 200 fields (the data-field catalogue is smaller), and 64 KB serialised in all: one
+    # call cannot write a huge ``value_json`` (a real value is a short text, an address or a list).
+    values: Annotated[
+        dict[Annotated[str, StringConstraints(pattern=KEY)], Any], AfterValidator(_small(65536))
+    ] = Field(max_length=200)
     source: ValueSource = ValueSource.SALES
     source_system: Key = "salesforce"
 
@@ -143,3 +172,18 @@ class ValidateIn(BaseModel):
 
 class ValidateOut(BaseModel):
     problems: list[str]
+
+
+class OwnerPut(BaseModel):
+    """The specialist the case is given to. The runner has already checked, with user-service, that
+    the user may own it; this route keeps only the integrity check (an active staff user)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_uid: uuid.UUID
+
+
+class OwnerOut(BaseModel):
+    case_uid: uuid.UUID
+    owner_user_uid: uuid.UUID
+    previous_owner_user_uid: uuid.UUID | None

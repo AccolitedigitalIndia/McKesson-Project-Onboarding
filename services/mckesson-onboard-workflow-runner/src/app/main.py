@@ -151,7 +151,13 @@ def create_app(
                 api_version=resolved.npi.api_version,
             )
         services = ExecutorServices(
-            adapters=adapter_factory or default_adapters(resolved.adapters_mode, clients, live),
+            adapters=adapter_factory
+            or default_adapters(
+                resolved.adapters_mode,
+                clients,
+                live,
+                lookup_timeout_seconds=resolved.lookup_timeout_seconds,
+            ),
             event_actions=app.state.action_factory,
             timers=timers,
             invitations=invitations,
@@ -268,6 +274,7 @@ def create_app(
     app.state.intake_slots = asyncio.Semaphore(resolved.intake_slots)
     app.state.intake_wait_seconds = resolved.intake_wait_seconds
     app.state.action_factory = action_factory or default_factory(clients)
+    app.state.service_clients = clients
     app.state.rules = rules
     app.state.temporal_up = False  # whether the Temporal worker is connected and running
     app.state.temporal_client = None  # set once the Temporal worker has connected

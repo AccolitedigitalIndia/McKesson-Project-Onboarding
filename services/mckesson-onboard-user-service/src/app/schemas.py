@@ -334,3 +334,14 @@ class PrimaryContactOut(BaseModel):
 class PrimaryUsersOut(BaseModel):
     user_uids: list[uuid.UUID]
     member_count: int
+
+
+class StaffInTenantOut(BaseModel):
+    """Whether a user is an active staff member of a tenant, and the roles they hold (the runner's
+    check before a case is given to them). Ids and role names only."""
+
+    user_uid: uuid.UUID
+    tenant_uid: uuid.UUID
+    active_internal: bool
+    member: bool
+    roles: list[str]

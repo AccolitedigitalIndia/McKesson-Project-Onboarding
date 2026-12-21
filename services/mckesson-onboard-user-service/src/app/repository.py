@@ -51,6 +51,14 @@ def _like(term: str) -> str:
     return f"%{escaped}%"
 
 
+class StaffInTenant(NamedTuple):
+    """What the runner needs to decide whether a user may own a case worked in a tenant."""
+
+    active_internal: bool  # an active internal (staff) user
+    member: bool  # belongs to the tenant
+    roles: list[str]  # the active roles they hold in this tenant, by name
+
+
 class BounceOutcome(StrEnum):
     """What ``mark_invitation_bounced`` decided, so the service can log it (repositories do not)."""
 
@@ -514,6 +522,39 @@ class UserRepository:
             )
         ).all()
         return [r[0] for r in rows if r[1]], len(rows)
+
+    async def staff_in_tenant(
+        self, user_uid: uuid.UUID, tenant_uid: uuid.UUID
+    ) -> StaffInTenant | None:
+        """Whether the user is an active staff member of the tenant and the active roles they
+        hold in it (a role is held in one tenant: ``user_group.tenant_uid``); ``None`` when there
+        is no such user. Nothing is written."""
+        user = (
+            await self._session.execute(
+                text('SELECT user_type, status FROM onboard."user" WHERE uid = :u'),
+                {"u": user_uid},
+            )
+        ).first()
+        if user is None:
+            return None
+        member = await self._session.scalar(
+            text("SELECT 1 FROM onboard.user_tenant WHERE user_uid = :u AND tenant_uid = :t"),
+            {"u": user_uid, "t": tenant_uid},
+        )
+        roles = await self._session.scalars(
+            text(
+                "SELECT DISTINCT g.group_name FROM onboard.user_group ug "
+                "JOIN onboard.auth_group g ON g.uid = ug.group_uid "
+                "WHERE ug.user_uid = :u AND ug.tenant_uid = :t AND g.is_active "
+                "ORDER BY g.group_name"
+            ),
+            {"u": user_uid, "t": tenant_uid},
+        )
+        return StaffInTenant(
+            active_internal=user[0] == UserType.INTERNAL and user[1] == UserStatus.ACTIVE,
+            member=member is not None,
+            roles=list(roles),
+        )
 
     async def _user_by_email(self, email: str) -> tuple[uuid.UUID, bool] | None:
         """The external user with this email (any case) and whether they are a primary user."""

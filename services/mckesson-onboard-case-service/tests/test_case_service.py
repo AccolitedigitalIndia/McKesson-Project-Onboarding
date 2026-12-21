@@ -29,8 +29,34 @@ class FakeRepo:
     async def lock_case(self, case_uid: uuid.UUID) -> None:
         return None
 
+    staff: bool = True
+    owner: uuid.UUID | None = None
+
+    async def may_own_case(self, user_uid: uuid.UUID, case_uid: uuid.UUID) -> bool:
+        return self.staff
+
+    async def case_owner(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+        return self.owner
+
+    async def set_case_owner(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> None:
+        self.owner = user_uid
+        self.written.append("owner")
+
+    in_tenant: bool = True
+    kind: tuple[str, bool] | None = ("external", True)  # (user_type, is_primary)
+    external_tenant: bool = True
+
     async def user_in_tenant(self, user_uid: uuid.UUID, tenant_uid: uuid.UUID) -> bool:
-        return True
+        return self.in_tenant
+
+    async def user_kind(self, user_uid: uuid.UUID) -> tuple[str, bool] | None:
+        return self.kind
+
+    async def external_tenant_exists(self, tenant_uid: uuid.UUID) -> bool:
+        return self.external_tenant
+
+    async def set_case_primary_user(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> None:
+        self.written.append("primary_user")
 
     async def customer_type_uid(self, key: str) -> uuid.UUID | None:
         return self.customer_type
@@ -235,13 +261,98 @@ async def test_an_id_this_onboarding_already_holds_is_not_a_conflict_when_the_in
     assert (made, total) == (1, 1)
 
 
-async def test_an_existing_case_in_another_tenant_is_returned_and_logged() -> None:
+async def test_an_opportunity_with_a_case_in_another_tenant_is_refused_with_no_ids_and_logged() -> (
+    None
+):
     from structlog.testing import capture_logs
 
     other = uuid.uuid4()
     repo = FakeRepo(existing_case=CaseRef(CASE, other))
+    with capture_logs() as captured, pytest.raises(ApiError) as exc:
+        await service(repo).create_case(TENANT, "006X", "gpo")
+    assert (exc.value.status_code, exc.value.code) == (409, "opportunity_in_other_tenant")
+    assert str(other) not in exc.value.message and str(CASE) not in exc.value.message
+    assert repo.committed == 0
+    warned = [e for e in captured if e["event"] == "opportunity_in_other_tenant"]
+    assert warned and warned[0]["log_level"] == "warning"
+    assert warned[0]["requested_tenant_uid"] == TENANT
+
+
+async def test_a_tenant_that_is_not_an_external_one_is_refused_before_anything_is_made() -> None:
+    repo = FakeRepo(external_tenant=False)
+    with pytest.raises(ApiError) as exc:
+        await service(repo).create_case(TENANT, "006X", "gpo")
+    assert (exc.value.status_code, exc.value.code) == (422, "tenant_not_found")
+    assert repo.committed == 0
+
+
+async def test_the_primary_user_must_be_an_external_primary_member_of_the_tenant() -> None:
+    ok = FakeRepo()
+    await service(ok).set_primary_user(CASE, uuid.uuid4())
+    assert ok.written == ["primary_user"] and ok.committed == 1
+    for repo, code in (
+        (FakeRepo(in_tenant=False), "user_not_in_tenant"),
+        (FakeRepo(kind=("internal", True)), "user_not_external"),
+        (FakeRepo(kind=("external", False)), "user_not_primary"),
+    ):
+        with pytest.raises(ApiError) as exc:
+            await service(repo).set_primary_user(CASE, uuid.uuid4())
+        assert (exc.value.status_code, exc.value.code) == (422, code)
+        assert repo.written == [] and repo.committed == 0
+
+
+def test_the_values_and_the_address_have_a_size_limit() -> None:
+    from app.schemas import StartValuesPut
+
+    with pytest.raises(ValueError, match="too large"):
+        StartValuesPut(values={"legal_name": "x" * 70000})
+    with pytest.raises(ValueError, match="too large"):
+        AccountIn(key="a", name="A", address={"line1": "x" * 5000})
+    with pytest.raises(ValueError):
+        AccountIn(key="a", name="A", address={f"k{i}": "v" for i in range(21)})
+    assert StartValuesPut(values={"legal_name": "x" * 1000}).values
+    assert AccountIn(key="a", name="A", address={"line1": "1 Main St", "zip": "45402"}).address
+
+
+async def test_the_case_is_given_to_the_specialist_and_the_first_owner_has_no_previous() -> None:
+    repo, user = FakeRepo(), uuid.uuid4()
+    assert await service(repo).set_owner(CASE, user) is None
+    assert repo.owner == user and repo.written == ["owner"] and repo.committed == 1
+
+
+async def test_a_later_assignment_replaces_the_owner_and_returns_the_earlier_one() -> None:
+    first, second = uuid.uuid4(), uuid.uuid4()
+    repo = FakeRepo(owner=first)
+    assert await service(repo).set_owner(CASE, second) == first
+    assert repo.owner == second
+
+
+async def test_the_same_owner_again_writes_nothing() -> None:
+    user = uuid.uuid4()
+    repo = FakeRepo(owner=user)
+    assert await service(repo).set_owner(CASE, user) == user
+    assert repo.written == []
+
+
+async def test_a_user_who_may_not_own_the_case_is_refused_and_nothing_is_written() -> None:
+    repo = FakeRepo(staff=False)
+    with pytest.raises(ApiError) as exc:
+        await service(repo).set_owner(CASE, uuid.uuid4())
+    assert (exc.value.status_code, exc.value.code) == (422, "owner_not_allowed")
+    assert repo.written == [] and repo.committed == 0
+
+
+async def test_an_unknown_case_is_404_for_the_owner_too() -> None:
+    with pytest.raises(ApiError) as exc:
+        await service(FakeRepo()).set_owner(uuid.uuid4(), uuid.uuid4())
+    assert (exc.value.status_code, exc.value.code) == (404, "case_not_found")
+
+
+async def test_the_owner_assignment_is_logged_with_ids_only() -> None:
+    from structlog.testing import capture_logs
+
+    user = uuid.uuid4()
     with capture_logs() as captured:
-        case, created = await service(repo).create_case(TENANT, "006X", "gpo")
-    assert (case.tenant_uid, created) == (other, False)
-    warned = [e for e in captured if e["event"] == "onboarding_case_found_in_other_tenant"]
-    assert warned and warned[0]["requested_tenant_uid"] == TENANT
+        await service(FakeRepo()).set_owner(CASE, user)
+    [line] = [e for e in captured if e["event"] == "case_owner_assigned"]
+    assert line["owner_user_uid"] == user and line["changed"] is True and "duration_ms" in line

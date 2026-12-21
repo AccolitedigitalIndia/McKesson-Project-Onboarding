@@ -27,6 +27,7 @@ from itests.helpers import ALL_PERMISSIONS, TEST_ACTOR, TEST_TOKEN
 from itests.test_adapters import events
 from itests.test_executor import queue_row, row
 from itests.test_value_check import put_value, status_of
+from testing.support import SERVICES
 
 pytestmark = pytest.mark.usefixtures("clean")
 
@@ -39,6 +40,7 @@ def client_of(world: World) -> httpx.AsyncClient:
         Settings(
             database_url="postgresql://unused@localhost/none",
             service_tokens={BFF_INTERNAL: TEST_TOKEN},
+            **SERVICES,
         )
     )
 

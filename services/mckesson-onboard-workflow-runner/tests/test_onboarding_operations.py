@@ -147,7 +147,10 @@ def test_the_entity_operations_are_registered_in_every_mode(mode: str) -> None:
 
 
 def test_the_outside_systems_are_not_registered_when_the_adapters_are_off() -> None:
-    assert default_adapters("off", ServiceClients.unconnected()).operations == frozenset(EXPECTED)
+    # our own entities, and the contact email check (it asks user-service): nothing outside
+    assert default_adapters("off", ServiceClients.unconnected()).operations == frozenset(
+        EXPECTED
+    ) | {"contact_email.check"}
 
 
 async def test_create_user_asks_user_service_and_links_the_primary() -> None:

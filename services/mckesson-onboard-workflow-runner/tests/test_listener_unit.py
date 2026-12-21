@@ -17,6 +17,7 @@ from app.main import create_app
 from app.repository.intake import coerce
 from app.schemas import Contact, EventIn, Subject, TenantIn
 from app.tenant_code import tenant_code_for
+from testing.support import SERVICES
 
 TOKEN = "t" * 24
 TOKENS = '{"event-source": "' + TOKEN + '"}'
@@ -242,7 +243,9 @@ def test_settings_need_a_database_and_a_token(monkeypatch: pytest.MonkeyPatch) -
 def client() -> Iterator[TestClient]:
     app = create_app(
         Settings(
-            database_url="postgresql://x@localhost:1/none", service_tokens={"event-source": TOKEN}
+            database_url="postgresql://x@localhost:1/none",
+            service_tokens={"event-source": TOKEN},
+            **SERVICES,
         )
     )
     with TestClient(app) as test_client:  # runs the lifespan: the engine is built, not connected
@@ -314,6 +317,7 @@ def test_an_event_over_the_limit_is_refused() -> None:
         database_url="postgresql://x@localhost:1/none",
         service_tokens={"event-source": TOKEN},
         max_payload_bytes=50,
+        **SERVICES,
     )
     with TestClient(create_app(settings)) as test_client:
         response = test_client.post(
@@ -330,6 +334,7 @@ def test_the_input_format_is_published_in_the_openapi_document() -> None:
         database_url="postgresql://x@localhost:1/none",
         service_tokens={"event-source": TOKEN},
         enable_docs=True,
+        **SERVICES,
     )
     client = TestClient(create_app(settings))
     schemas = client.get("/openapi.json").json()["components"]["schemas"]

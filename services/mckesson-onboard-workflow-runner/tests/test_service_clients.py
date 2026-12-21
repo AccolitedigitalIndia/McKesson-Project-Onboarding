@@ -205,3 +205,68 @@ async def test_the_log_line_has_the_route_and_status_but_no_body() -> None:
     assert line["service"] == "user-service" and line["route"] == "create_tenant"
     assert line["status_code"] == 201 and line["duration_ms"] >= 0
     assert "Secret Name" not in json.dumps(logs) and "001SECRET" not in json.dumps(logs)
+
+
+async def test_set_owner_sends_the_user_and_returns_the_earlier_owner() -> None:
+    earlier = uuid.uuid4()
+    bodies: list[Any] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert (request.method, request.url.path) == ("PUT", f"/cases/{CASE}/owner")
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "case_uid": str(CASE),
+                "owner_user_uid": str(USER),
+                "previous_owner_user_uid": str(earlier) if len(bodies) > 1 else None,
+            },
+        )
+
+    client = make(CaseServiceClient, handler)
+    assert await client.set_owner(CASE, USER) is None
+    assert await client.set_owner(CASE, USER) == earlier
+    assert bodies == [{"user_uid": str(USER)}] * 2
+
+
+async def test_set_owner_passes_the_refusal_of_the_service_on() -> None:
+    client = make(
+        CaseServiceClient,
+        lambda r: httpx.Response(422, json={"code": "owner_not_allowed", "message": "no"}),
+    )
+    with pytest.raises(ApiError) as exc:
+        await client.set_owner(CASE, USER)
+    assert (exc.value.status_code, exc.value.code) == (422, "owner_not_allowed")
+
+
+async def test_staff_in_tenant_reads_the_answer() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert (request.method, request.url.path) == ("GET", f"/tenants/{TENANT}/staff/{USER}")
+        assert request.headers["x-service-token"] == TOKEN
+        return httpx.Response(
+            200,
+            json={
+                "user_uid": str(USER),
+                "tenant_uid": str(TENANT),
+                "active_internal": True,
+                "member": True,
+                "roles": ["onboarding.specialist"],
+            },
+        )
+
+    staff = await make(UserServiceClient, handler).staff_in_tenant(TENANT, USER)
+    assert staff is not None and staff.may_work and staff.roles == ["onboarding.specialist"]
+
+
+async def test_staff_in_tenant_is_none_for_an_unknown_user() -> None:
+    client = make(
+        UserServiceClient,
+        lambda r: httpx.Response(404, json={"code": "user_not_found", "message": "none"}),
+    )
+    assert await client.staff_in_tenant(TENANT, USER) is None
+
+
+async def test_staff_in_tenant_is_an_outage_when_user_service_is_down() -> None:
+    client = make(UserServiceClient, lambda r: httpx.Response(503))
+    with pytest.raises(ServiceUnavailable):
+        await client.staff_in_tenant(TENANT, USER)

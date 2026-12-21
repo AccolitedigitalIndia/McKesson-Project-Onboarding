@@ -15,6 +15,7 @@ from integration_core import AuditConfig, OAuthConfig, RetryPolicy, Timeouts, wo
 
 from app.callers import KNOWN_CALLERS
 from app.event_source_oidc import EventSourceOidc
+from app.ingest.settings import runner_url
 from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
 
 MIN_TOKEN_LENGTH = 24
@@ -23,6 +24,9 @@ RUNNER_ENVIRONMENTS = ("local", "dev", "qa")
 DEFAULT_MAX_PAYLOAD_BYTES = 1_000_000
 DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
 DEFAULT_SERVICE_TIMEOUT_SECONDS = 5.0
+# Flow v2.1, step 1: a lookup that does not answer in 60 s is asked once more, then it is
+# marked not enriched.
+DEFAULT_LOOKUP_TIMEOUT_SECONDS = 60.0
 DEFAULT_INTAKE_WAIT_SECONDS = 5.0
 DEFAULT_ORPHAN_CASE_AGE_SECONDS = 3600.0
 
@@ -86,8 +90,11 @@ class Settings:
     # FastAPI's own /docs, /redoc and /openapi.json are open to anyone: off unless asked for.
     enable_docs: bool = False
     # A send that runs longer is a failed attempt. The row's claim lasts twice this, or a slow send
-    # is claimed again while it still runs and goes out twice.
-    executor_send_timeout_seconds: int = 60
+    # is claimed again while it still runs and goes out twice. A lookup is tried twice inside one
+    # send, so this is more than twice ``lookup_timeout_seconds``.
+    executor_send_timeout_seconds: int = 150
+    # How long one try of a lookup (LexisNexis, HIBCC, NPI) may take. It is tried a second time.
+    lookup_timeout_seconds: float = DEFAULT_LOOKUP_TIMEOUT_SECONDS
     # A case with no start event in the inbox after this long is reported (PR 89 review, item 5):
     # its intake failed after case-service committed it, and no re-send may be coming.
     orphan_case_age_seconds: float = DEFAULT_ORPHAN_CASE_AGE_SECONDS
@@ -322,6 +329,16 @@ def _required(name: str) -> str:
     return value
 
 
+def _service(url_name: str, token_name: str) -> tuple[str, str]:
+    """A service the runner calls: its address (http only inside the cluster or on this machine,
+    as the ingest requires of the runner's) and its key (long enough), checked at start-up."""
+    url = runner_url(_required(url_name), url_name)
+    token = _required(token_name)
+    if len(token) < MIN_TOKEN_LENGTH:
+        raise RuntimeError(f"{token_name} must be at least {MIN_TOKEN_LENGTH} characters")
+    return url, token
+
+
 def _invitation_service(send_timeout_seconds: int) -> tuple[str, str, float]:
     """INVITATION_SERVICE_URL, INVITATION_SERVICE_API_KEY and the per-call timeout, checked.
 
@@ -360,7 +377,13 @@ def get_settings() -> Settings:
     if not url:
         raise RuntimeError("DATABASE_URL is required")
     tokens = _service_tokens(os.environ.get("WORKFLOW_RUNNER_TOKENS", ""))
-    send_timeout = _whole_number("EXECUTOR_SEND_TIMEOUT_SECONDS", "60")
+    send_timeout = _whole_number("EXECUTOR_SEND_TIMEOUT_SECONDS", "150")
+    lookup_timeout = _seconds("LOOKUP_TIMEOUT_SECONDS", DEFAULT_LOOKUP_TIMEOUT_SECONDS)
+    if send_timeout <= 2 * lookup_timeout:
+        raise RuntimeError(
+            "EXECUTOR_SEND_TIMEOUT_SECONDS must be more than twice LOOKUP_TIMEOUT_SECONDS: "
+            "a lookup is tried twice inside one send"
+        )
     if send_timeout > MAX_SEND_TIMEOUT_SECONDS:
         # a claim lasts twice the send timeout, the workflow gives a send EXECUTE_TIMEOUT_SECONDS:
         # a longer claim lets a retry start while the first send may still run
@@ -398,6 +421,8 @@ def get_settings() -> Settings:
             raise RuntimeError(
                 f"{removed}=true: the loop was removed; set WORKER_ENGINE=temporal instead"
             )
+    case_service = _service("CASE_SERVICE_URL", "CASE_SERVICE_TOKEN")
+    user_service = _service("USER_SERVICE_URL", "USER_SERVICE_TOKEN")
     on_temporal = engine == "temporal" or _flag("WORKER_TEMPORAL_ENABLED")
     carrier = _choice("WORKER_TIMER_CARRIER", "none", ("none", "servicebus"))
     sb_namespace = os.environ.get("WORKER_SERVICEBUS_NAMESPACE", "").strip() or None
@@ -448,10 +473,10 @@ def get_settings() -> Settings:
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
         service_tokens=tokens,
-        case_service_url=_required("CASE_SERVICE_URL"),
-        case_service_token=_required("CASE_SERVICE_TOKEN"),
-        user_service_url=_required("USER_SERVICE_URL"),
-        user_service_token=_required("USER_SERVICE_TOKEN"),
+        case_service_url=case_service[0],
+        case_service_token=case_service[1],
+        user_service_url=user_service[0],
+        user_service_token=user_service[1],
         service_timeout_seconds=_seconds(
             "SERVICE_TIMEOUT_SECONDS", DEFAULT_SERVICE_TIMEOUT_SECONDS
         ),
@@ -465,6 +490,7 @@ def get_settings() -> Settings:
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",
         test_ui_enabled=test_ui,
         executor_send_timeout_seconds=send_timeout,
+        lookup_timeout_seconds=lookup_timeout,
         orphan_case_age_seconds=_seconds(
             "ORPHAN_CASE_AGE_SECONDS", DEFAULT_ORPHAN_CASE_AGE_SECONDS
         ),

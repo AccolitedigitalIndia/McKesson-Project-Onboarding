@@ -73,13 +73,16 @@ DEFAULT_CLAIM_TIMEOUT_SECONDS = 300
 # A send that takes longer is a failed attempt (retried with a back-off). The claim must outlast it
 # by a wide margin, or a slow send is claimed again by another worker while it is still running and
 # the action goes out twice: a claim is never shorter than twice the send timeout.
-DEFAULT_SEND_TIMEOUT_SECONDS = 60
+DEFAULT_SEND_TIMEOUT_SECONDS = 150  # two tries of a 60 s lookup, and the answer
 FAILED_EVENT_TYPE = "executor.call.failed"
 REPLAY_SUCCEEDED_EVENT_TYPE = "executor.replay.succeeded"
 # When an action that creates the onboarding's own entities (S01's ``onboard.*``) is dead-lettered
 # the onboarding cannot go on, so staff get a task. TODO: an exception type for it, too.
 STAFF_ROLE, STAFF_USER_TYPE = "onboarding.specialist", "internal"
 SETUP_OPERATION_PREFIX = "onboard."
+# The contact email check holds the release (Sales already answered): a check that can never answer
+# must be seen too, so it is raised like a setup failure.
+STAFF_TASK_OPERATIONS = frozenset({"contact_email.check"})
 
 
 def worker_name() -> str:
@@ -329,6 +332,13 @@ _STAFF_TASK_DEFAULT = (
     None,
 )
 _STAFF_TASKS = {
+    "contact_email.check": (
+        "The contact email could not be checked: release waits",
+        "Fix the cause (user-service, or the contact_email rule the workflow version pins), then "
+        "replay the action (Retry in the Workflow Runner). The case cannot be released until the "
+        "check answers; the replay closes this task.",
+        None,
+    ),
     "onboard.validate_records": (
         "The onboarding details need correcting",
         "Correct the details (send the corrected request for the opportunity again), then "
@@ -340,8 +350,9 @@ _STAFF_TASKS = {
 
 
 def _is_setup(item: OutboxItem) -> bool:
-    return item.action_type == "call_adapter" and str(item.payload.get("operation", "")).startswith(
-        SETUP_OPERATION_PREFIX
+    operation = str(item.payload.get("operation", ""))
+    return item.action_type == "call_adapter" and (
+        operation.startswith(SETUP_OPERATION_PREFIX) or operation in STAFF_TASK_OPERATIONS
     )
 
 

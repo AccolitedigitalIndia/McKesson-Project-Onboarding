@@ -39,6 +39,10 @@ Outcome = Literal[
     "satisfied",
     "not_satisfied",
     "classified",
+    "ignored",
+    "valid",
+    "invalid",
+    "free_domain",
 ]
 
 
@@ -171,10 +175,20 @@ class AdapterOperation(ABC):
     # operation that writes real records (S01's ``onboard.*``) sets it False. A new operation is
     # a mock until someone says otherwise.
     mock: ClassVar[bool] = True
+    # True for a lookup the executor times out and tries once more (see the adapter sender).
+    # What still does not answer ends as ``not_enriched()``. Only an operation that can be asked
+    # twice may be timed: a request that creates something (a HIN, an account) is not.
+    timed: ClassVar[bool] = False
 
     def __init__(self, inputs: BaseModel, client: Any) -> None:
         self.inputs = inputs
         self.client = client
+
+    def not_enriched(self) -> AdapterResult:
+        """The answer of a timed operation whose system did not answer in time, even on the second
+        try: a marker in place of the result, so the case goes on to Sales review (flow v2.1: "No
+        dead end"). The value is exactly this: the workflow's facts compare it as a whole."""
+        return AdapterResult("ignored", {"not_enriched": True})
 
     @classmethod
     def failed_field(cls) -> str | None:

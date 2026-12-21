@@ -90,6 +90,7 @@ async def test_failure_in_each_intake_action_keeps_no_inbox_row_and_the_retry_co
     assert after_failure["cases"] <= before["cases"] + 1
     retry = await post(client, body)
     assert retry.status_code == 202, retry.text
+    assert retry.json()["started"] is True, "the retry starts the onboarding, it is not 'ignored'"
     after_retry = await stored(db)
     assert after_retry["tenants"] == before["tenants"] + 1, "one tenant, however many tries"
     assert after_retry["cases"] == before["cases"] + 1, "one case, however many tries"
@@ -106,6 +107,9 @@ async def started_with_a_taken_site_id(
     body = v2_start("006-atomic-b")
     body["accounts"] = [{"key": "parent", "name": "Another Clinic"}, NORTH]
     body["tenant"] = other
+    # another contact: the same address at a second customer would stop its release (a duplicate)
+    body["contact"] = {**body["contact"], "email": "second.contact@example.com"}
+    body["values"] = {**body["values"], "primary_contact_email": "second.contact@example.com"}
     second = await post_and_settle(client, db, body)
     return str(second["onboarding_case_uid"])
 

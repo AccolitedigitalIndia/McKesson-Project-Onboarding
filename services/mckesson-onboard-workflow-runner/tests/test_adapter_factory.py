@@ -88,7 +88,7 @@ def test_inputs_that_do_not_fit_name_the_fields_and_never_the_values() -> None:
 
 def test_the_modes() -> None:
     # the onboarding's own entities (S01) are real in every mode; "off" turns off outside systems
-    own = frozenset(op.key for op in ENTITY_OPERATIONS)
+    own = frozenset(op.key for op in ENTITY_OPERATIONS) | {"contact_email.check"}
     assert default_adapters("off", ServiceClients.unconnected()).operations == own
     assert default_adapters(
         "simulated", ServiceClients.unconnected()

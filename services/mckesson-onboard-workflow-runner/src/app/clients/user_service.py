@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass
 
 from app.clients.base import ServiceClient
+from app.errors import ApiError
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,26 @@ class ContactResult:
 class PrimaryUsers:
     user_uids: list[uuid.UUID]
     member_count: int
+
+
+@dataclass(frozen=True)
+class StaffInTenant:
+    """What user-service says about a user in a tenant, to decide whether they may own a case."""
+
+    active_internal: bool
+    member: bool
+    roles: list[str]
+
+    @property
+    def may_work(self) -> bool:
+        """An active staff member who belongs to the tenant (roles are checked on top)."""
+        return self.active_internal and self.member
+
+    def may_own(self, role: str | None = None) -> bool:
+        """May own a case: active staff in the tenant with a role (the named one, when given)."""
+        if not self.may_work:
+            return False
+        return role in self.roles if role else bool(self.roles)
 
 
 class UserServiceClient(ServiceClient):
@@ -67,6 +88,24 @@ class UserServiceClient(ServiceClient):
         )
         out = response.json()
         return ContactResult(uuid.UUID(out["user_uid"]), out["outcome"], bool(out["is_primary"]))
+
+    async def staff_in_tenant(
+        self, tenant_uid: uuid.UUID, user_uid: uuid.UUID
+    ) -> StaffInTenant | None:
+        """Whether the user is an active staff member of the tenant and the roles they hold;
+        ``None`` when there is no such user."""
+        try:
+            response = await self._call_required(
+                "staff_in_tenant", "GET", f"/tenants/{tenant_uid}/staff/{user_uid}"
+            )
+        except ApiError as refused:
+            if refused.code == "user_not_found":
+                return None
+            raise
+        out = response.json()
+        return StaffInTenant(
+            bool(out["active_internal"]), bool(out["member"]), [str(r) for r in out["roles"]]
+        )
 
     async def primary_users(self, tenant_uid: uuid.UUID) -> PrimaryUsers:
         response = await self._call_required(

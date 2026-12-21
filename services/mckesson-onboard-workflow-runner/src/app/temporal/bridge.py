@@ -125,8 +125,8 @@ async def run_bridge(
             # time means its timer did not fire; a failed one is waiting for a person.
             if last_alert is None or began - last_alert >= alert_every_seconds:
                 await alert_overdue(sessions, overdue_grace_seconds)
-                # a case whose start event never committed (its intake failed after case-service
-                # made it): nothing is deleted, a person decides (PR 89 review, item 5)
+                # a case whose start event never committed (case-service made it, the inbox row
+                # did not follow): nothing else finds it
                 await alert_orphan_cases(sessions, settings.orphan_case_age_seconds)
                 last_alert = began
         except Exception:

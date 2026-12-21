@@ -35,10 +35,12 @@ from app.adapters.base import (
     ADAPTER_ROLE,
     ADAPTER_USER_TYPE,
     AdapterContext,
+    AdapterError,
     AdapterOperation,
+    AdapterResult,
     HumanTask,
 )
-from app.adapters.catalog import load_policy
+from app.adapters.catalog import OperationPolicy, load_policy
 from app.adapters.failures import timeout_error, to_executor_error
 from app.errors import ApiError
 from app.executor.base import ActionSender, PermanentFailure, SendContext
@@ -49,6 +51,8 @@ from app.schemas import EventIn, Subject
 
 log = get_logger(__name__)
 
+
+LOOKUP_TRIES = 2  # the call, and one retry
 
 _SYSTEMS = {
     "lexisnexis": "LexisNexis",
@@ -65,6 +69,7 @@ _OUTCOMES = {
     "passed": "passed",
     "failed": "failed",
     "created": "done",
+    "ignored": "not enriched",
 }
 
 
@@ -120,6 +125,81 @@ class CallAdapterSender(ActionSender):
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
         )
 
+    async def _call_once(
+        self,
+        ctx: SendContext,
+        operation: AdapterOperation,
+        adapter_ctx: AdapterContext,
+        policy: OperationPolicy,
+        began: float,
+    ) -> AdapterResult:
+        """One call, cut off at the catalog timeout. A framework error or a timeout is raised as the
+        executor's own error (retried with a back-off only when the call is idempotent)."""
+        try:
+            # None (no catalog timeout): the caller's send timeout still ends the call, because
+            # outbox.send_one wraps every send in asyncio.timeout(send_timeout_seconds)
+            async with asyncio.timeout(policy.timeout_seconds):
+                return await operation.call(adapter_ctx)
+        except IntegrationError as exc:
+            log.warning(
+                "adapter_call_failed",
+                operation=operation.key,
+                error_type=type(exc).__name__,
+                code=exc.code,
+                status_code=exc.status_code,
+                idempotent=policy.idempotent,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                duration_ms=round((time.monotonic() - began) * 1000, 2),
+            )
+            raise to_executor_error(exc, idempotent=policy.idempotent) from None
+        except TimeoutError:
+            log.warning(
+                "adapter_call_timed_out",
+                operation=operation.key,
+                timeout_seconds=policy.timeout_seconds,
+                idempotent=policy.idempotent,
+                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+            )
+            raise timeout_error(idempotent=policy.idempotent) from None
+
+    async def _call_timed(
+        self,
+        ctx: SendContext,
+        operation: AdapterOperation,
+        adapter_ctx: AdapterContext,
+        policy: OperationPolicy,
+        began: float,
+    ) -> AdapterResult:
+        """A lookup, simulated or real (the flow's "timeout 60 s, one retry, no dead end").
+
+        Each try is cut off at the operation's catalog timeout, else ``lookup_timeout_seconds``. A
+        try that times out, or fails (the adapter could not answer, or the integration framework
+        gave up its own retries), counts as failed; it is tried twice, and a system that still
+        does not answer is not an error to retry for hours and not a dead letter: the answer is
+        the not-enriched marker and the case goes on to the Sales review. Both tries ask with the
+        same idempotency key. An operation that is not timed (it creates something) keeps
+        ``_call_once``: its failure is the executor's to retry."""
+        limit = policy.timeout_seconds or ctx.services.adapters.lookup_timeout_seconds
+        for attempt in range(1, LOOKUP_TRIES + 1):
+            try:
+                async with asyncio.timeout(limit):
+                    return await operation.call(adapter_ctx)
+            except (TimeoutError, AdapterError, IntegrationError) as exc:
+                log.warning(
+                    "lookup_try_failed",
+                    operation=operation.key,
+                    attempt=attempt,
+                    error_type=type(exc).__name__,
+                    onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                    duration_ms=round((time.monotonic() - began) * 1000, 2),
+                )
+        log.warning(
+            "lookup_not_enriched",
+            operation=operation.key,
+            onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+        )
+        return operation.not_enriched()
+
     async def send(self, ctx: SendContext) -> None:
         operation = ctx.services.adapters.create(self.payload.operation, self.payload.inputs)
         tenant_code = (
@@ -145,32 +225,10 @@ class CallAdapterSender(ActionSender):
                 await self._raise_human_task(ctx, operation, human)
                 return
         began = time.monotonic()
-        try:
-            # None (no catalog timeout): the caller's send timeout still ends the call, because
-            # outbox.send_one wraps every send in asyncio.timeout(send_timeout_seconds)
-            async with asyncio.timeout(policy.timeout_seconds):
-                result = await operation.call(adapter_ctx)
-        except IntegrationError as exc:
-            log.warning(
-                "adapter_call_failed",
-                operation=operation.key,
-                error_type=type(exc).__name__,
-                code=exc.code,
-                status_code=exc.status_code,
-                idempotent=policy.idempotent,
-                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
-                duration_ms=round((time.monotonic() - began) * 1000, 2),
-            )
-            raise to_executor_error(exc, idempotent=policy.idempotent) from None
-        except TimeoutError:
-            log.warning(
-                "adapter_call_timed_out",
-                operation=operation.key,
-                timeout_seconds=policy.timeout_seconds,
-                idempotent=policy.idempotent,
-                onboarding_case_uid=str(ctx.item.onboarding_case_uid),
-            )
-            raise timeout_error(idempotent=policy.idempotent) from None
+        if operation.timed:
+            result = await self._call_timed(ctx, operation, adapter_ctx, policy, began)
+        else:
+            result = await self._call_once(ctx, operation, adapter_ctx, policy, began)
         log.info(
             "adapter_called",
             operation=operation.key,

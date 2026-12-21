@@ -22,6 +22,7 @@ from app.db import get_session
 from app.deps import needs_any
 from app.main import create_app
 from app.permissions import RUNNER
+from testing.support import SERVICES
 
 
 def _call(granted: set[str]) -> Any:
@@ -75,6 +76,7 @@ def _http(granted: set[str]) -> Iterator[TestClient]:
             database_url="postgresql://x@localhost:1/none",
             service_tokens={"bff-internal": _KEY, "event-source": "e" * 24},
             test_ui_enabled=True,
+            **SERVICES,
         )
     )
 

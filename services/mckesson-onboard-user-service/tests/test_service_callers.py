@@ -16,7 +16,13 @@ from authz_core.audit import _entries
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
-from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE, KNOWN_CALLERS
+from app.callers import (
+    BFF_CUSTOMER,
+    BFF_INTERNAL,
+    INVITATION_SERVICE,
+    KNOWN_CALLERS,
+    WORKFLOW_RUNNER,
+)
 from app.config import MIN_TOKEN_LENGTH, Settings, get_settings
 from app.main import create_app
 
@@ -24,6 +30,7 @@ KEYS = {
     BFF_INTERNAL: "internal-key-" + "i" * MIN_TOKEN_LENGTH,
     INVITATION_SERVICE: "invitation-key-" + "v" * MIN_TOKEN_LENGTH,
     BFF_CUSTOMER: "customer-key-" + "c" * MIN_TOKEN_LENGTH,
+    WORKFLOW_RUNNER: "runner-key-" + "r" * MIN_TOKEN_LENGTH,
 }
 UID = "00000000-0000-0000-0000-000000000001"
 URL = "postgresql://u:p@localhost:1/none"
@@ -64,6 +71,12 @@ ADMIN_ONLY = [
     # The inactivity report (deactivation review) is the staff app's, so the admin service only.
     ("GET", "/users/inactive"),
 ]
+# The workflow runner's routes (POST /tenant and the primary-contact pair): the runner only.
+RUNNER_ONLY = [
+    ("POST", "/tenant"),
+    ("PUT", f"/tenants/{UID}/primary-contact"),
+    ("GET", f"/tenants/{UID}/primary-users"),
+]
 
 
 @pytest.mark.parametrize(("method", "path"), ADMIN_ONLY)
@@ -102,8 +115,28 @@ def test_bff_customer_reaches_only_the_bounce_route(method: str, path: str) -> N
     client = _client()
     assert _call(client, BFF_CUSTOMER, method, path) not in (401, 403)
     assert _call(client, INVITATION_SERVICE, method, path) == 403
-    for other_method, other_path in INVITATION_ROUTES + ADMIN_ONLY:
+    for other_method, other_path in INVITATION_ROUTES + ADMIN_ONLY + RUNNER_ONLY:
         assert _call(client, BFF_CUSTOMER, other_method, other_path) == 403, other_path
+
+
+@pytest.mark.parametrize(("method", "path"), RUNNER_ONLY)
+def test_only_the_workflow_runner_reaches_the_tenant_and_primary_contact_routes(
+    method: str, path: str
+) -> None:
+    client = _client()
+    assert _call(client, WORKFLOW_RUNNER, method, path) not in (401, 403)
+    for other in (BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE):
+        assert _call(client, other, method, path) == 403
+
+
+def test_only_the_workflow_runner_may_ask_whether_a_user_may_own_a_case() -> None:
+    """The runner asks one narrow question before it gives a case to a specialist."""
+    client = _client()
+    path = f"/tenants/{UID}/staff/{UID}"
+    assert _call(client, WORKFLOW_RUNNER, "GET", path) not in (401, 403)
+    for other in (BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE):
+        assert _call(client, other, "GET", path) == 403
+    assert _call(client, WORKFLOW_RUNNER, "GET", "/users") == 403  # and nothing wider
 
 
 def test_every_trusted_route_names_its_callers() -> None:

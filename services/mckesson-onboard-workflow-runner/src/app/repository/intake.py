@@ -14,13 +14,19 @@ from decimal import Decimal
 from typing import Any
 
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SYSTEM_USER_UID
+from mckesson_logging import get_logger
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels import INBOX_CHANNEL
 from app.errors import ApiError
 
+log = get_logger(__name__)
+
 SYSTEM = str(SYSTEM_USER_UID)
+# How long a second start event for the same opportunity waits for the first (see lock_opportunity)
+OPPORTUNITY_LOCK_WAIT_MS = 10_000
 # The step that invites the customer's primary contact and waits for the sign-in: the one place
 # that names it. A bounced invitation only matters to a case whose instance of this step is started.
 INVITATION_STEP_CODE = "S02"
@@ -350,10 +356,24 @@ class IntakeRepository:
 
     async def lock_opportunity(self, opportunity_id: str) -> None:
         """Serialise the start events of one opportunity until the transaction ends, so the second
-        sees the first's case and is ignored instead of being attached to it."""
-        await self.session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:o, 1))"), {"o": opportunity_id}
-        )
+        sees the first's case and is ignored instead of being attached to it.
+
+        The wait is bounded (``OPPORTUNITY_LOCK_WAIT_MS``): the holder calls other services while
+        it holds the lock, so a slow service must not pile up events that all wait on it and fill
+        the intake slots. A wait that runs out is a 503 ``runner_busy``: the sender tries again."""
+        await self.session.execute(text(f"SET LOCAL lock_timeout = '{OPPORTUNITY_LOCK_WAIT_MS}ms'"))
+        try:
+            await self.session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:o, 1))"),
+                {"o": opportunity_id},
+            )
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "55P03":  # lock_not_available
+                raise
+            log.warning("opportunity_lock_timed_out", wait_ms=OPPORTUNITY_LOCK_WAIT_MS)
+            raise ApiError(503, "runner_busy", "The runner is busy; try again shortly") from None
+        # the timeout was for this wait only: the rest of the transaction waits as usual
+        await self.session.execute(text("SET LOCAL lock_timeout = 0"))
 
     # ------------------------------------------------------------------ the onboarding
     async def case_by_opportunity(self, opportunity_id: str) -> CaseRef | None:
@@ -376,7 +396,7 @@ class IntakeRepository:
         ).first()
         return CaseRef(row[0], row[1]) if row else None
 
-    async def case_owner(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+    async def owning_tenant_uid(self, case_uid: uuid.UUID) -> uuid.UUID | None:
         """The internal tenant that owns the case (ADR-0008)."""
         return (
             await self.session.execute(
@@ -450,47 +470,6 @@ class IntakeRepository:
             {"sys": SYSTEM, "c": case.uid, "k": field_keys},
         )
         return len(cleared.all())
-
-    async def assign_owner(self, case: CaseRef, user_uid: uuid.UUID) -> uuid.UUID | None:
-        """Make this internal user the owner of the case. Returns the earlier owner, if any.
-
-        Only an active internal user who holds a role and belongs to the case's own internal tenant
-        (``owning_tenant_uid``) can own it (422 ``owner_not_allowed`` otherwise). Being in the
-        super tenant is visibility, not membership of the tenant that works the case.
-        """
-        ok = (
-            await self.session.execute(
-                text(
-                    'SELECT 1 FROM onboard."user" u '
-                    "WHERE u.uid = :u AND u.user_type = 'internal' AND u.status = 'active' "
-                    "AND EXISTS (SELECT 1 FROM onboard.user_group ug WHERE ug.user_uid = u.uid) "
-                    "AND EXISTS (SELECT 1 FROM onboard.user_tenant ut WHERE ut.user_uid = u.uid "
-                    "AND ut.tenant_uid = (SELECT owning_tenant_uid FROM runtime.onboarding_case "
-                    "WHERE uid = :c))"
-                ),
-                {"u": user_uid, "c": case.uid},
-            )
-        ).first()
-        if ok is None:
-            raise ApiError(
-                422,
-                "owner_not_allowed",
-                "The owner must be an active internal user with a role in the case's tenant",
-            )
-        previous = (
-            await self.session.execute(
-                text("SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = :c"),
-                {"c": case.uid},
-            )
-        ).scalar_one_or_none()
-        await self.session.execute(
-            text(
-                "UPDATE runtime.onboarding_case SET owner_user_uid = :u, updated_by = :sys, "
-                "updated_at = now() WHERE uid = :c"
-            ),
-            {"u": user_uid, "sys": SYSTEM, "c": case.uid},
-        )
-        return previous
 
     async def record_value(
         self,

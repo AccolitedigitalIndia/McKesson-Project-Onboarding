@@ -71,6 +71,14 @@ class CaseServiceClient(ServiceClient):
             json={"user_uid": str(user_uid)},
         )
 
+    async def set_owner(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> uuid.UUID | None:
+        """Give the case to the specialist. Returns the earlier owner, if there was one."""
+        response = await self._call_required(
+            "set_owner", "PUT", f"/cases/{case_uid}/owner", json={"user_uid": str(user_uid)}
+        )
+        earlier = response.json().get("previous_owner_user_uid")
+        return uuid.UUID(earlier) if earlier else None
+
     async def put_accounts(self, case_uid: uuid.UUID, body: dict[str, Any]) -> None:
         await self._call("put_accounts", "PUT", f"/cases/{case_uid}/accounts", json=body)
 

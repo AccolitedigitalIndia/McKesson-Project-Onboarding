@@ -18,6 +18,8 @@ from app.schemas import (
     ExternalRefPut,
     IdentifiersOut,
     IdentifiersPut,
+    OwnerOut,
+    OwnerPut,
     PrimaryUserPut,
     StartValuesPut,
     ValidateIn,
@@ -74,6 +76,18 @@ async def put_primary_user(
     is not a member of the case's tenant, which also covers a user that does not exist)."""
     await service.set_primary_user(case_uid, body.user_uid)
     return await get_case(case_uid, service)
+
+
+@router.put("/{case_uid}/owner", response_model=OwnerOut)
+@trusted_service_for(WORKFLOW_RUNNER)
+async def put_owner(case_uid: uuid.UUID, body: OwnerPut, service: Service) -> OwnerOut:
+    """Give the case to a specialist (it replaces the earlier owner). 404 `case_not_found`, 422
+    `owner_not_allowed` (not an active internal user). Safe to repeat. This route trusts the runner
+    for the rest (a role in the case's tenant): the runner asks user-service before it calls."""
+    previous = await service.set_owner(case_uid, body.user_uid)
+    return OwnerOut(
+        case_uid=case_uid, owner_user_uid=body.user_uid, previous_owner_user_uid=previous
+    )
 
 
 @router.put("/{case_uid}/accounts", response_model=AccountsOut)

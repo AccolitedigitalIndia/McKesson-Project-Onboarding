@@ -48,6 +48,17 @@ async def test_an_old_case_with_no_event_is_reported_and_the_others_are_not(
     assert found.oldest_seconds >= 2 * 3600
 
 
+async def test_an_event_the_runner_ignored_does_not_make_a_case_a_running_onboarding(
+    world: World,
+) -> None:
+    """An 'ignored' inbox row (a duplicate or an existing customer) never started the case."""
+    case = await world.case()
+    await age(world.engine, case, 2 * 3600)
+    await world.event(case, status="ignored")
+    found = await alert_orphan_cases(world.sessions, HOUR)
+    assert found.case_uids == [case]
+
+
 async def test_nothing_is_reported_when_every_case_has_its_event(world: World) -> None:
     case = await world.case()
     await age(world.engine, case, 5 * 3600)

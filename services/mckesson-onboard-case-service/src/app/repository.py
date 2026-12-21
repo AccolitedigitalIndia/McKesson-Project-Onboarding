@@ -215,6 +215,47 @@ class CaseRepository:
             {"u": user_uid, "c": case_uid, "sys": SYSTEM},
         )
 
+    async def case_owner(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+        """The specialist who owns the case now, if any."""
+        return (
+            await self.session.execute(
+                text("SELECT owner_user_uid FROM runtime.onboarding_case WHERE uid = :c"),
+                {"c": case_uid},
+            )
+        ).scalar_one_or_none()
+
+    async def set_case_owner(self, case_uid: uuid.UUID, user_uid: uuid.UUID) -> None:
+        await self.session.execute(
+            text(
+                "UPDATE runtime.onboarding_case SET owner_user_uid = :u, updated_by = :sys, "
+                "updated_at = now() WHERE uid = :c"
+            ),
+            {"u": user_uid, "c": case_uid, "sys": SYSTEM},
+        )
+
+    async def may_own_case(self, user_uid: uuid.UUID, case_uid: uuid.UUID) -> bool:
+        """An active internal user who belongs to the tenant that works the case and holds an
+        active role in it: the kind of user a case may be given to. (Which role is the runner's
+        decision; this keeps the integrity check.)"""
+        return bool(
+            (
+                await self.session.execute(
+                    text(
+                        'SELECT 1 FROM onboard."user" u '
+                        "JOIN runtime.onboarding_case c ON c.uid = :c "
+                        "JOIN onboard.user_tenant ut "
+                        "  ON ut.user_uid = u.uid AND ut.tenant_uid = c.owning_tenant_uid "
+                        "JOIN onboard.user_group ug "
+                        "  ON ug.user_uid = u.uid AND ug.tenant_uid = c.owning_tenant_uid "
+                        "JOIN onboard.auth_group g ON g.uid = ug.group_uid AND g.is_active "
+                        "WHERE u.uid = :u AND u.user_type = 'internal' AND u.status = 'active' "
+                        "LIMIT 1"
+                    ),
+                    {"u": user_uid, "c": case_uid},
+                )
+            ).first()
+        )
+
     async def lock_case(self, case_uid: uuid.UUID) -> None:
         """Serialise the writers of one onboarding's records until the transaction ends, so a retry
         that arrives while the first attempt still runs waits instead of racing it."""
@@ -234,6 +275,36 @@ class CaseRepository:
                 )
             ).first()
         )
+
+    async def external_tenant_exists(self, tenant_uid: uuid.UUID) -> bool:
+        """The tenant exists and is a customer (external) tenant, not a McKesson one."""
+        return bool(
+            (
+                await self.session.execute(
+                    text(
+                        "SELECT 1 FROM onboard.tenant WHERE uid = :t AND tenant_type = 'external'"
+                    ),
+                    {"t": tenant_uid},
+                )
+            ).first()
+        )
+
+    async def user_kind(self, user_uid: uuid.UUID) -> tuple[str, bool] | None:
+        """(user_type, is_primary) of the user, None when there is no such user. ``is_primary`` is
+        ``onboard.user_addon_info.is_primary`` (false when the user has no such row), read the
+        way user-service reads it."""
+        row = (
+            await self.session.execute(
+                text(
+                    "SELECT u.user_type, COALESCE(a.is_primary, false) "
+                    'FROM onboard."user" u '
+                    "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid "
+                    "WHERE u.uid = :u"
+                ),
+                {"u": user_uid},
+            )
+        ).first()
+        return (str(row[0]), bool(row[1])) if row else None
 
     async def start_case(self, case_uid: uuid.UUID) -> None:
         """The workflow starts now, not when the (empty) onboarding was created at intake. The
@@ -255,14 +326,21 @@ class CaseRepository:
         account_uid: uuid.UUID | None = None,
     ) -> bool:
         """Record an id of another system against the onboarding (or one of its accounts), so
-        later events can find it. False when the id was already there (this onboarding's own, or
-        another one's: the caller finds out which with ``external_ref_owner``)."""
+        later events can find it. False when nothing was written: the id is another onboarding's, or
+        this one's already (the caller finds out which with ``external_ref_owner``). An id this
+        onboarding holds with no account yet (PUT /external-refs came before PUT /accounts) is
+        given its account, so the site is not left without its Salesforce id."""
         inserted = await self.session.execute(
             text(
                 "INSERT INTO runtime.external_ref (created_by, updated_by, tenant_uid, "
                 "onboarding_case_uid, onboarding_case_account_uid, system, external_id) "
                 "VALUES (:sys, :sys, :t, :c, :a, :s, :e) "
-                "ON CONFLICT (system, external_id) DO NOTHING RETURNING 1"
+                "ON CONFLICT (system, external_id) DO UPDATE SET "
+                "onboarding_case_account_uid = EXCLUDED.onboarding_case_account_uid, "
+                "updated_by = EXCLUDED.updated_by "
+                "WHERE external_ref.onboarding_case_uid = EXCLUDED.onboarding_case_uid "
+                "AND external_ref.onboarding_case_account_uid IS NULL "
+                "AND EXCLUDED.onboarding_case_account_uid IS NOT NULL RETURNING 1"
             ),
             {
                 "sys": SYSTEM,
