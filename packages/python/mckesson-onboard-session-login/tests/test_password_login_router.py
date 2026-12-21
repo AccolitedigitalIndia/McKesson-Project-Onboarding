@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 import pytest
@@ -114,6 +115,7 @@ def test_every_refusal_is_the_same_401_with_a_reference(reason: str) -> None:
     body = response.json()
     assert body["detail"] == "Invalid email or password"
     assert body["reference"].startswith("MCK-AUTH-")
+    assert "-R01-" not in body["reference"]  # only a no-role refusal carries the tag
     assert reason not in response.text
     assert "set-cookie" not in response.headers
 
@@ -129,7 +131,7 @@ def test_staff_with_no_role_get_the_same_401_with_a_reference() -> None:
     assert response.status_code == 401
     body = response.json()
     assert body["detail"] == "Invalid email or password"
-    assert body["reference"].startswith("MCK-AUTH-")
+    assert re.fullmatch(r"MCK-AUTH-R01-\d{5}", body["reference"])  # tagged like the Okta path
     assert "role" not in response.text.lower().replace("reference", "")
     assert "set-cookie" not in response.headers
 
@@ -215,6 +217,7 @@ def test_set_password_refusals_are_one_401_with_a_reference(reason: str) -> None
     body = response.json()
     assert body["detail"] == "The details do not match"
     assert body["reference"].startswith("MCK-AUTH-")
+    assert "-R01-" not in body["reference"]  # only a no-role refusal carries the tag
     assert reason not in response.text
 
 

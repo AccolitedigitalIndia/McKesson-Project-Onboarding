@@ -12,7 +12,7 @@ the log. That includes a staff member with no role: they get no session and no h
 
 from __future__ import annotations
 
-from auth_core.session_login import LoginRefused
+from auth_core.session_login import NO_ROLE_TAG, REFUSED_NO_ROLE, LoginRefused
 from auth_core.session_login.cookies import set_session_cookie
 from auth_core.session_login.deps import BackendDep, SettingsDep, require_same_origin
 from auth_core.session_login.reference import new_reference
@@ -84,8 +84,10 @@ def password_login_router(*, only_user_type: str) -> APIRouter | None:
             session_id = await backend.login_with_password(
                 body.email, body.password, only_user_type=only_user_type
             )
-        except LoginRefused:
-            reference = new_reference()
+        except LoginRefused as e:
+            # Same as the Okta and mock paths: a no-role refusal is tagged in its reference so
+            # support can tell it from a wrong password, and the browser is told nothing more.
+            reference = new_reference(NO_ROLE_TAG if str(e) == REFUSED_NO_ROLE else None)
             log.warning("password_login_failed", reference=reference)
             return JSONResponse(
                 status_code=401,

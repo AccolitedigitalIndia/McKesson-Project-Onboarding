@@ -196,7 +196,10 @@ describe("Dev/QA password sign-in page (/login/ba)", () => {
       expect(hidden.tabIndex).toBe(-1);
     });
 
-    it("shows the generic message with the reference on any other refusal (403, no navigation)", async () => {
+    // A 403 here is a failed Origin check (require_same_origin) or the API-wide refusal, not a
+    // signed-in user hitting a forbidden resource: sign-in calls opt out of the /access-denied
+    // redirect (SKIP_ACCESS_DENIED in lib/accessDenied.ts), so the page itself shows the reference.
+    it("shows the generic message with the reference on an origin refusal (403, no navigation)", async () => {
       loginCall.mockResolvedValue({
         ok: false,
         status: 403,
