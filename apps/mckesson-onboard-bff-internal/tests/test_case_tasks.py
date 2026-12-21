@@ -193,6 +193,40 @@ def test_start_onboarding_on_the_dashboard_answers_the_review_task() -> None:
     assert review.outcome == ENGINE_TASKS["S01-30"].answers[0].label
 
 
+def test_a_case_is_released_only_through_its_open_review() -> None:
+    """The release is the review's answer: a case with something before the review (c14: a
+    missing mandatory field), or one cancelled at the review, cannot be released."""
+    sales = client_for(SALES, SALES_ROLE)
+    res = sales.post("/api/cases/c14/release")
+    assert res.status_code == 409 and res.json()["detail"] == "review_not_open"
+    assert _answer(SALES, SALES_ROLE, "c12", "c12-S01-30", answer="cancel", note="Duplicate")
+    assert sales.post("/api/cases/c12/release").status_code in (403, 404, 409)
+    source = get_case_source()
+    by_id = {c.id: c for c in asyncio.run(source.cases())}
+    assert by_id["c14"].status.value == "ready_for_review"
+    assert by_id["c12"].archived is CaseOutcome.cancelled
+    assert by_id["c12"].access.invitation.value == "not_sent"
+
+
+def test_the_review_stays_on_record_after_the_release() -> None:
+    sales = client_for(SALES, SALES_ROLE)
+    sales.post("/api/cases/c12/release-review/issues/r1", json={"action": "override", "note": "ok"})
+    assert sales.post("/api/cases/c12/release").status_code == 200
+    review = asyncio.run(get_case_source().case_extras("c12")).release
+    assert review is not None and review.issues[0].settled == "overridden"
+    # The page no longer shows it.
+    assert sales.get("/api/cases/c12").json().get("releaseReview") is None
+
+
+def test_what_sales_wrote_about_a_setting_is_not_in_the_cases_history() -> None:
+    sales = client_for(SALES, SALES_ROLE)
+    body = {"value": "Not required", "reason": "Customer left the GPO"}
+    assert sales.post("/api/cases/c12/release-review/config/gpo", json=body).status_code == 200
+    extras = asyncio.run(get_case_source().case_extras("c12"))
+    assert all("Customer left the GPO" not in a.text for a in extras.activity)
+    assert next(k for k in extras.release.config if k.key == "gpo").reason == body["reason"]
+
+
 def test_a_value_longer_than_the_limit_is_refused() -> None:
     res = _answer(
         SALES, SALES_ROLE, "c14", "c14-S01-11", answer="corrected", values={"legal_name": "x" * 501}

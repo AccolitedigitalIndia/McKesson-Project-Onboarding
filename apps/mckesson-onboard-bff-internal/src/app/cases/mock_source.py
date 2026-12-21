@@ -474,13 +474,20 @@ class MockCaseSource:
             # "Start onboarding" on the dashboard answers Sales' review task as the engine would.
             # Found before the release: once released, the review is no longer open.
             review = next((t for t in self._open_tasks(case) if t.key == REVIEW_KEY), None)
+            # No open review: the case is closed (cancelled at the review), released already, or
+            # something comes first (a mandatory field is missing, a lookup failed). The release
+            # is the review's answer, so without the review there is nothing to release.
+            if is_closed(case):
+                raise CaseActionRefusedError("not_live")
+            if review is None and case.status is CaseStatus.ready_for_review:
+                raise CaseActionRefusedError("review_not_open")
             self._release(case, actor_id)
             if review is not None:
                 self._record(case, review, ENGINE_TASKS[REVIEW_KEY].answers[0], actor_id, None)
             return copy.deepcopy(case)
 
     def _release(self, case: CaseRecord, actor_id: str) -> None:
-        if case.status is not CaseStatus.ready_for_review:
+        if case.status is not CaseStatus.ready_for_review or is_closed(case):
             raise CaseActionRefusedError("not_ready_for_review")
         # Whose case it is, checked again here with the change: the rep of this case, working
         # in the tenant that owns it.
@@ -492,7 +499,8 @@ class MockCaseSource:
         # What the case waits for is the customer activating their invitation.
         case.status = CaseStatus.in_progress
         case.days_in_queue = 0
-        self._reviews.pop(case.id, None)
+        # The review stays on record (what was resolved, overridden and preset); the page stops
+        # showing it once the case is released (`detail.release_review`).
         case.release_issues = 0
         case.waiting_party = WaitingOnParty.customer
         case.waiting_team = WorkFunction.customer
@@ -706,12 +714,11 @@ class MockCaseSource:
                 raise CaseNotFoundError(key)
             if value not in item.options:
                 raise CaseActionRefusedError("unknown_value")
-            before, item.value = item.value, value
-            self._log_entry(
-                case,
-                self._by_id[actor_id].name,
-                f"Changed {item.label}: {before} to {value}. Reason: {reason.strip()}",
-            )
+            item.value = value
+            # The reason stays with the review, for Sales. The history every role reads says
+            # only which setting changed.
+            item.reason = reason.strip()
+            self._log_entry(case, self._by_id[actor_id].name, f"Changed {item.label}")
             return copy.deepcopy(case)
 
 
@@ -769,13 +776,5 @@ def _config(chosen: dict[str, str], specialty: str) -> list[ReleaseConfigRecord]
     ]
 
 
-# The role that works a later step's task, by its function.
-_FUNCTION_ROLE = {
-    WorkFunction.onboarding: StaffRole.onboarding_specialist,
-    WorkFunction.credit: StaffRole.credit_specialist,
-    WorkFunction.gpo: StaffRole.gpo_specialist,
-    WorkFunction.mdm: StaffRole.mdm_specialist,
-}
-# A later step's task has one answer (the prototype's "Complete").
-COMPLETE_ANSWER = "complete"
+# The Sales review of step 1: its first answer is the release.
 REVIEW_KEY = "S01-30"

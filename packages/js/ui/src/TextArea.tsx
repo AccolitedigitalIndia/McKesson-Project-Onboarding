@@ -35,6 +35,8 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
       <div
         className={cx(
           "rounded-(--field-radius) bg-(--field-bg) relative flex border pb-2 pl-[19px] pr-[15px] pt-3",
+          // Keyboard focus shows whatever the border says (an error keeps its red border).
+          "has-[:focus-visible]:outline-(--control-focus-ring) has-[:focus-visible]:outline-1 has-[:focus-visible]:outline-offset-1",
           red
             ? "border-(--field-border-error) inset-ring-[0.5px] inset-ring-(--field-border-error)"
             : disabled

@@ -272,17 +272,17 @@ def test_sales_releases_a_reviewed_case() -> None:
     client = client_for(SALES, StaffRole.bd_sales_ae)
     started = client.post("/api/cases/c01/release")  # already in progress
     assert (started.status_code, started.json()["detail"]) == (409, "not_allowed_now")
-    assert client.post("/api/cases/c14/release").status_code == 200
+    assert client.post("/api/cases/c12/release").status_code == 200
     queue = client.get("/api/queue").json()
-    assert "c14" not in tab(queue, "start_onboarding")
-    assert "c14" in tab(queue, "pending")
+    assert "c12" not in tab(queue, "start_onboarding")
+    assert "c12" in tab(queue, "pending")
     # Released, the case is In Progress at once: there is nothing left to "start" (WF v2).
-    assert case(queue, "c14")["status"] == "in_progress"
+    assert case(queue, "c12")["status"] == "in_progress"
 
 
 async def test_releasing_a_case_invites_the_customer(source: MockCaseSource) -> None:
     """Starting onboarding sends the invitation (the mock records it; it sends no email)."""
-    released = await source.release("c14", actor_id="stf-max")
+    released = await source.release("c12", actor_id="stf-max")
     assert released.access.invitation is InvitationState.sent
     assert released.access.invited_days_ago == 0
 
@@ -292,20 +292,20 @@ async def test_a_released_case_waits_on_the_customer_not_on_the_assignment(
 ) -> None:
     """WF v2.1: nothing waits for the Team Lead to assign an owner. Once released, the case waits
     for the customer to activate the invitation, before and after an owner is assigned."""
-    await source.release("c14", actor_id="stf-max")
-    released = next(c for c in await source.cases() if c.id == "c14")
+    await source.release("c12", actor_id="stf-max")
+    released = next(c for c in await source.cases() if c.id == "c12")
     assert released.owner_id is None
 
-    def row():  # c14 as its rep sees it
+    def row():  # c12 as its rep sees it
         return _queue(source, StaffRole.bd_sales_ae, email=SALES)
 
-    mine = next(c for c in (await row()).cases if c.id == "c14")
+    mine = next(c for c in (await row()).cases if c.id == "c12")
     assert (mine.waiting_on.party, mine.waiting_on.label) == ("customer", "Customer")
     assert mine.next_action.label == "Waiting on Customer"
     lead = await _queue(source, StaffRole.onboarding_team_lead, email=LEAD)
-    assert next(c for c in lead.cases if c.id == "c14").next_action.label == "Assign an owner"
-    await source.assign_owner("c14", "stf-sam", actor_id="stf-lee")
-    mine = next(c for c in (await row()).cases if c.id == "c14")
+    assert next(c for c in lead.cases if c.id == "c12").next_action.label == "Assign an owner"
+    await source.assign_owner("c12", "stf-sam", actor_id="stf-lee")
+    mine = next(c for c in (await row()).cases if c.id == "c12")
     assert mine.waiting_on.label == "Customer"
 
 
@@ -657,7 +657,7 @@ async def test_release_checks_the_actor_again_inside_the_source(
 ) -> None:
     """The route has checked the caller; the source repeats it with the change."""
     with pytest.raises(CaseActionRefusedError) as not_rep:
-        await source.release("c14", actor_id="stf-sam")  # not this case's sales rep
+        await source.release("c12", actor_id="stf-sam")  # not this case's sales rep
     assert not_rep.value.reason == "not_your_case"
 
 

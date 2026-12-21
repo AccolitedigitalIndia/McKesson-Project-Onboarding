@@ -1,9 +1,9 @@
 """The seam between the Command Center and wherever onboarding cases live.
 
 Routes and role rules only talk to `CaseSource`. `MockCaseSource` (a JSON fixture, in memory)
-implements all of it; `DbCaseSource` implements the dashboard's part only (the Case Details
-methods are the mock's until the case/workflow service provides them), so the dashboard does not
-change when real data arrives.
+implements all of it; `DbCaseSource` implements the dashboard's part and opens the case page with
+what the queue row gives (no contacts, history, tasks or review yet, and nothing to act on), so
+neither changes when real data arrives.
 
 Who may do what (role, case state) is decided in `app.cases.rules` before a source is asked to
 change anything; a source still refuses a change its own data does not allow.

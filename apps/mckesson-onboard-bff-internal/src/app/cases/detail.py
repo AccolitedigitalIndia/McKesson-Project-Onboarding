@@ -525,14 +525,24 @@ def function_progress(c: CaseRecord, role: StaffRole) -> list[CaseFunctionProgre
 
 # ── handoff readiness ─────────────────────────────────────────────────────────────────────────
 
-# A milestone: its label, whether it is met, a note, whether this case needs it.
-_Milestone = tuple[str, bool, str, bool]
+
+@dataclass(frozen=True)
+class _Milestone:
+    label: str
+    done: bool
+    note: str = ""
+    # Whether this case needs it (one that does not is shown, never counted).
+    needed: bool = True
+    # Credit declined: the milestone is where the road ends (met) or cannot be met (not met).
+    blocked: bool = False
+
+
 NOT_NEEDED = "Not needed for this case"
 
 
 def _milestones(c: CaseRecord, fn: WorkFunction, mdm: MdmWork | None = None) -> list[_Milestone]:
     """The milestones of a function, in the order of the workflow release (`config.milestone`)."""
-    intake = ("Customer intake complete", c.stages.get(WorkFunction.customer, 0) >= 100, "", True)
+    intake = _Milestone("Customer intake complete", c.stages.get(WorkFunction.customer, 0) >= 100)
     decision = c.credit.decision
     if fn is WorkFunction.credit:
         decided = decision in (CreditDecision.approved, CreditDecision.declined)
@@ -541,10 +551,15 @@ def _milestones(c: CaseRecord, fn: WorkFunction, mdm: MdmWork | None = None) -> 
         )
         return [
             intake,
-            ("Credit documents received", c.credit.ready or decided, "", True),
-            ("Ready for credit review", c.credit.ready or decided, "", True),
-            ("Credit review in-progress", c.credit.review_started or decided, "", True),
-            ("Credit decision complete", decided, note, True),
+            _Milestone("Credit documents received", c.credit.ready or decided, "", True),
+            _Milestone("Ready for credit review", c.credit.ready or decided, "", True),
+            _Milestone("Credit review in-progress", c.credit.review_started or decided, "", True),
+            _Milestone(
+                "Credit decision complete",
+                decided,
+                note,
+                blocked=decision is CreditDecision.declined,
+            ),
         ]
     if fn is WorkFunction.gpo:
         packets = c.gpo.packets
@@ -553,15 +568,15 @@ def _milestones(c: CaseRecord, fn: WorkFunction, mdm: MdmWork | None = None) -> 
         declarations = signed and "Manufacturer declarations" not in c.missing_documents
         return [
             intake,
-            ("GPO enrollment form signed", signed, "", True),
-            ("Manufacturer declarations signed", declarations, "", True),
-            (
+            _Milestone("GPO enrollment form signed", signed, "", True),
+            _Milestone("Manufacturer declarations signed", declarations, "", True),
+            _Milestone(
                 "GPO enrollment complete",
                 c.gpo.done or c.gpo.enrollment is Enrollment.submitted,
                 "",
                 True,
             ),
-            (
+            _Milestone(
                 "Manufacturer responses received",
                 bool(packets) and back == len(packets),
                 f"{back} of {len(packets)}" if packets else "",
@@ -576,16 +591,18 @@ def _milestones(c: CaseRecord, fn: WorkFunction, mdm: MdmWork | None = None) -> 
     priced = c.mdm.ready or c.mdm.done
     return [
         intake,
-        ("Shell account requested", shell and released, "" if shell else NOT_NEEDED, shell),
-        ("Shell account created", shell and created, "" if shell else NOT_NEEDED, shell),
-        (
+        _Milestone(
+            "Shell account requested", shell and released, "" if shell else NOT_NEEDED, shell
+        ),
+        _Milestone("Shell account created", shell and created, "" if shell else NOT_NEEDED, shell),
+        _Milestone(
             "Credit complete",
             decision is CreditDecision.approved,
             "Credit declined" if decision is CreditDecision.declined else "From the Credit track",
-            True,
+            blocked=decision is CreditDecision.declined,
         ),
-        ("Pricing complete", priced, "Approved" if priced else "", True),
-        ("Ordering block removed", work.block_removed or c.mdm.done, "", True),
+        _Milestone("Pricing complete", priced, "Approved" if priced else "", True),
+        _Milestone("Ordering block removed", work.block_removed or c.mdm.done, "", True),
     ]
 
 
@@ -594,22 +611,21 @@ def handoff_card(c: CaseRecord, fn: WorkFunction, mdm: MdmWork | None = None) ->
     milestones = _milestones(c, fn, mdm)
     steps: list[HandoffStep] = []
     current_set = False
-    for label, done, note, needed in milestones:
-        if not needed:
+    for m in milestones:
+        if not m.needed:
             # Shown so every case reads the same, but never the next one and never counted.
             state = HandoffStepState.todo
-        elif done:
+        elif m.done:
             # A decline is a decision made, and the end of the road.
-            state = HandoffStepState.blocked if note == "Declined" else HandoffStepState.done
+            state = HandoffStepState.blocked if m.blocked else HandoffStepState.done
         elif not current_set:
             current_set = True
-            stuck = declined and fn is not WorkFunction.gpo and "Credit" in label
-            state = HandoffStepState.blocked if stuck else HandoffStepState.current
+            state = HandoffStepState.blocked if m.blocked else HandoffStepState.current
         else:
             state = HandoffStepState.todo
-        steps.append(HandoffStep(label=label, state=state, note=note or None))
-    done_count = sum(1 for _, done, _, needed in milestones if done and needed)
-    total = sum(1 for *_, needed in milestones if needed)
+        steps.append(HandoffStep(label=m.label, state=state, note=m.note or None))
+    done_count = sum(1 for m in milestones if m.done and m.needed)
+    total = sum(1 for m in milestones if m.needed)
     blocked = any(s.state is HandoffStepState.blocked for s in steps)
     if fn is WorkFunction.credit and declined:
         status = HandoffStatus.declined
@@ -800,7 +816,6 @@ def build_case_detail(
     locked = read_only(case, role, me)
     step = next_step(row, locked)
     functions = detail_functions(role)
-    # Sales does not see internal notes, here or on the Activity page.
     activity = extras.activity
     latest = activity[0] if activity else None
     stale = (

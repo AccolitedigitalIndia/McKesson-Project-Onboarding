@@ -17,10 +17,10 @@ import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from app.cases.records import CaseRecord, IncomingRecord, StaffRecord
+from app.cases.records import CaseExtras, CaseRecord, IncomingRecord, StaffRecord, TaskRecord
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
 from app.db.engine import get_sessionmaker
 from mckesson_db.models import AuthGroup, OnboardingCase, Tenant, User, UserGroup
@@ -321,4 +321,52 @@ class DbCaseSource:
 
     async def release(self, case_id: str, *, actor_id: str) -> CaseRecord:
         log.warning("db_case_action_not_supported", action="release")
+        raise CaseActionRefusedError("not_supported")
+
+    # ── Case Details ──────────────────────────────────────────────────────────────────────────
+    # The database holds no contacts, history, system-of-record links, tasks or review for a case
+    # yet. The page opens with what the queue row gives, lists no task and offers nothing to act
+    # on, rather than failing: the dashboard links to it.
+
+    async def case_extras(self, case_id: str) -> CaseExtras:
+        case = next((c for c in await self.cases() if c.id == case_id), None)
+        if case is None:
+            raise CaseNotFoundError(case_id)
+        opened = datetime.now(UTC).date() - timedelta(days=case.days_in_queue)
+        return CaseExtras(created_on=opened)
+
+    async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
+        return ()
+
+    async def answer_task(
+        self,
+        case_id: str,
+        task_id: str,
+        *,
+        answer: str,
+        actor_id: str,
+        note: str | None = None,
+        values: Mapping[str, str] | None = None,
+        owner_id: str | None = None,
+    ) -> TaskRecord:
+        log.warning("db_case_action_not_supported", action="answer_task")
+        raise CaseActionRefusedError("not_supported")
+
+    async def settle_release_issue(
+        self,
+        case_id: str,
+        issue_id: str,
+        *,
+        actor_id: str,
+        override: bool,
+        use_external: bool = False,
+        note: str | None = None,
+    ) -> CaseRecord:
+        log.warning("db_case_action_not_supported", action="settle_release_issue")
+        raise CaseActionRefusedError("not_supported")
+
+    async def change_release_config(
+        self, case_id: str, key: str, *, actor_id: str, value: str, reason: str
+    ) -> CaseRecord:
+        log.warning("db_case_action_not_supported", action="change_release_config")
         raise CaseActionRefusedError("not_supported")

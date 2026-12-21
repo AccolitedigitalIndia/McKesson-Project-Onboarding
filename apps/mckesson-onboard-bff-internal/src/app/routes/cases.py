@@ -78,15 +78,12 @@ _CONFLICTS = frozenset(
         "task_not_open",
         "not_live",
         "not_ready_for_review",
+        "review_not_open",
         "already_settled",
     }
 )
-# An id from the path that matched nothing is the caller's text: logged cut short.
-_LOGGED_ID_CHARS = 64
-
-
-def _logged(path_id: str) -> str:
-    return path_id[:_LOGGED_ID_CHARS]
+# A path value is logged only once the source has matched it (a case, a task, an issue, a
+# setting): one that matched nothing is the caller's text, which may be anything.
 
 
 @dataclass(frozen=True)
@@ -109,7 +106,6 @@ async def _open_case(
         log.warning(
             "case_detail_refused",
             user_id=str(staff.user_uid),
-            case_id=_logged(case_id),
             op=op,
             reason="no_view_permission",
         )
@@ -135,7 +131,6 @@ async def _open_case(
     log.warning(
         "case_detail_refused",
         user_id=str(staff.user_uid),
-        case_id=_logged(case_id),
         role=role.value if role else None,
         op=op,
         reason="not_found",
@@ -241,7 +236,6 @@ async def _task_for(
             "case_task_refused",
             user_id=str(staff.user_uid),
             case_id=opened.case.id,
-            task_id=_logged(task_id),
             op=op,
             reason="not_found",
         )
@@ -322,7 +316,7 @@ async def answer_task(
         step=task.step,
         answer=body.answer,
         workflow_event=chosen.event if chosen else None,
-        owner_id=body.owner_id,
+        owner_id=body.owner_id if chosen and chosen.ask_owner else None,
         source=source.name,
         duration_ms=_ms(started),
     )
@@ -414,7 +408,7 @@ async def settle_release_issue(
         user_id=str(staff.user_uid),
         staff_id=opened.me.id,
         case_id=opened.case.id,
-        issue_id=_logged(issue_id),
+        issue_id=issue_id,
         action=body.action.value,
         use=body.use.value if body.use and not override else None,
         open_issues=after.release_issues,
@@ -452,7 +446,7 @@ async def change_release_config(
         user_id=str(staff.user_uid),
         staff_id=opened.me.id,
         case_id=opened.case.id,
-        setting=_logged(key),
+        setting=key,
         source=source.name,
         duration_ms=_ms(started),
     )

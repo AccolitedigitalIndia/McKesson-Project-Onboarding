@@ -1,5 +1,6 @@
 import type { QueueCase } from "@mckesson/api-types";
 import { ArrowForwardGlyph, ButtonLink, IconButtonLink } from "@mckesson/ui";
+import { useParams } from "@tanstack/react-router";
 import { ACTIONS, EXPANDED, QUEUE } from "../../content/queueCopy";
 
 // What a role does with a case from the queue: the Sales / Account Manager's "Review & Release"
@@ -15,15 +16,22 @@ import { ACTIONS, EXPANDED, QUEUE } from "../../content/queueCopy";
  * itself once the opportunity reaches Secure VOC, so there is nothing for them to start. */
 const releases = (c: QueueCase) => c.actions.includes("release");
 
+/** Where a case opens from the dashboard: in the role of the dashboard it is on, named in the
+ * address, so the case page never has to guess it from where the person was last. */
+function useCaseLink(c: QueueCase) {
+  const { role } = useParams({ strict: false });
+  return { to: "/internal/cases/$caseId", params: { caseId: c.id }, search: { role } } as const;
+}
+
 /** The main button for a case, if the caller has one (else null). */
 export function PrimaryAction({ c, size = "sm" }: { c: QueueCase; size?: "sm" | "md" }) {
-  if (!releases(c)) return null;
+  return releases(c) ? <ReleaseLink c={c} size={size} /> : null;
+}
+
+function ReleaseLink({ c, size }: { c: QueueCase; size: "sm" | "md" }) {
+  const link = useCaseLink(c);
   return (
-    <ButtonLink
-      variant={size === "sm" ? "tertiary" : "primary"}
-      to="/internal/cases/$caseId"
-      params={{ caseId: c.id }}
-    >
+    <ButtonLink variant={size === "sm" ? "tertiary" : "primary"} {...link}>
       {ACTIONS.reviewAndRelease}
     </ButtonLink>
   );
@@ -31,11 +39,11 @@ export function PrimaryAction({ c, size = "sm" }: { c: QueueCase; size?: "sm" | 
 
 /** Last cell of a row: the arrow to the case. */
 export function RowActions({ c }: { c: QueueCase }) {
+  const link = useCaseLink(c);
   return (
     <span className="flex items-center justify-end">
       <IconButtonLink
-        to="/internal/cases/$caseId"
-        params={{ caseId: c.id }}
+        {...link}
         icon={ArrowForwardGlyph}
         label={QUEUE.open(c.practice, c.nextAction.label)}
       />
@@ -56,15 +64,11 @@ export function rowCallToAction(c: QueueCase) {
  * row's heading (`label="full"`). A case the caller releases has "Review & Release" instead: it
  * opens the same page, so the two are never shown together. */
 export function DetailsLink({ c, label = "short" }: { c: QueueCase; label?: "short" | "full" }) {
+  const link = useCaseLink(c);
   const full = label === "full";
   if (releases(c)) return <PrimaryAction c={c} size={full ? "sm" : "md"} />;
   return (
-    <ButtonLink
-      variant="secondary"
-      compact={full}
-      to="/internal/cases/$caseId"
-      params={{ caseId: c.id }}
-    >
+    <ButtonLink variant="secondary" compact={full} {...link}>
       {full ? EXPANDED.viewFullDetails : QUEUE.viewDetails}
     </ButtonLink>
   );

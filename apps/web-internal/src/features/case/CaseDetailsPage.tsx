@@ -188,18 +188,23 @@ function Shell({ role, children }: { role: QueueRole | null; children: ReactNode
   );
 }
 
+/** The page of one case. Keyed by the case, so opening another one starts clean: no saved
+ * message, open drawer or half-written review of the case before is carried over. */
 export function CaseDetailsPage() {
   const { caseId } = route.useParams();
+  return <CasePage key={caseId} caseId={caseId} />;
+}
+
+function CasePage({ caseId }: { caseId: string }) {
   const { access }: { access: StaffAccess } = route.useRouteContext();
   const search = route.useSearch();
   const navigate = useNavigate();
 
   const held = queueRolesOf(access);
-  // The role named in the address (the route has checked the person holds it); with none, the
-  // dashboard they came from.
-  const named = search.role ? roleFromSlug(search.role, held) : null;
-  const [cameFrom] = useState(() => lastQueue()?.role ?? null);
-  const asked = named ?? (cameFrom && held.includes(cameFrom) ? cameFrom : null);
+  // The role named in the address (the route has checked the person holds it; the dashboard's
+  // links name theirs). With none, the server opens the case in the first of the person's roles
+  // that may see it.
+  const asked = search.role ? roleFromSlug(search.role, held) : null;
 
   const query = useCaseDetail(caseId, asked);
   const detail = query.data;
@@ -237,7 +242,10 @@ export function CaseDetailsPage() {
     if (forbidden) void navigate({ to: "/access-denied" });
   }, [forbidden, navigate]);
 
-  if (!detail) {
+  // Gone on a refresh (404): the person may no longer see the case (it left their role's queue,
+  // or their access changed), so what was loaded before is taken down too.
+  const gone = query.error?.status === 404;
+  if (!detail || gone) {
     const error = query.error;
     const loading = !error || forbidden;
     return (
@@ -309,16 +317,12 @@ export function CaseDetailsPage() {
         }
       >
         <main className="flex flex-col gap-6 px-6 py-8 lg:px-8">
-          {query.error &&
-            // Gone on a reload: the case left this role's queue (its work there is done).
-            (query.error.status === 404 ? (
-              <Alert type="info">{CASE.noLongerInQueue}</Alert>
-            ) : (
-              <Alert type="warning">
-                {CASE.refreshFailed}
-                {query.error.reference && ` ${CASE.reference(query.error.reference)}`}
-              </Alert>
-            ))}
+          {query.error && (
+            <Alert type="warning">
+              {CASE.refreshFailed}
+              {query.error.reference && ` ${CASE.reference(query.error.reference)}`}
+            </Alert>
+          )}
           {detail.source.stale && (
             <Alert type="warning" title={CASE.staleTitle}>
               {CASE.staleBody(synced ? clockTime(synced) : "")}

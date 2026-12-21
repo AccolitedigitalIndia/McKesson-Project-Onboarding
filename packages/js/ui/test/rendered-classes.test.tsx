@@ -133,7 +133,6 @@ import {
   TileText,
   TextArea,
   SimpleDropdown,
-  PanelText,
 } from "../src";
 
 const here = dirname(fileURLToPath(import.meta.url));

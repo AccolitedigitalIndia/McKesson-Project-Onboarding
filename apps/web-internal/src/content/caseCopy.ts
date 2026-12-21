@@ -22,9 +22,6 @@ export const CASE = {
   loadFailedBody:
     "This is on our side. Try again in a moment. If it keeps happening, contact support.",
   refreshFailed: "We couldn't refresh this case. You're seeing the last loaded data.",
-  // A reload found the case gone from the role's queue (its work there is done, or it moved).
-  noLongerInQueue:
-    "This case is no longer in your queue. You're seeing it as it was when you opened it.",
   retry: "Try again",
   reference: (ref: string) => `Reference: ${ref}`,
   notFoundTitle: "Case not found",
@@ -89,7 +86,6 @@ export const OVERVIEW = {
   notCreated: "Not created",
   activityTitle: "Recent activity",
   noActivity: "No activity yet.",
-  viewAllActivity: "View all activity",
   // The body's sections (Figma "UI - case details", 197:32698).
   actionsTitle: "Action items",
   actionsBody: "Here's what's happening right now.",
@@ -244,6 +240,9 @@ export const RELEASE = {
   errors: {
     not_ready_for_review: "This case has already been released. Reload to see where it stands.",
     not_your_case: "Only the case's sales rep can do that.",
+    review_not_open:
+      "This case can't be released yet. Finish its open tasks first, then start onboarding.",
+    not_live: "This case is closed.",
     already_settled: "Someone already settled this issue. Reload to see it.",
     unknown_value: "Choose one of the listed values.",
     reason_required: "Give a reason.",

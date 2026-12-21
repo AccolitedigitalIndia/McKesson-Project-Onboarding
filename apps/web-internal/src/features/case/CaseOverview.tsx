@@ -37,7 +37,6 @@ import {
   StepList,
   Tag,
   TextButton,
-  TextLink,
   TileDivider,
   TileEntries,
   TileEntry,
@@ -104,8 +103,10 @@ const ALERT_FILTER: Partial<Record<AlertType, Filter>> = {
   success: "success",
   paused: "paused",
 };
-// What has a task behind it: "Review" opens the Tasks page.
-const REVIEWED_ON_TASKS: AttentionKind[] = ["issue", "overdue_issue", "customer_access"];
+// What has a task behind it: "Review" opens the Tasks page. Customer access has the step 2
+// invitation tasks; an open issue has no task yet (resolving issues is not built), so it has no
+// button.
+const REVIEWED_ON_TASKS: AttentionKind[] = ["customer_access"];
 
 /** An action item the page adds to the server's (Sales: each difference to review). */
 export interface ExtraActionItem {
@@ -473,22 +474,10 @@ function CustomerTile({ detail }: { detail: CaseDetailResponse }) {
   );
 }
 
-function ActivityTile({ detail, role }: { detail: CaseDetailResponse; role?: string }) {
+function ActivityTile({ detail }: { detail: CaseDetailResponse }) {
   const entries = detail.recentActivity.slice(0, 2);
   return (
-    <GlanceTile
-      title={OVERVIEW.activityTitle}
-      footer={
-        <TextLink
-          to="/internal/cases/$caseId"
-          params={{ caseId: detail.case.id }}
-          search={{ role, tab: "activity" }}
-          chevron="right"
-        >
-          {OVERVIEW.viewAllActivity}
-        </TextLink>
-      }
-    >
+    <GlanceTile title={OVERVIEW.activityTitle}>
       {entries.length ? (
         <TileEntries>
           {entries.map((a) => (
@@ -556,7 +545,7 @@ function DatesTile({ detail }: { detail: CaseDetailResponse }) {
 function RecordsTile({ detail }: { detail: CaseDetailResponse }) {
   if (!detail.records.length) return null;
   return (
-    <GlanceTile title={OVERVIEW.recordsTitle}>
+    <GlanceTile title={OVERVIEW.recordsTitle} fit>
       <TileRows>
         {detail.records.map((r) => (
           <TileRow key={r.label} label={r.label} muted={!r.value}>
@@ -576,7 +565,7 @@ function RecordsTile({ detail }: { detail: CaseDetailResponse }) {
 
 /** The case at a glance: the customer's people (for the roles that see them), recent activity,
  * dates and the system-of-record links, as tiles in a row. */
-function AtAGlance({ detail, role }: { detail: CaseDetailResponse; role?: string }) {
+function AtAGlance({ detail }: { detail: CaseDetailResponse }) {
   return (
     <PageSection title={OVERVIEW.glanceTitle}>
       <Carousel
@@ -584,7 +573,7 @@ function AtAGlance({ detail, role }: { detail: CaseDetailResponse; role?: string
         labels={{ previous: OVERVIEW.glancePrevious, next: OVERVIEW.glanceNext }}
       >
         <CustomerTile detail={detail} />
-        <ActivityTile detail={detail} role={role} />
+        <ActivityTile detail={detail} />
         <DatesTile detail={detail} />
         <RecordsTile detail={detail} />
       </Carousel>
@@ -613,7 +602,7 @@ export function CaseOverview({
     <PageSections>
       <ActionItems detail={detail} role={role} nextAction={nextAction} extra={extra} />
       {work}
-      <AtAGlance detail={detail} role={role} />
+      <AtAGlance detail={detail} />
       <FunctionProgress detail={detail} />
       <HandoffReadiness detail={detail} />
     </PageSections>

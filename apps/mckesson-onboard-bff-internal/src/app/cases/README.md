@@ -101,6 +101,13 @@ Guards every case route shares (`tests/test_case_guards.py`):
 - **Checked again with the change.** The source checks a task's and a case's state again, under
   its lock, with every answer (`task_not_open`, `not_live`). A real source must do the same in
   its transaction.
+- **A release needs the open Sales review.** "Start onboarding" is the review task's answer, so
+  a case with something before the review (a missing mandatory field, a failed lookup) or one
+  cancelled at the review is refused (`review_not_open`, `not_live`). The review itself stays on
+  record after the release; what Sales wrote about a setting stays with the review, not in the
+  case's history.
+- **The database source** (`CASE_SOURCE=db`) opens the page with what the queue row gives: no
+  contacts, history, tasks or review yet, and nothing to act on.
 - **Nothing a person writes is logged.** Notes, reasons and values never reach a log line,
   taken or refused.
 - **One copy of each rule.** `rules.py` owns "closed case" (`is_closed`), the Onboarding roles,

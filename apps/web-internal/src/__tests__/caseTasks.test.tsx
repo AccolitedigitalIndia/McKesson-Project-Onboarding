@@ -82,7 +82,21 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
       is_super: false,
     });
   if (url.includes("/tasks")) return tasksReply();
-  if (url.startsWith("/api/cases/")) return json({ ...fixture.specialist, openTasks: 2 });
+  if (url.startsWith("/api/cases/"))
+    return json({
+      ...fixture.specialist,
+      openTasks: 2,
+      // The invitation failed: the step 2 task for it is on the Tasks page.
+      attention: [
+        ...fixture.specialist.attention,
+        {
+          id: "customer-access",
+          kind: "customer_access",
+          tone: "red",
+          title: "The customer's account could not be created",
+        },
+      ],
+    });
   if (url.startsWith("/api/notifications")) return json({ items: [], unread: 0 });
   return json({}, 404);
 });
@@ -140,7 +154,7 @@ const button = (name: string) =>
 /** A button of the open drawer (a row's button can carry the same words). */
 
 describe("Case Details action items", () => {
-  it("link an issue to the Tasks page with Review", async () => {
+  it("link what has a task to the Tasks page with Review, and an issue to nothing", async () => {
     const router = createRouter({
       routeTree,
       history: createMemoryHistory({
@@ -156,9 +170,13 @@ describe("Case Details action items", () => {
       await router.load();
     });
     await settle();
-    const review = Array.from(container.querySelectorAll("a")).find(
+    // One Review link: the customer access item's. The open issue has no task to open yet.
+    const reviews = Array.from(container.querySelectorAll("a")).filter(
       (a) => a.textContent === "Review",
-    )!;
+    );
+    expect(reviews).toHaveLength(1);
+    const review = reviews[0]!;
+    expect(review.getAttribute("aria-label")).toContain("account could not be created");
     expect(review.getAttribute("href")).toContain("tab=tasks");
     await act(async () => review.click());
     await settle();

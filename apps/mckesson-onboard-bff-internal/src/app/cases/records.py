@@ -291,6 +291,8 @@ class ReleaseConfigRecord:
     label: str
     value: str
     options: tuple[str, ...]
+    # Why Sales changed the preset, kept with the review and shown to nobody else.
+    reason: str | None = None
 
 
 @dataclass

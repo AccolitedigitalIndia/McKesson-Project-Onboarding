@@ -200,7 +200,7 @@ describe("Case Details", () => {
     ]);
   });
 
-  it("asks for the case in the role of the dashboard it was opened from", async () => {
+  it("opens in the role the address names, and leads back to the dashboard that was left", async () => {
     roles = ["onboarding.specialist", "onboarding.team_lead"];
     caseResponse = () => json({ ...fixture.specialist, role: "onboarding.team_lead" });
     rememberQueue({
@@ -209,7 +209,8 @@ describe("Case Details", () => {
       page: 1,
       scrollY: 0,
     });
-    await renderAt("/internal/cases/c05");
+    // As the dashboard's links do: the role is in the address.
+    await renderAt("/internal/cases/c05?role=onboarding-team-lead");
 
     expect(caseCalls()[0]).toBe("/api/cases/c05?role=onboarding.team_lead");
     // The way back is the view that was left.
@@ -217,6 +218,15 @@ describe("Case Details", () => {
     expect(back?.getAttribute("href")).toBe("/internal/dashboard/onboarding-team-lead?q=lake");
     // And it reads the same whichever tab that was.
     expect(back?.textContent).toBe("My Queue");
+  });
+
+  it("does not take a role from the dashboard that was open before", async () => {
+    // A link with no role (a notification, an email): the server chooses among the person's
+    // roles, whatever dashboard they looked at last.
+    roles = ["onboarding.specialist", "onboarding.team_lead"];
+    rememberQueue({ role: "onboarding.team_lead", search: {}, page: 1, scrollY: 0 });
+    await renderAt("/internal/cases/c05");
+    expect(caseCalls()[0]).toBe("/api/cases/c05");
   });
 
   it("names no role when the person did not come from a dashboard", async () => {
@@ -243,6 +253,20 @@ describe("Case Details", () => {
 
     expect(router.state.location.pathname).toBe("/access-denied");
     expect(caseCalls()).toEqual([]);
+  });
+
+  it("takes the case down when a refresh says it is gone, and starts clean on another case", async () => {
+    await renderAt("/internal/cases/c05?role=onboarding-specialist");
+    expect(container.textContent).toContain(fixture.specialist.case.practice);
+    // The person lost sight of the case (its tenant, its role, the queue): a 404 on refresh.
+    caseResponse = () => json({ detail: "Case not found" }, 404);
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+    for (let i = 0; i < 5; i++) await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(container.textContent).toContain(CASE.notFoundTitle);
+    expect(container.textContent).not.toContain(fixture.specialist.case.practice);
+    expect(container.querySelector('a[href^="mailto:"]')).toBeNull();
   });
 
   it("says so when the case is not one this role may open", async () => {
