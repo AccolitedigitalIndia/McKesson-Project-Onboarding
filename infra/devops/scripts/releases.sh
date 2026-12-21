@@ -109,7 +109,9 @@ case "$mode" in
     while read -r name files; do
       # shellcheck disable=SC2086
       mapfile -t flags < <(file_flags $files)
+      # RENDER_ALLOW_PLACEHOLDERS=true (the CI render only): an identity not created yet may still be a zero id. The deploy never sets it.
       if out=$(helm template "$name" "$chart" -n "${NAMESPACE:-ns}" "${flags[@]}" \
+        --set "global.allowPlaceholders=${RENDER_ALLOW_PLACEHOLDERS:-false}" \
         --set global.registry=example.azurecr.io --set-string global.imageTag=0000000 </dev/null 2>&1 >/dev/null); then
         echo "ok: release $name renders ($files)"
       else
