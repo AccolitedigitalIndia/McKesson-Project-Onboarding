@@ -13,7 +13,7 @@ import httpx
 import pytest
 from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 from mckesson_db.constants import UserStatus
-from mckesson_db.models import AuthGroupPermission
+from mckesson_db.models import AuthGroup, AuthGroupPermission
 from sqlalchemy import update
 
 from app.access_repository import AccessRepository
@@ -135,3 +135,114 @@ async def test_an_assignment_waits_for_a_removal_of_the_roles_last_permission(
         await engine.dispose()
 
     assert (await client.get("/user-groups", params={"user_uid": str(staff)})).json()["total"] == 0
+
+
+_EDITORS = {
+    "deactivate_role": lambda repo, group, permission: repo.deactivate_group(group),
+    "remove_mapping": lambda repo, group, permission: repo.remove_group_permission(
+        group, permission
+    ),
+    "replace_mappings": lambda repo, group, permission: repo.set_group_permissions(group, [], None),
+    "deactivate_permission": lambda repo, group, permission: repo.deactivate_permission(permission),
+}
+
+
+@pytest.mark.parametrize("editor", sorted(_EDITORS))
+async def test_an_assignment_and_an_edit_of_the_role_never_deadlock(
+    client: httpx.AsyncClient, database_url: str, editor: str
+) -> None:
+    """Assigning a role while someone edits it ends one way or the other, never as a deadlock.
+
+    The assignment takes locks on the role, its mappings and their permissions; each editor takes
+    some of the same rows. Postgres aborts one side with 40P01 if two transactions wait on each
+    other, and nothing in the service would turn that into an answer. Each round is a fresh role
+    and person, started together on separate sessions, and the only accepted outcomes are "assigned"
+    and "refused: the role grants nothing".
+    """
+    engine = build_engine(make_settings(database_url))
+    factory = build_session_factory(engine)
+    problems: list[BaseException] = []
+
+    async def run_assign(staff: uuid.UUID, group: uuid.UUID) -> None:
+        async with factory() as session:
+            await AccessRepository(session).assign(
+                staff, group, PROVIDER_SOLUTIONS_TENANT_UID, None
+            )
+
+    async def run_edit(group: uuid.UUID, permission: uuid.UUID) -> None:
+        async with factory() as session:
+            await _EDITORS[editor](AccessRepository(session), group, permission)
+
+    try:
+        for round_number in range(20):
+            staff = uuid.UUID(await new_staff(client, f"deadlock{round_number}@mckesson.com"))
+            group, permission = await new_group(client), await new_permission(client)
+            mapped = await client.post(
+                f"/auth-groups/{group['uid']}/permissions",
+                json={"permission_uid": permission["uid"]},
+            )
+            assert mapped.status_code == 201, mapped.text
+            group_uid = uuid.UUID(str(group["uid"]))
+            permission_uid = uuid.UUID(str(permission["uid"]))
+            results = await asyncio.wait_for(
+                asyncio.gather(
+                    run_assign(staff, group_uid),
+                    run_edit(group_uid, permission_uid),
+                    return_exceptions=True,
+                ),
+                timeout=20,
+            )
+            problems += [
+                r
+                for r in results
+                if isinstance(r, BaseException) and not isinstance(r, RoleHasNoPermissionsError)
+            ]
+    finally:
+        await engine.dispose()
+
+    assert not problems, [repr(p) for p in problems]
+
+
+async def test_an_edit_that_changes_the_role_then_its_mapping_does_not_deadlock_an_assignment(
+    client: httpx.AsyncClient, database_url: str
+) -> None:
+    """The order the reviewer described: one transaction updates the role, then its mapping.
+
+    The assignment must take the role's lock before the mapping's. If it took the mapping first it
+    would hold it while waiting for the role, and the editor would hold the role while waiting for
+    the mapping: Postgres aborts one of them with 40P01. With the role first, the assignment waits
+    for the editor to finish and then sees what it left (here: nothing granted, so it refuses).
+    """
+    staff = uuid.UUID(await new_staff(client))
+    group, permission = await new_group(client), await new_permission(client)
+    mapped = await client.post(
+        f"/auth-groups/{group['uid']}/permissions", json={"permission_uid": permission["uid"]}
+    )
+    assert mapped.status_code == 201, mapped.text
+    group_uid = uuid.UUID(str(group["uid"]))
+    engine = build_engine(make_settings(database_url))
+    factory = build_session_factory(engine)
+
+    async def assign() -> None:
+        async with factory() as session:
+            await AccessRepository(session).assign(
+                staff, group_uid, PROVIDER_SOLUTIONS_TENANT_UID, None
+            )
+
+    try:
+        async with factory() as editor:
+            await editor.execute(
+                update(AuthGroup).where(AuthGroup.uid == group_uid).values(is_active=False)
+            )  # the role first, not committed
+            assigning = asyncio.create_task(assign())
+            await asyncio.sleep(1.0)  # the assignment reaches its locks in this window
+            await editor.execute(
+                update(AuthGroupPermission)
+                .where(AuthGroupPermission.group_uid == group_uid)
+                .values(is_active=False)
+            )  # then its mapping
+            await editor.commit()
+            with pytest.raises(RoleHasNoPermissionsError):
+                await asyncio.wait_for(assigning, timeout=10)
+    finally:
+        await engine.dispose()

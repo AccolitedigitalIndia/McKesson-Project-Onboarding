@@ -335,8 +335,12 @@ class AccessRepository:
         customer-contact (external) role is exempt: contacts do not sign in to the staff app, and
         their team roles carry no permission."""
         user_type = await self._session.scalar(select(User.user_type).where(User.uid == user_uid))
+        # The role row is locked FIRST, before anything else is touched. Every transaction that
+        # changes a role and then its mappings takes the role's lock first too, so a wait is always
+        # for a transaction that holds only the role: never a cycle (a lock-order deadlock between
+        # this assignment and such an edit). Keep this the first lock this method takes.
         role_type = await self._session.scalar(
-            select(AuthGroup.role_type).where(AuthGroup.uid == group_uid)
+            select(AuthGroup.role_type).where(AuthGroup.uid == group_uid).with_for_update(read=True)
         )
         if user_type is not None and role_type is not None and user_type != role_type:
             if user_type == UserType.EXTERNAL:
