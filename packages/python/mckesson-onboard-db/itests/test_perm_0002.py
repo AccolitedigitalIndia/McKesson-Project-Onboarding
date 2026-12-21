@@ -8,7 +8,7 @@ import sys
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from testing.helpers import MODULE_ROOT, alembic, column, scalar, sync_url
+from testing.helpers import MODULE_ROOT, alembic, column, revision_before, scalar, sync_url
 
 LEAD = "onboarding.team_lead"
 CODES = {"case.hold", "case.cancel"}
@@ -22,6 +22,7 @@ _MAPPINGS = (
     "JOIN onboard.auth_permission p ON p.uid = gp.permission_uid WHERE p.code = ANY(:codes)"
 )
 _TOTAL = "SELECT count(*) FROM onboard.auth_group_permission"
+_BEFORE = revision_before("PERM_0002")
 
 
 async def test_only_the_team_lead_holds_the_two_codes(engine: AsyncEngine) -> None:
@@ -35,7 +36,7 @@ async def test_running_the_upgrade_twice_changes_nothing(engine: AsyncEngine) ->
     alembic("upgrade", "head")
     async with engine.connect() as c:
         before = await scalar(c, _TOTAL)
-    alembic("downgrade", "WFR_0006")
+    alembic("downgrade", _BEFORE)
     alembic("upgrade", "head")
     async with engine.connect() as c:
         assert await scalar(c, _TOTAL) == before
@@ -47,7 +48,7 @@ async def test_downgrading_removes_only_these_two_mappings(engine: AsyncEngine) 
     async with engine.connect() as c:
         before = await scalar(c, _TOTAL)
     try:
-        alembic("downgrade", "WFR_0006")
+        alembic("downgrade", _BEFORE)
         async with engine.connect() as c:
             assert await scalar(c, _MAPPINGS, codes=sorted(CODES)) == 0
             assert await scalar(c, _TOTAL) == before - 2
@@ -65,7 +66,7 @@ async def test_downgrading_removes_only_these_two_mappings(engine: AsyncEngine) 
 
 
 async def test_the_upgrade_stops_when_the_group_is_missing(engine: AsyncEngine) -> None:
-    alembic("downgrade", "WFR_0006")
+    alembic("downgrade", _BEFORE)
     try:
         async with engine.begin() as c:
             await c.execute(
@@ -84,7 +85,7 @@ async def test_the_upgrade_stops_when_the_group_is_missing(engine: AsyncEngine) 
         assert result.returncode != 0
         assert f"missing or inactive role(s): {LEAD}" in result.stdout + result.stderr
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFR_0006"
+            assert await scalar(c, "SELECT version_num FROM alembic_version") == _BEFORE
     finally:
         async with engine.begin() as c:
             await c.execute(

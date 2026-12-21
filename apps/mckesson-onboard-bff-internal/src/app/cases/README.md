@@ -303,6 +303,15 @@ assign and release answering with the owner) need `CASE_SOURCE=db` on the staff 
 workflow runner in Temporal mode. With the mock source or a local-mode runner they cannot be
 tested end to end.
 
+Permissions: in a deployed database `onboarding.team_lead` holds only `case.hold` and
+`case.cancel` (migration `PERM_0002`). To read the case view or see the Team Lead's dead-letter
+tasks it also needs a `VIEW` code, to answer tasks an `ACT` code, and to resend (replay) a failed
+action a `RETRY` code (the runner's `app/permissions.py`: `queue.view_own`, `queue.view_team`,
+`case.view_cross_team`; `document.review`, `signoff.business_unit`, `task.reassign`,
+`validation.override`; `task.reassign`, `validation.override`). `PERM_0002` does NOT grant them:
+that is pending a product decision (an administrator can map them on the Permissions page
+meanwhile).
+
 ## Plugging in real data
 
 1. Write a class with the methods of `CaseSource` (`source.py`). It returns the plain records of
