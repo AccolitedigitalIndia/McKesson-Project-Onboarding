@@ -66,6 +66,7 @@ export function ActionRegisterTab({
             ) : null}
             <DataTable
               highlight
+              flex={{ 2: "w-1/4", 3: "w-1/3" }}
               head={["Step", "Type", "Action", "Description", "Goes to", "Progress", "Created", ""]}
               rows={queued.map((a) => ({
                 key: a.action_id,
@@ -73,20 +74,15 @@ export function ActionRegisterTab({
                 cells: [
                   a.step ?? "",
                   a.action_type,
-                  <span key="what">
-                    <span
-                      className="inline-block max-w-sm truncate align-bottom text-xs"
-                      title={a.what ?? ""}
-                    >
+                  <span key="what" className="flex items-center">
+                    <span className="min-w-0 truncate text-xs" title={a.what ?? ""}>
                       {a.what ?? ""}
-                    </span>{" "}
-                    <MockTag why={a.mock} />
+                    </span>
+                    <span className="shrink-0">
+                      <MockTag why={a.mock} />
+                    </span>
                   </span>,
-                  <span
-                    key="description"
-                    title={a.description}
-                    className="block max-w-md truncate text-xs"
-                  >
+                  <span key="description" title={a.description} className="block truncate text-xs">
                     {a.description}
                   </span>,
                   a.goes_to ?? "",

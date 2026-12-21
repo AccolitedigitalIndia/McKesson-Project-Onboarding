@@ -94,6 +94,7 @@ export function OutboxTab({ selectedId }: { selectedId: string }) {
       {selectedId && outbox.data ? (
         <DataTable
           highlight
+          flex={{ 3: "w-1/3" }}
           head={["Queued", "Step", "Type", "Action", "Goes to", "Status", "Error", "Sent", ""]}
           rows={outbox.data.map((a) => ({
             key: a.action_id,
@@ -104,14 +105,11 @@ export function OutboxTab({ selectedId }: { selectedId: string }) {
               </span>,
               a.step ?? "",
               a.action_type,
-              <span key="w">
-                <span
-                  className="inline-block max-w-sm truncate align-bottom text-xs"
-                  title={a.what ?? ""}
-                >
+              <span key="w" className="flex items-center">
+                <span className="min-w-0 truncate text-xs" title={a.what ?? ""}>
                   {a.what ?? ""}
-                </span>{" "}
-                {a.mock ? <Tag title={a.mock}>mock</Tag> : null}
+                </span>
+                <span className="shrink-0">{a.mock ? <Tag title={a.mock}>mock</Tag> : null}</span>
               </span>,
               a.goes_to ?? "",
               a.status,

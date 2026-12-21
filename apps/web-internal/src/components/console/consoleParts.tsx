@@ -82,21 +82,24 @@ export function DataTable({
   head,
   rows,
   highlight,
+  flex,
 }: {
   head: ReactNode[];
   rows: { key: string; cells: ReactNode[]; mock?: boolean }[];
   highlight?: boolean;
+  flex?: Record<number, string>;
 }) {
   return (
-    // always-visible scroll bars: sideways for a wide row, and down with the header kept in view
-    <div className="max-h-[70vh] overflow-y-auto overflow-x-scroll">
+    // no scroll bar unless a row is wider than the page; ``flex`` columns (index to width class)
+    // take the free width and cut their text with "..." instead of widening the table
+    <div className="overflow-x-auto">
       <table className="w-full border-collapse text-left text-sm">
         <thead>
           <tr>
             {head.map((cell, index) => (
               <th
                 key={columnKey(cell, index)}
-                className="border-slate-20 sticky top-0 border-b bg-white px-2 py-1 font-semibold"
+                className="border-slate-20 border-b px-2 py-1 font-semibold"
               >
                 {cell}
               </th>
@@ -109,7 +112,10 @@ export function DataTable({
               {row.cells.map((cell, index) => (
                 <td
                   key={columnKey(head[index], index)}
-                  className="border-slate-10 border-b px-2 py-1 align-top"
+                  className={
+                    "border-slate-10 border-b px-2 py-1 align-top" +
+                    (flex?.[index] ? ` max-w-0 ${flex[index]}` : "")
+                  }
                 >
                   {cell}
                 </td>
