@@ -6,7 +6,8 @@ layer. An event is accepted in one transaction:
 1. its definition is found by ``event_type`` (config.event_definition), or it is refused;
 2. its ``status`` is checked against the definition: required and allowed if the definition has
    statuses, refused if it has none;
-3. the event goes into the inbox once (the dedupe key), as the whole envelope;
+3. a timer that was cancelled (its step finished or restarted) is answered and not stored;
+   otherwise the event goes into the inbox once (the dedupe key), as the whole envelope;
 4. the **prerequisite actions** of the event type run, in order (``prerequisites.py``, built by the
    ``ActionFactory`` of ``actions/``): create the
    tenant, the onboarding and the contact's user, record values or a decision, add an external ref.
@@ -32,7 +33,7 @@ from typing import Any
 from mckesson_logging import get_logger
 
 from app.errors import ApiError
-from app.repository.intake import Definition, IntakeRepository
+from app.repository.intake import CallerKind, Definition, IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.prerequisites import run_prerequisites
 from app.schemas import EventIn
@@ -42,11 +43,12 @@ log = get_logger(__name__)
 
 @dataclass(frozen=True)
 class Accepted:
-    inbox_uid: uuid.UUID
+    inbox_uid: uuid.UUID | None
     duplicate: bool
     onboarding_case_uid: uuid.UUID | None
     started: bool = False
     tenant_uid: uuid.UUID | None = None
+    ignored: bool = False  # a cancelled timer: answered, not stored
 
 
 def _check_status(definition: Definition, status: str | None) -> None:
@@ -72,6 +74,7 @@ async def accept_event(
     *,
     commit: bool = True,
     description: str | None = None,
+    caller_kind: CallerKind,
 ) -> Accepted:
     began = time.monotonic()
     definition = await repo.definition(event.event_type)
@@ -83,6 +86,14 @@ async def accept_event(
     except ApiError as exc:
         log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
         raise
+
+    # A timer always names its onboarding. An event that does not (an outside system's, by its
+    # own key) is never taken for a cancelled timer, and neither is one of another onboarding.
+    if event.subject.onboarding_id is not None and await repo.is_cancelled_timer(
+        event.dedupe_key, event.event_type, event.subject.onboarding_id
+    ):
+        log.info("event_ignored", reason="timer_cancelled", event_type=event.event_type)
+        return Accepted(None, True, None, ignored=True)
 
     inbox_uid = await repo.insert_inbox(
         definition,
@@ -103,17 +114,22 @@ async def accept_event(
         return Accepted(existing, True, known_case, False, known_tenant)
 
     try:
-        ctx = await run_prerequisites(repo, definition, event, factory)
+        ctx = await run_prerequisites(repo, definition, event, factory, caller_kind=caller_kind)
     except ApiError as exc:
         log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
         raise
     if ctx.case is not None:
         await repo.attach_case(inbox_uid, ctx.case)
+    scheduled_delivered = await repo.mark_scheduled_delivered(
+        event.dedupe_key, ctx.case_uid, event.event_type
+    )
     await repo.notify(inbox_uid)
     if commit:
         await repo.session.commit()  # a caller that passes commit=False saves it with its own work
 
     if ctx.created:
+        # tenant_created / user_created say what THIS try made in the user-service. A retry of an
+        # event whose earlier try failed after those calls reports False: they were made by then.
         log.info(
             "onboarding_started",
             onboarding_case_uid=str(ctx.case_uid),
@@ -134,6 +150,7 @@ async def accept_event(
         identifiers_recorded=ctx.identifiers_recorded,
         accounts_created=ctx.accounts_created,
         unresolved=ctx.case_uid is None,
+        scheduled_delivered=scheduled_delivered,
         duration_ms=round((time.monotonic() - began) * 1000, 2),
     )
     return Accepted(inbox_uid, False, ctx.case_uid, ctx.created, ctx.tenant_uid)

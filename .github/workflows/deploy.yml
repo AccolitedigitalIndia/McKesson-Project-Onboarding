@@ -2,7 +2,8 @@
 # cluster. One workflow for every environment: the environment's settings are in
 # infra/devops/environments/<environment>.conf, so a new environment is a new file, not a new pipeline.
 #   1. prepare  read the environment's settings, work out the image tag and which images this environment runs
-#   2. build    those images, in parallel, tagged with the short commit SHA
+#   2. build    every image in infra/devops/environments/images.json, in parallel, tagged with the short commit SHA
+#               (all of them, whether or not this environment runs them: switching a service on is a values change)
 #   3. deploy   db-migrate Job, Helm release "onboarding", the extra releases, then Temporal's database and server (when the
 #               environment has Temporal), a Temporal check, optional seed-customers Job, smoke test
 #
@@ -33,12 +34,23 @@ on:
       seed_customers:
         type: boolean
         default: false
+      rollback_on_failure:
+        description: "When the deploy or its post-deploy check fails, helm rollback every release to the revision it had before this run."
+        type: boolean
+        default: false
+    outputs:
+      tag:
+        description: "The image tag this run deployed (empty when the run deployed nothing)."
+        value: ${{ jobs.deploy.outputs.tag }}
+      rolled_back:
+        description: "true when the releases were rolled back after a failure, failed when the rollback itself failed, empty otherwise."
+        value: ${{ jobs.deploy.outputs.rolled_back }}
   workflow_dispatch:
     inputs:
       environment:
-        description: "Environment to deploy to."
+        description: "Environment to deploy to. Only dev can be run by hand: QA deploys only from a merged pull request into qa-release (qa-pipeline.yml)."
         type: choice
-        options: [dev, qa]
+        options: [dev]
         required: true
       image_tag:
         description: "Deploy this existing tag (commit SHA; only its first 7 characters are used) without building, with this commit's chart and values. Empty = build this commit."
@@ -50,6 +62,10 @@ on:
         default: true
       seed_customers:
         description: "Run the seed-customers Job after the deploy (upserts the fixture customers)."
+        type: boolean
+        default: false
+      rollback_on_failure:
+        description: "When the deploy or its post-deploy check fails, helm rollback every release to the revision it had before this run (database migrations are not undone)."
         type: boolean
         default: false
 
@@ -70,7 +86,7 @@ jobs:
       tag: ${{ steps.prepare.outputs.tag }}
       build: ${{ steps.prepare.outputs.build }}
       images: ${{ steps.prepare.outputs.images }}
-      image_names: ${{ steps.prepare.outputs.image_names }}
+      image_names: ${{ steps.prepare.outputs.image_names }} # the images this environment runs (checked, summarised)
       registry_name: ${{ steps.prepare.outputs.registry_name }}
       resource_group: ${{ steps.prepare.outputs.resource_group }}
       cluster: ${{ steps.prepare.outputs.cluster }}
@@ -122,6 +138,17 @@ jobs:
             done
           fi
 
+          # A values file that still waits for a workload identity's client ID (the marker "CLIENT_ID of id-..." beside a
+          # placeholder; the ID exists only after Terraform created the identity) must not be deployed: stop before anything changes.
+          for spec in ${EXTRA_RELEASES:-}; do
+            for f in $(tr ',' '\n' <<<"${spec#*=}"); do
+              if grep -q "CLIENT_ID of id-" "infra/devops/values/$f"; then
+                echo "::error::${spec%%=*}: infra/devops/values/$f still has a CLIENT_ID placeholder: apply Terraform for this environment and put the identity's client ID there (docs: workflow-runner-environments.md, \"Doing it in QA\")."
+                exit 1
+              fi
+            done
+          done
+
           # The Azure identity trusts ALLOWED_REF only; fail here with a clear message instead of at the sign-in.
           if [ "$GITHUB_REF" != "$ALLOWED_REF" ]; then
             echo "::error::$ENVIRONMENT deploys run from $ALLOWED_REF only (this run is on $GITHUB_REF)."
@@ -139,19 +166,22 @@ jobs:
             tag=${GITHUB_SHA::7} build=true
           fi
 
-          # Every environment runs web-customer, bff-customer and db-migrate; a service only where one of the
-          # environment's releases enables it (the main release's values file, and the files of EXTRA_RELEASES in the
-          # .conf). web-internal is not under "services:" (it is a static site, webInternal), so it counts as one when
+          # Build: every image in images.json, on every run. A new service is added there once; whether an
+          # environment runs it is decided by its Helm values alone.
+          images=$(jq -c . infra/devops/environments/images.json)
+          # Run: web-customer, bff-customer and db-migrate everywhere; a service only where one of the environment's
+          # releases enables it (the main release's values file, and the files of EXTRA_RELEASES in the .conf).
+          # web-internal is not under "services:" (it is a static site, webInternal), so it counts as one when
           # webInternal.enabled is true. infra/devops/scripts/releases.sh does the layering the way Helm does.
+          # Only these are checked to exist for the tag: an older tag (image_tag) may predate a newer image.
           services=$(bash infra/devops/scripts/releases.sh "$ENVIRONMENT" services)
-          images=$(jq -c --argjson svc "$services" \
-            '[.[] | select((.service // null) == null or (.service as $s | $svc | any(. == $s)))]' \
-            infra/devops/environments/images.json)
+          deployed=$(jq -c --argjson svc "$services" \
+            '[.[] | select((.service // null) == null or (.service as $s | $svc | any(. == $s)))]' <<<"$images")
           {
             echo "tag=$tag"
             echo "build=$build"
             echo "images=$images"
-            echo "image_names=$(jq -r 'map(.image) | join(" ")' <<<"$images")"
+            echo "image_names=$(jq -r 'map(.image) | join(" ")' <<<"$deployed")"
             echo "registry_name=$REGISTRY_NAME"
             echo "resource_group=$RESOURCE_GROUP"
             echo "cluster=$CLUSTER"
@@ -160,7 +190,10 @@ jobs:
             echo "smoke_insecure=$SMOKE_INSECURE"
           } >> "$GITHUB_OUTPUT"
           echo "### $ENVIRONMENT: \`$tag\` (build: $build)" >> "$GITHUB_STEP_SUMMARY"
-          echo "Images: $(jq -r 'map(.image) | join(", ")' <<<"$images")" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$build" = true ]; then
+            echo "Built: $(jq -r 'map(.image) | join(", ")' <<<"$images")" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "Deployed: $(jq -r 'map(.image) | join(", ")' <<<"$deployed")" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     name: build ${{ matrix.image }}
@@ -173,6 +206,7 @@ jobs:
     env:
       REGISTRY_NAME: ${{ needs.prepare.outputs.registry_name }}
       VALUES_FILE: ${{ needs.prepare.outputs.values_file }}
+      DEPLOYED: ${{ needs.prepare.outputs.image_names }}
     strategy:
       fail-fast: true
       matrix:
@@ -189,12 +223,22 @@ jobs:
           # web-internal bakes in the CUSTOMER app's URL (the host of this values file's single-host ingress); the
           # build fails without it. Its API calls go to the same origin, through the staff ingress.
           if [ "${{ matrix.image }}" = web-internal ]; then
-            host=$(yq -e '.ingress.singleHost' "$VALUES_FILE")
-            customer_url="https://$host"
+            host=$(yq -r '.ingress.singleHost // ""' "$VALUES_FILE")
+            customer_url=${host:+https://$host}
             # web-internal refuses to start when this URL is its own origin (/login would redirect to itself). When
             # the customer app is parked and the staff app has the host, the file names where the customer app will be.
             if [ "$(yq -r '.ingress.customerRoutes' "$VALUES_FILE")" = false ]; then
-              customer_url=$(yq -e '.webInternal.customerAppUrl' "$VALUES_FILE")
+              customer_url=$(yq -r '.webInternal.customerAppUrl // ""' "$VALUES_FILE")
+            fi
+            if [ -z "$customer_url" ]; then
+              # Every image is built, including where the staff app does not run; there a placeholder will do (the
+              # same one ci.yml uses). Where it runs, the customer URL is required.
+              if [[ " $DEPLOYED " == *" web-internal "* ]]; then
+                echo "::error::web-internal runs here but $VALUES_FILE gives no customer URL (ingress.singleHost, or webInternal.customerAppUrl when ingress.customerRoutes is false)"
+                exit 1
+              fi
+              echo "::notice::web-internal does not run in this environment: built with a placeholder customer URL."
+              customer_url=https://customer.example.test
             fi
             # Design documents at /docs/ without sign-in: dev and QA only. Anything else (production) fails the build.
             docs=$(yq -r '.webInternal.designDocs // false' "$VALUES_FILE")
@@ -202,10 +246,16 @@ jobs:
               echo "webInternal.designDocs is true in $VALUES_FILE: design documents are allowed in dev and QA only" >&2
               exit 1
             fi
+            # The Test console menu entry: dev and QA only (the console API is switched off elsewhere).
+            wf_console=false
+            if [ "${{ needs.prepare.outputs.suffix }}" = DEV ] || [ "${{ needs.prepare.outputs.suffix }}" = QA ]; then
+              wf_console=true
+            fi
             {
               echo "args<<EOF"
               echo "APP=web-internal"
               echo "VITE_CUSTOMER_APP_URL=$customer_url"
+              echo "VITE_WF_CONSOLE=$wf_console"
               echo "INCLUDE_DESIGN_DOCS=$docs"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
@@ -276,6 +326,9 @@ jobs:
       always() && needs.prepare.result == 'success' && needs.prepare.outputs.enabled == 'true' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.current.outputs.deploy == 'true' && needs.prepare.outputs.tag || '' }}
+      rolled_back: ${{ steps.rollback.outputs.rolled_back }}
     permissions:
       contents: read
       id-token: write
@@ -294,6 +347,7 @@ jobs:
       VALUES_FILE: ${{ needs.prepare.outputs.values_file }}
       IMAGES: ${{ needs.prepare.outputs.image_names }}
       SMOKE_INSECURE: ${{ needs.prepare.outputs.smoke_insecure }}
+      SNAPSHOT_FILE: /tmp/releases-before.txt # what `releases.sh snapshot` records and `rollback` goes back to
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -350,6 +404,11 @@ jobs:
           kubelogin convert-kubeconfig -l azurecli
           kubectl -n "$NAMESPACE" get deployments
 
+      # The revision of every release before this run changes anything: what the rollback (below) goes back to.
+      - name: Remember the installed releases
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" snapshot
+
       # Every release of the environment must render before anything changes: a values file that does not render
       # would otherwise fail after the main release (and its migration) had already gone out.
       - name: Every release renders
@@ -383,6 +442,15 @@ jobs:
             echo "done=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # The synced Kubernetes secrets (<service>-env) never get a new key or a changed value after their first mount: the
+      # Secrets Store CSI driver does not update one that exists (rotation is off) and the old pod of the rolling update
+      # keeps it alive (the workflow runner crash-looped on a missing USER_SERVICE_TOKEN; user-service kept an old token
+      # list). Every deploy rolls every pod, so delete the synced secrets the releases use before the Helm releases: the
+      # new pods create them again from Key Vault, complete and current. Running pods keep the environment they loaded.
+      - name: Synced secrets with every key
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" refresh-synced-secrets
+
       # No --atomic: with one replica the old pod keeps serving until the new one is ready, and a failed release
       # stays in place to be inspected (the failure step below prints its state). Roll back with helm rollback.
       - name: Helm release
@@ -393,8 +461,9 @@ jobs:
             --set global.registry="$REGISTRY" --set-string global.imageTag="$TAG" \
             --wait --timeout 10m
 
-      # The environment's other releases (EXTRA_RELEASES in its .conf: the staff app, the worker), at the same tag, one
-      # after the other. After the main release on purpose: a failure here leaves the customer app already updated.
+      # The environment's other releases (EXTRA_RELEASES in its .conf: the staff app, the worker, the configurator-service,
+      # the rule services), at the same tag, all at once (releases.sh deploy-extra starts them in parallel; there is no order
+      # between them). After the main release on purpose: a failure here leaves the customer app already updated.
       - name: Helm releases (extra)
         if: steps.current.outputs.deploy == 'true'
         run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" deploy-extra
@@ -451,6 +520,28 @@ jobs:
           fi
           echo "$ENVIRONMENT answers on https://$host/ with $TAG"
 
+      # The extra releases pass helm --wait on pod readiness only (/ready is a database check), so a green run says
+      # little about them. Where the deployments exist (dev today; QA and prod have none of them), wait for the rollout
+      # of the configurator-service and the workflow-runner. This does NOT prove the caller entries in
+      # <env>-user-service-tokens exist: until they do, calls that need a user answer 503 identity_unavailable.
+      - name: Rollout check (configurator-service, workflow-runner)
+        if: steps.current.outputs.deploy == 'true'
+        run: |
+          for d in configurator-service workflow-runner; do
+            if kubectl -n "$NAMESPACE" get deploy "$d" >/dev/null 2>&1; then
+              kubectl -n "$NAMESPACE" rollout status "deploy/$d" --timeout=300s
+            else
+              echo "::notice::deploy/$d does not exist in $NAMESPACE: not checked"
+            fi
+          done
+
+      # What a green pipeline does not prove (the post-deploy-check skill, automated): every deployment rolled out, no pod
+      # crash-looping, every synced secret has every key, no service-to-service refusal in the logs, a skipped workflow
+      # release reported. Read-only; a failure here fails the run (and rolls back, where rollback_on_failure is set).
+      - name: Post-deploy check
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" post-check
+
       - name: Cluster state (on failure)
         if: failure()
         run: |
@@ -458,6 +549,17 @@ jobs:
           helm -n "$NAMESPACE" history "$RELEASE" --max 5 || true
           kubectl -n "$NAMESPACE" get pods -o wide || true
           kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp | tail -40 || true
+
+      # After the state above is printed. Puts every release back to the revision it had before this run (images and chart
+      # only: the database migrations of this run stay applied, so a migration must stay compatible with the previous
+      # release). The run stays failed. rolled_back: true, or failed if the rollback itself failed.
+      - name: Roll back to the previous releases
+        id: rollback
+        if: failure() && steps.current.outputs.deploy == 'true' && inputs.rollback_on_failure
+        run: |
+          echo "rolled_back=failed" >> "$GITHUB_OUTPUT"
+          bash infra/devops/scripts/releases.sh "$ENVIRONMENT" rollback
+          echo "rolled_back=true" >> "$GITHUB_OUTPUT"
 
       - name: Run summary
         if: always()

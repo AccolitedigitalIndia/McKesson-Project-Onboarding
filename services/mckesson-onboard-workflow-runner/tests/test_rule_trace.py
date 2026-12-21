@@ -10,9 +10,9 @@ import pytest
 from workflow_engine.rules import NoRules
 from workflow_engine.state.models import OnboardingState
 
+from app.console.service import rule_trace
 from app.rules.engine import EngineRules
 from app.rules.mock import MockRules
-from app.testui.service import rule_trace
 
 CASE = uuid.uuid4()
 SNAPSHOT: dict[str, Any] = {
@@ -105,8 +105,8 @@ async def test_without_the_engine_the_trace_only_says_so(evaluator: object, mode
 async def test_the_simulator_says_which_statement_asked_for_each_document(
     rules: EngineRules,
 ) -> None:
-    from app.testui.schemas import RuleSimulationIn
-    from app.testui.service import simulate_rules
+    from app.console.schemas import RuleSimulationIn
+    from app.console.service import simulate_rules
 
     case = OnboardingState(attributes={"customer_type": "gpo"}, values={"number_of_owners": 1})
     body = RuleSimulationIn(customer_type="independent_pharmacy", values={"license_state": "Texas"})
@@ -121,8 +121,8 @@ async def test_the_simulator_says_which_statement_asked_for_each_document(
 async def test_a_blank_value_clears_the_fact_and_the_case_is_unchanged(
     rules: EngineRules,
 ) -> None:
-    from app.testui.schemas import RuleSimulationIn
-    from app.testui.service import simulate_rules
+    from app.console.schemas import RuleSimulationIn
+    from app.console.service import simulate_rules
 
     case = OnboardingState(
         attributes={"customer_type": "gpo"}, values={"license_state": "Ohio", "number_of_owners": 2}
@@ -138,9 +138,9 @@ async def test_a_blank_value_clears_the_fact_and_the_case_is_unchanged(
 
 
 async def test_the_simulator_needs_the_engine() -> None:
+    from app.console.schemas import RuleSimulationIn
+    from app.console.service import simulate_rules
     from app.errors import ApiError
-    from app.testui.schemas import RuleSimulationIn
-    from app.testui.service import simulate_rules
 
     with pytest.raises(ApiError):
         await simulate_rules(_Repo(OnboardingState()), CASE, MockRules(), RuleSimulationIn())  # type: ignore[arg-type]

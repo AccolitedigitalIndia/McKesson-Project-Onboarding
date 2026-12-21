@@ -1,15 +1,20 @@
-"""The workflow runner page (a dev and demo tool), served through the staff BFF.
+"""The Workflow Test Console's proxy (a dev and demo tool), served through the staff BFF.
 
-``GET /wf-runner`` loads the worker's own runner page (``services/mckesson-onboard-workflow-runner``
-test UI) and ``/wf-runner/api/**`` carries the calls the page makes to the worker. The page needs no
-token and no tenant header: this service adds both (the person's tenants, read from the database),
-and whatever the browser sends for them is dropped.
+``/wfr/**`` carries the calls the console (web-internal, ``/internal/admin/console``)
+makes to the workflow runner. The browser sends no token and no tenant header: this service adds
+both (the person's tenants, read from the database), and whatever the browser sends for them is
+dropped.
 
 Off unless ``WF_RUNNER_UI=true`` (the routes do not exist otherwise: 404), and only for staff who
-may manage roles or hold the ``wf_runner`` role (dev and QA only), because the page can raise any
-event and move an onboarding's clock. It cannot edit the workflow definition: the worker's
-``/configurator`` routes need ``configurator.access``. The worker must run with
-``WORKER_TEST_UI=true`` too, else it answers 404.
+may manage roles or hold the ``wf_runner`` role (dev and QA only), because the console can raise any
+event and move an onboarding's clock. The worker must run with ``WORKER_CONSOLE_API=true`` too, else
+it answers 404.
+
+``/wfr/configurator/**`` (the Configurator tab) is not the worker's: it goes to the
+configurator-service, which asks the user-service for ``configurator.access`` on every call; this
+proxy needs that permission too (on top of the gate above) and answers 403 without it. All the
+other paths go to the worker. Each first segment is served with its own methods only
+(``_ALLOWED``): any other method is a 405.
 """
 
 from __future__ import annotations
@@ -18,47 +23,56 @@ import os
 import re
 
 from app.deps import Staff
-from app.routes.workflow import Client, _call
+from app.routes.workflow import CONFIGURATOR_PERMISSION, Client, _call
 from authz_core import requires_any
 from fastapi import APIRouter, HTTPException, Request, Response
+from mckesson_logging import AccessDenied
 
 # The administrator, or a person with the wf_runner role. The role and its permission are created by
 # WFRUNNER_0001 in dev and QA only and exist in no other environment.
 RUNNER_PERMISSIONS = ("roles.manage", "wf_runner.access")
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
-# The first segments of the worker routes the page uses: nothing else is reachable from here.
-_ALLOWED = {
-    "tasks",
-    "events",
-    "outbox",
-    "documents",
-    "configurator",
-    "test-ui",
-    "onboardings",  # handoff readiness: GET /onboardings/{id}/milestones
-    "staff",  # who holds a role, for the task owner picker: GET /staff?role=
+_READ = frozenset({"GET"})
+_READ_OR_ACT = frozenset({"GET", "POST"})
+_ALL = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+# The first segments of the routes the console uses, and the methods each one is served with
+# (what the worker and the configurator-service really offer): nothing else is reachable from here,
+# so a method a segment does not serve is refused here with a 405, not left to the callee.
+_ALLOWED: dict[str, frozenset[str]] = {
+    "tasks": _READ_OR_ACT,  # GET /tasks, POST /tasks/{id}/approve
+    "events": frozenset({"POST"}),
+    "outbox": _READ_OR_ACT,  # GET /outbox, POST /outbox/{id}/retry
+    "documents": frozenset({"POST"}),  # POST /documents/upload
+    "configurator": _ALL,  # the configurator-service's own routes
+    # TODO: route /cases via mckesson-onboard-case-service once it is ready (PR 106 introduces that
+    # service); today WFR owns the cases.
+    "cases": _READ_OR_ACT,  # GET /cases, /cases/{id}; POST /cases/{id}/trash, /restore, /move-time
+    "start-options": _READ,
+    "salesforce-id": _READ,
+    "customer-name": _READ,
+    "tenant-code": _READ,
+    "inbox": _READ,
+    "onboardings": _READ,  # handoff readiness: GET /onboardings/{id}/milestones
+    "staff": _READ,  # who holds a role, for the task owner picker: GET /staff?role=
 }
-_BASE = "/wf-runner/api"
-_INJECT = f'<script>window.WF_API_BASE = "{_BASE}";</script>'
+# Below `cases` only these second-level routes exist: GET /cases, GET /cases/{id}, and POST on
+# /cases/{id}/trash, /restore and /move-time. Anything else under `cases` stops here.
+_CASE_ACTIONS = frozenset({"trash", "restore", "move-time"})
+_BASE = "/wfr"
 
 router = APIRouter(tags=["wf-runner"], include_in_schema=False)
 
 
+def _case_route_exists(method: str, segments: list[str]) -> bool:
+    if len(segments) == 1:
+        return method == "GET"  # the list
+    if len(segments) == 2:
+        return method == "GET"  # one case
+    return len(segments) == 3 and method == "POST" and segments[2] in _CASE_ACTIONS
+
+
 def enabled() -> bool:
     return (os.getenv("WF_RUNNER_UI") or "").strip().lower() == "true"
-
-
-@router.get("/wf-runner")
-@requires_any(*RUNNER_PERMISSIONS)
-async def page(staff: Staff, client: Client) -> Response:
-    upstream = await _call(client, staff, "GET", "/wf-runner", route="wf_runner.page")
-    if upstream.status_code != 200:
-        return upstream
-    html = upstream.body.decode().replace("</head>", f"{_INJECT}</head>", 1)
-    return Response(
-        content=html,
-        media_type="text/html; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
-    )
 
 
 @router.api_route(_BASE + "/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
@@ -67,13 +81,29 @@ async def api(path: str, request: Request, staff: Staff, client: Client) -> Resp
     segments = path.split("/")
     if not all(_SEGMENT.fullmatch(s) for s in segments) or segments[0] not in _ALLOWED:
         raise HTTPException(status_code=404, detail="Not found")
+    allowed = _ALLOWED[segments[0]]
+    if request.method not in allowed:
+        raise HTTPException(
+            status_code=405,
+            detail="Method not allowed",
+            headers={"Allow": ", ".join(sorted(allowed))},
+        )
+    if segments[0] == "cases" and not _case_route_exists(request.method, segments):
+        raise HTTPException(status_code=404, detail="Not found")
+    configurator = segments[0] == "configurator"
+    if configurator and not staff.has(CONFIGURATOR_PERMISSION):
+        # The configurator-service asks for it again; checking it here as well means the gate this
+        # route declares is not the only word, and a refusal does not need a round trip.
+        raise AccessDenied("missing_permission", reason="missing_permission")
     return await _call(
         client,
         staff,
         request.method,
         f"/{path}",
         route="wf_runner.api",
-        params=dict(request.query_params),
+        params=request.query_params.multi_items(),
         content=await request.body(),
         content_type=request.headers.get("content-type"),
+        if_none_match=request.headers.get("if-none-match") if configurator else None,
+        configurator=configurator,
     )

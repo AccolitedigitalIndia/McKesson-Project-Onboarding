@@ -48,6 +48,7 @@ WRITTEN = {
     EventActionType.ADD_EXTERNAL_REF,
     EventActionType.RESTART_STEP,
     EventActionType.ASSIGN_OWNER,
+    EventActionType.COMPLETE_TASKS,
 }
 PLANNED = set(EventActionType) - WRITTEN
 
@@ -93,6 +94,7 @@ _VALID: dict[EventActionType, dict[str, Any]] = {
     EventActionType.RECORD_VALUE_CHECK: {},
     EventActionType.CREATE_ACCOUNT: {},
     EventActionType.ADD_EXTERNAL_REF: {"system": "docusign"},
+    EventActionType.COMPLETE_TASKS: {"step": "S09", "title": "Sign"},
 }
 
 
@@ -244,7 +246,7 @@ async def run(
     rows: list[ConfiguredAction], factory: ActionFactory, existing: CaseRef | None = None
 ) -> Context:
     repo = cast(IntakeRepository, FakeRepo(rows, existing))
-    return await run_prerequisites(repo, DEFINITION, event(), factory)
+    return await run_prerequisites(repo, DEFINITION, event(), factory, caller_kind="system")
 
 
 class Order(ActionExecutor):

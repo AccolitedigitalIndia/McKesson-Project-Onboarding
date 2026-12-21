@@ -1,4 +1,4 @@
-"""Named settings of a workflow, from ``config.config_parameter``.
+"""Named settings of a workflow, from the configurator-service (``config_parameter``).
 
 A parameter belongs to a scope (foundation, provider, scs). An onboarding runs a workflow, a
 workflow has a scope, so the parameter of the onboarding's own scope wins and the foundation one is
@@ -13,28 +13,42 @@ from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config_client import ConfigUnavailable
+from app.config_client import current as current_catalog
+
 log = get_logger(__name__)
 
 
-async def whole_number(session: AsyncSession, key: str, case_uid: uuid.UUID, default: int) -> int:
+async def whole_number(
+    session: AsyncSession,
+    key: str,
+    case_uid: uuid.UUID,
+    default: int,
+    *,
+    default_when_unavailable: bool = False,
+) -> int:
     """A parameter that is a whole number of at least 1, for this onboarding.
 
     ``default`` is used if there is no such parameter or its value is not usable (a warning names
-    the key, never the value): a bad setting must not stop the controller.
+    the key, never the value): a bad setting must not stop the controller. With
+    ``default_when_unavailable`` it is also used when the configurator-service cannot answer (a
+    warning is logged): for the code that RECORDS a failure, which must not itself fail because
+    the service that made the work fail is down. Everywhere else the outage is raised.
     """
-    found = (
+    version = (
         await session.execute(
-            text(
-                "SELECT p.value_text FROM runtime.onboarding_case c "
-                "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
-                "JOIN config.workflow w ON w.uid = v.workflow_uid "
-                "JOIN config.config_parameter p ON p.param_key = :k "
-                "AND p.config_scope IN (w.config_scope, 'foundation') "
-                "WHERE c.uid = :c ORDER BY (p.config_scope = 'foundation') LIMIT 1"
-            ),
-            {"k": key, "c": case_uid},
+            text("SELECT workflow_version_uid FROM runtime.onboarding_case WHERE uid = :c"),
+            {"c": case_uid},
         )
     ).scalar_one_or_none()
+    # the configurator-service applies the scope rule: the version's own scope, else foundation
+    try:
+        found = await current_catalog().parameter(key, version)
+    except ConfigUnavailable:
+        if not default_when_unavailable:
+            raise
+        log.warning("config_parameter_unavailable", param_key=key, used_default=default)
+        return default
     if found is None:
         return default
     try:

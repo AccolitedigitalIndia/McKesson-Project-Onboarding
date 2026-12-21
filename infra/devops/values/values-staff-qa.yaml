@@ -1,0 +1,92 @@
+# Staff app (bff-internal + web-internal) on QA, aks-mckesson-onboarding-qa, namespace bounteous-mack-onboard-qa.
+# An OVERLAY, as values-staff-dev.yaml is in dev: layer it after values-customer-okta-qa.yaml, which supplies
+# global.environment, keyVault.* and the customer services. Non-secret values only.
+#
+# Its own release, onboarding-staff, deployed by the QA pipeline run (EXTRA_RELEASES in environments/qa.conf):
+#
+#   helm upgrade --install onboarding-staff infra/devops/charts/onboarding -n bounteous-mack-onboard-qa \
+#     -f infra/devops/values/values-customer-okta-qa.yaml \
+#     -f infra/devops/values/values-staff-qa.yaml \
+#     -f infra/devops/values/values-customer-parts-off.yaml \
+#     --set global.registry=acrmckessononboardingqa.azurecr.io --set-string global.imageTag=<short SHA>
+#
+# values-customer-parts-off.yaml switches off what the `onboarding` release owns, so a failure here (a missing secret
+# leaves the bff-internal pod in ContainerCreating and `helm upgrade --wait` fails) cannot hold up the customer app.
+# History: first deployed by hand on 2026-12-18 inside the `onboarding` release (revision 20). The first pipeline run
+# with this file moves it: the `onboarding` upgrade removes the staff objects, then onboarding-staff creates them
+# again, so the staff app is down for as long as its new pods take to start.
+#
+# Needs: id-bff-internal-qa (Terraform, infra/terraform/envs/qa/workloads.tfvars), federated to ServiceAccount
+# bff-internal in this namespace, with "Key Vault Secrets User" on kv-mckesson-onboard-qa; the qa-staff-* secrets.
+#
+# Shape (same as dev): ONE hostname for the staff web app and its API, so the session cookie is same-origin. The
+# staff app has mck.staging-bounteous.com (certificate onboarding-tls); the customer app has
+# mck-customer.staging-bounteous.com (values-customer-okta-qa.yaml). The host appears in several places and they
+# must all match: internalIngress.host, the TLS certificate, WEB_ORIGIN / OKTA_REDIRECT_URI / STAFF_PENDING_URL
+# below, STAFF_APP_URL / STAFF_SIGNIN_URL / webCustomer.staffAppUrl in values-customer-okta-qa.yaml, and Okta.
+# The web-internal image bakes in the CUSTOMER app's URL, not this one (deploy.yml reads it from
+# values-customer-okta-qa.yaml).
+
+internalIngress:
+  enabled: true
+  wfRunner: true # /wfr goes to bff-internal, not to the web app
+  temporalUi: true # /temporal (the Temporal web UI, read only) goes to bff-internal too
+  className: onboarding-static # QA's own controller on the static IP (infra/devops/cluster/qa-ingress-static-ip.yaml)
+  host: mck.staging-bounteous.com # the staff host; the customer app is on mck-customer.staging-bounteous.com
+  tls:
+    enabled: true
+    secretName: onboarding-tls # self-signed for now; browsers show a warning
+
+webInternal:
+  enabled: true
+
+services:
+  bff-internal:
+    enabled: true
+    workloadIdentityClientId: 55583e84-3e78-47bd-a354-3cd3fe28efa8 # id-bff-internal-qa
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: bff-internal
+      TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
+      COOKIE_SECURE: "true"
+      WEB_ORIGIN: https://mck.staging-bounteous.com
+      # As in dev, the staff BFF signs in through the CUSTOMER Okta app (one app for now): its redirect URI below
+      # must stay on that app, and qa-staff-okta-client-secret is a copy of qa-okta-client-secret (rotate both).
+      OKTA_ISSUER: https://integrator-9693938.okta.com/oauth2/default
+      OKTA_CLIENT_ID: 0oa1ai26kun3lS96Q698
+      OKTA_REDIRECT_URI: https://mck.staging-bounteous.com/auth/callback
+      OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
+      OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
+      OIDC_AUDIENCE: api://default
+      # A failed sign-in lands on the failure screen in the CUSTOMER app; a staff member with no role yet lands on
+      # web-internal's "role being set up" page.
+      LOGIN_FAILURE_URL: https://mck-customer.staging-bounteous.com/login/error?who=staff
+      STAFF_PENDING_URL: https://mck.staging-bounteous.com/role-pending
+      # Dev/QA-only email + password sign-in at /login/ba (ADR-0009).
+      PASSWORD_LOGIN: "true"
+      USER_SERVICE_URL: http://user-service:8003
+      # The Workflow Test Console's proxy (/wfr; the screen is web-internal /internal/admin/console), for staff who hold
+      # roles.manage (the Admin). Needs the runner's WORKER_CONSOLE_API (values-workflow-qa.yaml) and internalIngress.wfRunner above.
+      WF_RUNNER_UI: "true"
+      # The Temporal web UI (read only) at /temporal, for the same staff. The UI is the Temporal chart's web service
+      # (values-temporal-server-qa.yaml sets its public path to /temporal); needs internalIngress.temporalUi.
+      TEMPORAL_UI_PROXY: "true"
+      TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
+      WORKFLOW_RUNNER_URL: http://workflow-runner:8004
+      # The Configurator (/wfr/configurator and /workflow/configurator) is the configurator-service's.
+      CONFIGURATOR_SERVICE_URL: http://configurator-service:8010
+      # The staff queue reads cases from the database (runtime.onboarding_case), the one the workflow runner writes to.
+      CASE_SOURCE: db
+    # Its own session and service-token secrets (not bff-customer's).
+    secrets:
+      - { objectName: qa-database-url, envName: DATABASE_URL } # shared: same database
+      - { objectName: qa-staff-okta-client-secret, envName: OKTA_CLIENT_SECRET }
+      - { objectName: qa-staff-session-refresh-token-keys, envName: SESSION_REFRESH_TOKEN_KEYS }
+      - { objectName: qa-staff-service-token-private-key-pem, envName: SERVICE_TOKEN_PRIVATE_KEY_PEM }
+      - { objectName: qa-staff-service-token-kid, envName: SERVICE_TOKEN_KID }
+      # Its own caller key at user-service: qa-user-service-tokens (JSON) must hold a "bff-internal" entry.
+      - { objectName: qa-staff-user-service-token, envName: USER_SERVICE_TOKEN }
+      # Its key at the runner: the same value as the "bff-internal" entry of qa-workflow-runner-tokens (JSON).
+      - { objectName: qa-staff-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
+      # Its key at the configurator-service: the same value as the "bff-internal" entry of qa-configurator-service-tokens (JSON).
+      - { objectName: qa-staff-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }

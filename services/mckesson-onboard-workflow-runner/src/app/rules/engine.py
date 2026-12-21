@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from mckesson_logging import get_logger
+from workflow_engine import documents as wf_documents
 from workflow_engine.state.models import OnboardingState
 
 from app.rules.mock import MOCKED_RULES, MockRules
@@ -69,7 +70,8 @@ def _load_engine() -> Any:
         candidate = parent / "rule-engine"
         if (candidate / "live" / "engine.py").is_file():
             if str(candidate) not in sys.path:
-                sys.path.insert(0, str(candidate))
+                # append, not insert: ``live`` must not shadow an installed module
+                sys.path.append(str(candidate))
             break
     else:
         raise EngineNotAvailable("the rule-engine folder is not in this checkout")
@@ -77,9 +79,20 @@ def _load_engine() -> Any:
         from live import engine  # type: ignore[import-not-found]
     except ImportError as exc:  # common-expression-language / pyyaml not installed
         raise EngineNotAvailable(
-            f"the rule engine could not be imported ({exc.name}): run `poetry install` here"
+            f"the rule engine could not be imported ({exc.name}): "
+            "run `poetry install --with engine` here"
         ) from exc
     return engine
+
+
+def _is_no_answer(value: Any) -> bool:
+    """False, None, an empty list or an empty string. A number (``0``) is an answer: ``0 == False``
+    in Python, so this tests by identity and by type, not by ``in (False, ...)``."""
+    if value is None or value is False:
+        return True
+    if isinstance(value, (list, tuple, dict, str)):
+        return len(value) == 0
+    return False
 
 
 def _plain_number(value: Any) -> Any:
@@ -132,7 +145,7 @@ class EngineRules(MockRules):
         """Every rule against the case, in dependency order. Computed once per distinct set of facts
         (the controller asks many times per evaluation)."""
         facts, dropped = self.facts_for(state)
-        key = json.dumps(facts, sort_keys=True, default=str)
+        key = json.dumps([facts, dropped], sort_keys=True, default=str)
         cached = self._cache.get(key)
         if cached is not None:
             return cached
@@ -206,6 +219,10 @@ class EngineRules(MockRules):
             for label in result.get("outputs", {}).get("required_documents", [])
         ]
 
+    def required_documents_for(self, state: OnboardingState) -> tuple[str, ...]:
+        """What the engine asks this case for (the mock's list when the engine lacks the rule)."""
+        return self.documents("required_documents", state)
+
     def has_rule(self, rule_key: str) -> bool:
         return rule_key.replace("_", "-") in self._rs.runnable_ids()
 
@@ -217,12 +234,19 @@ class EngineRules(MockRules):
     # ----- RuleEvaluator ---------------------------------------------------------------------
 
     def satisfied(self, rule_key: str, state: OnboardingState) -> bool:
+        if rule_key == "intake_requirements" and self.has_rule("required_documents"):
+            # judged against the documents the engine asks for, not the mock table's list
+            needed = self.required_documents_for(state)
+            return bool(needed) and all(
+                wf_documents.stage(state.documents.get(key)) == wf_documents.VERIFIED
+                for key in needed
+            )
         if not self.has_rule(rule_key):
             return super().satisfied(rule_key, state)
         result = self.result_for(rule_key, state)
         if result is None or result["status"] != "decided":
             return False  # needs_facts, cannot_run, no_statement_applied...: not an answer
-        return any(v not in (False, None, [], "") for v in result.get("outputs", {}).values())
+        return any(not _is_no_answer(v) for v in result.get("outputs", {}).values())
 
     def documents(self, rule_key: str, state: OnboardingState) -> tuple[str, ...]:
         if not self.has_rule(rule_key):

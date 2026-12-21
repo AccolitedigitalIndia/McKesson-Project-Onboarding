@@ -9,15 +9,17 @@ runs the workflow a configurator would produce, not a hand-made one.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+from workflow_engine import task_clocks as tc
 
-from app import task_clocks as tc
-from app.repository.configurator import ConfiguratorRepository
 from app.repository.writes import DecisionWriter
 from app.temporal.client import wake_case
 from app.temporal.worker import build_worker
+from itests.conftest import SYSTEM
 from itests.test_temporal_gate1 import (  # noqa: F401
     SALES_REVIEW,
     Rig,
@@ -31,8 +33,11 @@ SALES_REVIEW_POSITION = 30  # the create_task action of Step 1 (itests/db/v2/100
 
 
 def _adding(clock: tc.TaskClock) -> object:
+    """Put the clock on the draft the way the configurator-service does (its ``put_task_clock``):
+    the task gets its ``clock`` name, the escalation actions follow the step's others, and the
+    event types are registered. Written as SQL here: the runner has no configurator code."""
+
     async def add(conn: AsyncConnection) -> None:
-        session = AsyncSession(bind=conn)
         step = (
             await conn.exec_driver_sql(
                 "SELECT s.uid FROM config.workflow_step s "
@@ -41,12 +46,68 @@ def _adding(clock: tc.TaskClock) -> object:
                 "WHERE w.workflow_key = 'onboarding_v2' AND s.code = 'S01' AND v.status = 'draft'"
             )
         ).scalar_one()
-        repo = ConfiguratorRepository(session)
-        assert await repo.task_clock_problems(step, clock) == []
-        await repo.put_task_clock(step, "S01", "review", clock)
-        assert "review" in await repo.task_clocks(step)  # and it reads back
+        found = (
+            await conn.execute(
+                text(
+                    "SELECT action_type, fires_when, params FROM config.workflow_step_action "
+                    "WHERE workflow_step_uid = :s AND position = :p"
+                ),
+                {"s": step, "p": clock.task_position},
+            )
+        ).one()
+        task = {"action_type": found[0], "fires_when": found[1], "params": _loads(found[2])}
+        spec = tc.expand("S01", "review", clock, task)
+        await conn.execute(
+            text(
+                "UPDATE config.workflow_step_action SET params = params || CAST(:p AS jsonb) "
+                "WHERE workflow_step_uid = :s AND position = :pos"
+            ),
+            {"p": json.dumps(spec["task_params"]), "s": step, "pos": clock.task_position},
+        )
+        position = (
+            await conn.execute(
+                text(
+                    "SELECT coalesce(max(position), 0) FROM config.workflow_step_action "
+                    "WHERE workflow_step_uid = :s"
+                ),
+                {"s": step},
+            )
+        ).scalar_one()
+        for action in spec["actions"]:
+            position += 1
+            await conn.execute(
+                text(
+                    "INSERT INTO config.workflow_step_action (created_by, updated_by, "
+                    "workflow_step_uid, position, fires_when, action_type, params) "
+                    "VALUES (:sys, :sys, :s, :p, :fw, :at, CAST(:params AS jsonb))"
+                ),
+                {
+                    "sys": SYSTEM,
+                    "s": step,
+                    "p": position,
+                    "fw": action["fires_when"],
+                    "at": action["action_type"],
+                    "params": json.dumps(action["params"]),
+                },
+            )
+        for event_type, description in tc.events("S01", "review", clock):
+            await conn.execute(
+                text(
+                    "INSERT INTO config.event_definition (created_by, updated_by, event_type, "
+                    "source_system, topic, correlation_path, status_path, statuses, description) "
+                    "VALUES (:sys, :sys, :e, 'workflow', NULL, '$.onboarding_id', NULL, "
+                    "CAST(NULL AS text[]), :d) "
+                    "ON CONFLICT (event_type) DO UPDATE SET description = EXCLUDED.description"
+                ),
+                {"sys": SYSTEM, "e": event_type, "d": description},
+            )
 
     return add
+
+
+def _loads(value: object) -> dict[str, object]:
+    loaded = json.loads(value) if isinstance(value, str) else value
+    return dict(loaded) if isinstance(loaded, dict) else {}
 
 
 async def _escalation_open(r: Rig, case: str) -> bool:

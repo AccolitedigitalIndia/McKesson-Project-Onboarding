@@ -14,6 +14,9 @@ import { SessionTimeoutWarning } from "./components/app/SessionTimeoutWarning";
 import { BasicAuthLogin } from "./components/app/BasicAuthLogin";
 import { StaffRoleGrid } from "./components/app/StaffRoleGrid";
 import { UserImport } from "./components/app/UserImport";
+import { ConsolePage } from "./components/console/ConsolePage";
+import { CaseViewAdminPage } from "./features/caseViews/CaseViewAdminPage";
+import { PermissionsAdminPage } from "./features/permissions/PermissionsAdminPage";
 import { StaffStatusPage } from "./components/app/StaffStatusPage";
 import {
   Button,
@@ -23,6 +26,7 @@ import {
   EmptyState,
   PageGutter,
   TextAnchor,
+  TextLink,
   TextButton,
   WorkspaceLoading,
 } from "@mckesson/ui";
@@ -38,6 +42,8 @@ import {
   ROLE_PENDING,
   ROLE_RESOLUTION,
 } from "./content/staffCopy";
+import { CASE_VIEWS } from "./content/caseViewCopy";
+import { PERMISSIONS_ADMIN } from "./content/permissionsCopy";
 import { useSessionTimeout } from "./hooks/useSessionTimeout";
 import {
   AccessError,
@@ -274,8 +280,45 @@ function AdminSettingsPage() {
         ) : (
           <p className="text-slate-80 mt-2 text-sm">{settings.data.note ?? ADMIN_SETTINGS.body}</p>
         )}
+        <p className="mt-4 text-sm">
+          <TextLink to="/internal/admin/case-views">{CASE_VIEWS.open}</TextLink>
+          {" · "}
+          <TextLink to="/internal/admin/permissions">{PERMISSIONS_ADMIN.open}</TextLink>
+        </p>
         <StaffRoleGrid />
         <UserImport />
+      </main>
+    </div>
+  );
+}
+
+function CaseViewsPage() {
+  return (
+    <div className="flex min-h-screen flex-col">
+      <InternalTopNav />
+      <main className="text-slate mx-auto w-full max-w-5xl flex-1 px-6 py-10">
+        <p className="text-sm">
+          <TextLink to="/internal/admin">{CASE_VIEWS.back}</TextLink>
+        </p>
+        <h1 className="mt-2 text-2xl font-semibold">{CASE_VIEWS.title}</h1>
+        <p className="text-slate-80 mt-2 text-sm">{CASE_VIEWS.intro}</p>
+        <CaseViewAdminPage />
+      </main>
+    </div>
+  );
+}
+
+function PermissionsPage() {
+  return (
+    <div className="flex min-h-screen flex-col">
+      <InternalTopNav />
+      <main className="text-slate mx-auto w-full max-w-5xl flex-1 px-6 py-10">
+        <p className="text-sm">
+          <TextLink to="/internal/admin">{PERMISSIONS_ADMIN.back}</TextLink>
+        </p>
+        <h1 className="mt-2 text-2xl font-semibold">{PERMISSIONS_ADMIN.title}</h1>
+        <p className="text-slate-80 mt-2 text-sm">{PERMISSIONS_ADMIN.intro}</p>
+        <PermissionsAdminPage />
       </main>
     </div>
   );
@@ -391,6 +434,43 @@ export const routeTree = rootRoute.addChildren([
     },
     pendingComponent: RoleResolutionScreen,
     component: AdminSettingsPage,
+  }),
+  // The Workflow Test Console (dev and QA). The route does not decide by role label: the access
+  // data holds labels, not the permissions (roles.manage, wf_runner.access) the BFF checks, so a
+  // label test here could lock out or admit the wrong person. Any signed-in, granted staff member
+  // opens the page, and the first call shows "not allowed" (403) or "not enabled" (404). The nav
+  // entry is hidden by label (canUseWfConsole): a convenience, never the control.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/admin/console",
+    async beforeLoad() {
+      const access = await accessOrSignIn(true);
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+    },
+    pendingComponent: RoleResolutionScreen,
+    component: ConsolePage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/admin/case-views",
+    async beforeLoad() {
+      const access = await accessOrSignIn(true);
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+      if (!hasRole(access, STAFF_ROLES.admin)) throw redirect({ to: "/access-denied" });
+    },
+    pendingComponent: RoleResolutionScreen,
+    component: CaseViewsPage,
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/admin/permissions",
+    async beforeLoad() {
+      const access = await accessOrSignIn(true);
+      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+      if (!hasRole(access, STAFF_ROLES.admin)) throw redirect({ to: "/access-denied" });
+    },
+    pendingComponent: RoleResolutionScreen,
+    component: PermissionsPage,
   }),
   createRoute({
     getParentRoute: () => rootRoute,

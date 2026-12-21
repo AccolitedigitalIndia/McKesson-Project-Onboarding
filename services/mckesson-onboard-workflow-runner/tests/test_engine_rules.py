@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 from structlog.testing import capture_logs
-from workflow_engine.state.models import OnboardingState
+from workflow_engine.state.models import DocumentState, OnboardingState
 
 from app.config import get_settings
 from app.rules import default_rules
@@ -139,3 +139,34 @@ def test_the_engine_mode_is_refused_outside_local(monkeypatch: pytest.MonkeyPatc
         get_settings()
     monkeypatch.setenv("ENVIRONMENT", "local")
     assert get_settings().rules_mode == "engine"
+
+
+def test_intake_requirements_is_judged_against_the_engines_documents(rules: EngineRules) -> None:
+    # GPO in Colorado: the engine asks for W-9 and the state license copy (no bank statement)
+    state = _state("gpo", license_state="Colorado")
+    needed = rules.documents("required_documents", state)
+    assert "bank_statement" not in needed and needed
+    assert rules.satisfied("intake_requirements", state) is False  # nothing uploaded yet
+    passed = DocumentState(scan_status="clean", validation_status="passed")
+    done = OnboardingState(
+        attributes=state.attributes,
+        values=state.values,
+        documents={key: passed for key in needed},
+    )
+    assert rules.satisfied("intake_requirements", done) is True
+
+
+def test_a_zero_output_is_an_answer_not_no_answer() -> None:
+    from app.rules.engine import _is_no_answer
+
+    assert _is_no_answer(0) is False
+    assert _is_no_answer(Decimal(0)) is False
+    assert all(_is_no_answer(v) for v in (None, False, [], "", {}))
+    assert _is_no_answer("Short form") is False
+
+
+def test_the_cache_keeps_dropped_facts_apart(rules: EngineRules) -> None:
+    a = rules.evaluate_all(_state(license_state="Narnia", number_of_owners=1))
+    b = rules.evaluate_all(_state(number_of_owners=1))
+    assert a["facts_dropped"] == ["license_state"]
+    assert b["facts_dropped"] == []
