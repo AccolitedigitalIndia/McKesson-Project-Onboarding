@@ -186,6 +186,30 @@ async def test_a_trashed_or_missing_case_is_not_found_and_logged(
     assert [e["reason"] for e in logs if e["event"] == "case_assign_refused"] == ["not_found"]
 
 
+async def test_the_case_page_opens_with_what_the_queue_row_gives(world: dict[str, str]) -> None:
+    """No contacts, history, tasks or review in the database yet: the page still opens. The case
+    is read by its id, not by reading every case."""
+    source = DbCaseSource()
+    with capture_logs() as logs:
+        extras = await source.case_extras(IDS["live"])
+        tasks = await source.tasks(IDS["live"])
+    assert extras.contacts == () and extras.activity == () and extras.release is None
+    assert list(tasks) == []
+    assert [e["found"] for e in logs if e["event"] == "case_read"] == [True, True]
+    assert not [e for e in logs if e["event"] == "case_list_read"]
+
+
+@pytest.mark.parametrize("case_id", [IDS["trashed"], str(uuid.uuid4()), "not-a-uuid"])
+async def test_the_case_page_of_a_trashed_or_missing_case_is_not_found(
+    world: dict[str, str], case_id: str
+) -> None:
+    source = DbCaseSource()
+    with pytest.raises(CaseNotFoundError):
+        await source.case_extras(case_id)
+    with pytest.raises(CaseNotFoundError):
+        await source.tasks(case_id)
+
+
 async def test_staff_are_offered_in_every_tenant_where_they_are_specialists(
     world: dict[str, str],
 ) -> None:

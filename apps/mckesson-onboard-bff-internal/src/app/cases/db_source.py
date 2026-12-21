@@ -329,10 +329,23 @@ class DbCaseSource:
     # on, rather than failing: the dashboard links to it.
 
     async def _case(self, case_id: str) -> CaseRecord:
-        case = next((c for c in await self.cases() if c.id == case_id), None)
-        if case is None:
+        """One case, read by its id (not the whole list: the page asks for it more than once)."""
+        case_uid = _parse_uuid(case_id)
+        if case_uid is None:
             raise CaseNotFoundError(case_id)
-        return case
+        started = time.perf_counter()
+        async with get_sessionmaker()() as db:
+            row = (
+                (await db.execute(_case_query().where(OnboardingCase.uid == case_uid)))
+                .mappings()
+                .first()
+            )
+        log.info(
+            "case_read", case_id=str(case_uid), found=row is not None, duration_ms=_ms(started)
+        )
+        if row is None:
+            raise CaseNotFoundError(case_id)
+        return to_case_record(row, datetime.now(UTC).date())
 
     async def case_extras(self, case_id: str) -> CaseExtras:
         case = await self._case(case_id)
