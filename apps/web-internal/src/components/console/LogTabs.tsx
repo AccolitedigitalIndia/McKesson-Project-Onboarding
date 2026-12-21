@@ -11,6 +11,7 @@ import {
   Tag,
   errorText,
   when,
+  when24,
 } from "./consoleParts";
 
 /** An error as an icon; clicking it opens the error text in a popup. */
@@ -91,8 +92,8 @@ export function InboxTab({ selectedId }: { selectedId: string }) {
           rows={inbox.data.map((i) => ({
             key: i.inbox_uid,
             cells: [
-              <span key="r" className="whitespace-nowrap">
-                {when(i.received_at)}
+              <span key="r" className="whitespace-nowrap text-xs">
+                {when24(i.received_at)}
               </span>,
               <EventTag key="e" type={i.event_type} />,
               i.actions.length > 0 ? (

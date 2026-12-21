@@ -6,6 +6,17 @@ export function when(value: string | null | undefined): string {
   return value ? new Date(value).toLocaleString() : "";
 }
 
+/** A date and time on a 24-hour clock, to the second (2026-12-21 18:05:03). */
+export function when24(value: string | null | undefined): string {
+  if (!value) return "";
+  const d = new Date(value);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  );
+}
+
 /** The message of a failed call, for showing next to the control that made it. */
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
