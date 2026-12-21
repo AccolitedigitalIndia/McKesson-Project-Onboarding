@@ -163,10 +163,8 @@ class UserGroup(StandardColumns, Deactivatable, Base):
 
     __table_args__ = (
         UniqueConstraint("user_uid", "group_uid", "tenant_uid", name="user_group_triple_uk"),
-        CheckConstraint("user_type = 'internal'", name="type"),
-        CheckConstraint("role_type = 'internal'", name="role_type"),
-        deactivated_check(),
         CheckConstraint("user_type = role_type", name="type_role_match"),
+        deactivated_check(),
         retention_days_check(),
         ForeignKeyConstraint(
             ["user_uid", "user_type"],
