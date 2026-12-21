@@ -4,9 +4,6 @@ and notifications."""
 from __future__ import annotations
 
 import dataclasses
-import uuid
-from collections.abc import Iterator
-from datetime import date
 
 import pytest
 from app.cases import reset_case_source
@@ -14,118 +11,36 @@ from app.cases.mock_source import MockCaseSource
 from app.cases.records import InvitationState, StaffRecord
 from app.cases.rules import build_queue, tab_cases
 from app.cases.source import CaseActionRefusedError
-from app.deps import StaffContext, current_staff
 from app.main import app as real_app
 from app.routes import queue as queue_routes
 from auth_core.session_login import ConfigError
-from authz_core import Caller, Interceptor, assert_routes_declared, declaration_of
+from authz_core import declaration_of
 from authz_core.audit import _entries
-from fastapi import Depends, FastAPI, Request
-from fastapi.testclient import TestClient
 from mckesson_db.access import TenantInfo
 from mckesson_db.constants import (
     PROVIDER_SOLUTIONS_TENANT_UID,
     SES_TENANT_UID,
-    SUPER_TENANT_UID,
-    UserType,
 )
 from mckesson_db.permission_matrix import ROLES
 from shared_api import QUEUE_STAFF_ROLES, QueueTab, StaffRole
 from structlog.testing import capture_logs
+from testing.staff_client import (
+    CREDIT,
+    DUAL,
+    GPO,
+    LEAD,
+    MCKESSON,
+    MDM,
+    SALES,
+    SES,
+    SPECIALIST,
+    TODAY,
+    case,
+    client_for,
+    tab,
+)
 
-TODAY = date(2026, 12, 4)
-
-# Staff of the mock case fixture (src/app/cases/mock_cases.json), by the email they sign in with.
-SPECIALIST = "onboarding.specialist@mckesson.example"
-LEAD = "onboarding.lead@mckesson.example"
-SALES = "account.manager@mckesson.example"
-MDM = "mdm.specialist@mckesson.example"
-DUAL = "lead.and.specialist@mckesson.example"
-CREDIT = "underwriting@mckesson.example"
-GPO = "gpo.specialist@mckesson.example"
-
-
-@pytest.fixture(autouse=True)
-def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.delenv("CASE_SOURCE", raising=False)
-    reset_case_source()  # each test starts from the fixture
-    yield
-    reset_case_source()
-
-
-class _SignedIn:
-    """The caller resolver of these tests: one signed-in staff member, no cookie and no database.
-    The real one (app.authz_wiring, with its 401s and the Origin check) is exercised for every
-    route of the app, these included, by test_direct_api_calls.py and test_authz_matrix.py."""
-
-    def __init__(self, user_uid: uuid.UUID) -> None:
-        self._caller = Caller(
-            user_uid=user_uid,
-            user_type=UserType.INTERNAL.value,
-            tenant_uids=frozenset(),
-            session_uid=None,
-            idp_user_id="00u-test",
-            trusted_service=False,
-        )
-
-    async def resolve(self, request: Request, *, trusted_only: bool) -> Caller:
-        return self._caller
-
-
-class _Held:
-    """The permission source of these tests: the codes the real matrix gives the caller's roles."""
-
-    def __init__(self, codes: frozenset[str]) -> None:
-        self._codes = codes
-
-    async def codes_for(self, caller: Caller) -> frozenset[str] | None:
-        return self._codes
-
-
-PS = TenantInfo(uid=PROVIDER_SOLUTIONS_TENANT_UID, code="PS", name="Provider Solutions")
-SES = TenantInfo(uid=SES_TENANT_UID, code="SES", name="SES")
-MCKESSON = TenantInfo(uid=SUPER_TENANT_UID, code="MCK", name="McKesson")
-
-
-def client_for(
-    email: str,
-    *roles: StaffRole,
-    permissions: frozenset[str] | None = None,
-    tenants: tuple[TenantInfo, ...] = (PS,),
-) -> TestClient:
-    """The queue routes behind the real interceptor, for a staff member an administrator gave
-    `roles` to. Their permissions are what the matrix (mckesson_db.permission_matrix) says, and
-    they work in Provider Solutions, the tenant that owns the mock cases, unless `tenants` says
-    otherwise."""
-    user_uid = uuid.uuid4()
-    groups = tuple(sorted(r.value for r in roles))
-    codes = frozenset().union(*(ROLES[g] for g in groups)) if permissions is None else permissions
-    app = FastAPI(
-        docs_url=None,
-        redoc_url=None,
-        openapi_url=None,
-        dependencies=[Depends(Interceptor(_SignedIn(user_uid), _Held(codes)))],
-    )
-    app.include_router(queue_routes.router)
-    assert_routes_declared(app)
-    app.dependency_overrides[current_staff] = lambda: StaffContext(
-        user_uid=user_uid,
-        email=email,
-        name="Staff Person",
-        groups=groups,
-        permissions=tuple(sorted(codes)),
-        tenants=tenants,
-    )
-    return TestClient(app, follow_redirects=False)
-
-
-def tab(queue: dict, tab_id: str) -> list[str]:
-    return next(t["caseIds"] for t in queue["tabs"] if t["id"] == tab_id)
-
-
-def case(queue: dict, case_id: str) -> dict:
-    return next(c for c in queue["cases"] if c["id"] == case_id)
+pytestmark = pytest.mark.usefixtures("fresh_cases")
 
 
 # ── role rules ────────────────────────────────────────────────────────────────────────────────
@@ -357,18 +272,19 @@ def test_sales_releases_a_reviewed_case() -> None:
     client = client_for(SALES, StaffRole.bd_sales_ae)
     started = client.post("/api/cases/c01/release")  # already in progress
     assert (started.status_code, started.json()["detail"]) == (409, "not_allowed_now")
-    assert client.post("/api/cases/c14/release").status_code == 200
+    assert client.post("/api/cases/c12/release").status_code == 200
     queue = client.get("/api/queue").json()
-    assert "c14" not in tab(queue, "start_onboarding")
-    assert "c14" in tab(queue, "pending")
+    assert "c12" not in tab(queue, "start_onboarding")
+    assert "c12" in tab(queue, "pending")
     # Released, the case is In Progress at once: there is nothing left to "start" (WF v2).
-    assert case(queue, "c14")["status"] == "in_progress"
+    assert case(queue, "c12")["status"] == "in_progress"
 
 
 async def test_releasing_a_case_invites_the_customer(source: MockCaseSource) -> None:
     """Starting onboarding sends the invitation (the mock records it; it sends no email)."""
-    released = await source.release("c14", actor_id="stf-max")
+    released = await source.release("c12", actor_id="stf-max")
     assert released.access.invitation is InvitationState.sent
+    assert released.access.invited_days_ago == 0
 
 
 async def test_a_released_case_waits_on_the_customer_not_on_the_assignment(
@@ -376,20 +292,20 @@ async def test_a_released_case_waits_on_the_customer_not_on_the_assignment(
 ) -> None:
     """WF v2.1: nothing waits for the Team Lead to assign an owner. Once released, the case waits
     for the customer to activate the invitation, before and after an owner is assigned."""
-    await source.release("c14", actor_id="stf-max")
-    released = next(c for c in await source.cases() if c.id == "c14")
+    await source.release("c12", actor_id="stf-max")
+    released = next(c for c in await source.cases() if c.id == "c12")
     assert released.owner_id is None
 
-    def row():  # c14 as its rep sees it
+    def row():  # c12 as its rep sees it
         return _queue(source, StaffRole.bd_sales_ae, email=SALES)
 
-    mine = next(c for c in (await row()).cases if c.id == "c14")
+    mine = next(c for c in (await row()).cases if c.id == "c12")
     assert (mine.waiting_on.party, mine.waiting_on.label) == ("customer", "Customer")
     assert mine.next_action.label == "Waiting on Customer"
     lead = await _queue(source, StaffRole.onboarding_team_lead, email=LEAD)
-    assert next(c for c in lead.cases if c.id == "c14").next_action.label == "Assign an owner"
-    await source.assign_owner("c14", "stf-sam", actor_id="stf-lee")
-    mine = next(c for c in (await row()).cases if c.id == "c14")
+    assert next(c for c in lead.cases if c.id == "c12").next_action.label == "Assign an owner"
+    await source.assign_owner("c12", "stf-sam", actor_id="stf-lee")
+    mine = next(c for c in (await row()).cases if c.id == "c12")
     assert mine.waiting_on.label == "Customer"
 
 
@@ -498,9 +414,6 @@ def test_notifications_and_marking_them_read() -> None:
     assert next(n for n in after["items"] if n["id"] == reassigned["id"])["read"] is True
 
 
-# ── configuration ─────────────────────────────────────────────────────────────────────────────
-
-
 def test_a_case_waiting_on_onboarding_is_not_announced_as_ready() -> None:
     """Credit's follow-up (c16) and GPO's request for information (c02) wait on Onboarding, and a
     submitted enrollment (c17) is not "ready for enrollment" either."""
@@ -525,6 +438,9 @@ def test_credit_sla_is_paused_while_credit_waits_on_onboarding() -> None:
     lead = client_for(LEAD, StaffRole.onboarding_team_lead).get("/api/queue").json()
     assert case(lead, "c16")["slaPaused"] is False
     assert case(lead, "c16")["health"] == "at_risk"
+
+
+# ── configuration ─────────────────────────────────────────────────────────────────────────────
 
 
 def test_mock_cases_are_refused_outside_local_dev(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -741,7 +657,7 @@ async def test_release_checks_the_actor_again_inside_the_source(
 ) -> None:
     """The route has checked the caller; the source repeats it with the change."""
     with pytest.raises(CaseActionRefusedError) as not_rep:
-        await source.release("c14", actor_id="stf-sam")  # not this case's sales rep
+        await source.release("c12", actor_id="stf-sam")  # not this case's sales rep
     assert not_rep.value.reason == "not_your_case"
 
 

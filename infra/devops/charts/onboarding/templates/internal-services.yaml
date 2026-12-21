@@ -9,7 +9,7 @@ They need Key Vault: an enabled service without keyVault.enabled fails the rende
 {{- $cfg := set (deepCopy (default dict $svc.config)) "ENVIRONMENT" $.Values.global.environment }}
 {{- $secretName := printf "%s-env" $name }}
 {{- /* A value that is still a placeholder (a zero identity, a "TODO" setting) must not reach a cluster. */}}
-{{- if and (eq (toString $svc.workloadIdentityClientId) "00000000-0000-0000-0000-000000000000") (not $.Values.global.allowPlaceholders) }}
+{{- if eq (toString $svc.workloadIdentityClientId) "00000000-0000-0000-0000-000000000000" }}
 {{- fail (printf "services.%s.workloadIdentityClientId is still the placeholder: create the identity first" $name) }}
 {{- end }}
 {{- range $k, $v := $cfg }}

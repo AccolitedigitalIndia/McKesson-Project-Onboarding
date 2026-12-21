@@ -148,11 +148,6 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
           ? "Approving raises its completion event."
           : "Approving raises no event";
 
-  // beside each button that raises the task's completion event: which event it is
-  const completionEvent = task.completion_event_type ? (
-    <EventTag type={task.completion_event_type} />
-  ) : null;
-
   return (
     <div className="border-slate-10 mb-3 border-b pb-3">
       {task.open_question ? (
@@ -184,7 +179,6 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
             <ConsoleButton primary disabled={busy} onClick={() => void doUpload()}>
               Upload
             </ConsoleButton>
-            {completionEvent}
           </>
         ) : options.length > 0 ? (
           <>
@@ -261,7 +255,6 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
             >
               Answer
             </ConsoleButton>
-            {completionEvent}
           </>
         ) : (
           <>
@@ -280,7 +273,6 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
             <ConsoleButton primary disabled={busy} onClick={() => void submit(undefined)}>
               Approve
             </ConsoleButton>
-            {completionEvent}
           </>
         )}
       </div>

@@ -13,7 +13,7 @@ from session_login.password_login import (
 from session_login.password_login_router import password_login_router
 
 
-@pytest.mark.parametrize("environment", ["local", "dev", "qa", "DEV", " Qa "])
+@pytest.mark.parametrize("environment", ["dev", "qa", "DEV", " Qa "])
 def test_on_in_dev_and_qa(environment: str) -> None:
     assert enabled({"PASSWORD_LOGIN": "true", "ENVIRONMENT": environment}) is True
 
@@ -25,7 +25,7 @@ def test_off_unless_the_flag_says_yes(flag: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "environment", ["prod", "production", "stage", "staging", "development", "qa2", ""]
+    "environment", ["prod", "production", "stage", "staging", "local", "development", "qa2", ""]
 )
 def test_the_flag_in_any_other_environment_refuses_to_start(environment: str) -> None:
     with pytest.raises(PasswordLoginNotAllowed):

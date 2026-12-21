@@ -2,7 +2,7 @@
 """Database migration (Alembic), not a test: gives ``portal.admin`` its permissions in dev and QA, and
 creates the listed users (``USERS``: the first administrator).
 
-**Runs only in the ``dev`` and ``qa`` environments, and in ``local`` against a local database host** (loopback, or the Postgres Service of the local kind cluster), exactly like PWLOGIN_0001 (anything else,
+**Runs only in the ``dev`` and ``qa`` environments**, exactly like PWLOGIN_0001 (anything else,
 including an unset ``ENVIRONMENT``, does nothing and says so in the log).
 
 **The people listed in ``USERS`` are created here**, each with a ``user_credential`` row **without a
@@ -47,10 +47,7 @@ down_revision = "PWLOGIN_0001"
 branch_labels = None
 depends_on = None
 
-# local: a developer's own database (same sign-in as dev and QA), and only when the connection goes to
-# a local host: loopback, or the Postgres Service of the local kind cluster (infra/k8s/local).
-ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")
-LOCAL_DATABASE_HOSTS = ("localhost", "127.0.0.1", "::1", "postgres.mckesson.svc.cluster.local")
+ALLOWED_ENVIRONMENTS = ("dev", "qa")
 
 _log = logging.getLogger("alembic.runtime.migration")
 
@@ -131,34 +128,10 @@ def revoke_portal_admin_permissions(bind: sa.engine.Connection) -> None:
     )
 
 
-def runs_here(environ: Mapping[str, str] | None = None, host: str | None = None) -> bool:
-    """True for ``ENVIRONMENT`` = ``dev`` or ``qa``; for ``local`` only with a local database host.
-
-    Case and spaces are ignored. ``host`` is the host of the database connection. It matters only
-    for ``local``, and a missing host (a Unix socket, unknown) counts as not local.
-    """
+def runs_here(environ: Mapping[str, str] | None = None) -> bool:
+    """True only for ``ENVIRONMENT`` = ``dev`` or ``qa`` (case and spaces ignored)."""
     env = os.environ if environ is None else environ
-    name = (env.get("ENVIRONMENT") or "").strip().lower()
-    if name == "local":
-        return (host or "").strip().lower() in LOCAL_DATABASE_HOSTS
-    return name in ALLOWED_ENVIRONMENTS
-
-
-def _host_if_local() -> str | None:
-    """The database host, read only for ``ENVIRONMENT=local`` (the one case that depends on it).
-
-    Never logged or printed: a connection URL carries credentials.
-    """
-    if (os.environ.get("ENVIRONMENT") or "").strip().lower() != "local":
-        return None
-    bind = op.get_bind()
-    if bind is None:
-        return None
-    url = bind.engine.url
-    # ?host= / ?hostaddr= make the driver connect elsewhere than url.host says: not a local database
-    if "host" in url.query or "hostaddr" in url.query:
-        return None
-    return url.host
+    return (env.get("ENVIRONMENT") or "").strip().lower() in ALLOWED_ENVIRONMENTS
 
 
 _REQUIRED = ("email", "display_name", "user_type", "tenant_code", "dob_hash",
@@ -270,8 +243,8 @@ def _provision_one(bind: sa.engine.Connection, e: Mapping[str, Any]) -> None:
 
 
 def upgrade() -> None:
-    if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_environment_or_host: PWLOGIN_0002 upgrade does nothing here")
+    if not runs_here():
+        _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0002 upgrade does nothing here")
         return
     if (os.environ.get("PWLOGIN_SEED") or "").strip().lower() == "off":
         _log.warning("users_skipped: PWLOGIN_SEED=off")
@@ -284,7 +257,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     # The permission mappings this revision added are removed; people (and a password someone chose)
     # are not: removing them is not a schema change, delete the users by hand if needed.
-    if not runs_here(host=_host_if_local()):
-        _log.warning("migration_skipped_environment_or_host: PWLOGIN_0002 downgrade does nothing here")
+    if not runs_here():
+        _log.warning("migration_skipped_not_dev_qa: PWLOGIN_0002 downgrade does nothing here")
         return
     revoke_portal_admin_permissions(op.get_bind())

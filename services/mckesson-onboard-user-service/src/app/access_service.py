@@ -60,14 +60,12 @@ class AccessService:
             )
         return row
 
-    async def deactivate_permission(self, uid: uuid.UUID, actor: uuid.UUID | None) -> bool:
+    async def delete_permission(self, uid: uuid.UUID) -> bool:
         watch = Stopwatch()
-        done = await self._repo.deactivate_permission(uid, actor)
-        if done:
-            log.info(
-                "permission_deactivated", permission_uid=uid, actor_uid=actor, duration_ms=watch.ms
-            )
-        return done
+        deleted = await self._repo.delete_permission(uid)
+        if deleted:
+            log.info("permission_deleted", permission_uid=uid, duration_ms=watch.ms)
+        return deleted
 
     # --- groups (roles) ----------------------------------------------------------------------
 
@@ -106,12 +104,12 @@ class AccessService:
             )
         return row
 
-    async def deactivate_group(self, uid: uuid.UUID, actor: uuid.UUID | None) -> bool:
+    async def delete_group(self, uid: uuid.UUID) -> bool:
         watch = Stopwatch()
-        done = await self._repo.deactivate_group(uid, actor)
-        if done:
-            log.info("group_deactivated", group_uid=uid, actor_uid=actor, duration_ms=watch.ms)
-        return done
+        deleted = await self._repo.delete_group(uid)
+        if deleted:
+            log.info("group_deleted", group_uid=uid, duration_ms=watch.ms)
+        return deleted
 
     # --- group <-> permission ----------------------------------------------------------------
 
@@ -148,14 +146,12 @@ class AccessService:
             )
         return row
 
-    async def remove_group_permission(
-        self, uid: uuid.UUID, permission_uid: uuid.UUID, actor: uuid.UUID | None
-    ) -> bool:
+    async def remove_group_permission(self, uid: uuid.UUID, permission_uid: uuid.UUID) -> bool:
         watch = Stopwatch()
-        removed = await self._repo.remove_group_permission(uid, permission_uid, actor)
+        removed = await self._repo.remove_group_permission(uid, permission_uid)
         if removed:
             log.info(
-                "group_permission_deactivated",
+                "group_permission_removed",
                 group_uid=uid,
                 permission_uid=permission_uid,
                 duration_ms=watch.ms,
@@ -205,11 +201,11 @@ class AccessService:
 
     async def revoke(self, uid: uuid.UUID, actor: uuid.UUID | None) -> bool:
         watch = Stopwatch()
-        revoked = await self._repo.revoke(uid, actor)  # one statement; the ids come back with it
+        revoked = await self._repo.revoke(uid)  # one statement; the ids come back with it
         if revoked is None:
             return False
         log.info(
-            "role_assignment_deactivated",
+            "role_revoked",
             user_uid=revoked.user_uid,
             group_uid=revoked.group_uid,
             tenant_uid=revoked.tenant_uid,

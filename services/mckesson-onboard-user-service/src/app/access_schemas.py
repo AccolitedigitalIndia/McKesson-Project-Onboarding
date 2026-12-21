@@ -70,7 +70,6 @@ class PermissionOut(_Audited):
     code: str
     description: str | None
     is_active: bool
-    deactivated_at: datetime | None
 
 
 class PermissionPage(_Page):
@@ -113,7 +112,6 @@ class GroupOut(_Audited):
     role_type: RoleType
     description: str | None
     is_active: bool
-    deactivated_at: datetime | None
 
 
 class GroupPage(_Page):
@@ -143,8 +141,6 @@ class GroupPermissionOut(BaseModel):
     uid: uuid.UUID
     group_uid: uuid.UUID
     permission_uid: uuid.UUID
-    is_active: bool
-    deactivated_at: datetime | None
     created_at: datetime
     created_by: uuid.UUID | None
 
@@ -170,8 +166,6 @@ class UserGroupOut(_Audited):
     user_uid: uuid.UUID
     group_uid: uuid.UUID
     tenant_uid: uuid.UUID
-    is_active: bool
-    deactivated_at: datetime | None
 
 
 class UserGroupPage(_Page):

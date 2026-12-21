@@ -48,7 +48,6 @@ def row(
         (row("done", "call_adapter", task_status="done", task_outcome="found"), "task done: found"),
         (row("done", task_status="done"), "task done"),
         (row("done", task_status="cancelled"), "task cancelled"),
-        (row("cancelled", "schedule_event"), "cancelled"),
         (row("done", "call_adapter", what="hibcc.lookup"), "system called"),
         # S01's own operations call no outside system: say what they did
         (row("done", "call_adapter", what="onboard.create_user"), "records created"),

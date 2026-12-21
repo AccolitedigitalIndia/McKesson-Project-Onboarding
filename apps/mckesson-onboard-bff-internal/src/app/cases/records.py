@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID
@@ -124,6 +124,9 @@ class CaseIssue:
 class CustomerAccess:
     invitation: InvitationState = InvitationState.not_sent
     account: AccountState = AccountState.not_created
+    # Case Details: when the invitation went out and when the customer last signed in.
+    invited_days_ago: int | None = None
+    signed_in_days_ago: int | None = None
 
 
 @dataclass
@@ -203,3 +206,159 @@ class IncomingRecord:
     estimated_value: float
     # The internal tenant the opportunity belongs to (ADR-0008).
     tenant_uid: uuid.UUID = PROVIDER_SOLUTIONS_TENANT_UID
+
+
+# ── Case Details ──────────────────────────────────────────────────────────────────────────────
+# What a source knows about one case beyond its queue row. `CaseSource.case_extras` returns it;
+# `app.cases.detail` decides what each role sees of it.
+
+
+class ContactAccess(StrEnum):
+    """Portal access of a customer contact other than the primary one (whose access is the
+    case's own `CustomerAccess`)."""
+
+    active = "active"
+    invited = "invited"
+    signer_only = "signer_only"
+
+
+@dataclass(frozen=True)
+class ContactRecord:
+    id: str
+    name: str  # shown on the page; never logged
+    title: str | None = None
+    # None: the primary contact, whose access is the case's invitation and account.
+    access: ContactAccess | None = None
+    # Days since they signed in (active) or were invited (invited).
+    access_days_ago: int | None = None
+    last_action: str | None = None
+    last_action_hours_ago: int | None = None
+    # How staff reach them (the rail's Email and Call buttons). Shown on the page; never logged.
+    email: str | None = None
+    phone: str | None = None
+
+
+@dataclass(frozen=True)
+class ActivityRecord:
+    id: str
+    at: datetime
+    actor: str  # a staff member's name, a team, "System" or "Customer"
+    text: str
+
+
+@dataclass(frozen=True)
+class SystemRecord:
+    """A record in the system of record (Salesforce): its label, its number and where to open
+    it. `value` None: not created yet."""
+
+    label: str
+    value: str | None = None
+    url: str | None = None
+
+
+@dataclass
+class MdmWork:
+    # A shell account (asked for ahead of intake, to unblock GPO paperwork) or the full setup.
+    shell: bool = False
+    sap_account: str | None = None
+    block_removed: bool = False
+    # Ready to release for ordering: the account is in SAP, the ordering block may still be on.
+    ready_to_release: bool = False
+    # The intake checks that have not passed yet.
+    unmet: frozenset[str] = frozenset()
+
+
+@dataclass
+class ReleaseFieldRecord:
+    label: str
+    opportunity: str
+    external: str
+    source: str
+
+
+@dataclass
+class ReleaseIssueRecord:
+    id: str
+    field: str  # a `ReleaseFieldRecord.label`
+    text: str
+    settled: str | None = None  # "resolved" or "overridden"
+    note: str | None = None
+
+
+@dataclass
+class ReleaseConfigRecord:
+    key: str
+    label: str
+    value: str
+    options: tuple[str, ...]
+    # Why Sales changed the preset, kept with the review and shown to nobody else.
+    reason: str | None = None
+
+
+@dataclass
+class ReleaseReview:
+    """What Sales reviews before releasing a case: the opportunity beside what the lookups
+    found, the differences, and the onboarding configuration the system preset. Customer data:
+    shown to the case's sales rep only, never logged."""
+
+    fields: list[ReleaseFieldRecord] = field(default_factory=list)
+    issues: list[ReleaseIssueRecord] = field(default_factory=list)
+    config: list[ReleaseConfigRecord] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class CaseExtras:
+    created_on: date
+    contacts: tuple[ContactRecord, ...] = ()
+    # Newest first.
+    activity: tuple[ActivityRecord, ...] = ()
+    records: tuple[SystemRecord, ...] = ()
+    # What the MDM milestones are read from.
+    mdm_work: MdmWork = field(default_factory=MdmWork)
+    # None once the case is released (or for a source that has no review data).
+    release: ReleaseReview | None = None
+
+
+# ── Tasks ─────────────────────────────────────────────────────────────────────────────────────
+# A case's tasks as the source holds them. The workflow engine (release `onboarding_v2`) keeps
+# a task with a role key, a status and the answers a person may give; `app.cases.tasks` decides
+# which a role sees and what it may do with them.
+
+
+@dataclass(frozen=True)
+class TaskAnswerDef:
+    """One answer of a task: the engine's answer option (`status`, `label`, the event it raises
+    and what it asks for)."""
+
+    status: str
+    label: str
+    event: str | None = None
+    requires_note: bool = False
+    ask_values: tuple[str, ...] = ()
+    ask_owner: bool = False
+    # The role the new owner must hold (`ask_owner`).
+    owner_role: str | None = None
+    # The engine's `reason`: "terminated_by_person" ends the onboarding.
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskRecord:
+    id: str
+    case_id: str
+    title: str
+    # The engine's role key the task is for (`bd.sales_ae`, `onboarding.team_lead`, `primary` ...).
+    role: str
+    # "internal" (staff) or "external" (the customer).
+    user_type: str
+    status: str  # TaskStatus
+    created_at: datetime
+    step: str  # the workflow step code, e.g. "S01"
+    # The task's step code and action position, e.g. "S01-30".
+    key: str
+    answers: tuple[TaskAnswerDef, ...] = ()
+    open_question: str | None = None
+    note: str | None = None
+    outcome: str | None = None  # the answer's label, once done
+    completed_by: str | None = None  # a name
+    completed_at: datetime | None = None

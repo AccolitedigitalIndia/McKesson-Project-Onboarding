@@ -27,10 +27,6 @@ class FakeTenants:
     tenants: dict[str, Any] = field(default_factory=dict)
     last_actor: uuid.UUID | None = None
 
-    async def external_tenants_named(self, name: str) -> list[Any]:
-        wanted = name.strip().lower()
-        return [t for t in self.tenants.values() if t.name.strip().lower() == wanted]
-
     async def ensure_external_tenant(
         self, code: str, name: str, actor: uuid.UUID | None
     ) -> tuple[Any, bool]:
@@ -131,17 +127,3 @@ def test_the_schemas_trim_the_name_and_take_an_optional_tenant_name() -> None:
     assert TenantLinkCreate(tenant_code="SITE_ONE").tenant_name is None
     with pytest.raises(ValidationError):
         TenantLinkCreate(tenant_code="SITE_ONE", tenant_name="")
-
-
-def test_a_name_search_ignores_case_and_edge_spaces(client: TestClient) -> None:
-    client.post("/tenants", json=BODY)
-    found = client.get("/tenants/by-name", params={"name": "  patel OPHTHALMOLOGY "})
-    assert found.status_code == 200
-    assert [t["tenant_code"] for t in found.json()["items"]] == ["SITE_ONE"]
-
-
-def test_a_name_search_with_no_match_is_an_empty_list(client: TestClient) -> None:
-    client.post("/tenants", json=BODY)
-    found = client.get("/tenants/by-name", params={"name": "Somebody else"})
-    assert found.status_code == 200
-    assert found.json() == {"items": []}

@@ -126,12 +126,21 @@ def test_every_staff_route_is_declared() -> None:
     expected[("/api/queue", "GET")] = view_queue
     expected[("/api/notifications", "GET")] = view_queue
     expected[("/api/notifications/read", "POST")] = view_queue
+    expected[("/api/cases/{case_id}", "GET")] = view_queue
     # "Start onboarding" needs its own code as well.
     expected[("/api/cases/{case_id}/release", "POST")] = (
         "all",
         ("queue.view_own", "case.release"),
     )
     expected[("/api/cases/{case_id}/assign", "POST")] = ("all", ("task.reassign",))
+    # Case Details tasks: reading them is viewing the queue; answering one needs what the
+    # runner's approve needs (the role rules in app.cases.tasks then decide which task).
+    expected[("/api/cases/{case_id}/tasks", "GET")] = view_queue
+    expected[("/api/cases/{case_id}/tasks/{task_id}/answer", "POST")] = act
+    # Sales' review before the release: the same codes as the release itself.
+    release = ("all", ("queue.view_own", "case.release"))
+    expected[("/api/cases/{case_id}/release-review/issues/{issue_id}", "POST")] = release
+    expected[("/api/cases/{case_id}/release-review/config/{key}", "POST")] = release
     for path in ("/auth/login", "/auth/callback", "/auth/session", "/auth/me"):
         expected[(path, "GET")] = public
     expected[("/auth/logout", "POST")] = public

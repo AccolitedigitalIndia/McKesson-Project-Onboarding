@@ -260,5 +260,5 @@ ID=/subscriptions/<sub>/resourceGroups/rg-mckesson-onboarding-account-qa/provide
 terraform import 'module.github_deploy.azurerm_federated_identity_credential.this["refs/heads/qa-release"]' "$ID/federatedIdentityCredentials/github-heads-qa-release"
 ```
 
-`github-heads-dev` was removed by hand on 2026-12-20, after the first green QA deploy from `qa-release` (run 50626612702), so the plan has nothing to destroy for it: if the state still lists it, the refresh drops it.
+The plan then also shows `github-heads-dev` destroyed (it is removed by hand after the first green QA deploy, or by that apply).
 

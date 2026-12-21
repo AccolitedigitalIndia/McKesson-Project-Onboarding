@@ -66,7 +66,7 @@ def password_login_router(*, only_user_type: str) -> APIRouter | None:
         return None
     log.warning(
         "password_login_enabled",
-        reason="PASSWORD_LOGIN is on (local, dev and qa only)",
+        reason="PASSWORD_LOGIN is on (dev and qa only)",
         user_type=only_user_type,
     )
     router = APIRouter(prefix="/auth/password", tags=["auth"])

@@ -1,4 +1,4 @@
-"""A small per-client request limit for the open password routes (local, dev and QA only).
+"""A small per-client request limit for the open password routes (dev and QA only).
 
 The routes take no session, so anyone who can reach them can call them. The per-account lockout
 stops guessing at one account but not enumeration through `/status`, nor locking other people out;

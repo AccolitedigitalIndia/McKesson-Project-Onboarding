@@ -26,6 +26,7 @@ export const QUEUE = {
   clearAll: "Clear all",
   filterBy: (n: number) => (n ? `Filter By (${n})` : "Filter By"),
   search: "Search",
+  clearSearch: "Clear search",
   searchLabel: "Search by customer or case number",
   viewAsList: "Table",
   viewAsCards: "Cards",
@@ -119,6 +120,8 @@ export const EXPANDED = {
     "next",
     "goLive",
     "value",
+    // Who the case waits on is what the Blocker says: no card of its own.
+    "waitingOn",
   ] as readonly string[],
   functionStatus: { ok: "On Track", at_risk: "At Risk", blocked: "Overdue" },
   declineTitle: "Credit declined this customer. Reach out to let them know.",
@@ -134,7 +137,7 @@ export const EXPANDED = {
 } as const;
 
 export const ACTIONS = {
-  startOnboarding: "Start Onboarding",
+  reviewAndRelease: "Review & Release",
   assignTitle: "Assign owner",
   assignBody: (practice: string) =>
     `Choose the specialist who will run the onboarding for ${practice}.`,
@@ -146,8 +149,6 @@ export const ACTIONS = {
   assignOpenCases: (n: number) => `${n} open ${n === 1 ? "case" : "cases"}`,
   working: "Saving…",
   assigned: (practice: string, owner: string) => `${practice} is now assigned to ${owner}.`,
-  released: (practice: string) =>
-    `Onboarding has started for ${practice}. It is now In Progress, in your Active tab, and the customer has been sent their invitation.`,
   failed: "That didn't work. Refresh the queue and try again.",
   notAllowed:
     "Someone else changed this case before you did, so nothing was changed. The queue has been refreshed.",
@@ -224,12 +225,6 @@ export const NOTIFICATIONS_COPY = {
 export const START_ONBOARDING_PLACEHOLDER = {
   title: "Start onboarding is coming soon",
   body: "This is where you'll review the customer's details and start their onboarding. The page isn't built yet.",
-  back: "Back to My Queue",
-} as const;
-
-export const CASE_PLACEHOLDER = {
-  title: "Case details are coming soon",
-  body: "The case page isn't built yet. Your queue shows each case's status and next action for now.",
   back: "Back to My Queue",
 } as const;
 

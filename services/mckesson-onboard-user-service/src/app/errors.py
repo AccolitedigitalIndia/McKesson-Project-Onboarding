@@ -59,16 +59,8 @@ _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
         "email_conflict",
         "An internal user with that email already exists",
     ),
-    "auth_group_name_uk": (
-        409,
-        "name_conflict",
-        "A role with that name already exists (it may be deactivated: reactivate it instead)",
-    ),
-    "auth_permission_code_uk": (
-        409,
-        "code_conflict",
-        "A permission with that code already exists (it may be deactivated: reactivate it instead)",
-    ),
+    "auth_group_name_uk": (409, "name_conflict", "A role with that name already exists"),
+    "auth_permission_code_uk": (409, "code_conflict", "A permission with that code already exists"),
     "auth_group_permission_pair_uk": (
         409,
         "already_mapped",

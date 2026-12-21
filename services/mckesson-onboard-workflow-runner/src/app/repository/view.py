@@ -167,8 +167,6 @@ class InboxRow:
     # the names (never the values) of the data fields and identifier types the event carried
     values_sent: list[str]
     identifiers_sent: list[str]
-    # the steps whose actions the controller decided on because of this event
-    steps: list[str]
 
 
 @dataclass(frozen=True)
@@ -698,11 +696,7 @@ class ViewRepository:
                 "ELSE ARRAY[]::text[] END, "
                 "CASE WHEN jsonb_typeof(i.payload->'identifiers') = 'object' "
                 "THEN ARRAY(SELECT jsonb_object_keys(i.payload->'identifiers')) "
-                "ELSE ARRAY[]::text[] END, "
-                "ARRAY(SELECT DISTINCT a->>'step' FROM runtime.evaluation_log e, "
-                "jsonb_array_elements(CASE WHEN jsonb_typeof(e.actions) = 'array' "
-                "THEN e.actions ELSE '[]'::jsonb END) a "
-                "WHERE e.event_inbox_uid = i.uid AND a->>'step' IS NOT NULL ORDER BY 1) "
+                "ELSE ARRAY[]::text[] END "
                 "FROM runtime.event_inbox i "
                 "LEFT JOIN runtime.onboarding_case c ON c.uid = i.onboarding_case_uid "
                 f"{where}ORDER BY i.received_at DESC LIMIT :n"
@@ -718,7 +712,7 @@ class ViewRepository:
             InboxRow(
                 r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7],
                 r[8] if r[8] is not None else described.get(r[9]),
-                list(r[10]), list(r[11]), list(r[12]),
+                list(r[10]), list(r[11]),
             )
             for r in found
         ]  # fmt: skip

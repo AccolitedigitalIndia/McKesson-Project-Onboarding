@@ -36,6 +36,7 @@ from app.cases.records import CaseRecord, StaffRecord
 from app.cases.rules import (
     ACTION_PERMISSION,
     ACTION_ROLE,
+    TASK_TAB,
     allowed_actions,
     build_queue,
     visible_cases,
@@ -165,6 +166,8 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
     cases = in_scope(staff, await source.cases())
     incoming = in_scope(staff, await source.incoming())
     synced = await source.last_synced_at()
+    # The Team Lead and MDM also find the cases that have an open task for them.
+    task_cases = await source.task_cases(role) if role in TASK_TAB else ()
     queue = build_queue(
         role=role,
         me=me,
@@ -173,6 +176,7 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
         incoming=incoming,
         last_synced_at=synced,
         permissions=staff.permissions,
+        task_cases=task_cases,
     )
     log.info(
         "staff_queue_viewed",

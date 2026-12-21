@@ -156,7 +156,7 @@ export function HeroCountRow({ label, count, onSelect }: HeroCountRowProps) {
     <div className="flex min-h-7 items-center justify-between gap-3">
       <span className="text-(--hero-label-fg) inline-flex items-center gap-2 text-xs font-medium leading-4">
         {label}
-        <CountTag active>{count}</CountTag>
+        <CountTag>{count}</CountTag>
       </span>
       {onSelect && (
         <IconButton

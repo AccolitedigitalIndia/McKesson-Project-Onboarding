@@ -34,7 +34,7 @@ def test_the_route_does_not_exist_without_the_flag(monkeypatch: pytest.MonkeyPat
     assert not set(PATHS) & _paths()
 
 
-@pytest.mark.parametrize("environment", ["prod", "stage", ""])
+@pytest.mark.parametrize("environment", ["prod", "stage", "local", ""])
 def test_the_flag_outside_dev_and_qa_stops_the_app(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
@@ -45,7 +45,7 @@ def test_the_flag_outside_dev_and_qa_stops_the_app(
         create_app()
 
 
-@pytest.mark.parametrize("environment", ["local", "dev", "qa"])
+@pytest.mark.parametrize("environment", ["dev", "qa"])
 def test_the_route_exists_and_is_declared_public_in_dev_and_qa(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:

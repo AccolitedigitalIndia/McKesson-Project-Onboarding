@@ -85,8 +85,7 @@ function CaseStateCard({ detail }: { detail: WfWorkflowDetail }) {
             onClick={() => setCancelPayload(cancelCasePayload(detail.onboarding_id))}
           >
             Cancel the case...
-          </ConsoleButton>{" "}
-          <EventTag type="command_center.onboarding.cancelled" />
+          </ConsoleButton>
         </div>
       ) : null}
       {failed ? <Problem>{errorText(failed)}</Problem> : null}
@@ -140,9 +139,9 @@ function StepsCard({
         )}
       </Muted>
       {instances.some((s) => s.mocks.length > 0) ? (
-        <div className="my-1 rounded bg-red-100 p-1 text-sm">
-          <b>Light red rows involve a mock. </b>Simulated, or standing in for an unconnected outside
-          system. Hover the tag for why.
+        <div className="my-1 rounded bg-purple-50 p-1 text-sm">
+          <b>Purple rows involve a mock. </b>The step has an action that is simulated or stands in
+          for an outside system that is not connected. Hover the tag to see which, and why.
         </div>
       ) : null}
       <DataTable
@@ -194,11 +193,9 @@ function StepsCard({
 
 function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
   const move = useMoveTime();
-  // A cancelled event (a restarted step cancelled it before it was due) did nothing: not listed.
-  const events = detail.scheduled_events.filter((t) => t.status !== "cancelled");
   return (
     <Card title="Scheduled events">
-      {events.length === 0 ? (
+      {detail.scheduled_events.length === 0 ? (
         <Muted>
           No event is scheduled. A step schedules one when it asks for a reminder or an expiry, and
           an SLA clock schedules a warning and a breach when it starts.
@@ -211,13 +208,17 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
           </Muted>
           <DataTable
             head={["Event", "Scheduled by", "Due", "Status"]}
-            rows={events.map((t, index) => ({
+            rows={detail.scheduled_events.map((t, index) => ({
               key: `${t.event_type}-${index}`,
               cells: [
                 <EventTag key="e" type={t.event_type} />,
                 t.scheduled_by ?? "",
                 when(t.due_at),
-                t.status === "delivered" ? `arrived ${when(t.delivered_at)}` : "waiting",
+                t.status === "delivered"
+                  ? `arrived ${when(t.delivered_at)}`
+                  : t.status === "cancelled"
+                    ? "cancelled"
+                    : "waiting",
               ],
             }))}
           />
@@ -442,9 +443,9 @@ export function WorkflowDetailView({
       <div>
         <CaseStateCard detail={d} />
         <StepsCard detail={d} selected={selected} onSelect={setSelected} />
-        <TasksCards onboardingId={d.onboarding_id} tasks={tasks} selected={selected} />
         <TimersCard detail={d} />
         <PlayEventCard detail={d} selected={selected} />
+        <TasksCards onboardingId={d.onboarding_id} tasks={tasks} selected={selected} />
         <DocumentsCard detail={d} selected={selected} />
       </div>
       <aside>

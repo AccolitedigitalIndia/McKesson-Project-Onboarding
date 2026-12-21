@@ -29,8 +29,6 @@
 
 internalIngress:
   enabled: true
-  wfRunner: true # /wfr goes to bff-internal, not to the web app
-  temporalUi: true # /temporal (the Temporal web UI, read only) goes to bff-internal too
   className: onboarding-static # QA's own controller on the static IP (infra/devops/cluster/qa-ingress-static-ip.yaml)
   host: mck.staging-bounteous.com # the staff host; the customer app is on mck-customer.staging-bounteous.com
   tls:
@@ -65,18 +63,7 @@ services:
       # Dev/QA-only email + password sign-in at /login/ba (ADR-0009).
       PASSWORD_LOGIN: "true"
       USER_SERVICE_URL: http://user-service:8003
-      # The Workflow Test Console's proxy (/wfr; the screen is web-internal /internal/admin/console), for staff who hold
-      # roles.manage (the Admin). Needs the runner's WORKER_CONSOLE_API (values-workflow-qa.yaml) and internalIngress.wfRunner above.
-      WF_RUNNER_UI: "true"
-      # The Temporal web UI (read only) at /temporal, for the same staff. The UI is the Temporal chart's web service
-      # (values-temporal-server-qa.yaml sets its public path to /temporal); needs internalIngress.temporalUi.
-      TEMPORAL_UI_PROXY: "true"
-      TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
-      WORKFLOW_RUNNER_URL: http://workflow-runner:8004
-      # The Configurator (/wfr/configurator and /workflow/configurator) is the configurator-service's.
-      CONFIGURATOR_SERVICE_URL: http://configurator-service:8010
-      # The staff queue reads cases from the database (runtime.onboarding_case), the one the workflow runner writes to.
-      CASE_SOURCE: db
+      # No WF_RUNNER_UI / TEMPORAL_UI_PROXY / WORKFLOW_RUNNER_URL: QA has no worker or Temporal yet.
     # Its own session and service-token secrets (not bff-customer's).
     secrets:
       - { objectName: qa-database-url, envName: DATABASE_URL } # shared: same database
@@ -86,7 +73,3 @@ services:
       - { objectName: qa-staff-service-token-kid, envName: SERVICE_TOKEN_KID }
       # Its own caller key at user-service: qa-user-service-tokens (JSON) must hold a "bff-internal" entry.
       - { objectName: qa-staff-user-service-token, envName: USER_SERVICE_TOKEN }
-      # Its key at the runner: the same value as the "bff-internal" entry of qa-workflow-runner-tokens (JSON).
-      - { objectName: qa-staff-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
-      # Its key at the configurator-service: the same value as the "bff-internal" entry of qa-configurator-service-tokens (JSON).
-      - { objectName: qa-staff-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }

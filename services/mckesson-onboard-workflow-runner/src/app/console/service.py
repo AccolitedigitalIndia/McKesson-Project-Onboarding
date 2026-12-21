@@ -60,19 +60,6 @@ async def _tenant_name(directory: UserDirectory, tenant_uid: uuid.UUID) -> str:
     return found[tenant_uid].name if tenant_uid in found else str(tenant_uid)
 
 
-async def customer_name_taken(name: str, directory: UserDirectory | None = None) -> bool:
-    """Whether any customer tenant has this name (case and edge spaces ignored).
-
-    Like the Salesforce id check, a DELIBERATE exception to ADR-0008: a name in use must be
-    refused before the event is sent, so only the bare "taken" leaves the tenant. There is no code
-    parameter: a caller could use it to probe which codes exist. The server-side refusal of the
-    start event (``routes/events.py``) knows the event's own customer and exempts it."""
-    name = name.strip()
-    if not name:
-        return False
-    return bool(await (directory or current_identity()).tenants_named(name))
-
-
 async def salesforce_id_check(
     repo: ViewRepository,
     sf_id: str,
@@ -145,8 +132,6 @@ async def salesforce_id_check(
 def progress_of(o: OutboxRow) -> str:
     """What has happened to an action, in words. The delivery status alone says little: it is
     ``done`` as soon as the action is handed over, while the task it created may still be open."""
-    if o.status == "cancelled":
-        return "cancelled"  # the case ended, or a restarted step cancelled it, before it was sent
     if o.status == "pending":
         return "waiting to be sent"
     if o.status == "processing":
@@ -188,24 +173,12 @@ async def _accounts(repo: ViewRepository, case_uid: uuid.UUID) -> list[AccountOu
 
 
 async def list_workflows(
-    repo: ViewRepository,
-    directory: UserDirectory | None = None,
-    *,
-    trashed: bool = False,
-    scope: TenantScope,
+    repo: ViewRepository, *, trashed: bool = False, scope: TenantScope
 ) -> list[WorkflowItem]:
-    rows = await repo.active_workflows(trashed=trashed, scope=scope)
-    names: dict[uuid.UUID, str] = {}
-    try:  # one call for the page; the list still works without the names
-        found = await (directory or current_identity()).tenants({w.tenant_uid for w in rows})
-        names = {uid: t.name for uid, t in found.items()}
-    except ApiError as exc:
-        log.warning("workflow_names_unavailable", status_code=exc.status_code)
     return [
         WorkflowItem(
             onboarding_id=w.uid,
             opportunity_id=w.opportunity_id,
-            customer_name=names.get(w.tenant_uid),
             label=f"{w.opportunity_id} ({w.customer_type}, started {w.started_at:%Y-%m-%d %H:%M})"
             + ("" if w.status == "active" else f" [{w.status}]")
             + (" [trash]" if w.trashed_at else ""),
@@ -216,7 +189,7 @@ async def list_workflows(
             version_no=w.version_no,
             trashed=w.trashed_at is not None,
         )
-        for w in rows
+        for w in await repo.active_workflows(trashed=trashed, scope=scope)
     ]
 
 
@@ -690,10 +663,6 @@ async def list_inbox(
                 describe_recorded(a, i.values_sent, i.identifiers_sent)
                 for a in catalog.get(i.event_type, [])
             ],
-            steps=list(i.steps),
-            action_codes=list(
-                dict.fromkeys(str(a["action_type"]) for a in catalog.get(i.event_type, []))
-            ),
         )
         for i in await repo.inbox(case_uid, scope=scope)
     ]

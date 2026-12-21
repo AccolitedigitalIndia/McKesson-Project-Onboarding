@@ -10,8 +10,8 @@ from testing.helpers import HEAD, alembic, revision_before, scalar
 _EXISTS = "SELECT to_regclass('onboard.user_credential') IS NOT NULL"
 
 
-async def test_local_dev_and_qa_get_the_table(engine: AsyncEngine) -> None:
-    for environment in ("local", "dev", "qa"):
+async def test_dev_and_qa_get_the_table(engine: AsyncEngine) -> None:
+    for environment in ("dev", "qa"):
         alembic("downgrade", revision_before("PWLOGIN_0001"), environment=environment)
         async with engine.connect() as c:
             assert await scalar(c, _EXISTS) is False
@@ -21,7 +21,7 @@ async def test_local_dev_and_qa_get_the_table(engine: AsyncEngine) -> None:
             assert await scalar(c, "SELECT version_num FROM alembic_version") == HEAD
 
 
-@pytest.mark.parametrize("environment", ["prod", "stage", None])
+@pytest.mark.parametrize("environment", ["prod", "stage", "local", None])
 async def test_every_other_environment_records_the_revision_and_creates_nothing(
     engine: AsyncEngine, environment: str | None
 ) -> None:

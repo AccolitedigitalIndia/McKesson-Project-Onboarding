@@ -199,9 +199,6 @@ export {
 
 export {
   AdminAccessErrorSchema,
-  AdminPermissionPageSchema,
-  AdminPermissionSchema,
-  AdminRolePermissionListSchema,
   AdminRoleAssignmentPageSchema,
   AdminRoleAssignmentSchema,
   AdminRolePageSchema,
@@ -209,9 +206,6 @@ export {
   AdminStaffPageSchema,
   AdminStaffUserSchema,
   type AdminAccessError,
-  type AdminPermission,
-  type AdminPermissionPage,
-  type AdminRolePermissionList,
   type AdminRole,
   type AdminRoleAssignment,
   type AdminRoleAssignmentPage,
@@ -250,6 +244,7 @@ export {
   type PasswordUserImportErrors,
   type PasswordUserImportResult,
 } from "./passwordLogin.js";
+export * from "./caseDetail.js";
 
 export {
   CfgActionSchema,
@@ -283,7 +278,6 @@ export {
   WfInboxItemSchema,
   WfOutboxItemSchema,
   WfRequiredDocumentSchema,
-  WfCustomerNameCheckSchema,
   WfSalesforceIdCheckSchema,
   WfScheduledEventSchema,
   WfStartOptionsSchema,
@@ -307,7 +301,6 @@ export {
   type WfExpectedEvent,
   type WfInboxItem,
   type WfOutboxItem,
-  type WfCustomerNameCheck,
   type WfSalesforceIdCheck,
   type WfStartOptions,
   type WfStepInstance,

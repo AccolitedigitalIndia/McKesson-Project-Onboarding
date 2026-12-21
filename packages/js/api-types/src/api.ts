@@ -36,7 +36,6 @@ export const API_PATHS = {
   // Administrators only: roles, who holds them, and the staff list (a pass-through to the user-service).
   adminAccessRoles: "/api/admin/access/auth-groups",
   adminAccessAssignments: "/api/admin/access/user-groups",
-  adminAccessPermissions: "/api/admin/access/auth-permissions",
   adminAccessStaff: "/api/admin/access/users",
   // Staff app: which access screen applies (1.6 / 1.7 / Command Center).
   staffAccess: "/api/access",
@@ -44,8 +43,15 @@ export const API_PATHS = {
   // Command Center: the caller's work queue for one of their roles, the dashboard actions,
   // and notifications.
   staffQueue: "/api/queue",
+  // Case Details: one case, for the role it is opened in.
+  staffCase: "/api/cases/:caseId",
   staffCaseAssign: "/api/cases/:caseId/assign",
   staffCaseRelease: "/api/cases/:caseId/release",
+  staffCaseTasks: "/api/cases/:caseId/tasks",
+  staffCaseTaskAnswer: "/api/cases/:caseId/tasks/:taskId/answer",
+  // Sales' review before the release: settle a difference, change a preset setting.
+  staffCaseReleaseIssue: "/api/cases/:caseId/release-review/issues/:issueId",
+  staffCaseReleaseConfig: "/api/cases/:caseId/release-review/config/:key",
   staffNotifications: "/api/notifications",
   staffNotificationsRead: "/api/notifications/read",
   // Handoff readiness of an onboarding (the milestones each function needs).
@@ -132,7 +138,6 @@ export const WF_CONSOLE_PATHS = {
   caseMoveTime: `${WF_CONSOLE_BASE}/cases/:id/move-time`,
   startOptions: `${WF_CONSOLE_BASE}/start-options`,
   salesforceId: `${WF_CONSOLE_BASE}/salesforce-id`,
-  customerName: `${WF_CONSOLE_BASE}/customer-name`,
   tenantCode: `${WF_CONSOLE_BASE}/tenant-code`,
   inbox: `${WF_CONSOLE_BASE}/inbox`,
   outbox: `${WF_CONSOLE_BASE}/outbox`,
