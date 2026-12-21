@@ -152,9 +152,23 @@ class _Budget:
 def _safe_str(value: Any) -> str:
     """``str(value)`` that never raises: logging must not break the code that calls it."""
     try:
-        return str(value)
+        text = str(value)
+        # a ``__str__`` may return a ``str`` subclass whose methods raise: return an exact ``str``
+        return text if type(text) is str else str.__str__(text)
     except Exception:
         return f"<{type(value).__name__}>"
+
+
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def _envelope_value(value: Any) -> Any:
+    """An envelope field holds a plain scalar: anything else is written as its safe ``str``.
+
+    The masking step after this processor calls ``str()`` on an object it does not know, so a raw
+    object with a raising ``__str__`` would break the logging call there.
+    """
+    return value if type(value) in _SCALARS else _safe_str(value)
 
 
 def _limit(value: Any, depth: int, budget: _Budget) -> Any:
@@ -326,7 +340,7 @@ def shape_contract(_logger: Any, _method: str, event_dict: dict[str, Any]) -> di
             else:
                 shaped[key] = canonical
         elif key in ENVELOPE_FIELDS:
-            shaped[key] = value
+            shaped[key] = _envelope_value(value)
         elif key in _NAMESPACED:
             request_fields[key] = value
         else:
@@ -339,7 +353,7 @@ def shape_contract(_logger: Any, _method: str, event_dict: dict[str, Any]) -> di
         if alias not in aliased:
             continue
         if shaped.get(canonical_name) is None:
-            shaped[canonical_name] = aliased[alias]
+            shaped[canonical_name] = _envelope_value(aliased[alias])
         elif _safe_str(aliased[alias]) != _safe_str(shaped[canonical_name]):
             attributes.setdefault(alias, aliased[alias])
         # the same value under both names (a bound ``onboarding_id`` and an explicit

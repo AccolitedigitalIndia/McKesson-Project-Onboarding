@@ -472,3 +472,40 @@ def test_field_reads_an_envelope_field_from_the_top_level_only() -> None:
     assert field({"attributes": {"http": {"outcome": "denied"}}}, "outcome") is None
     assert field({"attributes": {"queue": "a"}}, "queue") == "a"
     assert field({"attributes": {"http": {"path": "/x"}}}, "path") == "/x"
+
+
+# --- a str subclass from __str__, and raw objects in envelope fields ---
+
+
+class _BadStrSubclass(str):
+    def __getitem__(self, _index: object) -> str:  # a slice of it raises
+        raise RuntimeError("boom")
+
+
+class _ReturnsBadStr:
+    def __str__(self) -> str:
+        return _BadStrSubclass("x")
+
+
+class _RaisingStr:
+    def __str__(self) -> str:
+        raise RuntimeError("no str")
+
+
+def test_a_str_subclass_returned_by_dunder_str_cannot_raise_out_of_the_processor() -> None:
+    shaped = shape_contract(None, "i", {"event": "x", "category": _ReturnsBadStr()})
+    assert "category" not in shaped
+    assert shaped["attributes"]["category_invalid"] == "x"
+
+
+def test_a_raw_object_in_an_envelope_field_is_written_as_text(log_output: io.StringIO) -> None:
+    get_logger("t").info("x", tenant_id=_RaisingStr(), user_id=_ReturnsBadStr(), request_id=3)
+    line = json_lines(log_output)[-1]
+    assert line["tenant_id"] == "<_RaisingStr>"
+    assert line["user_id"] == "x"
+    assert line["request_id"] == 3  # a plain scalar is kept as it is
+
+
+def test_a_raw_object_passed_as_an_alias_is_written_as_text(log_output: io.StringIO) -> None:
+    get_logger("t").info("x", customer_id=_RaisingStr())
+    assert json_lines(log_output)[-1]["tenant_id"] == "<_RaisingStr>"
