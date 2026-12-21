@@ -1,0 +1,24 @@
+"""Staff or customer: who is this address?
+
+In production staff and customers share the Okta org's email domain, so the staff-domain list
+alone cannot tell them apart. `onboard.user` can: `internal` is staff, `external` is a customer
+contact. The domain list (`STAFF_EMAIL_DOMAINS`) is the fallback for an address the database does
+not know, or cannot be asked about.
+"""
+
+from __future__ import annotations
+
+from app.data import onboard_users
+from app.signin.config import SigninConfig
+
+
+async def is_staff_signin(config: SigninConfig, email: str) -> bool:
+    """True if this address belongs to the staff app's sign-in, False if it is a customer's."""
+    if not config.staff_signin_url:
+        return False  # nowhere to send staff
+    kind = await onboard_users.user_kind(email)
+    if kind == "internal":
+        return True
+    if kind == "external":
+        return False
+    return config.is_staff_email(email)
