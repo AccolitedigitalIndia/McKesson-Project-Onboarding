@@ -43,7 +43,7 @@ The format is also in the OpenAPI document (`/openapi.json`, schema `EventIn`).
 ```json
 {
   "event_type": "salesforce.opportunity.secure_voc",
-  "dedupe_key": "salesforce:evt-90611",
+  "dedupe_key": "salesforce:salesforce.opportunity.secure_voc:006-4411",
   "occurred_at": "2026-11-28T09:30:00Z",
   "subject": {"opportunity_id": "006-4411"},
   "customer_type": "independent_pharmacy",
@@ -103,13 +103,16 @@ controller sets. They never arrive here.
 | Variable | |
 |---|---|
 | `DATABASE_URL` | required |
-| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "...", "bff-customer": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `event-source` only `POST /events`: Salesforce, Okta, adapters; `bff-customer` only `POST /invitation-bounces`; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
+| `USER_SERVICE_URL`, `USER_SERVICE_TOKEN` | required: the user-service and the runner's own key there (see "Identity goes through the user-service") |
+| `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` | required: the configurator-service and the runner's own key there (the `"workflow-runner"` entry of its `CONFIGURATOR_SERVICE_TOKENS`; see "Config goes through the configurator-service") |
+| `CONFIGURATOR_SERVICE_TIMEOUT_SECONDS` | default 5 |
+| `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "...", "timer-listener": "...", "bff-customer": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `timer-listener` only `POST /timer-events`; `event-source` only `POST /events`: Salesforce, Okta, adapters; `bff-customer` only `POST /invitation-bounces`; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
 | `WORKER_ENABLE_DOCS` | `true` serves FastAPI's `/docs`, `/redoc` and `/openapi.json` (open to anyone, so off by default) |
 | `DB_POOL_SIZE` | default 5 |
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
 
 ```bash
-DATABASE_URL=... WORKFLOW_RUNNER_TOKENS=... poetry run uvicorn app.main:create_app --factory --port 8004
+DATABASE_URL=... WORKFLOW_RUNNER_TOKENS=... USER_SERVICE_URL=... USER_SERVICE_TOKEN=... poetry run uvicorn app.main:create_app --factory --port 8004
 ```
 
 ### What happens first is configuration: `config.event_prerequisite_action`
@@ -153,10 +156,12 @@ stub `create_account` is refused by the default app and runs in one built with i
 | `create_onboarding` | the onboarding for the subject's opportunity, **in that tenant**, on the published workflow of the customer type. Needs `create_tenant` before it, or an onboarding that exists | none | written |
 | `record_values` | the envelope's `values`, each a new **version** of the value (the old one stops being current). The same value again changes nothing | `{"source": "sales"}`: who it came from (`customer`, `sales`, `system`, `employee`, `lookup`, `document_ai`). Optional `"fields": [...]`: the only data fields the event type may set; any other refuses the event (**422** `values_not_allowed`) | written |
 | `add_external_ref` | the subject's id against the onboarding, so later events find it | `{"system": "docusign"}`, optional: defaults to the event's source system | written |
-| `create_user` | the `contact` as an **external user** of the tenant (`onboard.user`, its `user_addon_info` with `is_primary`, and its `user_tenant` membership), status **`pending_approval`**: no Okta account, no invitation. One external user per email: a person already known is added to this tenant, not made again | `{"is_primary": true}` | written |
+| `create_user` | the `contact` as an **external user** of the tenant (`onboard.user`, its `user_addon_info` with `is_primary`, and its `user_tenant` membership), status **`pending_approval`**: no Okta account, no invitation. One external user per email: a person already known is added to this tenant, not made again, **but only by a system event** (Salesforce) or a member of the super tenant: an event a person with a limited scope posts is refused with 409 `contact_exists_elsewhere` before any action runs (see "Linking an existing contact"). Each link is logged as `tenant_member_linked` (ids only) | `{"is_primary": true}` | written |
 | `record_decision` | a decision about the onboarding as a new **version**; the same outcome again changes nothing. Needs an onboarding | `{"kind": "contact_approval", "outcome_from": "status"}`, or a fixed `"outcome"` instead | written |
 | `record_value_check` | the check of one value (S07): the event's status (`passed`, `failed`, `resolved`) becomes the validation status of the current value (`passed`, `discrepancy`, `resolved`); `data.field_key` names the field. A field with no value refuses the event (**409** `value_not_found`) | none | written |
 | `record_document` | a document of the onboarding: `{"mode": "uploaded"}` keeps a new version, `"checked"` sets the scan or the check of the current version, `"signed"` marks the current version signed (E09: `data.document_type` names the form; a form never uploaded is made, scan clean and check passed, because DocuSign is its source), `"received"` keeps a document from an outside system as a new version, scan clean and check passed (E14: the config row names `document_type`, here `manufacturer_response`; the event status is kept in the file name) | `{"mode": ...}` (`"received"` also `document_type`) | written |
+| `restart_step` | a new run of a step. Optional guards (default off): `only_status`, `only_document` (the event's `data.document_type`); `cancel_open_tasks` also cancels the step's open tasks | `{"step": "S09", "only_status": "failed"}` | no |
+| `complete_tasks` | closes the onboarding's open tasks of `step` with the exact `title` (status `done`, outcome `auto`, by `workflow engine`), when the guards (`only_status`, `only_document`) pass and every document in `require_passed` (current version check passed) / `require_signed` (current version signed) is in order | `{"step": "S09", "title": "...", "require_signed": ["w_9"]}` | no |
 | `create_account` | | | **planned**. A row for one is refused (**500** `action_not_implemented`), never skipped |
 
 - **All or nothing.** They run in the transaction that stores the event, so if one fails (bad values, no workflow, no
@@ -188,6 +193,94 @@ tables that describe a source message are for it, not for the listener, and the 
 `event_type`, `source_system` and `statuses`. (The trigger table and its start map are gone: the envelope's `values`
 are already keyed by data field, and what happens for an event is the prerequisite actions.)
 
+### The ingest process: Kafka to `POST /events` (`app/ingest/`)
+
+The transformer above. Salesforce calls MuleSoft, MuleSoft publishes to Kafka, and this **separate process**
+(`python -m app.ingest`, the same image, no database) reads the topic, maps each message to the canonical envelope
+and posts it to `POST /events` with the `event-source` key. Step 1 maps one event, E01
+(`salesforce.opportunity.secure_voc`).
+
+```
+Salesforce -> MuleSoft -> Kafka topic -> ingest: parse -> map -> POST /events -> inbox -> controller
+                                            \-> <topic>.dead-letter   (a message that can never be accepted)
+```
+
+**Kafka is not this service's.** Connection (TLS, SASL), consuming, commit, dead letters and replay are the shared
+package `packages/python/mckesson-onboard-kafka` (`mckesson_kafka`), which any service that needs Kafka uses. What is
+in `app/ingest/` is only what is the ingest's own:
+
+| Part | |
+|---|---|
+| `contract.py` | the wrapper MuleSoft publishes (`type`, `schema_version`, `occurred_at`, `data`, and an optional `id` that nothing reads) and E01's `data`. **Provisional**: the Salesforce field names are not agreed yet. The five fields S01 requires (`legal_name`, `address`, contact email, `specialty`, `location_count`) are all in it, and so is the organization `npi` (sent on as the unverified `npi` identifier: step S02 looks the organization up by it and cannot finish without it) |
+| `mapper.py` | message to `EventIn`, pure. `dedupe_key` is built per event type from business attributes (`Rule.key`; for E01 `salesforce:<type>:<opportunity id>`), never from a sender id or the Kafka offset: one onboarding starts for an opportunity, so a MuleSoft retry, a redelivery and a flow that fires again are one event. A new event type brings its own rule (a status change needs the new status and the source time in its key). A missing `legal_name` or `address` is **not** filled in from another field: S01 then asks Sales, which is what it is for. Add an event by adding a rule to `_RULES` |
+| `forwarder.py` | the HTTP call and how the answer is read (below). Redirects are never followed |
+| `processor.py` | one message: map, forward, retry, commit or dead-letter. The offset is committed only after the runner answered |
+| `health.py` | `/health` and `/ready` on `INGEST_HEALTH_PORT` (8008): the loop's heartbeat, since the process has no API |
+| `settings.py` | the environment, refusing anything missing or unsafe |
+| `replay.py` | `python -m app.ingest.replay`: put dead letters back on the topic, on purpose |
+
+The source reads **one message at a time** (`max_records=1`): one round trip to the runner per message, in order, with the offset committed after each. That is deliberate (the simplest commit and retry), and the throughput limit; batching comes only if the volume needs it.
+
+What the runner's answer does: **200, 202** delivered, commit. **400, 413, 422**, and only these (the event itself
+is refused): dead-letter as `runner_<status>_<code>`, commit. **409**, or **404 `onboarding_not_found`**: retry, then
+dead-letter as `retries_exhausted_<code>` after `INGEST_MAX_CONFLICT_ATTEMPTS` (5 tries with delays of 1, 2, 4 and 8 s: up to about 15 s of waiting, plus the calls). That is enough for E01, which makes its own onboarding and so never gets `onboarding_not_found`; an event type that can arrive before its onboarding needs its own, longer budget when it is mapped. **Everything else** (401, 403, other
+404, 3xx, 408, 429, 5xx, a timeout, no connection): the runner or our setup is the problem, not the message: retry
+without limit, never dead-letter. A message that is not JSON, not the wrapper, has bad `data` or a type with no
+mapper is dead-lettered (`invalid_message`, `invalid_data`, `unsupported_type`), and so is a message that breaks the
+reader itself (`processing_error`, for example JSON nested far too deep), because a crash would restart and read it
+again for ever.
+
+A long wait does not lose the partition: while it retries, the process stays in the consumer group (`idle` pauses the
+partitions and keeps polling). It also means **one message that keeps failing holds up the topic**: that is on
+purpose (order, no loss), and it is why `ingest_message_stuck` is an ERROR.
+
+| Variable | |
+|---|---|
+| `RUNNER_URL` | required: the runner. Plain `http` only for loopback or an in-cluster service name; anything else must be `https` |
+| `INGEST_RUNNER_OAUTH_TOKEN_URL`, `INGEST_RUNNER_OAUTH_CLIENT_ID`, `INGEST_RUNNER_OAUTH_CLIENT_SECRET` | required (the token URL must be `https`): the OAuth 2.0 client-credentials client the ingest uses to call the runner. `INGEST_RUNNER_OAUTH_SCOPE`, `_AUDIENCE`, `_CLIENT_AUTH` (`basic` or `body`) and `_REFRESH_MARGIN_SECONDS` (60) are optional. The token is cached until shortly before it expires, sent as `Authorization: Bearer`, and on a 401 renewed once and the call repeated (`integration_core.OAuthClientCredentials`) |
+| `EVENT_SOURCE_OIDC_JWKS_URL`, `_ISSUER`, `_AUDIENCE`, `_CLIENT_ID` | on the **runner**, all four or none: it then accepts that access token as the `event-source` caller (signature, issuer, audience, expiry, and the token's `cid`/`azp` is the client). The other callers keep their `X-Service-Token` |
+| `INGEST_TOPIC` | required. `INGEST_DEAD_LETTER_TOPIC` defaults to `<topic>.dead-letter`, `INGEST_GROUP_ID` to `workflow-runner-ingest` |
+| `KAFKA_*` | the connection, from `mckesson_kafka`: `KAFKA_BOOTSTRAP_SERVERS` (required), `KAFKA_SECURITY_PROTOCOL` (`SSL`, `SASL_SSL`; `PLAINTEXT` and `SASL_PLAINTEXT` only with `ENVIRONMENT=local`), `KAFKA_SASL_MECHANISM` (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`), `KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`, `KAFKA_SSL_CAFILE`, `KAFKA_SSL_CERTFILE` + `KAFKA_SSL_KEYFILE` |
+| `INGEST_REQUEST_TIMEOUT_SECONDS`, `INGEST_RETRY_BASE_SECONDS`, `INGEST_RETRY_CAP_SECONDS`, `INGEST_MAX_CONFLICT_ATTEMPTS`, `INGEST_ESCALATE_EVERY` | 10, 1, 60, 5, 10 |
+| `INGEST_MAX_POLL_INTERVAL_SECONDS`, `INGEST_HEALTH_PORT`, `INGEST_LIVENESS_SECONDS` | 300, 8008, 180 |
+
+```bash
+# from this folder (the image sets PYTHONPATH itself)
+PYTHONPATH=src ENVIRONMENT=local RUNNER_URL=http://localhost:8004 INGEST_RUNNER_OAUTH_TOKEN_URL=https://... \
+  INGEST_RUNNER_OAUTH_CLIENT_ID=... INGEST_RUNNER_OAUTH_CLIENT_SECRET=... \
+  KAFKA_BOOTSTRAP_SERVERS=localhost:9092 INGEST_TOPIC=salesforce.opportunity poetry run python -m app.ingest
+```
+
+**Dead letters.** A message set aside keeps its body as it came and gets the headers `dead_letter_reason`,
+`dead_lettered_at`, `source_topic`, `source_partition`, `source_offset`. The body holds the same data as the source
+topic (names, emails, addresses), unredacted, because a replay needs it: the dead-letter topic needs the same access
+control as the source topic and a retention of days (7), not months. After the cause is fixed, replay them (counts
+only without `--yes`; the `dedupe_key` stops a message that was already handled from being handled twice). Run it
+with a **replay identity** of its own (DESCRIBE and READ on the dead-letter topic, WRITE on the source topic), from the
+on-call group's machine, not from the pod: the ingest's identity cannot read dead letters, by design
+(`infra/devops/docs/workflow-ingest-dev.md`):
+
+```bash
+PYTHONPATH=src poetry run python -m app.ingest.replay                                   # how many
+PYTHONPATH=src poetry run python -m app.ingest.replay --reason invalid_data --limit 10 --yes
+```
+
+Logging (ADR-0005), with topic, partition, offset, the opportunity id (an id, not personal data) and `duration_ms`, never the message:
+`ingest_message_received`, `ingest_event_forwarded`, `ingest_forward_failed`, `ingest_retry_scheduled`,
+`ingest_message_unreadable`, `ingest_message_unmappable`, `ingest_started`, `ingest_stopped`, and at **ERROR**, the
+ones to alert on: `ingest_message_dead_lettered`, `ingest_message_stuck`, `ingest_commit_failed`,
+`ingest_dead_letter_failed`, `ingest_crashed`. The call to the runner carries `x-request-id` (a hash of the dedupe
+key) so the runner's `event_accepted` line can be matched to the message.
+
+**Local development and tests.** `docker compose -f infra/docker/docker-compose.kafka.yml up -d` starts one Kafka with
+the topics (the dead-letter topic with 7-day retention). `scripts/dev_mulesoft.py` is a stand-in for MuleSoft (it
+refuses to run outside `ENVIRONMENT=local`): `POST http://127.0.0.1:8081/api/salesforce/opportunities/secure-voc`
+with the contract's `data` as the body. Tests: `tests/test_ingest_*.py` use a scripted source (`testing/ingest_fakes.py`)
+because a broker cannot be made to fail a commit on demand; `itests/test_ingest_kafka.py` runs the real source and loop
+against a real broker (`KAFKA_TEST_BOOTSTRAP=localhost:9092`, skipped without it); what Kafka itself does is tested in
+`packages/python/mckesson-onboard-kafka/itests`. Deployment (disabled until a cluster exists):
+`infra/devops/docs/workflow-ingest-dev.md`.
+
 ### Open points
 
 - **Out-of-order events.** An event with no onboarding yet is stored, but nothing retries it: the consumer is
@@ -204,37 +297,163 @@ are already keyed by data field, and what happens for an event is the prerequisi
 - **The account** (the site) is not created yet: `create_account` is planned, and needs the start event to say what
   the site is.
 
-## A bounced invitation: `POST /invitation-bounces`
+## Identity goes through the user-service
 
-Okta reports that an invitation email bounced. The report names an address, not a case, so the
-customer BFF records it on the user (user-service) and then calls this route with the **user's
-id** and Okta's event id (`user_uid`, `okta_event_id` up to 160 characters, `occurred_at` with a timezone: Okta's `published`; all three required). The runner finds
-the cases that wait on that person and gives each one `okta.invitation.bounced` through the same
-`accept_event` as `POST /events`:
+The runner reads and writes **no `onboard.*` table**: tenants, users, roles and permissions are the
+user-service's (ADR-0008), and the runner asks its HTTP API (`app/identity.py`, one client, one place):
 
-- **Which cases:** a tenant the person belongs to, where they are the **primary** contact, and the
-  invitation step (`S02`, `INVITATION_STEP_CODE`) is **started**: the customer has not signed in
-  (the sign-in ends the step). A held case counts (its events wait for the resume). A case still in
-  Step 1, a finished or cancelled one, and a secondary user's bounce get nothing: a bounce stored
-  early would raise the bounce task the moment Step 2 starts.
-- **One event per case**, key `<okta_event_id>:<case_uid>`: a bounce for a person with two cases
-  reaches both, and the same webhook sent twice changes nothing.
-- **Answer:** `200 {"case_uids": [...]}`; an empty list when no case waits (nothing is stored).
-- **Caller:** only `bff-customer`, with a key of its own that opens no other route (the customer
-  BFF is internet-facing: its key must not open `POST /events`; a leaked key can raise bounce
-  tasks on waiting Step 2 cases, so rotate it with the others). The staff BFF, the `event-source`
-  key and people get a 403.
-- **Late bounces:** a case whose current run of Step 2 began after it is
-  skipped: a late hook for an address that was corrected and invited again is not a new bounce.
-- **The BFF retries:** a connection error or a 5xx is tried again (4 tries in all, 0.5 s, 1 s, 2 s
-  apart; safe because of the per-case key). It stops there: it logs `bounce_not_forwarded` with the
-  Okta event id, and nothing is kept for later (a durable outbox can follow).
-- What follows is the workflow's: the bounce task, and "address corrected" restarts Step 2.
+| The runner needs | The user-service route |
+| --- | --- |
+| the customer tenant of a case (repeat-safe) | `POST /tenants` |
+| the contact: find, make, add to one more tenant | `GET /users?email=`, `POST /users`, `POST /users/{uid}/tenants` |
+| does the tenant have a contact (S01 records check) | `GET /users?tenant_uid=&user_type=external` |
+| the name and code of the tenants of a case (case view, invitation task, adapter calls, the parent account, the Salesforce id check, a task's "Customer" line) | `GET /tenants?uids=` (one call for many) |
+| who holds a role (the owner picker `GET /staff`, who may do a team's work, who may own a case) | `GET /role-members?role=&tenant_uids=` |
+| may this person own a case of the tenant (assign owner) | `GET /users/{uid}/staff-check?tenant_uid=` |
+| the permissions of the signed-in staff member, on **every** call, never kept | `GET /users/{uid}/access` |
 
-A bounce names an address, not a case. The invitation is sent once per person, so the case is found
-from the tenant: the person is the primary contact and the invitation step is started. The invitation
-sender does not record which case an invitation was for, so a person with two waiting cases would
-get an event on each.
+The calls are not part of the runner's database transaction; the writes are repeat-safe, so an event that
+fails half-way and comes again finds what it made. A user-service that cannot be reached, answers 5xx or
+refuses the runner's key is a 503 `identity_unavailable` (the event or the adapter action is tried again);
+for a permission lookup it is a 503 `permission_lookup_failed`, **never an allow**. A tenant code the
+user-service refuses is the same 409 `tenant_code_taken` / 422 `tenant_code_rejected` as before.
+
+**Linking an existing contact (ADR-0008).** There is one external user per email, and only an administrator adds a user to a tenant,
+with one exception: a **system event** (Salesforce, no `X-Tenant-Scope`) and a **member of the super tenant** (scope: everything; they see
+every tenant anyway, and the Workflow Test Console starts the hero customer again and again) may add a contact who already has an account,
+for another customer, to the new customer's tenant (a contact adding another site). An event a **person with a limited scope** posts through the BFF may not:
+`POST /events` answers 409 `contact_exists_elsewhere` (no email and no other tenant in the message) before `create_tenant` has made
+anything in the user-service, and `IntakeRepository.create_user(allow_link=False)` refuses again as a second line. Making a **new**
+contact stays allowed for both. Every link is logged at INFO as `tenant_member_linked` (`user_uid`, `tenant_uid`, `caller_kind`,
+`event_ref` = the dedupe key): never the email or the name. A disabled contact is never linked (422 `contact_disabled`).
+
+**The user-service must be up** for: the case view, the owner picker, an owner change, every staff call
+(the permission check), an invitation or adapter action, and an event whose evaluation reads the
+customer's name (only a workflow whose pinned definition mentions `tenant_name`). The case list and the
+inbox and outbox lists need no tenant name and do not call it.
+
+`tests/test_no_onboard_access.py` fails if any SQL in the runner names an `onboard` table (a read too) or
+if the runner imports a loader or a model that reads one.
+
+| Variable | |
+| --- | --- |
+| `USER_SERVICE_URL` | required, for example `http://user-service:8003` |
+| `USER_SERVICE_TOKEN` | required, 24+ characters: the runner's own key, the `"workflow-runner"` entry of the user-service's `USER_SERVICE_TOKENS` |
+| `USER_SERVICE_TIMEOUT_SECONDS` | default 5 |
+
+The integration tests bring a stand-in for the
+user-service (`testing/fake_user_service.py`) that writes the same tables on the test's own connection.
+
+## Config goes through the configurator-service
+
+The runner touches **only its own `runtime` schema**. The `config` schema (workflow versions and their
+steps, the event catalogue, parameters, the data dictionary, adapters, notification templates, SLA
+milestones, reason codes, document types) belongs to `mckesson-onboard-configurator-service` (port 8010),
+and the runner reads it through that service's read API with `app/config_client.py`
+(`ConfigCatalog`, `ConfiguratorServiceClient`). Authoring (drafts, approval, publish, SLA rules, the
+`/configurator` routes) is the configurator-service's too; the runner has none. The rules (`config.rule`)
+stay in `mckesson-onboard-rules`.
+
+Caching, so the service is not asked for the same thing on every event: a **published** workflow snapshot
+is kept for good (it never changes); parameters, data fields, steps, milestones and the other catalogues
+are kept 60 seconds and renewed with `If-None-Match` (a 304 extends them); the **event definitions and
+their prerequisite actions** (what an administrator switches off to stop an intake) are kept only 15
+seconds, so a switch-off takes effect within 15 seconds in every runner replica (the other catalogues
+within 60); the **current workflow version** of a customer type and the permissions are never kept (a
+publish moves the first; a removed role must stop working at once). A batch of ids or keys is cached for
+each id or key (only the ones not kept are asked), in calls of at most 100; the cache is bounded (10,000
+answers, the one used longest ago goes first), expired entries are swept, an answer "there is no such
+row" is kept briefly too, and callers that ask the same thing at the same time share one call. A
+configurator-service that cannot be reached, answers 5xx or refuses the runner's key is a 503
+`config_unavailable` (the event is not lost: the sender sends it again), never a default.
+
+**Outages and refusals.** Only an unreachable service, a timeout or a 502/503/504 of the user-service or the
+configurator-service is an *outage*: the event or action is not counted as an attempt and goes again (an event
+after 30 s, doubling for each outage in a row, at most 10 minutes: the same for an inbox event and an outbox
+row; the count and the time of the FIRST outage are kept in `last_error`, for example `IdentityUnavailable
+(outage 3 since 2026-12-20T10:00:00Z)`, and the wait is measured from the time of the last failure). An outage
+that has lasted more than an hour since THE FIRST OUTAGE of the run (not since the event arrived or the action was
+queued: a row that waited for hours is not out of time at its first blip) counts as an ordinary attempt, so it
+ends in `failed` / `dead_letter` where a person sees it. Any failure that is not an outage overwrites
+`last_error`, so the count, the wait and the hour start again. A 408, 425 or 429 is an outage too; a 404 of a list
+lookup (`GET /users`) is a route the service does not have yet, an outage as well. A refused key (401, 403), a status the client does not know and any other
+5xx are ordinary attempts from the start, and a 4xx for the request itself (404 `not_found`, 422) is a permanent
+client error, never a 503.
+
+**A tenant the runner made and lost.** `create_tenant` makes the tenant at the user-service, which commits at
+once; the runner then marks it as the Salesforce Account's in a transaction of its own that commits at once
+(`runtime.tenant_id`). A retry of the same event finds the marker. A tenant with the code and no marker is taken
+only if its code is the one made from THIS opportunity, it has no case and no contact; a tenant marked for another
+account is never taken, and a sender-chosen code in the shape of another opportunity's own code is refused (409
+`tenant_code_reserved`). Not handled: a tenant made by an event that died before its marker was written, with a
+code the sender chose, stays at the user-service with no case and no marker, and so does the extra tenant of two
+events that race on one Salesforce Account under different codes (the second marker is refused,
+409 `salesforce_account_taken`). There is no clean-up: an administrator removes such a tenant by hand.
+
+**Who may act on a task.** The list of people who hold a role (`GET /role-members`, for who may be named the
+owner of a case) is kept 15 seconds for each (role, tenants) and shared by callers who ask at the same time, so
+a role an administrator removes may still count for up to 15 seconds when an owner is assigned by an action. The
+approval of a task (`POST /tasks/{id}/approve`) always reads it fresh. `GET /staff` for a role of customer
+contacts needs `tenant_uid` for a caller who may see every tenant (422 `tenant_required_for_external_role`).
+
+**An outage is not an attempt.** A 503 `config_unavailable` or `identity_unavailable` says nothing about
+the event or the action: the inbox event stays `new` and the outbox row waits (30 seconds, doubling), and neither
+counts towards `inbox_max_attempts` / `outbox_max_attempts` (a long outage must not dead-letter good
+work). Recording a real failure never needs the configurator-service: when it is down the default limits
+apply. An onboarding whose state names a step or a data field the configurator did not return is the same
+kind of 503 (the evaluation is tried again), never a state with the fact silently missing.
+
+**Who sees which case (ADR-0008).** The console routes (`/cases`, `/inbox`, `/outbox`, `/salesforce-id`,
+trash, restore, move-time) show only the cases the caller's tenants own (`X-Tenant-Scope` from the staff BFF,
+read from the database on every call): a case of another tenant is a 404, no tenants means nothing. A call
+without `X-Actor-Uid` is accepted only with `ENVIRONMENT=local` (the local Runner has no sign-in) and sees
+everything; in dev and QA it is a 400.
+
+**One deliberate exception to "another tenant's record looks absent" (ADR-0008).** `GET /salesforce-id`
+answers `account` (taken) to a caller who may not see the case that holds the id. A Salesforce Account id
+must not be used twice, and the person starting an onboarding needs to know that before they send it. The
+answer is a bare "taken": no name, no opportunity, no count, and the same for an id held by a customer with no
+onboarding the caller can see. Anything else about it is shown only to a caller whose tenants own the case.
+
+**A second deliberate exception, the same kind (ADR-0008).** `GET /customer-name?name=` answers
+`{"name", "taken"}`: whether any customer has that name (case and edge spaces ignored; a blank name is 422
+`name_required`). The person starting an onboarding needs to know before they send the event. Only the bare
+`taken` boolean leaves the tenant, and only for a NAME: there is no `code` parameter (it would let a caller probe
+which codes exist), and no tenant, code or count is returned. The same rule is enforced on a person's start event
+(not a system event such as Salesforce): a name another customer has is refused, 409 `customer_name_taken`, before
+any tenant is made; the event's own customer (the tenant of its Salesforce Account, or the one with its code) is
+not another. The names come from the user-service (`GET /tenants/by-name`, truncated at 5).
+
+- **Best effort, not a guarantee.** Two simultaneous starts with the same new name can both pass the check:
+  there is no unique index. OPEN DECISION: a partial unique index on `lower(btrim(name))` of the external tenants
+  needs the existing duplicates (e.g. repeated "Patel Ophthalmology") cleaned up first.
+- **Deploy order.** While a roll is under way, a new runner next to an old user-service gets 422 from
+  `/tenants/by-name`, which it answers as 503 `identity_unavailable`, to a person's start event and to
+  `/customer-name`, until the user-service is updated: retry. System (Salesforce) events do not call it. Roll the
+  user-service back together with the runner.
+- **Test data.** A start that reuses an existing customer name under a new opportunity is now refused, 409
+  `customer_name_taken`: change the name (or use the same Salesforce Account id to add an onboarding to the same
+  customer).
+
+`GET /workflows` also returns each case's `customer_name` (one user-service call for the page; the list still
+loads, without names, if the user-service cannot be reached), and `GET /inbox` returns, besides `actions`,
+the `action_codes` (the action types) and the `steps` whose actions the controller decided on because of
+the event (read from the evaluation log). The Workflow Test Console shows the Inbox and Outbox of the selected
+case only.
+
+A start event is checked against the caller's scope **before** any action runs: a new case is owned by
+Provider Solutions, so a person who may not see that tenant gets a 404 and no tenant is made in the
+user-service, because that call is not undone by a rollback (`routes/events.py`). Every reader of the console
+data takes the scope as a required argument (`tests/test_scope_required.py`); the evaluator, which acts for the
+system on a case it was handed, uses `ViewRepository.workflow_unscoped` by name.
+
+Joins across the two schemas are gone: the runner reads its runtime rows and then asks for the names of
+the steps, fields, versions and milestones in one batch each (`repository/view.py`, `writes.py`).
+
+`tests/test_no_config_access.py` fails if any SQL in the runner names a `config` table or reads
+`information_schema`. The integration tests bring a stand-in (`testing/fake_configurator_service.py`)
+that answers the same questions from the test database; the client's caches are tested in
+`tests/test_config_client.py`.
 
 ## How the API triggers the controller: signal, then scan
 
@@ -303,9 +522,13 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | Variable | |
 |---|---|
 | `WORKER_ADAPTERS` | `off` (default), `simulated` or `manual`: which adapters the executor can call (see "The adapters") |
+| `INVITATION_SERVICE_URL`, `INVITATION_SERVICE_API_KEY` | Where the invitation service is and the key it admits this service with (its `INTERNAL_API_KEY`, from the secret store). Set together or not at all. Set: `invite_user` makes the real call. Unset: the mock, or in `manual` mode a task for a person. Outside `ENVIRONMENT=local`, the executor with `WORKER_ADAPTERS=off` refuses to start without them (the invitation would be a mock) |
+| `INVITATION_SERVICE_TIMEOUT_SECONDS` | One call to the invitation service (default 20); must be less than `EXECUTOR_SEND_TIMEOUT_SECONDS` |
 | `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
+| `WORKER_CONSOLE_API` | default `false`. `true` serves the console APIs (`/cases`, `/inbox` and so on, see below) for the Workflow Test Console in web-internal; the service refuses to start unless `ENVIRONMENT` is `local`, `dev` or `qa`. It replaces `WORKER_TEST_UI` (the page is gone; a leftover `WORKER_TEST_UI=true` stops the start-up with a message) |
 | `WORKER_ENGINE` | `temporal` starts the workflows, the bridge and the activities in this process (unset: HTTP only; `WORKER_TEMPORAL_ENABLED=true` does the same). `legacy` and the old loop flags are refused. `TEMPORAL_ADDRESS` (`localhost:7233`), `TEMPORAL_NAMESPACE` (`default`), `TEMPORAL_TASK_QUEUE` (`onboarding`), `TEMPORAL_UI_URL` (link on the runner page), `TEMPORAL_TLS` with `TEMPORAL_TLS_CA_FILE`, `TEMPORAL_TLS_CERT_FILE`, `TEMPORAL_TLS_KEY_FILE` (mutual TLS) or `TEMPORAL_API_KEY` (Cloud), `TEMPORAL_ADOPT_ON_START` (default true: wake every open case at start). `EXECUTOR_SEND_TIMEOUT_SECONDS` (60) bounds one send. Retry limit and back-off come from `outbox_max_attempts` and `outbox_retry_base_seconds`. Local server: `temporal server start-dev`. See `infra/devops/docs/temporal-operations.md` |
-| `WORKER_TEST_UI` | default `false`. `true` serves the development Workflow Runner (see below); the service refuses to start unless `ENVIRONMENT=local` |
+| `BOUNCE_RECONCILE_SECONDS` | default `300`; `0` switches it off. Every this many seconds (and once at start-up) the runner passes on invitation bounces that are on record but never reached their case. The customer BFF records a bounce on the contact (`onboard.user_addon_info.invitation_bounced_at` and the Okta event id) and then calls `POST /invitation-bounces` with a few quick tries; if the runner was down for that moment the call is lost and Okta never sends the bounce again. The reconciler reads the record, finds the cases that still wait on that contact's invitation (Step 2 started, the run not newer than the bounce) and gives each the event with the same key as the route (`<Okta event id>:<case>`), so a bounce that was passed on is counted once. A contact who was sent a new invitation since (the record is cleared) is skipped (`runtime/bounces.py`) |
+| `WORKER_TIMER_CARRIER` | `none` (default) or `servicebus`. What holds a scheduled event (`schedule_event`: the 48 and 72 hour timers of Step 2) until it is due. `none`: the row in `runtime.scheduled_event` is the only record and the Temporal workflow's timers deliver it (ADR-0010). `servicebus`: the sender also publishes one scheduled Azure Service Bus message per timer (`app/carriers/servicebus.py`; `message_id` is the dedupe key, body `{"event_type", "onboarding_id", "dedupe_key"}`, no names or emails), and the **timer-listener** service (`services/mckesson-onboard-timer-listener`) posts it to `POST /timer-events` when the message is due (that door delivers only a timer the runner recorded: 409 `timer_not_recorded` otherwise, and the listener tries again; the `timer-listener` key opens that route and no other). The queue should have duplicate detection on. With Temporal driving the runner the carrier is **optional and redundant**: its timers and the workflow's arrive as the same event with the same key, and the door counts it once. Needs `WORKER_SERVICEBUS_QUEUE` and `WORKER_SERVICEBUS_NAMESPACE` (the runner signs in with its managed identity); `WORKER_SERVICEBUS_CONNECTION_STRING` is accepted only with `ENVIRONMENT=local`. **Cut-over:** rows saved while the carrier was `none` were never published and nothing re-publishes them. Start once with `WORKER_TIMER_REPUBLISH_ON_START=true` (every row still `scheduled` is published; repeating is harmless: the key is the message id and the door counts it once), then switch it off again. A `due_at` without a timezone is refused. The Service Bus message of a cancelled timer is not cancelled (its sequence number is not kept): it still arrives and is answered `ignored` |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
 **The attempt limit is a config parameter, not an environment variable.** `inbox_max_attempts` in
@@ -384,11 +607,48 @@ event arriving (the moment the reminder task is made). An SLA clock that a step 
 `workflow.sla.<clock>.warning` and `.breach` (a step can watch for them; none does yet). Event types are registered in
 `config.event_definition` like any other.
 
+**SLA rules (reminder and expiry on any step, no code change).** *(Authoring moved to the configurator-service; this
+describes what it produces and the runner runs.)* An author does not write the actions by hand: the
+Configurator takes one rule (`sla_rules.py` of the configurator-service) and expands it into the `schedule_event` and response actions of the
+
+**Round-robin tasks (`assign_round_robin`).** A `create_task` action may carry `"assign_round_robin": "<role key>"`.
+The task sender then gives the task to one person: the active internal user who holds that role, belongs to the internal
+tenant that works the case, and was given a task least recently (someone never given one goes first; ties go to who holds
+fewer tasks, then by name). The turn is read under an advisory lock held to the end of the transaction, so two tasks made
+at once go to two people. The person is stored in `runtime.task.for_user_uid` (migration `WFE_0010`) and returned as
+`assigned_to` and `assigned_to_name` (`GET /tasks?assigned_to=<user>` keeps one person's tasks). **A task given to a person is theirs to complete:** `POST /tasks/{id}/approve` answers 403 (`task_assigned_to_someone_else`) to anyone else, except a person who holds `task.reassign` (the Team Lead, for the person who is away); a task given to no one is open to everyone who may act on tasks, as before, and the local Runner (no person) is not held to it. The role stays on the task as its fallback address, so if nobody holds the role the
+task goes to the role as any other (`task_assignment_fell_back_to_role` is logged). Release `onboarding_v2` version 3
+(`WFR_0003`) uses it for the four invitation tasks of Step 2 (48-hour reach-out, invitation failed, bounce, 72-hour
+lock-out): round robin over `onboarding.specialist`, fallback `onboarding.team_lead`.
+
+**The case owner, picked by the system (`auto_assign_owner`).** The task "Assign the case: pick the Onboarding Specialist
+who owns it" carries `"auto_assign_owner": "onboarding.specialist"` (release version 4, `WFR_0004`). When its row runs, the
+sender picks the owner instead of a person: the same people as above, the one who owns the fewest open cases (active, on
+hold or postponed) first, ties to who was given a case longest ago, then by name (`StaffRepository.next_owner`, under a
+lock). The owner is set through the event `command_center.case.assigned`, the event and checks a person's answer would
+use, inside a savepoint; the task is kept in the history as done with the outcome `auto_assigned`. If nobody holds the
+role, or the owner is refused, the task is made as before and the Team Lead picks (`case_owner_left_to_a_person` is
+logged); a case that already has an owner gets no task. The shell account task is not round robin. Not built: skipping a person who is away, or weighting by open work.
+
+**Step 2 settings (`app/step2_settings.py`, Configurator routes `/configurator/step2-settings`).** The reach-out
+(48 hours) and lock-out (72 hours) timers of step S02 are `schedule_event` actions, so they are part of the workflow
+version: `PUT .../timers` writes them into the open draft (one is made if there is none), approve and publish make them
+live, a running onboarding keeps the times it started on. The activation link lifetime (`invitation_link_lifetime`,
+hours, default 72, the same as the lock-out) and the sender (`invitation_sender`) are `config.config_parameter` rows saved at once through
+`PUT .../link-lifetime` and `PUT .../sender`; every save writes a `config.config_change_log` row with the old value, the
+person and an optional reason (`GET .../history`). A value is refused (422 `step2_setting_not_valid`, with the reason)
+if a time is not above zero, the reach-out time is not earlier than the lock-out time, or the reach-out time is not
+earlier than the link lifetime; the generic action editor, validate, approve and publish apply the same rules. The
+`invite_user` sender reads the lifetime when it sends. Okta owns the link and sends the email, so the lifetime and sender
+are recorded values: the Okta organisation's own activation-email lifetime has to be set to match. All routes need
+`configurator.access`. The Configurator tab of the test page has a "Step 2 settings" view.
+
 **SLA rules (reminder and expiry on any step, no code change).** An author does not write the actions by hand: the
 Configurator takes one rule (`app/sla_rules.py`) and expands it into the `schedule_event` and response actions of the
 step, and registers the event types (`workflow.timer.<step>_<name>.reminder_due` and `.expiry_due`).
-`PUT /configurator/steps/{id}/sla-rules/{name}` makes or replaces a rule on a step of a draft, `GET .../sla-rules` reads
-the rules back, `DELETE` removes one; publish makes it live. A rule says where it starts counting (the step starting, or
+The routes that make, read and remove a rule (`/configurator/steps/{id}/sla-rules/...`) are the configurator-service's:
+see `services/mckesson-onboard-configurator-service/README.md`; this runner serves none of them. Publishing makes a rule
+live. A rule says where it starts counting (the step starting, or
 an event arriving: the completion event of a task or action is how a rule hangs on one action), a **reminder** (after,
 calendar, and what responds: a task for a queue or a notice) and an **expiry** (the same, counted from the start or from
 the reminder event arriving). Names that do not exist (queue, template, audience, calendar) are refused (422); a
@@ -397,7 +657,7 @@ params, which the controller ignores. S05's invitation flow is such a rule (seed
 it back). Not built: a repeating reminder (a count and a gap), a start on "this action was sent" (the executor does not
 signal the controller when it sends, so a rule starts on an event instead), and a screen for the rules.
 
-**The carrier of a scheduled event is not built.** There is no poller. Locally the Workflow Runner delivers what is due
+**The carrier of a scheduled event is not built.** There is no poller. Locally the Workflow Test Console delivers what is due
 on request (`+ days` buttons on the Scheduled events card: they pull the due times closer and call `deliver_due`). In Azure the
 plan is Service Bus scheduled messages: `ScheduleEventSender` publishes one for the due time (`TODO(azure-service-bus)`) and
 its consumer posts the event to `/events` with the same dedupe key.
@@ -432,7 +692,7 @@ off, giving up), so a sender only sends.
 | `create_task` | `CreateTaskSender`: makes the task in the queue, links the step instance (`task_ref`), and the row is marked `done` **in the same transaction**, so there is never a task with a pending row, or a done row without its task | written |
 | `call_adapter` | `CallAdapterSender`: asks the outside system through the adapter factory (see "The adapters"), and raises the answer as an event | written; the operations are the S02 lookups, simulated |
 | `send_notice` | `SendNoticeSender`: meant to render the template and send it to the audience | **mock** (`TODO(notice)`): sends nothing, answers `NOTICE_SENT`, the row is marked `done` |
-| `invite_user` | `InviteUserSender`: meant to ask the invitation service to invite the primary contact | **mock** (`TODO(invitation)`): sends nothing, answers `INVITATION_SENT`, the row is marked `done` |
+| `invite_user` | `InviteUserSender`: asks the invitation service to invite the primary contact (the tenant's primary user, made at Step 1) | **real when `INVITATION_SERVICE_URL` is set** (the row's `idempotency_key` goes as `Idempotency-Key`; the event `okta.invitation.sent` is raised only when an invitation really went out; a temporary failure is retried, a refusal or an address that already had an account is a permanent failure and raises Step 2's "invitation failed" task). Otherwise the mock (`TODO(invitation)`): sends nothing, answers `INVITATION_SENT`. **Dependency** (`TODO(invitation-pending-approval)`): the contact is `pending_approval`; the invitation service must accept that status before the first invitation can go out |
 | `create_credit_application` | `CreateCreditApplicationSender`: meant to create the Credit Application in Salesforce (S10 starts) | **mock** (`TODO(credit-application)`): creates nothing, answers `CREDIT_APPLICATION_CREATED`, the row is marked `done` |
 | `send_credit_package` | `SendCreditPackageSender`: meant to build the credit package and send it to the credit team (S10 starts) | **mock** (`TODO(credit-package)`): builds and sends nothing, answers `CREDIT_PACKAGE_SENT`, the row is marked `done` |
 
@@ -473,7 +733,7 @@ same value is kept once, and deleting the onboarding clears only the link (the c
   answer, because HIBCC is the issuer. A number from anyone else (a customer, Sales; not built) would be recorded
   `unverified`. Recording the same value again with `verified` upgrades an unverified row; a verified row is never
   made unverified again. **Only a verified identifier counts for the facts**: an unverified one is recorded and
-  shown on the Workflow Runner, but the controller does not read it (so an unverified HIN does not stop S09).
+  shown on the Workflow Test Console, but the controller does not read it (so an unverified HIN does not stop S09).
 - **The facts** read it with the condition `identifier_present` (`hin_lookup_found`: the customer has a HIN;
   `hin_issued`: HIBCC issued it; `hin_present`: either).
 
@@ -482,7 +742,7 @@ same value is kept once, and deleting the onboarding clears only the link (the c
 "unverified"}`) records it for the tenant **unverified**. Without it nothing is recorded, and the NPI lookup is held. S02's NPI
 lookup takes it from there (`{"identifier": "npi"}` is a payload source: the verified number, else the unverified one) and
 asks the registry; when the registry knows it, the answer carries the same number as an identifier and it becomes
-**verified**. When the registry does not, it stays unverified. The Workflow Runner's start panel has an optional *Organization NPI*
+**verified**. When the registry does not, it stays unverified. The Workflow Test Console's start panel has an optional *Organization NPI*
 box that sends it this way. (The data field `npi` is no longer used.)
 
 **The HIN flow that is built (an assumption, open question B22 of the design page):**
@@ -500,7 +760,7 @@ HIN, and finishes because there is one).
 
 **Simulated HIBCC:** `hibcc.lookup` finds a HIN when the **tenant code ends in an odd digit** (1, 3, 5, 7, 9), and finds none
 for any other ending (an even digit or a letter). `hibcc.request_hin` is always accepted; the HIN is not returned. To
-finish S09 in development, fire `hibcc.hin.issued` from the Workflow Runner (its form has a field for identifiers).
+finish S09 in development, fire `hibcc.hin.issued` from the Workflow Test Console (its form has a field for identifiers).
 
 **Not built:** verifying an unverified number (asking HIBCC to confirm it), the customer declaring it has none (`hin_declared_none` is not recorded by any event), a HIN the customer
 already knows, a mismatch with what Sales entered, HIBCC refusing or never answering, reminders, and matching HIBCC's
@@ -536,6 +796,7 @@ event's `dedupe_key` (`adapter:{row id}:response`) makes the answer count once.
 | `hibcc.lookup` | `legal_name`, `address` | `hibcc_result`, and the HIN as an identifier | `adapters.lookup.responded` |
 | `hibcc.request_hin` | `legal_name`, `address` | nothing: HIBCC answers later | none (`hibcc.hin.issued` arrives on its own) |
 | `npi.lookup` | `npi` | `npi_result` | `adapters.lookup.responded` |
+| `docusign.check_signature` | `document_type` | nothing: the status is the answer (`passed` or `failed`; simulated: `failed` when the type contains `invalid`) | `docusign.signature.checked` (`data.document_type`) |
 
 A lookup records its answer with a `found` flag. A subject the system does not know is `not_found` with
 `{"found": false}`, which is still a result, so step S02 can be done with it. A failure to reach the system is not an
@@ -572,7 +833,7 @@ tenant ids), sent by the BFF that has already signed the person in. `GET /tasks`
 member of the McKesson (super) tenant sees every case. **No header, or an empty one, means no tasks.** A task
 outside the scope answers 404, like one that does not exist. `POST /events` checks the same scope for the staff BFF (a person's event about a case outside it is a
 404) and **requires the header from it: a `bff-internal` call without it is a 400, never treated as a
-system call**. Only the `event-source` key (Salesforce, Okta, adapters) sends an event with no scope. A header that is not a list of uuids is a 400. The runner page sends the super tenant.
+system call**. Only the `event-source` key (Salesforce, Okta, adapters) sends an event with no scope. A header that is not a list of uuids is a 400. The console (through the BFF) is sent the super tenant.
 
 A **task** is a work item a person does, in `runtime.task`. The `create_task` actions of a step are queued as outbox
 rows; **the executor** (`CreateTaskSender`) turns each into a task, so a task appears moments after the
@@ -598,13 +859,15 @@ controller queued it.
 
 Errors: **404** `task_not_found`; **409** `task_not_open` (it is already done or cancelled, so a second approval raises
 no second event); **422** if the completion event refuses `approved` (the event type has no such status), in which case
-nothing is kept. Both routes need the service token. The Workflow Runner shows an onboarding's open tasks with an
+nothing is kept. Both routes need the service token. The Workflow Test Console shows an onboarding's open tasks with an
 **Approve** button.
 
 For the contact-approval step (S21) the seed gives its `create_task` action `"on_complete": {"event":
 "command_center.contact.decided"}`, so approving that task is what Command Center would send: the decision
 `contact_approval = approved` is recorded and the controller finishes S21 on its next evaluation. Rejecting, claiming
 and cancelling a task have no API yet.
+
+## The Workflow Test Console (development only)
 
 ## Flow v2.1, Steps 4 to 7 (draft definition)
 
@@ -677,10 +940,9 @@ DELETE /configurator/steps/{id}/task-clocks/{name}     remove one
 
 ## The Workflow Runner (development only)
 
-`WORKER_TEST_UI=true` (default `false`) serves a page at `GET /test-ui` and its read APIs under `/test-ui/api`.
-Never switch it on where real customers are: it shows onboardings and sends real events. The page holds no secret:
-paste the service token into it (or open `/wf-runner#token=...`, which stays in the browser and is removed from the
-address). The APIs need the same `X-Service-Token` as `POST /events`.
+`WORKER_CONSOLE_API=true` (default `false`) serves the console APIs at the root, for example `/cases` (code in `app/console/`). The Workflow Test Console itself is a React screen in `web-internal` (`/internal/admin/console`, for staff with `roles.manage` or `wf_runner.access`): it reaches these APIs through `bff-internal`'s `/wfr/**` proxy (`WF_RUNNER_UI=true` there). The runner serves no page any more. Locally, start `scripts/dev-start.*` (runner on port 8004), then `bff-internal` with `WF_RUNNER_UI=true` and `web-internal`.
+Never switch it on where real customers are: it shows onboardings and sends real events. The APIs need the same
+`X-Service-Token` as `POST /events` (the BFF adds it).
 
 | Tab | What it shows |
 | --- | --- |
@@ -690,18 +952,18 @@ address). The APIs need the same `X-Service-Token` as `POST /events`.
 
 | API | Returns |
 | --- | --- |
-| `GET /test-ui/api/workflows` | the active onboardings, newest first |
-| `GET /test-ui/api/workflows/{id}` | steps, facts, values, decisions, events seen, **expected events**, needs no event supplies |
-| `GET /test-ui/api/event-types` | the event catalog |
-| `GET /test-ui/api/start-options` | the start event type and the customer types |
-| `GET /test-ui/api/inbox?onboarding_id=` | the inbox |
+| `GET /cases` | the active onboardings, newest first |
+| `GET /cases/{id}` | steps, facts, values, decisions, events seen, **expected events**, needs no event supplies |
+| `GET /event-types` | the event catalog |
+| `GET /start-options` | the start event type and the customer types |
+| `GET /inbox?onboarding_id=` | the inbox |
 
 The page shows only what is saved. The events it offers are those that meet what the steps the controller has **actually started** are waiting for (an event for a step that has not started is not offered), matched to the event types whose actions can supply it: a decision, a value, an identifier, or the event itself. The API also returns `steps`, `facts`, `expected_events` and `unservable`: a
 **calculation** of which steps could run and which events would meet what they wait for (`workflow_engine`'s
 `derive_steps` over the pinned snapshot and the recorded state, with each need matched to the event types whose
 prerequisite actions can supply it). It is not saved state, so the page does not show it; it is there for the
 controller work. **Fire** is a plain `POST /events` (subject = the onboarding, a fresh `dedupe_key`, actor
-`test-ui`), so it goes through the same door as every event. Otherwise the screen is read-only.
+`test-console`), so it goes through the same door as every event. Otherwise the screen is read-only.
 
 **S21 is "Contact approval & Invitation".** It is done only when the contact is approved AND the invitation to sign in has
 been sent. The invitation (`invite_user`, a mock sender) fires as soon as the contact is approved (an `on_event` action on the fact
@@ -738,7 +1000,7 @@ src/app/
   adapters/          base.py, factory.py, lookups.py, simulated.py: the adapter operations
   routes/            events.py, tasks.py, health.py
   (scripts/          dev-start.ps1, dev-stop.ps1)
-  testui/            the development Workflow Runner: routes, service, expected, schemas, static/index.html
+  console/           the Workflow Test Console APIs (`/cases`, `/inbox`, ...): routes, service, expected, schemas
 tests/
   unit/
   integration/       need WORKFLOW_TEST_DATABASE_URL (or TEST_DATABASE_URL)
@@ -752,11 +1014,10 @@ Always the same port, **8004**, so there is never more than one instance and the
 cd services/mckesson-onboard-workflow-runner
 .\scripts\dev-stop.ps1                      # stops every process of the worker; checks that 8004 is free
 $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/<database>'   # never kept in the repo
-.\scripts\dev-start.ps1                     # background, waits for /ready, prints the test page link
+.\scripts\dev-start.ps1                     # background, waits for /ready, prints where the console is
 ```
 
-`dev-start.ps1` turns on the Workflow Runner and `WORKER_ENGINE=temporal` (`-NoTemporal` serves only HTTP; it needs a
-Temporal server at `localhost:7233`) and uses a local
+`dev-start.ps1` turns on the Workflow Test Console and the consumer (`-NoConsumer` leaves the consumer off) and uses a local
 development token unless `WORKFLOW_RUNNER_TOKEN` is set. It refuses to start while 8004 is in use. Output goes to
 `logs/worker-dev.log` (git-ignored). Run `dev-stop.ps1` before every start, because an instance that is still
 running keeps its old code and its worker keeps taking the cases from the same database. One server is several
@@ -836,7 +1097,8 @@ adapter mode.
 **Invalid records.** `validate_records` fails for good with the codes of the problems (`ValidationFailed`, never values), and
 staff get the task **"The onboarding details need correcting"** (queue `onboarding_specialist`). That is the chance to
 correct the details and restart S01: send the corrected request for the opportunity again (the actions read the latest start
-event), then **complete the task**. Completing it raises `onboard.setup.restarted`, whose prerequisite action `restart_step`
+event), then **complete the task**. Send it straight to `POST /events` with a **new** `dedupe_key`: through the Kafka ingest a
+message for the same opportunity has the same key, so the runner answers 200 `event_duplicate_ignored` and the correction never arrives. Completing it raises `onboard.setup.restarted`, whose prerequisite action `restart_step`
 bumps S01's run number (the database allows one instance of a step for each scope; the actions carry the run number in
 their key, so they are queued again) and the `onboard.*` events of the earlier run stop counting, so the actions wait for each other again in order.
 The records the first run created stay: the actions are idempotent, a corrected value becomes the next version, but a corrected
@@ -878,7 +1140,7 @@ A start event can carry the accounts of the onboarding, and name the customer's 
   each onboarding.
 - **A child site brings its own details** (`address`, `dea_number`, `license_state`, `license_type`: the site-level data fields,
   `data_field.inherit` false). `create_account` keeps them as values of that account (source `sales`), not of the customer. A
-  **child site needs its `salesforce_id`** (`site_salesforce_id_required`, 422). The Workflow Runner's Start tab has a row for each
+  **child site needs its `salesforce_id`** (`site_salesforce_id_required`, 422). The Workflow Test Console's Start tab has a row for each
   site with these fields. The SAP account number is not in the event: S04 returns it. `TODO(child-workflows)`: until
   `create_child_onboarding` exists these values wait on the account; then they become the child onboarding's own values.
 - **`tenant.salesforce_account_id`**: the tenant is the customer, found by this id (`runtime.tenant_id`, type
@@ -888,8 +1150,10 @@ A start event can carry the accounts of the onboarding, and name the customer's 
 - **Duplicate checks on Salesforce Account ids.** In one event no child site may share its id with another site, the parent
   account or the customer (`duplicate_salesforce_id`, 422). A site id that another onboarding already holds is refused
   (`salesforce_id_in_use`, 409, nothing of the event is kept): the external reference is unique, so it used to be dropped
-  silently. The same event delivered again is not a duplicate. The Workflow Runner checks each id as you type
-  (`GET /test-ui/api/salesforce-id?id=`): new, a known customer (this would be another onboarding of it) or already used.
+  silently. The same event delivered again is not a duplicate. The Workflow Test Console checks each id as you type
+  (`GET /salesforce-id?id=`): new, a known customer (this would be another onboarding of it) or already used.
+  The customer name is checked the same way (`GET /customer-name`), and the Start tab fills the Salesforce Account id,
+  customer code, opportunity id and contact email from the customer name until you type your own.
 - **A HIN for a child site**: an event with `account: "site_1"` and `identifiers: {"hin": ...}` records the HIN for that site.
   A site does not have to have one: `OnboardingState.identifier_for(account_key, "hin")` gives its own HIN, else the
   customer's. A site's HIN is not the customer's.

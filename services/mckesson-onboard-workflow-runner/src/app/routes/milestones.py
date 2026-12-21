@@ -1,9 +1,10 @@
 """``GET /onboardings/{id}/milestones``: the handoff readiness of an onboarding.
 
 The milestones each function (Credit, GPO enrollment, MDM account setup) needs are data
-(``config.milestone`` of the case's workflow version): each names the fact that says it was
-reached. Nothing about the case's progress is stored for this. The facts are worked out from the
-case now, as the controller does, so the panel cannot disagree with the case.
+(the milestones of the case's workflow version, from the configurator-service): each names the
+fact that says it was reached. Nothing about the case's progress is stored for this. The facts
+are worked out from the case now, as the controller does, so the panel cannot disagree with the
+case.
 
 A function is ``not_started`` when no milestone is reached, ``complete`` when all are,
 ``in_progress``
@@ -29,12 +30,14 @@ from workflow_engine.snapshot import SnapshotError, parse_snapshot
 from workflow_engine.steps import derive_steps
 
 from app.callers import BFF_INTERNAL
+from app.config_client import current as current_catalog
 from app.db import get_session
-from app.deps import needs_any, required_scope
+from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
 from app.permissions import VIEW
 from app.repository.intake import IntakeRepository
 from app.repository.view import ViewRepository
+from app.visibility import build_viewer, case_visible
 
 log = get_logger(__name__)
 router = APIRouter(tags=["milestones"])
@@ -63,14 +66,6 @@ class HandoffReadiness(BaseModel):
     functions: list[FunctionOut]
 
 
-_MILESTONES = (
-    "SELECT m.function_key, m.function_label, m.milestone_key, m.label, m.fact_key "
-    "FROM config.milestone m JOIN runtime.onboarding_case c "
-    "ON c.workflow_version_uid = m.workflow_version_uid WHERE c.uid = :c "
-    "ORDER BY m.function_position, m.position"
-)
-
-
 @router.get(
     "/onboardings/{onboarding_id}/milestones",
     response_model=HandoffReadiness,
@@ -78,17 +73,25 @@ _MILESTONES = (
 )
 @trusted_service_for(BFF_INTERNAL)
 async def handoff_readiness(
-    onboarding_id: uuid.UUID, session: Session, scope: Scope
+    onboarding_id: uuid.UUID,
+    session: Session,
+    scope: Scope,
+    person: Annotated[Actor | None, Depends(needs_any(*VIEW))],
 ) -> HandoffReadiness:
     started = time.perf_counter()
     owner = await IntakeRepository(session).case_owner(onboarding_id)
-    if owner is None or not scope.allows(owner):
+    viewer = await build_viewer(session, person, scope)
+    if (
+        owner is None
+        or not scope.allows(owner)
+        or not await case_visible(session, onboarding_id, viewer)
+    ):
         if owner is not None:
             log.info(
                 "access_denied",
                 category="security",
                 outcome="denied",
-                reason="case_out_of_scope",
+                reason="case_not_visible",
                 onboarding_id=str(onboarding_id),
             )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
@@ -100,7 +103,17 @@ async def handoff_readiness(
         raise ApiError(409, "snapshot_invalid", "The pinned snapshot is not valid") from exc
     loaded = await view.state(onboarding_id)
     facts = derive_steps(snapshot, loaded.state, NoRules()).facts
-    rows = (await session.execute(text(_MILESTONES), {"c": onboarding_id})).all()
+    version = (
+        await session.execute(
+            text("SELECT workflow_version_uid FROM runtime.onboarding_case WHERE uid = :c"),
+            {"c": onboarding_id},
+        )
+    ).scalar_one()
+    # in the order of the function, then of the milestone (the configurator-service sorts them)
+    rows = [
+        (m.function_key, m.function_label, m.milestone_key, m.label, m.fact_key)
+        for m in await current_catalog().milestones_of_version(version)
+    ]
 
     functions: dict[str, FunctionOut] = {}
     for function_key, function_label, key, label, fact_key in rows:

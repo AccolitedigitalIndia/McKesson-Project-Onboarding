@@ -1,26 +1,37 @@
-# QA (non-secret): the customer app with real Okta sign-in on aks-mckesson-onboarding-qa (South India),
-# namespace bounteous-mack-onboard-qa. Built by infra/terraform (envs/qa); values below are its outputs.
-# Same shape as values-customer-okta-dev.yaml: ONE hostname for web and API, HTTPS with a self-signed
-# certificate (Kubernetes TLS Secret onboarding-tls), sessions in the database (SESSION_BACKEND unset = db), Azure
-# PostgreSQL.
-# Differences from dev: secrets come from Key Vault (workload identity), and the ingress uses QA's static IP
-# through its own controller (infra/devops/cluster/qa-ingress-static-ip.yaml).
+# QA (non-secret): the customer app with real Okta sign-in on aks-mckesson-onboarding-qa (South India), namespace
+# bounteous-mack-onboard-qa. Built by infra/terraform (envs/qa); values below are its outputs. The staff app is an
+# overlay on this file, values-staff-qa.yaml, deployed as its own release (onboarding-staff), as in dev.
+# Sessions in the database (SESSION_BACKEND unset = db), Azure PostgreSQL.
+#
+# Hosts, as in dev: two hostnames on QA's ingress IP (20.219.108.195), the ingress picks the app by hostname.
+#   mck-customer.staging-bounteous.com  the customer app (web-customer, bff-customer)  TLS secret onboarding-customer-tls
+#   mck.staging-bounteous.com           the staff app (web-internal, bff-internal),   TLS secret onboarding-tls
+#                                       and /invitationService (callers keep the URL they always had)
+# Before this file is deployed, in this order (a deploy before 1-3 leaves the customer app unreachable):
+#   1. DNS: A record mck-customer -> 20.219.108.195 in staging-bounteous.com (Route 53, Bounteous IT).
+#   2. The Kubernetes TLS Secret onboarding-customer-tls in this namespace, made by hand (Let's Encrypt as in
+#      infra/devops/docs/tls-certificate-dev.md, with -d mck-customer.staging-bounteous.com).
+#   3. Okta (integrator-9693938), the customer app 0oa1ai26kun3lS96Q698: sign-in redirect URI
+#      https://mck-customer.staging-bounteous.com/auth/callback and the host as a Trusted Origin (CORS + Redirect).
+#      Keep https://mck.staging-bounteous.com/auth/callback: the staff app signs in through the same Okta app.
+#      Passkeys: the FIDO2 authenticator's RP ID must be staging-bounteous.com to cover both hosts.
+#
+# Differences from dev: secrets come from Key Vault (workload identity), the ingress uses QA's static IP through its
+# own controller (infra/devops/cluster/qa-ingress-static-ip.yaml). QA has no workflow runner or Temporal yet.
 #
 # Registry and image tag come from --set (tag = short commit SHA), never from here:
 #   helm upgrade --install onboarding infra/devops/charts/onboarding -n bounteous-mack-onboard-qa \
 #     -f infra/devops/values/values-customer-okta-qa.yaml \
-#     --set global.registry=acrmckessononboardingqa.azurecr.io --set global.imageTag=<short SHA>
+#     --set global.registry=acrmckessononboardingqa.azurecr.io --set-string global.imageTag=<short SHA>
 #
-# The hostname appears in several places and they must all match:
-#   - ingress.singleHost below, and the TLS certificate's name
-#   - CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI below
-#   - Okta: the app's sign-in redirect URI and a Trusted Origin (CORS + Redirect)
-# Services from the git branch dev: web-customer, bff-customer, user-service, invitation-service. Images are
-# tagged with the dev commit they were built from; when components differ, override per component, e.g.
-#   --set global.imageTag=7f5f903 --set bffCustomer.image.tag=4cd0aff --set webCustomer.image.tag=okta-9693938
-# The staff apps (web-internal, bff-internal) are not deployed yet: they need their own Okta app.
-# Okta: QA's own customer app (integrator-9693938). The web image must be built with the same issuer and
-# client ID (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID); QA runs web-customer:okta-9693938, built from 4cd0aff.
+# Each hostname appears in several places and they must all match:
+#   - customer: ingress.singleHost, its TLS certificate, CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI,
+#     webInternal.customerAppUrl, bff-internal's LOGIN_FAILURE_URL, and Okta
+#   - staff: STAFF_APP_URL / STAFF_SIGNIN_URL, webCustomer.staffAppUrl, ingress.invitationService.host, and in
+#     values-staff-qa.yaml internalIngress.host, its TLS certificate, bff-internal's WEB_ORIGIN / OKTA_REDIRECT_URI /
+#     STAFF_PENDING_URL; and Okta
+# Okta: QA's own customer app (integrator-9693938). The web images are built with the same issuer and client ID
+# (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID).
 global:
   environment: qa
 
@@ -30,16 +41,16 @@ bffCustomer:
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
     TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
-    CORS_ORIGINS: https://mck.staging-bounteous.com
-    WEB_APP_URL: https://mck.staging-bounteous.com
+    CORS_ORIGINS: https://mck-customer.staging-bounteous.com
+    WEB_APP_URL: https://mck-customer.staging-bounteous.com
     # Customer sign-in: the browser drives Okta (okta-auth-js), the API finishes it with the client secret.
     SIGNIN_GATEWAY: okta
     SIGNIN_TRANSPORT: okta_js
-    WEB_ORIGIN: https://mck.staging-bounteous.com
+    WEB_ORIGIN: https://mck-customer.staging-bounteous.com
     COOKIE_SECURE: "true"
     OKTA_ISSUER: https://integrator-9693938.okta.com/oauth2/default
     OKTA_CLIENT_ID: 0oa1ai26kun3lS96Q698 # QA's customer app in integrator-9693938 (secret: qa-okta-client-secret)
-    OKTA_REDIRECT_URI: https://mck.staging-bounteous.com/auth/callback
+    OKTA_REDIRECT_URI: https://mck-customer.staging-bounteous.com/auth/callback
     # Bearer-token verification (same Okta authorization server).
     OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
     OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
@@ -76,19 +87,29 @@ bffCustomer:
     # Dev/QA-only email + password sign-in at /login/ba (ADR-0009). The chart refuses to render this in any other
     # environment and the API refuses to start with it.
     PASSWORD_LOGIN: "true"
-    # STAFF_EMAIL_DOMAINS / STAFF_SIGNIN_URL deliberately unset: no staff hand-off (bff-internal is not deployed).
+    # Staff hand-off, as in dev: the shared sign-in page (this host) sends a staff email to the staff app, where
+    # bff-internal signs them in. STAFF_EMAIL_DOMAINS is a comma-separated list of staff email domains (same as dev:
+    # confirm QA's staff users are on it). web-customer bakes the same host in as VITE_STAFF_APP_URL
+    # (webCustomer.staffAppUrl below).
+    STAFF_EMAIL_DOMAINS: mck.com
+    STAFF_APP_URL: https://mck.staging-bounteous.com
+    STAFF_SIGNIN_URL: https://mck.staging-bounteous.com/auth/login
 
 ingress:
   name: onboarding
   # QA's own controller on the static IP (infra/devops/cluster/qa-ingress-static-ip.yaml).
   className: onboarding-static
-  singleHost: mck.staging-bounteous.com
+  singleHost: mck-customer.staging-bounteous.com # the customer app; the staff app has mck.staging-bounteous.com
+  customerRoutes: true
   tls:
     enabled: true
-    secretName: onboarding-tls # self-signed for now; browsers show a warning
-  # /invitationService is public on this host for the QA team (X-API-Key + rate limit, no IP allowlist).
+    secretName: onboarding-customer-tls # made by hand (see the top of this file)
+  # /invitationService is public for the QA team (X-API-Key + rate limit, no IP allowlist). It stays on the staff
+  # host, where it has always been, so callers do not change.
   invitationService:
     enabled: true
+    host: mck.staging-bounteous.com
+    tlsSecretName: onboarding-tls
 
 # Secrets from kv-mckesson-onboard-qa, read by bff-customer's workload identity (id-bff-customer-qa) and
 # synced into the Kubernetes Secret bff-customer-env. Names only here; the values are put in the vault by hand.
@@ -125,7 +146,7 @@ services:
     workloadIdentityClientId: fe441a88-26e6-4d84-b3c0-c510b16a031c # id-user-service-qa
     secrets:
       - { objectName: qa-database-url, envName: DATABASE_URL }
-      # One key per caller, JSON: {"bff-customer": <qa-user-service-token>, "invitation-service": <qa-invitation-user-service-token>}
+      # One key per caller, JSON: {"bff-customer": <qa-user-service-token>, "invitation-service": <qa-invitation-user-service-token>, "workflow-runner": <qa-workflow-runner-user-service-token>, "configurator-service": <qa-configurator-service-user-service-token>}
       - { objectName: qa-user-service-tokens, envName: USER_SERVICE_TOKENS }
   invitation-service:
     enabled: true
@@ -157,12 +178,23 @@ services:
       - { objectName: qa-invitation-api-key, envName: INTERNAL_API_KEY }
       # Its own key at user-service, not bff-customer's.
       - { objectName: qa-invitation-user-service-token, envName: USER_SERVICE_TOKEN }
+  # bff-internal (the staff BFF) is in values-staff-qa.yaml, release onboarding-staff.
 
 # OFF, as in dev: migrations run as a one-off Job from the db-migrate image (infra/devops/jobs/db-migrate.yaml),
 # once the API pod is up (its Key Vault mount creates bff-customer-env, which the Job reads).
 migration:
   enabled: false
 
-# The staff app serves the design documents at /docs/ without sign-in (dev and QA only; the build refuses it elsewhere).
+# The staff app's URL, baked into the web-customer image (deploy.yml, VITE_STAFF_APP_URL): the only origin the
+# customer sign-in hands staff over to. Must equal STAFF_APP_URL above and internalIngress.host in values-staff-qa.yaml.
+webCustomer:
+  staffAppUrl: https://mck.staging-bounteous.com
+
+# web-internal's build settings, read by deploy.yml from this file (as in dev). It is switched on, and deployed, by
+# values-staff-qa.yaml (release onboarding-staff).
 webInternal:
+  # UNUSED while customerRoutes is true: the web-internal build then takes the customer URL from https://<singleHost>.
+  # Kept equal to it, so parking the customer app again (customerRoutes: false) needs no extra edit.
+  customerAppUrl: https://mck-customer.staging-bounteous.com
+  # Serve the design documents at /docs/ without sign-in (dev and QA only; the build refuses it elsewhere).
   designDocs: true

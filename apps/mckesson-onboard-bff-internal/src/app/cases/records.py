@@ -82,6 +82,20 @@ class StaffRecord:
     # The internal tenant the person works in (ADR-0008). Provider Solutions holds the staff and
     # owns the cases of phase 1, so it is the default until a source says otherwise.
     tenant_uid: uuid.UUID = PROVIDER_SOLUTIONS_TENANT_UID
+    # The internal tenants the person may be given cases in (ADR-0008). A source that knows roles
+    # per tenant fills it (the db source: every tenant where the person holds
+    # onboarding.specialist); empty means `tenant_uid` alone.
+    assignable_tenant_uids: frozenset[uuid.UUID] = frozenset()
+    # Every internal tenant the person belongs to (empty: `tenant_uid` alone).
+    tenant_uids: frozenset[uuid.UUID] = frozenset()
+
+    def assignable_in(self, tenant_uid: uuid.UUID) -> bool:
+        """Whether a case owned by `tenant_uid` may be assigned to this person."""
+        return tenant_uid in (self.assignable_tenant_uids or {self.tenant_uid})
+
+    def member_tenant_uids(self) -> frozenset[uuid.UUID]:
+        """Every tenant the person is in, for the queue's scope check."""
+        return frozenset({self.tenant_uid}) | self.assignable_tenant_uids | self.tenant_uids
 
 
 @dataclass(frozen=True)
@@ -145,10 +159,10 @@ class CaseRecord:
     priority: CasePriority
     estimated_value: float
     owner_id: str | None  # None: unassigned
-    sales_rep_id: str
+    sales_rep_id: str | None  # None: the source does not know the rep
     status: CaseStatus
     health: CaseHealth
-    go_live: date
+    go_live: date | None  # None: no go-live date yet
     days_in_queue: int
     # Percent complete per function: customer, credit, mdm, gpo, tech.
     stages: dict[WorkFunction, int]

@@ -49,8 +49,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
 from app.adapters.base import AdapterContext, AdapterOperation, AdapterResult
-from app.errors import ApiError
+from app.config_client import current as current_catalog
+from app.errors import ApiError, is_outage
 from app.executor.base import PermanentFailure, ValidationFailed
+from app.identity import current as current_identity
 from app.repository.intake import IntakeRepository
 from app.repository.writes import DecisionWriter
 from app.runtime.actions.base import ActionExecutor, Context
@@ -174,11 +176,7 @@ class InProcessOnboardService:
         async def one(sql: str, **args: Any) -> Any:
             return (await session.execute(text(sql), args)).scalar_one()
 
-        if not await one(
-            'SELECT count(*) FROM onboard.user_tenant ut JOIN onboard."user" u '
-            "ON u.uid = ut.user_uid WHERE ut.tenant_uid = :t AND u.user_type = 'external'",
-            t=tenant,
-        ):
+        if not await current_identity().tenant_has_external_user(tenant):
             problems.append("contact_user_missing")
         if not await one(
             "SELECT count(*) FROM runtime.onboarding_case_account "
@@ -194,17 +192,19 @@ class InProcessOnboardService:
             c=case,
         ):
             problems.append("site_salesforce_id_missing")
-        have_values = {
+        field_uids = {
             r[0]
             for r in await session.execute(
                 text(
-                    "SELECT f.field_key FROM runtime.onboarding_case_value v "
-                    "JOIN config.data_field f ON f.uid = v.data_field_uid "
+                    "SELECT v.data_field_uid FROM runtime.onboarding_case_value v "
                     "WHERE v.onboarding_case_uid = :c AND v.is_current "
                     "AND v.onboarding_case_account_uid IS NULL"
                 ),
                 {"c": case},
             )
+        }
+        have_values = {
+            f.key for f in (await current_catalog().data_fields_by_uid(field_uids)).values()
         }
         problems += [f"{key}_missing" for key in required_values if key not in have_values]
         have_numbers = {
@@ -255,6 +255,9 @@ class EntityOperation(AdapterOperation):
         try:
             event = await self.client.make(self.executor, params, ctx, self.inputs.event_type)
         except ApiError as exc:
+            if is_outage(exc) or exc.status_code >= 500:
+                raise  # the user service is down, not the data: the executor tries again (an
+                # outage is not counted as an attempt, see ``executor.outbox``)
             # the event's own data is refused (a taken id, a bad value): trying again cannot mend it
             raise PermanentFailure(f"{self.key} was refused: {exc.code}") from None
         log.info(

@@ -22,7 +22,16 @@ action type               params                                       payload
                           ``priority`` (a number, 1 or more: higher    ``on_complete``
                           is more urgent, default 1), ``on_complete``
                           ({"event": type, and optionally "status"
-                          and "data"})
+                          and "data"}), ``assign_round_robin`` (a
+                          role key: the task is given to the person of
+                          that role who was given a task least
+                          recently; ``role`` is who it is for when
+                          nobody holds that role), ``auto_assign_owner``
+                          (a role key: the task asks a person to pick the
+                          case owner; the person of that role who owns
+                          the fewest open cases is made the owner
+                          instead, and the task is made only if nobody
+                          holds the role)
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
 ``invite_user``           (none)                                       ``what``, ``goes_to``
@@ -103,7 +112,7 @@ def current_role(role: str) -> str:
 
 
 _ALLOWED = {
-    "call_adapter": {"inputs", "only_if", "when", "fields", "generation_of"},
+    "call_adapter": {"inputs", "only_if", "when", "fields", "generation_of", "once"},
     "create_task": {
         "title",
         "context",
@@ -113,6 +122,8 @@ _ALLOWED = {
         "priority",
         "answers",
         "open_question",
+        "assign_round_robin",
+        "auto_assign_owner",
         "only_if",
         "when",
         "rule",
@@ -236,9 +247,28 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
         question = action.params.get("open_question")
         if question is not None and (not isinstance(question, str) or not question.strip()):
             problems.append("open_question is text: what is not decided about this task")
+        pool = action.params.get("assign_round_robin")
+        if pool is not None and not (isinstance(pool, str) and _ROLE_KEY.match(pool)):
+            problems.append(
+                "assign_round_robin is a role key such as 'onboarding.specialist': the person of "
+                "that role who was given a task least recently gets this one"
+            )
+        owner_pool = action.params.get("auto_assign_owner")
+        if owner_pool is not None and not (
+            isinstance(owner_pool, str) and _ROLE_KEY.match(owner_pool)
+        ):
+            problems.append(
+                "auto_assign_owner is a role key such as 'onboarding.specialist': the person of "
+                "that role who owns the fewest open cases becomes the owner, and the task is only "
+                "needed when nobody holds the role"
+            )
     for marker in ("rule", "part"):
         if marker in action.params and not isinstance(action.params[marker], str):
             problems.append(f"{marker} must be text")
+    if "once" in action.params and not (
+        isinstance(action.params["once"], bool) and action.fires_when == "on_event"
+    ):
+        problems.append("once is true or false, on an on_event action")
     if action.action_type == "schedule_event":
         problems += _schedule_problems(action.params)
     fields = action.params.get("fields")
@@ -324,6 +354,9 @@ def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any],
 def _key(
     step: Step, action: Action, run_no: int, payload: dict[str, Any], generation: int | None = None
 ) -> str:
+    # ``once``: one send for the whole case, not one for each run of the step. A restart (a new run)
+    # does not send it again: a call that must not be repeated (a signing packet sent to the
+    # customer) is asked once, even when the step restarts to check a signature again.
     # An ``on_event`` action is one send for the event that triggers it: the key is the step, the
     # run, the position and the triggering condition, NOT the payload. Hashing the payload meant a
     # corrected input queued a second send. (What was sent first stands; a correction is a new run.)
@@ -336,7 +369,8 @@ def _key(
     digest = hashlib.sha256(
         json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:16]
-    key = f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
+    run = "once" if action.params.get("once") is True else run_no
+    key = f"{step.code}:{run}:{action.fires_when}:{action.position}:{digest}"
     # a task that may be asked again (a restart): one send for each version of the decision
     return key if generation is None else f"{key}:g{generation}"
 
@@ -448,6 +482,12 @@ def plan_actions(
                 payload["answers"] = action.params["answers"]
             if action.params.get("open_question"):
                 payload["open_question"] = action.params["open_question"]
+            if action.params.get("assign_round_robin"):
+                payload["assign_round_robin"] = current_role(
+                    str(action.params["assign_round_robin"])
+                )
+            if action.params.get("auto_assign_owner"):
+                payload["auto_assign_owner"] = current_role(str(action.params["auto_assign_owner"]))
             if action.params.get("clock"):
                 # the task runs a task clock of this name (app/task_clocks.py): completing the
                 # task stops the clock

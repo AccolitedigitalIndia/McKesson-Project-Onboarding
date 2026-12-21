@@ -94,6 +94,8 @@ def _allowed(path: str, method: str = "GET") -> bool:
     if segments[0] != "users" or len(segments) < 3 or not _UUID.fullmatch(segments[1]):
         return False
     if len(segments) == 3 and segments[2] == "access":
+        # the user-service answers empty roles and permissions for a user who is not an active
+        # internal user (pending, disabled or a customer contact)
         return True
     if len(segments) == 3 and segments[2] == "tenants":
         return method == "POST"

@@ -1,0 +1,80 @@
+# The self-hosted Temporal server (chart go.temporal.io/helm-charts, TEMPORAL_CHART_VERSION in environments/qa.conf) in namespace
+# bounteous-mack-onboard-qa, on QA's PostgreSQL server. The databases `temporal` and `temporal_visibility` and the role `temporal` are
+# made by an administrator (infra/devops/jobs/temporal-db-setup.yaml, or by hand as in dev), and its password is the Kubernetes secret
+# `temporal-db` (key `password`) made by temporal-db.sh. Without them the Temporal pods do not start.
+
+server:
+  replicaCount: 1
+  config:
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      numHistoryShards: 512
+      datastores:
+        default:
+          sql:
+            createDatabase: false # the databases are made by the admin, not by the chart
+            manageSchema: true # the chart's schema job creates and upgrades Temporal's tables
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal
+            connectAddr: "psql-mckesson-onboarding-qa.postgres.database.azure.com:5432"
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: temporal-db # the role's password: a Kubernetes secret made by temporal-db.sh
+            secretKey: password
+            # The server (check its SKU: a B1ms allows 50 connections in all (max_connections): four Temporal services each open
+            # these pools, and the other services need the rest). Raise them only with a bigger server.
+            maxConns: 3
+            maxIdleConns: 3
+            maxConnLifetime: 1h
+            tls:
+              enabled: true
+        visibility:
+          sql:
+            createDatabase: false
+            manageSchema: true
+            pluginName: postgres12
+            driverName: postgres12
+            databaseName: temporal_visibility
+            connectAddr: "psql-mckesson-onboarding-qa.postgres.database.azure.com:5432"
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: temporal-db
+            secretKey: password
+            maxConns: 2
+            maxIdleConns: 2
+            maxConnLifetime: 1h
+            tls:
+              enabled: true
+    # The runner's namespace (one per environment). The chart creates it after install; retention is how long
+    # closed workflow histories are kept.
+    namespaces:
+      create: true
+      namespace:
+        - name: onboard-qa
+          retention: 7d
+
+web:
+  enabled: true
+  # No open UI: it shows case ids and run history. It has no ingress of its own: staff reach it at /temporal on the
+  # staff host through bff-internal (TEMPORAL_UI_PROXY, read only, runner permission). It must serve under that path.
+  ingress: { enabled: false }
+  additionalEnv:
+    - name: TEMPORAL_UI_PUBLIC_PATH
+      value: /temporal
+
+# TLS between the runner and the server (mutual TLS). Each secret is a kubernetes.io/tls secret (tls.crt, tls.key,
+# ca.crt), for instance made by cert-manager. Uncomment both sections to turn it on; serverName must be a name in
+# the certificate (a SAN), and must match what the runner's TEMPORAL_ADDRESS host resolves to.
+# server:
+#   tls:
+#     internode:
+#       enabled: true
+#       secretName: temporal-internode-tls
+#       serverName: temporal-internode.temporal.svc.cluster.local
+#     frontend:
+#       enabled: true
+#       secretName: temporal-frontend-tls
+#       serverName: temporal-frontend.temporal.svc.cluster.local
+#       requireClientAuth: true

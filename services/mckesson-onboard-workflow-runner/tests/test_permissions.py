@@ -25,13 +25,15 @@ from app.permissions import RUNNER
 
 
 def _call(granted: set[str]) -> Any:
-    async def loader(session: object, uid: uuid.UUID) -> set[str]:
+    async def loader(uid: uuid.UUID) -> set[str]:
         return granted
 
     request = SimpleNamespace(
         scope={},
         state=SimpleNamespace(),
-        app=SimpleNamespace(state=SimpleNamespace(permission_loader=loader, test_ui_enabled=False)),
+        app=SimpleNamespace(
+            state=SimpleNamespace(permission_loader=loader, console_api_enabled=False)
+        ),
     )
     caller = Caller(
         user_uid=None,
@@ -44,7 +46,7 @@ def _call(granted: set[str]) -> Any:
     )
     setattr(request.state, CALLER_STATE, caller)
     check = needs_any(*RUNNER)
-    return asyncio.run(check(request, object(), str(uuid.uuid4())))
+    return asyncio.run(check(request, str(uuid.uuid4())))
 
 
 def test_the_runner_admits_administrators_and_the_wf_runner_permission() -> None:
@@ -74,11 +76,11 @@ def _http(granted: set[str]) -> Iterator[TestClient]:
         Settings(
             database_url="postgresql://x@localhost:1/none",
             service_tokens={"bff-internal": _KEY, "event-source": "e" * 24},
-            test_ui_enabled=True,
+            console_api_enabled=True,
         )
     )
 
-    async def loader(session: object, uid: uuid.UUID) -> set[str]:
+    async def loader(uid: uuid.UUID) -> set[str]:
         return granted
 
     async def no_database() -> Any:
@@ -94,19 +96,19 @@ def _get(client: TestClient, path: str) -> int:
     return client.get(path, headers=headers).status_code
 
 
-def test_wf_runner_alone_is_refused_on_the_workflow_definition_but_not_on_the_runner_api() -> None:
+def test_wf_runner_alone_opens_the_runner_api() -> None:
     (client,) = _http({"wf_runner.access"})
-    assert _get(client, "/configurator/workflows") == 403  # needs configurator.access
-    assert _get(client, "/test-ui/api/workflows") != 403  # the Runner's own API is open to it
+    assert _get(client, "/cases") != 403  # the Runner's own API is open to it
 
 
-def test_the_administrator_role_alone_does_not_open_the_workflow_definition_either() -> None:
+def test_the_administrator_role_opens_the_runner_api() -> None:
     (client,) = _http({"roles.manage"})
-    assert _get(client, "/configurator/workflows") == 403
-    assert _get(client, "/test-ui/api/workflows") != 403
+    assert _get(client, "/cases") != 403
 
 
-def test_configurator_access_opens_the_workflow_definition() -> None:
+def test_configurator_access_does_not_open_the_runner_api() -> None:
+    """The workflow definition is the configurator-service's now (it checks configurator.access
+    itself): the runner no longer has a /configurator route at all."""
     (client,) = _http({"configurator.access"})
-    assert _get(client, "/configurator/workflows") != 403
-    assert _get(client, "/test-ui/api/workflows") == 403  # and not the Runner's API
+    assert _get(client, "/cases") == 403
+    assert _get(client, "/configurator/workflows") == 404

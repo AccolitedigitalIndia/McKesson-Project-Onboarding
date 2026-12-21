@@ -7,6 +7,23 @@
 #   releases.sh <env> services         JSON array of the services every release enables (what images are needed)
 #   releases.sh <env> deploy-extra     helm upgrade --install every EXTRA release, all at once (needs REGISTRY, TAG,
 #                                      NAMESPACE, a kubeconfig); the main release is deployed by deploy.yml itself
+#   releases.sh <env> refresh-synced-secrets
+#                                      delete every synced Kubernetes env secret the releases use, so the pods of this deploy
+#                                      create them again from Key Vault's current keys AND values (REFRESH_DRY_RUN=true only
+#                                      prints). Run BEFORE the helm upgrades. Needs NAMESPACE, a kubeconfig, yq and jq.
+#                                      Why: see the mode below
+#   releases.sh <env> repair-synced-secrets
+#                                      a synced env secret that still lacks a key after the releases rolled out (the CSI driver
+#                                      re-creates a deleted secret for a pod that is still running, from what that pod mounted):
+#                                      delete it and restart the deployment, so the new pods create it from the current
+#                                      SecretProviderClass. Nothing when no secret lacks a key. Run before post-check.
+#   releases.sh <env> snapshot         write "<release> <revision>" for every release of the environment that is installed to
+#                                      $SNAPSHOT_FILE (read-only; run before the deploy, it is what `rollback` goes back to)
+#   releases.sh <env> post-check       the deploy works: every deployment rolled out, no pod crash-looping or failing to pull,
+#                                      every synced secret has every key, no service-to-service refusal in the logs, and a
+#                                      workflow release that loaded nothing is reported. Read-only. Needs NAMESPACE, kubectl, yq, jq
+#   releases.sh <env> rollback         helm rollback every release to the revision `snapshot` recorded (needs SNAPSHOT_FILE,
+#                                      NAMESPACE). Restores the images and the chart only: database migrations are not undone
 #   releases.sh <env> temporal-deploy  install or upgrade the Temporal server (TEMPORAL_* in the .conf; nothing when
 #                                      TEMPORAL_VALUES is empty). Needs NAMESPACE and a kubeconfig
 #   releases.sh <env> temporal-check   the Temporal pods are ready, the Temporal namespace exists, and the runner
@@ -19,7 +36,7 @@
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-  echo "usage: $0 <env> render|services|deploy-extra|temporal-deploy|temporal-check" >&2
+  echo "usage: $0 <env> render|services|deploy-extra|refresh-synced-secrets|repair-synced-secrets|snapshot|post-check|rollback|temporal-deploy|temporal-check" >&2
   exit 2
 fi
 env=$1 mode=$2
@@ -75,13 +92,31 @@ file_flags() {
   for f in "$@"; do printf '%s\n' -f "$f"; done
 }
 
+# Writes "<secret> <key>" (sorted, unique) for every synced secret the environment's releases declare (the secretObjects of each
+# release's SecretProviderClass) to the file $1.
+expected_secret_keys() {
+  local out=$1 name files
+  : >"$out"
+  while read -r name files; do
+    # shellcheck disable=SC2086
+    mapfile -t flags < <(file_flags $files)
+    helm template "$name" "$chart" -n "${NAMESPACE:-ns}" "${flags[@]}" \
+      --set global.registry=example.azurecr.io --set-string global.imageTag=0000000 </dev/null |
+      yq eval-all -N 'select(.kind == "SecretProviderClass") | .spec.secretObjects[] | .secretName as $s | .data[] | $s + " " + .key' - \
+        >>"$out"
+  done < <(releases)
+  sort -u "$out" -o "$out"
+}
+
 case "$mode" in
   render)
     status=0
     while read -r name files; do
       # shellcheck disable=SC2086
       mapfile -t flags < <(file_flags $files)
+      # RENDER_ALLOW_PLACEHOLDERS=true (the CI render only): an identity not created yet may still be a zero id. The deploy never sets it.
       if out=$(helm template "$name" "$chart" -n "${NAMESPACE:-ns}" "${flags[@]}" \
+        --set "global.allowPlaceholders=${RENDER_ALLOW_PLACEHOLDERS:-false}" \
         --set global.registry=example.azurecr.io --set-string global.imageTag=0000000 </dev/null 2>&1 >/dev/null); then
         echo "ok: release $name renders ($files)"
       else
@@ -145,6 +180,192 @@ case "$mode" in
       if [ "$status" = FAILED ]; then echo "::error::release $name failed"; fi
     done
     exit "$failed"
+    ;;
+
+  refresh-synced-secrets)
+    # The Secrets Store CSI driver creates a synced Kubernetes secret (the <service>-env secrets, `envFrom` of the pods)
+    # when a pod mounts it and never updates one that exists (secret rotation is off), and while the old pod of a rolling
+    # update runs it keeps that secret alive. So a release that adds a secret to a service started its new pod without the
+    # variable (the workflow runner crash-looped on "USER_SERVICE_TOKEN is required"; the staff API ran without
+    # CONFIGURATOR_SERVICE_TOKEN), and a value changed in Key Vault never reached the pods (user-service kept the old
+    # USER_SERVICE_TOKENS and answered the runner 401). Every deploy rolls every pod (the image tag changes), so before the
+    # releases delete each synced secret the releases use: the new pod's mount creates it again from Key Vault, complete and
+    # current. A running pod keeps the environment it already loaded. A secret that does not exist yet (first install) is
+    # left alone. The names come from each release's SecretProviderClass (secretObjects), the keys it lacked are logged.
+    : "${NAMESPACE:?}"
+    expected=$(mktemp)
+    trap 'rm -f "$expected"' EXIT
+    expected_secret_keys "$expected"
+    status=0
+    for secret in $(cut -d' ' -f1 "$expected" | sort -u); do
+      if ! json=$(kubectl -n "$NAMESPACE" get secret "$secret" -o json 2>/dev/null); then
+        echo "ok: secret $secret does not exist yet (the first pod that mounts it creates it)"
+        continue
+      fi
+      have=$(jq -r '(.data // {}) | keys[]' <<<"$json")
+      missing=""
+      while read -r key; do
+        grep -qx -- "$key" <<<"$have" || missing="$missing $key"
+      done < <(grep "^$secret " "$expected" | cut -d' ' -f2)
+      note=${missing:+ (it lacked:$missing)}
+      if [ "${REFRESH_DRY_RUN:-false}" = true ]; then
+        echo "::notice::secret $secret would be deleted$note (dry run)"
+      else
+        echo "::notice::deleting secret $secret$note: the next pod that mounts it creates it from Key Vault's current values"
+        kubectl -n "$NAMESPACE" delete secret "$secret" --wait=true || status=1
+      fi
+    done
+    exit $status
+    ;;
+
+  repair-synced-secrets)
+    : "${NAMESPACE:?}"
+    expected=$(mktemp)
+    trap 'rm -f "$expected"' EXIT
+    expected_secret_keys "$expected"
+    status=0
+    for secret in $(cut -d' ' -f1 "$expected" | sort -u); do
+      json=$(kubectl -n "$NAMESPACE" get secret "$secret" -o json 2>/dev/null) || continue
+      have=$(jq -r '(.data // {}) | keys[]' <<<"$json")
+      missing=""
+      while read -r key; do
+        grep -qx -- "$key" <<<"$have" || missing="$missing $key"
+      done < <(grep "^$secret " "$expected" | cut -d' ' -f2)
+      [ -n "$missing" ] || continue
+      deploy=${secret%-env}
+      if ! kubectl -n "$NAMESPACE" get deploy "$deploy" >/dev/null 2>&1; then
+        echo "::warning::synced secret $secret lacks:$missing and there is no deployment $deploy to restart"
+        status=1
+        continue
+      fi
+      echo "::notice::repairing synced secret $secret (it lacks:$missing): deleting it and restarting deploy/$deploy"
+      kubectl -n "$NAMESPACE" delete secret "$secret" --wait=true || status=1
+      kubectl -n "$NAMESPACE" rollout restart "deploy/$deploy" || status=1
+      kubectl -n "$NAMESPACE" rollout status "deploy/$deploy" --timeout=300s || status=1
+    done
+    exit $status
+    ;;
+
+  snapshot)
+    : "${NAMESPACE:?}" "${SNAPSHOT_FILE:?}"
+    installed=$(helm -n "$NAMESPACE" list -o json </dev/null)
+    : >"$SNAPSHOT_FILE"
+    while read -r name _; do
+      rev=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .revision' <<<"$installed")
+      if [ -n "$rev" ]; then
+        echo "$name $rev" >>"$SNAPSHOT_FILE"
+        echo "snapshot: $name is at revision $rev"
+      else
+        echo "snapshot: $name is not installed yet (nothing to go back to)"
+      fi
+    done < <(releases)
+    ;;
+
+  rollback)
+    : "${NAMESPACE:?}" "${SNAPSHOT_FILE:?}"
+    if [ ! -f "$SNAPSHOT_FILE" ]; then
+      echo "::error::no snapshot at $SNAPSHOT_FILE: nothing to roll back to"
+      exit 1
+    fi
+    installed=$(helm -n "$NAMESPACE" list -o json </dev/null)
+    status=0
+    while read -r name _; do
+      before=$(awk -v r="$name" '$1 == r { print $2 }' "$SNAPSHOT_FILE")
+      now=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .revision' <<<"$installed")
+      if [ -z "$before" ]; then
+        echo "::warning::release $name was not installed before this deploy: left as it is"
+      elif [ "$now" = "$before" ]; then
+        echo "ok: release $name never moved past revision $before"
+      else
+        echo "::group::helm rollback $name to revision $before (now at ${now:-none})"
+        helm rollback "$name" "$before" -n "$NAMESPACE" --wait --timeout 10m </dev/null || {
+          echo "::error::could not roll $name back to revision $before"
+          status=1
+        }
+        echo "::endgroup::"
+      fi
+    done < <(releases)
+    exit $status
+    ;;
+
+  post-check)
+    : "${NAMESPACE:?}"
+    fail=0
+    bad() { echo "::error::$*"; fail=1; }
+    summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+
+    # 1. Every deployment finished its rollout (helm --wait only proves readiness, and a deployment can have been
+    #    superseded or left at fewer replicas).
+    for d in $(kubectl -n "$NAMESPACE" get deploy -o name); do
+      if kubectl -n "$NAMESPACE" rollout status "$d" --timeout=180s >/dev/null 2>&1; then
+        echo "ok: $d rolled out"
+      else
+        bad "$d did not finish its rollout"
+      fi
+    done
+
+    # 2. No pod stuck in a failing state.
+    stuck=$(kubectl -n "$NAMESPACE" get pods -o json | jq -r '
+      .items[] | select(.status.phase != "Succeeded") | .metadata.name as $p
+      | (.status.containerStatuses // [])[]
+      | select((.state.waiting.reason // "") as $r
+          | ["CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError"] | index($r))
+      | $p + " " + .state.waiting.reason')
+    if [ -n "$stuck" ]; then
+      while read -r line; do bad "pod ${line% *} is ${line#* }"; done <<<"$stuck"
+    else
+      echo "ok: no pod is crash-looping or failing to pull"
+    fi
+
+    # 3. Every synced secret exists with every key its release declares (key names only: never a value).
+    expected=$(mktemp)
+    trap 'rm -f "$expected"' EXIT
+    expected_secret_keys "$expected"
+    for secret in $(cut -d' ' -f1 "$expected" | sort -u); do
+      if ! json=$(kubectl -n "$NAMESPACE" get secret "$secret" -o json 2>/dev/null); then
+        bad "synced secret $secret does not exist"
+        continue
+      fi
+      have=$(jq -r '(.data // {}) | keys[]' <<<"$json")
+      missing=""
+      while read -r key; do
+        grep -qx -- "$key" <<<"$have" || missing="$missing $key"
+      done < <(grep "^$secret " "$expected" | cut -d' ' -f2)
+      if [ -n "$missing" ]; then bad "synced secret $secret lacks:$missing"; else echo "ok: synced secret $secret has every key"; fi
+    done
+
+    # 4. Service-to-service keys: a caller that user-service or the configurator refuses logs IdentityUnavailable. A line
+    #    at start-up (the callee was still starting) is normal, so only one that is still being logged a minute later counts.
+    for d in workflow-runner configurator-service bff-internal invitation-service; do
+      kubectl -n "$NAMESPACE" get deploy "$d" >/dev/null 2>&1 || continue
+      # Capture first: `grep -q` closing the pipe early can fail the pipeline under pipefail.
+      recent=$(kubectl -n "$NAMESPACE" logs "deploy/$d" --tail=500 2>/dev/null || true)
+      if grep -q 'IdentityUnavailable' <<<"$recent"; then
+        sleep 60
+        recent=$(kubectl -n "$NAMESPACE" logs "deploy/$d" --since=45s 2>/dev/null || true)
+        if grep -q 'IdentityUnavailable' <<<"$recent"; then
+          bad "$d still logs IdentityUnavailable: its service token is missing or wrong in <env>-user-service-tokens (or a synced secret is stale)"
+        else
+          echo "ok: $d logged IdentityUnavailable at start-up only"
+        fi
+      else
+        echo "ok: $d logs no IdentityUnavailable"
+      fi
+    done
+
+    # 5. A workflow release that loaded nothing keeps the deploy green: say so (a warning, not a failure: it is a known state).
+    if migrate_log=$(kubectl -n "$NAMESPACE" logs job/db-migrate --tail=2000 2>/dev/null); then
+      if skipped=$(grep -o 'workflow_release_skipped[^"]*' <<<"$migrate_log" | head -n 3) && [ -n "$skipped" ]; then
+        echo "::warning::a workflow release loaded nothing: ${skipped//$'\n'/; } (see infra/devops/docs/workflow-runner-environments.md)"
+      else
+        echo "ok: no workflow release was skipped"
+      fi
+    fi
+
+    {
+      echo "### post-deploy check ($env): $([ "$fail" = 0 ] && echo passed || echo FAILED)"
+    } >>"$summary"
+    exit "$fail"
     ;;
 
   temporal-deploy)
@@ -231,7 +452,7 @@ case "$mode" in
     ;;
 
   *)
-    echo "usage: $0 <env> render|services|deploy-extra|temporal-deploy|temporal-check" >&2
+    echo "usage: $0 <env> render|services|deploy-extra|refresh-synced-secrets|snapshot|post-check|rollback|temporal-deploy|temporal-check" >&2
     exit 2
     ;;
 esac

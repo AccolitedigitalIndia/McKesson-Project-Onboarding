@@ -108,15 +108,17 @@ export function NextActionCell({ c }: { c: QueueCase }) {
 }
 
 function GoLiveCell({ c }: { c: QueueCase }) {
+  const goLive = c.goLiveDate;
+  if (!goLive) return <CellText tone="muted">–</CellText>;
   const late =
-    daysFromToday(c.goLiveDate) < 0 && !c.outcome && !["complete", "declined"].includes(c.status);
+    daysFromToday(goLive) < 0 && !c.outcome && !["complete", "declined"].includes(c.status);
   return late ? (
     <CellText tone="danger" title={COLUMNS.pastDue}>
-      {isoDate(c.goLiveDate)}
+      {isoDate(goLive)}
       <span className="sr-only"> ({COLUMNS.pastDue})</span>
     </CellText>
   ) : (
-    <CellText tone="strong">{isoDate(c.goLiveDate)}</CellText>
+    <CellText tone="strong">{isoDate(goLive)}</CellText>
   );
 }
 

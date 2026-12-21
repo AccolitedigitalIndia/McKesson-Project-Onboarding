@@ -16,8 +16,9 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
+from app.config_client import ConfigUnavailable
 from app.errors import ApiError
-from app.executor.outbox import _raise_event
+from app.executor import outbox
 from app.runtime.intake import accept_event
 from app.schemas import EventIn
 
@@ -119,7 +120,12 @@ def _event(event_type: str) -> EventIn:
 
 async def test_the_door_refuses_an_unlisted_event_and_logs_it() -> None:
     with capture_logs() as logs, pytest.raises(ApiError) as refused:
-        await accept_event(_NoDefinitions(), _event("made_up.thing.happened"), SimpleNamespace())  # type: ignore[arg-type]
+        await accept_event(  # type: ignore[arg-type]
+            _NoDefinitions(),
+            _event("made_up.thing.happened"),
+            SimpleNamespace(),
+            caller_kind="system",
+        )
     assert (refused.value.status_code, refused.value.code) == (422, "unknown_event_type")
     [line] = [e for e in logs if e["event"] == "event_rejected"]
     assert line["log_level"] == "warning"
@@ -128,27 +134,58 @@ async def test_the_door_refuses_an_unlisted_event_and_logs_it() -> None:
 
 
 class _Session:
-    """A session whose event_definition lookup finds nothing; it counts the statements run."""
+    """A session that counts the statements run: an event written to the inbox is one."""
 
     def __init__(self) -> None:
         self.statements = 0
 
     async def execute(self, *_args: Any, **_kwargs: Any) -> Any:
         self.statements += 1
-        return SimpleNamespace(first=lambda: None)
+        return SimpleNamespace(scalar_one_or_none=lambda: None)
 
 
-async def test_an_executor_event_that_is_not_on_the_list_is_refused_not_written() -> None:
-    session = _Session()
-    item = SimpleNamespace(
+def _catalog(monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
+    """The catalog answers with ``answer``; if that is an exception, it is unreachable."""
+
+    async def event_definition(_event_type: str) -> Any:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(
+        outbox, "current_catalog", lambda: SimpleNamespace(event_definition=event_definition)
+    )
+
+
+def _item() -> Any:
+    return SimpleNamespace(
         uid=uuid.uuid4(),
         onboarding_case_uid=uuid.uuid4(),
         tenant_uid=uuid.uuid4(),
         action_type="call_adapter",
     )
+
+
+async def test_an_executor_event_that_is_not_on_the_list_is_refused_not_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _catalog(monkeypatch, None)  # the catalog answered: there is no such event
+    session = _Session()
     with capture_logs() as logs:
-        await _raise_event(session, item, "made_up.thing.happened", "dk", "text", {})  # type: ignore[arg-type]
-    assert session.statements == 1  # the lookup only: nothing was inserted into the inbox
+        await outbox._raise_event(session, _item(), "made_up.thing.happened", "dk", "text", {})  # type: ignore[arg-type]
+    assert session.statements == 0  # nothing was written to the inbox
     [line] = [e for e in logs if e["event"] == "event_rejected"]
     assert line["log_level"] == "error"
     assert (line["category"], line["outcome"]) == ("domain_event", "rejected")
+
+
+async def test_an_executor_event_is_still_raised_when_the_catalog_is_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An outage is not "not on the list": the controller finds the event by its type."""
+    _catalog(monkeypatch, ConfigUnavailable("down"))
+    session = _Session()
+    with capture_logs() as logs:
+        await outbox._raise_event(session, _item(), "executor.call.failed", "dk", "text", {})  # type: ignore[arg-type]
+    assert session.statements == 1  # the event was written to the inbox, with no definition
+    assert [e["event"] for e in logs] == ["event_definition_unavailable"]

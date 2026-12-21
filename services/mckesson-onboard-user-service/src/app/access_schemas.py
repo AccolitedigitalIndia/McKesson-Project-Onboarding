@@ -70,6 +70,7 @@ class PermissionOut(_Audited):
     code: str
     description: str | None
     is_active: bool
+    deactivated_at: datetime | None
 
 
 class PermissionPage(_Page):
@@ -112,6 +113,7 @@ class GroupOut(_Audited):
     role_type: RoleType
     description: str | None
     is_active: bool
+    deactivated_at: datetime | None
 
 
 class GroupPage(_Page):
@@ -141,6 +143,8 @@ class GroupPermissionOut(BaseModel):
     uid: uuid.UUID
     group_uid: uuid.UUID
     permission_uid: uuid.UUID
+    is_active: bool
+    deactivated_at: datetime | None
     created_at: datetime
     created_by: uuid.UUID | None
 
@@ -166,6 +170,8 @@ class UserGroupOut(_Audited):
     user_uid: uuid.UUID
     group_uid: uuid.UUID
     tenant_uid: uuid.UUID
+    is_active: bool
+    deactivated_at: datetime | None
 
 
 class UserGroupPage(_Page):
@@ -173,6 +179,26 @@ class UserGroupPage(_Page):
 
 
 # --- effective access --------------------------------------------------------------------------
+
+
+class RoleMemberOut(BaseModel):
+    """A user who holds a role: the id and the display name, never an email."""
+
+    user_uid: uuid.UUID
+    display_name: str
+
+
+class RoleMemberList(BaseModel):
+    role: str
+    items: list[RoleMemberOut]
+
+
+class StaffCheckOut(BaseModel):
+    """Whether the user is active internal staff with a role and a member of the tenant."""
+
+    user_uid: uuid.UUID
+    tenant_uid: uuid.UUID
+    eligible: bool
 
 
 class AccessOut(BaseModel):
