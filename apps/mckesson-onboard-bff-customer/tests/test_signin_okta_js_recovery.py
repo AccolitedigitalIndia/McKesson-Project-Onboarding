@@ -184,6 +184,20 @@ def test_start_for_a_non_active_account_in_explicit_mode_is_not_found(
     assert TXN_COOKIE not in client.cookies
 
 
+def test_start_shares_one_database_lookup_between_its_two_questions(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    shared: list[bool] = []
+    monkeypatch.setattr(onboard_users, "share_lookup", lambda: shared.append(True))
+    client, _ = _client()
+
+    _start(client)
+
+    assert shared == [True]
+
+
 def test_finish_ends_sessions_when_the_password_changed_after_start(account: FakeState) -> None:
     client, store = _client()
     _session_for(store, SUB)

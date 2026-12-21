@@ -96,6 +96,7 @@ async def start(
 
     email = str(body.email).strip().lower()
     fingerprint = email_fingerprint(email)
+    onboard_users.share_lookup()  # one database query for both questions below
     if await is_staff_signin(config, email):
         audit("recovery_staff_redirect", email_fp=fingerprint)
         logger.info(

@@ -19,7 +19,8 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from typing import Literal
+from contextvars import ContextVar
+from typing import Literal, NamedTuple
 
 from app.data.customer_repo import CustomerLink
 from app.db.engine import get_sessionmaker, is_db_enabled
@@ -189,13 +190,72 @@ async def activate_on_signup(*, okta_user_id: str, email: str) -> bool:
 
 # ── Can this email sign in? Only an active external user can. ──────────────────────────────────
 
-_ACTIVE_BY_EMAIL = text(
+# One query answers both "what kind is this address" and "has it an active customer account".
+_KINDS_BY_EMAIL = text(
     """
-    SELECT 1 FROM onboard."user"
-     WHERE user_type = 'external' AND status = 'active' AND lower(email) = lower(:email)
-     LIMIT 1
+    SELECT user_type, bool_or(status = 'active') FROM onboard."user"
+     WHERE user_type IN ('internal', 'external') AND lower(email) = lower(:email)
+     GROUP BY user_type
     """
 )
+
+# The most a sign-in request waits for the lookup: a database that hangs must not hold every
+# anonymous sign-in start for the connection pool's 30 s.
+KIND_LOOKUP_TIMEOUT_SECONDS = 2.0
+
+# The most lookups in flight at once in this process. Sign-in start is anonymous, so a slow database
+# plus many callers (each under its own rate limit) could otherwise take every pooled connection
+# and queue the authenticated traffic behind them. Over the cap a lookup does not wait: it answers
+# "could not tell" at once, which every caller already handles (completion refuses, start falls
+# back to the staff-domain list), so an overload fails closed.
+LOOKUP_MAX_CONCURRENT = 10
+_LOOKUP_SLOTS = asyncio.Semaphore(LOOKUP_MAX_CONCURRENT)
+
+
+class _Found(NamedTuple):
+    kinds: frozenset[str]
+    active_external: bool
+
+
+# A request that asks twice about the same address (staff or customer, then "has an account")
+# calls `share_lookup()` first and pays for one query. Without that call nothing is remembered.
+_shared: ContextVar[dict[str, _Found] | None] = ContextVar("onboard_user_lookup", default=None)
+
+
+def share_lookup() -> None:
+    """Remember this request's lookups, so asking again about the same address is free."""
+    _shared.set({})
+
+
+async def _lookup(email: str) -> _Found | None:
+    """The rows for this address, or None when the database could not answer in time (an error,
+    no answer within ``KIND_LOOKUP_TIMEOUT_SECONDS``, or every lookup slot busy)."""
+    shared = _shared.get()
+    if shared is not None and email in shared:
+        return shared[email]
+    if _LOOKUP_SLOTS.locked():
+        logger.warning("onboard_user_lookup_shed", max_concurrent=LOOKUP_MAX_CONCURRENT)
+        return None
+    started = time.perf_counter()
+    try:
+        async with _LOOKUP_SLOTS:
+            async with asyncio.timeout(KIND_LOOKUP_TIMEOUT_SECONDS):
+                async with get_sessionmaker()() as session:
+                    rows = (await session.execute(_KINDS_BY_EMAIL, {"email": email})).all()
+    except Exception as e:  # the caller decides what "cannot tell" means
+        logger.warning(
+            "onboard_user_lookup_failed",
+            error=type(e).__name__,
+            duration_ms=round((time.perf_counter() - started) * 1000),
+        )
+        return None
+    found = _Found(
+        frozenset(row[0] for row in rows),
+        any(row[0] == "external" and bool(row[1]) for row in rows),
+    )
+    if shared is not None:
+        shared[email] = found
+    return found
 
 
 async def has_active_account(email: str) -> bool | None:
@@ -207,35 +267,15 @@ async def has_active_account(email: str) -> bool | None:
     if not is_db_enabled() or not email:
         return None
     started = time.perf_counter()
-    try:
-        async with get_sessionmaker()() as session:
-            found = (await session.execute(_ACTIVE_BY_EMAIL, {"email": email})).first() is not None
-    except Exception as e:  # best effort; see module docstring
-        logger.warning(
-            "onboard_user_lookup_failed",
-            error=type(e).__name__,
-            duration_ms=round((time.perf_counter() - started) * 1000),
-        )
+    found = await _lookup(email)
+    if found is None:
         return None
     logger.info(
         "onboard_user_looked_up",
-        outcome="active" if found else "not_found",
+        outcome="active" if found.active_external else "not_found",
         duration_ms=round((time.perf_counter() - started) * 1000),
     )
-    return found
-
-
-_KINDS_BY_EMAIL = text(
-    """
-    SELECT DISTINCT user_type FROM onboard."user"
-     WHERE user_type IN ('internal', 'external') AND lower(email) = lower(:email)
-    """
-)
-
-
-# The most a sign-in request waits for the kind lookup: a database that hangs must not hold every
-# anonymous sign-in start for the connection pool's 30 s.
-KIND_LOOKUP_TIMEOUT_SECONDS = 2.0
+    return found.active_external
 
 
 async def user_kind(email: str) -> Literal["internal", "external", "unknown"] | None:
@@ -244,28 +284,24 @@ async def user_kind(email: str) -> Literal["internal", "external", "unknown"] | 
     staff wins and a warning is logged (never the address).
 
     None when no row matches or there is no database to ask. ``"unknown"`` when the database was
-    asked and could not answer (an error, or no answer within ``KIND_LOOKUP_TIMEOUT_SECONDS``): the
-    caller decides; most fall back to the staff-domain list, sign-in completion refuses.
+    asked and could not answer (an error, no answer within ``KIND_LOOKUP_TIMEOUT_SECONDS``, or too
+    many lookups already running): the caller decides; most fall back to the staff-domain list,
+    sign-in completion refuses.
     """
     if not is_db_enabled() or not email:
         return None
     started = time.perf_counter()
-    try:
-        async with asyncio.timeout(KIND_LOOKUP_TIMEOUT_SECONDS):
-            async with get_sessionmaker()() as session:
-                result = await session.execute(_KINDS_BY_EMAIL, {"email": email})
-                kinds = {row[0] for row in result}
-    except Exception as e:  # the caller decides what "cannot tell" means
-        logger.warning(
-            "onboard_user_lookup_failed",
-            error=type(e).__name__,
-            duration_ms=round((time.perf_counter() - started) * 1000),
-        )
+    found = await _lookup(email)
+    if found is None:
         return "unknown"
-    if len(kinds) > 1:
+    if len(found.kinds) > 1:
         logger.warning("onboard_user_kind_ambiguous")
     kind: Literal["internal", "external"] | None = (
-        "internal" if "internal" in kinds else "external" if "external" in kinds else None
+        "internal"
+        if "internal" in found.kinds
+        else "external"
+        if "external" in found.kinds
+        else None
     )
     logger.info(
         "onboard_user_looked_up",

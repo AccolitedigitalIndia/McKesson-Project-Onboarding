@@ -226,6 +226,20 @@ def test_start_without_active_account_returns_not_found(
     assert "nobody@clinic.example" not in caplog.text.lower()
 
 
+def test_start_shares_one_database_lookup_between_its_two_questions(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    shared: list[bool] = []
+    monkeypatch.setattr(onboard_users, "share_lookup", lambda: shared.append(True))
+    _account_lookup(monkeypatch, True)
+
+    start(client, "someone@clinic.example")
+
+    assert shared == [True]
+
+
 def test_start_with_active_account_returns_state(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
