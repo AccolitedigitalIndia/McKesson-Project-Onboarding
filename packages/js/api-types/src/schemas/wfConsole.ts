@@ -14,6 +14,7 @@ export const WfWorkflowItemSchema = z.object({
   onboarding_id: z.string(),
   opportunity_id: z.string(),
   label: z.string(),
+  customer_name: z.string().nullable().default(null),
   status: z.string(),
   started_at: DateTime,
   customer_type: z.string(),
@@ -141,6 +142,12 @@ export const WfSalesforceIdCheckSchema = z.object({
 });
 export type WfSalesforceIdCheck = z.infer<typeof WfSalesforceIdCheckSchema>;
 
+export const WfCustomerNameCheckSchema = z.object({
+  name: z.string(),
+  taken: z.boolean(),
+});
+export type WfCustomerNameCheck = z.infer<typeof WfCustomerNameCheckSchema>;
+
 export const WfTenantCodePreviewSchema = z.object({
   opportunity_id: z.string(),
   tenant_code: z.string(),
@@ -175,6 +182,8 @@ export const WfInboxItemSchema = z.object({
   opportunity_id: z.string().nullable(),
   description: z.string().nullable().default(null),
   actions: z.array(z.string()).default([]),
+  action_codes: z.array(z.string()).default([]),
+  steps: z.array(z.string()).default([]),
 });
 export type WfInboxItem = z.infer<typeof WfInboxItemSchema>;
 

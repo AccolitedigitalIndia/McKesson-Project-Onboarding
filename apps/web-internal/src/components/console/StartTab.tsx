@@ -1,4 +1,5 @@
 import type { WfEventAccepted } from "@mckesson/api-types";
+import { InfoIcon } from "@mckesson/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   EMPTY_SITE,
@@ -6,7 +7,10 @@ import {
   buildStartEvent,
   defaultValuesJson,
   pickFreeSalesforceId,
-  randomOpportunityId,
+  contactEmailFromName,
+  customerCodeFromName,
+  opportunityIdFromName,
+  salesforceIdFromName,
   salesforceNote,
   type NoteTone,
   type SiteInput,
@@ -14,6 +18,7 @@ import {
 } from "../../lib/consolePayloads";
 import {
   isSalesforceIdFree,
+  useCustomerNameCheck,
   useReportUnauthorized,
   useSalesforceIdCheck,
   useSendEvent,
@@ -32,7 +37,6 @@ import {
 } from "./consoleParts";
 
 const DEBOUNCE_MS = 250;
-const PREFERRED_TYPE = "independent_pharmacy"; // the hero customer's type
 
 function useDebounced<T>(value: T, ms = DEBOUNCE_MS): T {
   const [debounced, setDebounced] = useState(value);
@@ -51,6 +55,11 @@ const TONE: Record<NoteTone, string> = {
 
 function SalesforceNote({ id, field }: { id: string; field: "customer" | "site" }) {
   const check = useSalesforceIdCheck(useDebounced(id));
+  const reportUnauthorized = useReportUnauthorized();
+  // An ended session takes the person to sign in.
+  useEffect(() => {
+    if (check.error) reportUnauthorized(check.error);
+  }, [check.error, reportUnauthorized]);
   if (!id.trim() || !check.data) return null;
   const note = salesforceNote(check.data, field);
   return (
@@ -72,14 +81,48 @@ const SITE_FIELDS: { key: keyof SiteInput; label: string; placeholder?: string }
   { key: "licType", label: "License type" },
 ];
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({
+  label,
+  hint,
+  error,
+  note,
+  action,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  error?: string | null;
+  note?: string | null;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <label className="flex flex-col gap-1 text-sm">
-      <span className="text-slate-80">{label}</span>
+      <span className="text-slate-80 inline-flex items-center gap-1">
+        {label}
+        {hint ? (
+          // The hint is a mouse tooltip only (touch and keyboard get none): it stays out of the
+          // accessible name of the input, which the whole <label> would otherwise carry.
+          <span aria-hidden="true" title={hint} className="text-slate-60 inline-flex cursor-help">
+            <InfoIcon size={16} />
+          </span>
+        ) : null}
+      </span>
       {children}
+      {error ? (
+        <span role="alert" className="text-error-text text-xs">
+          {error}
+        </span>
+      ) : null}
+      {note ? <span className="text-slate-60 text-xs">{note}</span> : null}
+      {action}
     </label>
   );
 }
+
+const NAME_TAKEN = "A customer with this name already exists. Choose a different name.";
+const NAME_CHECK_FAILED = "Could not check the customer name. Try again.";
+const NAME_CHECKING = "Checking the customer name...";
 
 // The form plus one stable id per child site (parallel to `sites`): a row keeps its React identity,
 // and so its focus and its debounced Salesforce note, when a row above it is removed.
@@ -92,14 +135,14 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
   const reportUnauthorized = useReportUnauthorized();
   const nextSiteId = useRef(0);
   const [form, setForm] = useState<StartState>(() => ({
-    opportunityId: randomOpportunityId(),
+    opportunityId: "",
     customerType: "",
     customerName: "Patel Ophthalmology",
     customerCode: "",
-    contactEmail: "dr.patel@example.invalid",
+    contactEmail: "",
     npi: "1234567893",
     salesforceId: "",
-    valuesJson: defaultValuesJson("dr.patel@example.invalid", "Patel Ophthalmology"),
+    valuesJson: "",
     sites: [],
     siteIds: [],
   }));
@@ -110,7 +153,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
 
   const patch = (changes: Partial<StartForm>) => setForm((state) => ({ ...state, ...changes }));
 
-  // The customer type: the hero customer's, once the types are known.
+  // The customer type: one of the types at random, once the types are known.
   const types = options.data?.customer_types;
   useEffect(() => {
     if (!types) return;
@@ -119,7 +162,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
         ? state
         : {
             ...state,
-            customerType: types.includes(PREFERRED_TYPE) ? PREFERRED_TYPE : (types[0] ?? ""),
+            customerType: types[Math.floor(Math.random() * types.length)] ?? "",
           },
     );
   }, [types]);
@@ -136,28 +179,75 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
     if (!id) setMessage("Could not check for a free Salesforce Account id: type one yourself.");
     return id;
   }
+  // The contact email (and the values that name it) follow the customer name until the person
+  // types an email.
+  const [ownEmail, setOwnEmail] = useState(false);
   useEffect(() => {
-    let cancelled = false;
-    void freshSalesforceId().then((id) => {
-      if (!cancelled)
-        setForm((state) => (state.salesforceId ? state : { ...state, salesforceId: id }));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    if (ownEmail) return;
+    const email = contactEmailFromName(form.customerName);
+    setForm((state) =>
+      state.contactEmail === email
+        ? state
+        : {
+            ...state,
+            contactEmail: email,
+            valuesJson: defaultValuesJson(email, state.customerName),
+          },
+    );
+  }, [ownEmail, form.customerName]);
+  // The opportunity id follows the customer name until the person types one.
+  const [ownOpp, setOwnOpp] = useState(false);
+  useEffect(() => {
+    if (ownOpp) return;
+    const id = opportunityIdFromName(form.customerName);
+    setForm((state) => (state.opportunityId === id ? state : { ...state, opportunityId: id }));
+  }, [ownOpp, form.customerName]);
+  // The customer's Salesforce Account id follows the customer name until the person types one.
+  const [ownSfId, setOwnSfId] = useState(false);
+  useEffect(() => {
+    if (ownSfId) return;
+    const id = salesforceIdFromName(form.customerName);
+    setForm((state) => (state.salesforceId === id ? state : { ...state, salesforceId: id }));
+  }, [ownSfId, form.customerName]);
 
   const opportunity = useDebounced(form.opportunityId);
-  const made = useTenantCode(opportunity);
-  const typed = form.customerCode.trim();
-  const typedCode = ownCode && typed !== "" && typed !== made.data?.tenant_code ? typed : undefined;
-  const own = useTenantCode(opportunity, typedCode);
-  const shown = typedCode ? own.data : made.data;
-  // The box follows the made code until the person types their own.
+  // The box follows the customer name until the person types their own code.
   useEffect(() => {
-    if (!ownCode && made.data)
-      setForm((state) => ({ ...state, customerCode: made.data.tenant_code }));
-  }, [ownCode, made.data]);
+    if (ownCode) return;
+    const code = customerCodeFromName(form.customerName);
+    setForm((state) => (state.customerCode === code ? state : { ...state, customerCode: code }));
+  }, [ownCode, form.customerName]);
+  const shown = useTenantCode(opportunity, form.customerCode.trim() || undefined).data;
+
+  const codeHint = shown
+    ? `${ownCode ? "Your own customer code" : "Customer code made from the customer name"} | simulated HIBCC: ${
+        shown.simulated_hibcc_finds_a_hin
+          ? "finds a HIN (odd ending)"
+          : "finds no HIN (even or letter ending)"
+      }`
+    : undefined;
+
+  const typedName = form.customerName.trim();
+  const debouncedName = useDebounced(form.customerName);
+  const nameCheck = useCustomerNameCheck(debouncedName);
+  // An ended session takes the person to sign in.
+  useEffect(() => {
+    if (nameCheck.error) reportUnauthorized(nameCheck.error);
+  }, [nameCheck.error, reportUnauthorized]);
+  const nameTaken = nameCheck.data?.taken === true && nameCheck.data.name === typedName;
+  // Start waits until the check has answered for the name as it is now (the server decides anyway).
+  const nameUnsettled =
+    typedName !== "" &&
+    !nameTaken &&
+    (debouncedName.trim() !== typedName ||
+      nameCheck.isFetching ||
+      nameCheck.isPending ||
+      (nameCheck.isSuccess && nameCheck.data.name !== typedName));
+  const nameCheckFailed = typedName !== "" && nameCheck.isError && !nameUnsettled;
+  const nameBlocked = nameTaken || nameUnsettled || nameCheckFailed;
+  // The form is deliberately stricter than the server: the server lets a repeat start of the case's
+  // own tenant (same Salesforce account or code) through, here any existing customer with this name
+  // blocks Start.
 
   const startType = options.data?.event_type ?? null;
   const built = useMemo<{ event?: object; error?: string }>(() => {
@@ -170,16 +260,20 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
 
   function afterStart(accepted: WfEventAccepted) {
     setMessage(
-      `${accepted.status}${accepted.started ? ": onboarding created" : ": nothing new (same opportunity)"}`,
+      `${accepted.status}${accepted.started ? ": onboarding created" : ": nothing new (same opportunity)"}. The same customer name gives the same ids: change the customer name for another onboarding.`,
     );
     setOwnCode(false);
-    patch({ opportunityId: randomOpportunityId(), customerCode: "" });
-    void freshSalesforceId().then((id) => patch({ salesforceId: id }));
+    setOwnOpp(false);
+    setOwnEmail(false);
+    setOwnSfId(false);
     if (accepted.onboarding_case_uid) onStarted(accepted.onboarding_case_uid);
   }
 
   async function fire() {
     if (!built.event) return setMessage(built.error ?? null);
+    if (nameTaken) return setMessage(NAME_TAKEN);
+    if (nameCheckFailed) return setMessage(NAME_CHECK_FAILED);
+    if (nameUnsettled) return setMessage(NAME_CHECKING);
     try {
       afterStart(await send.mutateAsync(built.event));
     } catch (error) {
@@ -229,27 +323,21 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
   return (
     <Card title="Start a new onboarding">
       <Muted>
-        Fires the start event (E01). The customer code is made from the opportunity id as you type
-        it; change it to use your own.
+        Fires the start event (E01). The Salesforce Account id and the customer code are made from
+        the customer name as you type it, and so are the opportunity id and the contact email;
+        change them to use your own.
       </Muted>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <Field label="Opportunity id">
           <input
             value={form.opportunityId}
-            onChange={(event) => patch({ opportunityId: event.target.value })}
+            onChange={(event) => {
+              const value = event.target.value;
+              patch({ opportunityId: value });
+              setOwnOpp(value.trim() !== "" && value !== opportunityIdFromName(form.customerName));
+            }}
             className={inputClass}
           />
-          {shown ? (
-            <span className="text-slate-80 text-xs">
-              {typedCode && shown.tenant_code !== made.data?.tenant_code
-                ? "your own customer code"
-                : "customer code made from the opportunity id"}
-              {" | simulated HIBCC: "}
-              {shown.simulated_hibcc_finds_a_hin
-                ? "finds a HIN (odd ending)"
-                : "finds no HIN (even or letter ending)"}
-            </span>
-          ) : null}
         </Field>
         <Field label="Customer type">
           <select
@@ -266,22 +354,41 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
             ))}
           </select>
         </Field>
-        <Field label="Customer name">
+        <Field
+          label="Customer name"
+          hint="The customer's name, shown as Customer name on the case in the staff app. It must be unique: another customer cannot have the same name (case and spaces ignored)."
+          error={nameTaken ? NAME_TAKEN : nameCheckFailed ? NAME_CHECK_FAILED : null}
+          note={nameUnsettled ? NAME_CHECKING : null}
+          action={
+            nameCheckFailed ? (
+              <button
+                type="button"
+                onClick={() => void nameCheck.refetch()}
+                className="text-slate-80 w-fit cursor-pointer text-xs font-semibold underline"
+              >
+                Retry
+              </button>
+            ) : null
+          }
+        >
           <input
             value={form.customerName}
+            aria-invalid={nameTaken}
             onChange={(event) => patch({ customerName: event.target.value })}
-            className={inputClass}
+            className={inputClass + (nameTaken ? " border-error-text" : "")}
           />
         </Field>
-        <Field label="Customer code">
+        <Field label="Customer code" hint={codeHint}>
           <input
             value={form.customerCode}
-            placeholder="made from the opportunity id"
-            title="Filled in as you type the opportunity id. Change it to use your own."
+            placeholder="made from the customer name"
+            title="Made from the customer name. Change it to use your own."
             onChange={(event) => {
               const value = event.target.value;
               patch({ customerCode: value });
-              setOwnCode(value.trim() !== "" && value.trim() !== made.data?.tenant_code);
+              setOwnCode(
+                value.trim() !== "" && value.trim() !== customerCodeFromName(form.customerName),
+              );
             }}
             className={inputClass}
           />
@@ -289,12 +396,15 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
         <Field label="Contact email">
           <input
             value={form.contactEmail}
-            onChange={(event) =>
+            title="Made from the customer name. Change it to use your own."
+            onChange={(event) => {
+              const value = event.target.value;
+              setOwnEmail(value.trim() !== "" && value !== contactEmailFromName(form.customerName));
               patch({
-                contactEmail: event.target.value,
-                valuesJson: defaultValuesJson(event.target.value, form.customerName),
-              })
-            }
+                contactEmail: value,
+                valuesJson: defaultValuesJson(value, form.customerName),
+              });
+            }}
             className={inputClass}
           />
         </Field>
@@ -311,8 +421,12 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
           <input
             value={form.salesforceId}
             placeholder="001..."
-            title="Required. The customer's (parent) Account in Salesforce. The same id again is the same customer, with another onboarding."
-            onChange={(event) => patch({ salesforceId: event.target.value })}
+            title="Required. Made from the customer name; type another to use your own. The customer's (parent) Account in Salesforce: the same id again is the same customer, with another onboarding."
+            onChange={(event) => {
+              const value = event.target.value;
+              patch({ salesforceId: value });
+              setOwnSfId(value.trim() !== "" && value !== salesforceIdFromName(form.customerName));
+            }}
             className={inputClass}
           />
           <SalesforceNote id={form.salesforceId} field="customer" />
@@ -362,9 +476,10 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <ConsoleButton onClick={() => void addSite()}>+ Add a child site</ConsoleButton>
-        <ConsoleButton primary disabled={send.isPending} onClick={() => void fire()}>
+        <ConsoleButton primary disabled={send.isPending || nameBlocked} onClick={() => void fire()}>
           Fire start event
         </ConsoleButton>
+        {startType ? <EventTag type={startType} /> : null}
         <ConsoleButton
           title="See and edit the whole event before it is sent"
           onClick={() => (built.event ? setPreview(built.event) : setMessage(built.error ?? null))}
