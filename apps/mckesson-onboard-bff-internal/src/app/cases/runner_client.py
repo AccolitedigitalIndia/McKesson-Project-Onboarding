@@ -26,6 +26,10 @@ from mckesson_logging import get_logger
 log = get_logger(__name__)
 
 TIMEOUT_SECONDS = 15.0
+# `GET /cases/visible` pages (the runner's maximum page is 1000); 50 pages is a safety stop of
+# 50,000 cases, far above any tenant, so a runner that never ends a page cannot loop us forever.
+VISIBLE_PAGE_SIZE = 1000
+VISIBLE_MAX_PAGES = 50
 
 
 def _unavailable(status: int, text: str) -> HTTPException:
@@ -175,22 +179,49 @@ class RunnerTasks:
     async def visible_cases(self, who: Acting) -> dict[str, tuple[str, ...]]:
         """The cases the person may see, with why (`full_view`, `owner`, `open_task`,
         `task_history`): the runner's rule (`GET /cases/visible`), the one the task list and the
-        case page use. A runner that is down or not configured is an error (503/502) and an answer
-        the runner refuses is no cases: this decides who sees a case, so it never falls back to
-        "every case"."""
-        response = await self._send(who, "GET", "/cases/visible", route="cases.visible")
-        if response.status_code != 200:
-            log.warning(
-                "upstream_read_refused",
-                target="workflow_runner",
+        case page use, read page by page until the runner has no more (no case is cut off). A
+        runner that is down or not configured is an error (503/502); so is an answer that is not
+        a 200 or a plain refusal (a 404 from an older runner, a 4xx it did not mean): an empty
+        queue must never stand for "the runner failed". Only a 401/403 (the person may not read
+        cases there) is no cases. This decides who sees a case, so it never falls back to "every
+        case"."""
+        visible: dict[str, tuple[str, ...]] = {}
+        for page in range(VISIBLE_MAX_PAGES):
+            response = await self._send(
+                who,
+                "GET",
+                "/cases/visible",
                 route="cases.visible",
-                status=response.status_code,
+                params={"limit": str(VISIBLE_PAGE_SIZE), "offset": str(page * VISIBLE_PAGE_SIZE)},
             )
-            return {}
-        return {
-            str(row["case_id"]): tuple(str(r) for r in row.get("reasons") or ())
-            for row in response.json()
-        }
+            if response.status_code in (401, 403):
+                log.warning(
+                    "upstream_read_refused",
+                    target="workflow_runner",
+                    route="cases.visible",
+                    status=response.status_code,
+                )
+                return {}
+            if response.status_code != 200:
+                log.error(
+                    "upstream_answer_unexpected",
+                    target="workflow_runner",
+                    route="cases.visible",
+                    status=response.status_code,
+                )
+                raise _unavailable(502, "The workflow service gave an unexpected answer")
+            rows = response.json()
+            for row in rows:
+                visible[str(row["case_id"])] = tuple(str(r) for r in row.get("reasons") or ())
+            if len(rows) < VISIBLE_PAGE_SIZE:
+                return visible
+        log.warning(
+            "visible_cases_truncated",
+            target="workflow_runner",
+            route="cases.visible",
+            cases=len(visible),
+        )
+        return visible
 
     async def tasks_of(self, who: Acting, case_id: str, *, status: str | None) -> list[TaskRecord]:
         """The tasks of one case, open (the default) or one status, oldest first."""
