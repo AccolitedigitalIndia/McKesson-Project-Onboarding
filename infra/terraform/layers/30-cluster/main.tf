@@ -26,6 +26,7 @@ locals {
 
   role_names = {
     secrets_user     = "Key Vault Secrets User"
+    secrets_officer  = "Key Vault Secrets Officer"
     blob_contributor = "Storage Blob Data Contributor"
     blob_reader      = "Storage Blob Data Reader"
   }

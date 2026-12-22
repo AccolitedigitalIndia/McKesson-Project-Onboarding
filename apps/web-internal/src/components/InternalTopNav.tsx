@@ -14,8 +14,12 @@ import { wfConsoleEnabled } from "../lib/consoleFlag";
 // Console (staff who may use it).
 
 /** `role`: the dashboard's role. Shows the bell with that role's notifications and the role
- * under the user's name. */
-export function InternalTopNav({ role }: { role?: StaffRole } = {}) {
+ * under the user's name. `plain`: the same header on white with a rule under it, for a page
+ * with a rail (case details, Figma "UI – case details"). */
+export function InternalTopNav({
+  role,
+  plain = false,
+}: { role?: StaffRole; plain?: boolean } = {}) {
   const navigate = useNavigate();
   const account = useAccountSummary(role ? STAFF_ROLE_LABELS[role] : undefined);
   const notifications = useHeaderNotifications(role ?? null);
@@ -25,7 +29,8 @@ export function InternalTopNav({ role }: { role?: StaffRole } = {}) {
   const showConsole = wfConsoleEnabled() && access !== undefined && canUseWfConsole(access);
   return (
     <AppHeader
-      tone="tinted"
+      tone="white"
+      divider={plain}
       logo={{ src: "/mckesson-logo.svg", alt: "McKesson" }}
       account={account}
       notifications={role ? notifications : undefined}

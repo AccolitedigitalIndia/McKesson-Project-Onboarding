@@ -95,10 +95,10 @@ Three services own three schemas: **workflow-runner** `runtime`, **user-service*
 | --- | --- | --- | --- |
 | Identities (one per app) | `id-bff-internal-dev` (by hand, earlier); `id-workflow-runner-dev`, `id-onboard-rules-dev`, `id-onboard-mcp-dev` (by hand, 2026-12-13); `id-configurator-service-dev` (by hand, 2026-12-20, credential `aks-dev`, role `Key Vault Secrets User`) | **built by Terraform** | `infra/terraform/envs/<env>/workloads.tfvars`: one entry per app gives the identity, its federated credential and Key Vault read access |
 | Console APIs allowed | `ENVIRONMENT=dev` | `ENVIRONMENT=qa` | worker `RUNNER_ENVIRONMENTS` in `app/config.py` (`local`, `dev`, `qa`; anything else refuses to start with `WORKER_CONSOLE_API=true`) |
-| Worker switches | `values-workflow-dev.yaml` | none: QA has no workflow runner (no release for it in `qa.conf`) | `WORKER_CONSOLE_API` true; `WORKER_ENGINE=temporal` (overlay `values-workflow-temporal-dev.yaml`); `WORKER_ADAPTERS=manual`; `WORKER_RULES=mock` |
+| Worker switches | `values-workflow-dev.yaml` | `values-workflow-qa.yaml` (release `onboarding-workflow`, in `qa.conf`) | `WORKER_CONSOLE_API` true; `WORKER_ENGINE=temporal` (overlay `values-workflow-temporal-dev.yaml`); `WORKER_ADAPTERS=manual`; `WORKER_RULES=mock` |
 | Staff API switches | `values-staff-dev.yaml` | `values-staff-qa.yaml` exists (release `onboarding-staff`, already in `EXTRA_RELEASES` of `qa.conf`) but sets none of `WF_RUNNER_UI`, `WORKFLOW_RUNNER_URL/TOKEN`, `CONFIGURATOR_SERVICE_URL/TOKEN` | `WF_RUNNER_UI=true`, `WORKFLOW_RUNNER_URL`, `WORKFLOW_RUNNER_TOKEN`, `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` |
-| Configurator-service | `values-configurator-dev.yaml` (own release `onboarding-configurator`, listed in `EXTRA_RELEASES` of `dev.conf`; live once the push reaches `dev`) | none: no QA values file and no QA release yet | the section at the end of this page; image in `environments/images.json` |
-| Ingress route | `internalIngress.wfRunner: true` (`/wfr`); `/workflow` (task assign, case views) is always routed to bff-internal | QA's staff ingress routes `/workflow` to bff-internal too, but not `/wfr` (no runner in QA; see "QA today" below) | chart `templates/internal-ingress.yaml` |
+| Configurator-service | `values-configurator-dev.yaml` (own release `onboarding-configurator`, listed in `EXTRA_RELEASES` of `dev.conf`; live once the push reaches `dev`) | `values-configurator-qa.yaml` (release `onboarding-configurator`; client ID filled in after step 1 of "QA today") | the section at the end of this page; image in `environments/images.json` |
+| Ingress route | `internalIngress.wfRunner: true` (`/wfr`); `/workflow` (task assign, case views) is always routed to bff-internal | QA's staff ingress routes `/workflow` to bff-internal too, and `/wfr` (`internalIngress.wfRunner: true`) | chart `templates/internal-ingress.yaml` |
 | Workflow definitions | not loaded yet | not loaded | `infra/devops/jobs/workflow-seed.yaml` (writes to the database) |
 | An Admin user | **required before the push** (the SQL is in the box at the top): without an active internal `portal.admin`, `WFR_0005` loads nothing and the deploy stays green | not checked | a pre-provisioned staff user with the `portal.admin` role |
 | Staff host: DNS, TLS, Okta | `mck.dev-bounteous.com` (the customer app is parked there, `ingress.customerRoutes: false`) | not decided | outside Terraform and this repo (IT, certificate, Okta admin) |
@@ -113,6 +113,7 @@ The same names with `qa-` instead of `dev-` in QA's vault (`kv-mckesson-onboard-
 | `dev-customer-workflow-runner-token` | bff-customer (`WORKFLOW_RUNNER_TOKEN`; also set `WORKFLOW_RUNNER_URL`) | the same `<key>` as a new `bff-customer` entry in `dev-workflow-runner-tokens`. The customer BFF refuses to start outside local without `WORKFLOW_RUNNER_URL` and this secret: create the secret before this release is deployed |
 | `dev-workflow-runner-user-service-token` | workflow-runner (`USER_SERVICE_TOKEN`) | its own key at the user-service, 24+ characters; the same value is the `"workflow-runner"` entry of `dev-user-service-tokens` (dev: re-add only after the new user-service image is out; see the box above) |
 | `dev-staff-workflow-runner-token` | bff-internal (`WORKFLOW_RUNNER_TOKEN`) | the same `<key>` as the `bff-internal` entry above |
+| `dev-workflow-runner-user-service-token`, `dev-workflow-runner-case-service-token` | workflow-runner (`USER_SERVICE_TOKEN`, `CASE_SERVICE_TOKEN`) | the runner's own keys at user-service and case-service. The runner refuses to start without them: create them first. See `case-service-wiring.md` |
 | `dev-configurator-service-tokens` | configurator-service (`CONFIGURATOR_SERVICE_TOKENS`) | JSON `{"bff-internal": "<key>", "workflow-runner": "<key>"}`, each key 24+ characters |
 | `dev-configurator-service-user-service-token` | configurator-service (`USER_SERVICE_TOKEN`) | its own key at the user-service, 24+ characters; the same value is the `"configurator-service"` entry of `dev-user-service-tokens` (dev: currently absent, re-add only after the new user-service image is out; deploy the new user-service image, then restart it; see the box at the top) |
 | `dev-workflow-runner-configurator-token` | workflow-runner (`CONFIGURATOR_SERVICE_TOKEN`) | the same `<key>` as the `workflow-runner` entry of `dev-configurator-service-tokens` |
@@ -185,14 +186,17 @@ configurator-service and user-service are up (and, in dev, until the two caller 
 **Today there are no per-service database roles.** The workflow-runner, the configurator-service and the rest all
 connect with the shared secret `dev-database-url`; no script, job, migration or Terraform file creates a role or a grant.
 The runtime-only boundary of the runner is enforced **in code**: the guard tests `tests/test_no_onboard_access.py` and
-`tests/test_no_config_access.py` fail if the runner's SQL names `onboard.` or `config.`.
+`tests/test_no_config_access.py` fail if the runner's SQL names `onboard.` or `config.`. **One exception, outside what they
+see:** the scheduled job (MPL-1172, `onboard_jobs`) reads `onboard."user"` and writes `onboard.job_run` and
+`onboard.inactive_user_report_item` (see "Scheduled jobs on the runner" below).
 
 (`system.wf_runner`, created by migration `WFRUNNER_0001`, is an **application** staff role in `onboard.auth_group` with
 the permission `wf_runner.access`. It is not a database role, and no pod uses it to connect.)
 
 Follow-up runbook, to be done by DevOps when the boundary should also hold in the database:
 1. Create three database roles (for example `wf_runner`, `configurator`, `user_svc`) and grant: runner `runtime` (read and
-   write, plus what its foreign keys reference); configurator-service `config` (read and write); user-service `onboard`.
+   write, plus what its foreign keys reference) **and the `onboard` grants the scheduled job needs** (see below);
+   configurator-service `config` (read and write); user-service `onboard`.
 2. Create the secrets `dev-workflow-runner-database-url` and `dev-configurator-database-url` (one URL per role; values
    never in the repo) and map them in `values-workflow-dev.yaml` and `values-configurator-dev.yaml` instead of
    `dev-database-url`.
@@ -237,16 +241,26 @@ retry loads only version 4 (its release folder is self-contained).
 
 ## QA today
 
-QA **does** have `EXTRA_RELEASES` (`environments/qa.conf`): `onboarding-staff` (bff-internal and web-internal, values
-`values-customer-okta-qa.yaml`, `values-staff-qa.yaml`, `values-customer-parts-off.yaml`) and `onboarding-rules`
-(`values-rules-qa.yaml`). **Do not add these again.** What QA does **not** have is a release for the configurator-service or the
-workflow-runner, and `values-staff-qa.yaml` sets none of `WF_RUNNER_UI`, `WORKFLOW_RUNNER_URL/TOKEN` or
-`CONFIGURATOR_SERVICE_URL/TOKEN`. So on QA `/workflow/configurator/**` and `/workflow/case-views*`
-answer 503 "The workflow service is not configured", `/wfr/**` is not routed at all (a request there falls through to the web app), and a start event cannot reach a runner. Terraform
-(`envs/qa/workloads.tfvars`) creates their identities only. To deploy them in QA, follow "Doing it in QA" above: write
-`values-configurator-qa.yaml` and `values-workflow-qa.yaml`, **add** them as new entries to the existing `EXTRA_RELEASES` line
-(do not replace the two entries that are there), set the variables above in `values-staff-qa.yaml`, and add the `workflow-runner` and
-`configurator-service` entries to `qa-user-service-tokens`.
+QA has the full stack in code (`environments/qa.conf`): `onboarding-configurator` (`values-configurator-qa.yaml`),
+`onboarding-workflow` (`values-workflow-qa.yaml` + `values-workflow-temporal-qa.yaml`), `onboarding-staff` and
+`onboarding-rules`, and a Temporal server in namespace `onboard-qa` (`TEMPORAL_*` in `qa.conf`, `values-temporal-server-qa.yaml`).
+`values-staff-qa.yaml` routes `/wfr` and `/temporal` and sets `WF_RUNNER_UI`, `WORKFLOW_RUNNER_URL/TOKEN` and
+`CONFIGURATOR_SERVICE_URL/TOKEN`. **Do not add these entries again.**
+
+Prepared by hand in QA on 2026-12-21 (the Terraform state account was not reachable from the laptop, so no `terraform apply` ran):
+
+1. Identity `id-configurator-service-qa` (client ID in `values-configurator-qa.yaml`), federated credential
+   `bounteous-mack-onboard-qa-configurator-service` and `Key Vault Secrets User` on `kv-mckesson-onboard-qa`, created with `az` under the
+   names `workloads.tfvars` gives them. **Before the next `terraform apply` of `30-cluster` for QA, import the three resources**
+   (`azurerm_user_assigned_identity`, `azurerm_federated_identity_credential`, `azurerm_role_assignment` of the `configurator-service`
+   workload), or the apply fails with "already exists".
+2. Key Vault secrets (random values): `qa-configurator-service-tokens`, `qa-configurator-service-user-service-token`,
+   `qa-workflow-runner-configurator-token`, `qa-staff-configurator-token`, `qa-workflow-runner-tokens`,
+   `qa-workflow-runner-user-service-token`, `qa-staff-workflow-runner-token`.
+3. `qa-user-service-tokens` gained `configurator-service` and `workflow-runner` (user-service reads it at start: restart it once).
+4. Temporal database: role `temporal`, databases `temporal` and `temporal_visibility`, secret `temporal-db`
+   (`jobs/temporal-db-setup.yaml`; QA's PostgreSQL has no Entra admin, so the job signs in with the server login).
+5. After the deploy: run the workflow seed job and create the Admin user, as in dev.
 
 **State-changing requests on the staff host (`/workflow`, `/wfr`, `/api`).** These routes are authenticated by the session cookie, which
 the browser sends on its own. The protection against a request forged from another site is the `SameSite=Lax` session cookie plus the
@@ -256,3 +270,38 @@ Origin check bff-internal runs for every non-public route (`require_same_origin`
 
 TODO (not a guard today): add a `guards.yaml` check that `internalIngress.wfRunner` and `WF_RUNNER_UI` are set together;
 nothing stops one without the other in a new environment.
+
+## Scheduled jobs on the runner (MPL-1172)
+
+The runner's Temporal worker can keep a Schedule for each scheduled job (`packages/python/mckesson-onboard-jobs/README.md`).
+Today there is one: `job-inactive-users` (the users with no sign-in for `INACTIVE_USER_DAYS` days, into `onboard.inactive_user_report_item`).
+
+| Setting                    | dev                                            | QA, stage, prod                              |
+| -------------------------- | ---------------------------------------------- | -------------------------------------------- |
+| `SCHEDULED_JOBS_ENABLED`   | `"true"` (`values-workflow-temporal-dev.yaml`) | not set: nothing is created and **nothing is sent to Temporal** |
+| `INACTIVE_USERS_CRON`      | `"0 2 * * *"` (UTC, five fields; the runner refuses to start otherwise) | not needed |
+| `INACTIVE_USER_DAYS`       | `"90"`                                         | not needed                                   |
+| `INACTIVE_REPORT_KEEP_DAYS`| not set (default 30)                           | not needed                                   |
+
+- **The migration `JOBS_0001` must be applied first** (the db-migrate job). It creates the two tables.
+- **Database grants are NOT verified, in any environment, dev included.** At run time the runner's database login needs
+  INSERT and UPDATE on `onboard.job_run`, INSERT and DELETE on `onboard.inactive_user_report_item` and SELECT on
+  `onboard."user"`. This page says (above) that all services share the secret `dev-database-url`, which would make this
+  work; that has not been checked for the job. Confirm it before switching the job on anywhere. A missing grant shows as a
+  failed run (`permission denied`, recorded in `onboard.job_run` when the table can be written) and a failed tick in
+  Temporal; nothing else is affected.
+- **This is the one place the runner touches `onboard.`** The guard tests below (`test_no_onboard_access.py`) look at
+  the runner's own `src`; the job runs from the `onboard_jobs` package, which they do not see. Step 1 of the "Database
+  boundary" runbook (runner gets `runtime` grants only) would break the job: give the runner the grants above too, or
+  run the job from a service that already has `onboard` access.
+- **The flag.** `true` creates the Schedule (and updates it, keeping a pause made in the Temporal UI, each time the worker
+  connects). `false`, **set on purpose**, deletes it. **Not set** leaves everything alone, so QA, prod and a developer's
+  runner never delete anything (to remove a Schedule: set `false` once and roll out, then unset; from `true` straight to
+  unset the Schedule stays and its ticks fail with `JobsOff`). The Schedule id has no environment in it: it relies on the namespace being one per
+  environment (`TEMPORAL_NAMESPACE`). Two runners in one namespace with different settings (a rolling deploy that flips the
+  flag) can create and delete it in turn for the minutes the rollout takes, and a tick that lands on a runner where jobs are
+  off fails with `JobsOff` and no run row. Both end when the rollout ends.
+- If the Temporal role cannot delete or create a Schedule, the runner logs `job_schedule_failed` (ERROR) at each connect
+  and goes on; cases are not affected.
+- **Before rolling the runner back** to an image without the job, pause or delete `job-inactive-users` in the Temporal UI:
+  its ticks would start a workflow the old worker cannot run.

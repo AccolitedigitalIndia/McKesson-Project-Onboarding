@@ -1,4 +1,4 @@
-import { CASE_HEALTH_LABELS, type QueueCase } from "@mckesson/api-types";
+import type { QueueCase } from "@mckesson/api-types";
 import {
   Alert,
   CountTag,
@@ -34,16 +34,20 @@ const STATE_TONE: Record<QueueCase["functionProgress"][number]["state"], Summary
 
 const NONE = "–";
 
+// The second field of each column sits at the bottom, and Overall Progress (label, bar and percent,
+// 54px) is taller than the others. Giving all three that height puts their labels on one line.
+const SECOND_ROW = "min-h-[3.375rem]";
+
 export function CaseSummary({
   c,
-  hidden = [],
+  columns = [],
 }: {
   c: QueueCase;
-  /** Columns the table left out for lack of space. */
-  hidden?: DataTableColumn<QueueCase>[];
+  /** The table's columns. An open row shows this panel in place of its cells, so every column
+   * the panel does not already cover (`EXPANDED.shown`) gets its own card here. */
+  columns?: DataTableColumn<QueueCase>[];
 }) {
-  // Everything the panel already shows; a hidden column outside this list gets its own card.
-  const extra = hidden.filter((col) => !EXPANDED.shown.includes(col.key));
+  const extra = columns.filter((col) => !EXPANDED.shown.includes(col.key));
   return (
     <SummaryPanel
       band={
@@ -66,26 +70,25 @@ export function CaseSummary({
             <SummaryField label={EXPANDED.priority}>
               <PriorityValue c={c} />
             </SummaryField>
-            <SummaryField label={EXPANDED.status}>
-              <HealthBadge c={c} />
-            </SummaryField>
-          </SummaryColumn>
-          <SummaryColumn>
-            <SummaryField label={EXPANDED.overallProgress}>
-              <ProgressStat
-                value={c.progress}
-                label={EXPANDED.progressOf(c.practice)}
-                tone={c.health}
-                status={CASE_HEALTH_LABELS[c.health]}
-              />
-            </SummaryField>
-            <SummaryField label={EXPANDED.estimatedValue}>
+            <SummaryField label={EXPANDED.estimatedValue} className={SECOND_ROW}>
               {fullMoney(c.estimatedValue)}
             </SummaryField>
           </SummaryColumn>
           <SummaryColumn>
+            <SummaryField label={EXPANDED.status}>
+              <HealthBadge c={c} />
+            </SummaryField>
+            <SummaryField label={EXPANDED.overallProgress} className={SECOND_ROW}>
+              <ProgressStat
+                value={c.progress}
+                label={EXPANDED.progressOf(c.practice)}
+                tone={c.health}
+              />
+            </SummaryField>
+          </SummaryColumn>
+          <SummaryColumn>
             <SummaryField label={EXPANDED.specialty}>{c.specialty}</SummaryField>
-            <SummaryField label={EXPANDED.goLive}>
+            <SummaryField label={EXPANDED.goLive} className={SECOND_ROW}>
               {c.goLiveDate ? isoDate(c.goLiveDate) : NONE}
             </SummaryField>
           </SummaryColumn>
@@ -94,7 +97,10 @@ export function CaseSummary({
 
       <SummaryStack>
         {c.status === "declined" && <Alert type="error">{EXPANDED.declineTitle}</Alert>}
-        <SummaryPair>
+        {/* The top pair takes whatever height the main card adds, and the Blocker card keeps its
+            own height, so Tenure and Next Action Date line up with the main card's top labels and
+            Blocker and Next Action with its bottom ones (20px padding + a 54px field = 94px). */}
+        <SummaryPair className="flex-1">
           <SummaryCard size="sm">
             <SummaryField label={EXPANDED.queueTime}>
               {c.daysInQueue <= 0 ? EXPANDED.underADay : plural(c.daysInQueue, "day", "days")}
@@ -106,7 +112,7 @@ export function CaseSummary({
             </SummaryField>
           </SummaryCard>
         </SummaryPair>
-        <SummaryCard size="sm" fill>
+        <SummaryCard size="sm" className="min-h-[5.875rem]">
           <SummaryColumns>
             <SummaryColumn>
               <SummaryField label={EXPANDED.blocker}>
@@ -118,7 +124,7 @@ export function CaseSummary({
                         text={c.otherIssues.join("\n")}
                         label={COLUMNS.moreIssues(c.otherIssues.length)}
                       >
-                        <CountTag active>+{c.otherIssues.length}</CountTag>
+                        <CountTag>+{c.otherIssues.length}</CountTag>
                       </Toggletip>
                     </span>
                   )}

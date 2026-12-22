@@ -20,16 +20,16 @@ from mckesson_db.models import (
     UserGroup,
     UserTenant,
 )
-from sqlalchemy import ColumnElement, delete, func, select
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import ApiError
+from app.errors import ApiError, RoleHasNoPermissionsError
 
 RowT = TypeVar("RowT", AuthGroup, AuthPermission)
 
 
 class RevokedAssignment(NamedTuple):
-    """The ids of the role assignment a revoke deleted (the row is gone, so they are kept here)."""
+    """The ids of the role assignment a revoke deactivated (kept for the caller to log)."""
 
     user_uid: uuid.UUID
     group_uid: uuid.UUID
@@ -45,6 +45,11 @@ class PermissionSetResult(NamedTuple):
 def _like(term: str) -> str:
     escaped = term.strip().replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
     return f"%{escaped}%"
+
+
+def _by(actor: uuid.UUID | None) -> dict[str, uuid.UUID]:
+    """``updated_by`` for a bulk update; an anonymous change never erases who made the last one."""
+    return {} if actor is None else {"updated_by": actor}
 
 
 class AccessRepository:
@@ -103,17 +108,19 @@ class AccessRepository:
             return None
         return await self._apply(row, changes, actor)
 
-    async def delete_permission(self, uid: uuid.UUID) -> bool:
-        """``False`` if it does not exist. A permission mapped to a role raises IntegrityError."""
-        deleted = (
+    async def deactivate_permission(self, uid: uuid.UUID, actor: uuid.UUID | None = None) -> bool:
+        """Take the permission out of use; the row stays (``deactivated_at`` says since when).
+        ``False`` if it does not exist or is already inactive."""
+        done = (
             await self._session.scalar(
-                delete(AuthPermission)
-                .where(AuthPermission.uid == uid)
+                update(AuthPermission)
+                .where(AuthPermission.uid == uid, AuthPermission.is_active)
+                .values(is_active=False, **_by(actor))
                 .returning(AuthPermission.uid)
             )
         ) is not None
         await self._session.commit()
-        return deleted
+        return done
 
     # --- groups (roles) ----------------------------------------------------------------------
 
@@ -171,16 +178,19 @@ class AccessRepository:
             return None
         return await self._apply(row, changes, actor)
 
-    async def delete_group(self, uid: uuid.UUID) -> bool:
-        """``False`` if it does not exist. Its permission mappings go with it (database cascade);
-        a role that is still assigned to someone raises IntegrityError."""
-        deleted = (
+    async def deactivate_group(self, uid: uuid.UUID, actor: uuid.UUID | None = None) -> bool:
+        """Take the role out of use; the row, its mappings and its assignments stay, and an
+        inactive role grants nothing. ``False`` if it does not exist or is already inactive."""
+        done = (
             await self._session.scalar(
-                delete(AuthGroup).where(AuthGroup.uid == uid).returning(AuthGroup.uid)
+                update(AuthGroup)
+                .where(AuthGroup.uid == uid, AuthGroup.is_active)
+                .values(is_active=False, **_by(actor))
+                .returning(AuthGroup.uid)
             )
         ) is not None
         await self._session.commit()
-        return deleted
+        return done
 
     # --- group <-> permission ----------------------------------------------------------------
 
@@ -192,7 +202,7 @@ class AccessRepository:
             return None
         rows = await self._session.scalars(
             select(AuthGroupPermission)
-            .where(AuthGroupPermission.group_uid == group_uid)
+            .where(AuthGroupPermission.group_uid == group_uid, AuthGroupPermission.is_active)
             .order_by(AuthGroupPermission.created_at, AuthGroupPermission.uid)
         )
         return list(rows)
@@ -200,10 +210,26 @@ class AccessRepository:
     async def add_group_permission(
         self, group_uid: uuid.UUID, permission_uid: uuid.UUID, actor: uuid.UUID | None
     ) -> AuthGroupPermission | None:
-        """``None`` if the role does not exist; an unknown permission or a repeat is rejected by
-        the database."""
+        """``None`` if the role does not exist; an unknown permission or an active repeat is
+        rejected by the database. A mapping that was taken off earlier is switched back on."""
         if await self.get_group(group_uid) is None:
             return None
+        earlier = await self._session.scalar(
+            select(AuthGroupPermission)
+            .where(
+                AuthGroupPermission.group_uid == group_uid,
+                AuthGroupPermission.permission_uid == permission_uid,
+                AuthGroupPermission.is_active.is_(False),
+            )
+            .with_for_update()
+        )
+        if earlier is not None:
+            earlier.is_active = True
+            earlier.updated_by = actor if actor is not None else earlier.updated_by
+            await self._session.flush()
+            await self._session.commit()
+            await self._session.refresh(earlier)
+            return earlier
         row = AuthGroupPermission(
             group_uid=group_uid, permission_uid=permission_uid, created_by=actor, updated_by=actor
         )
@@ -213,15 +239,18 @@ class AccessRepository:
         return row
 
     async def remove_group_permission(
-        self, group_uid: uuid.UUID, permission_uid: uuid.UUID
+        self, group_uid: uuid.UUID, permission_uid: uuid.UUID, actor: uuid.UUID | None = None
     ) -> bool:
+        """Deactivate the mapping (the row stays). ``False`` if there is no active one."""
         removed = (
             await self._session.scalar(
-                delete(AuthGroupPermission)
+                update(AuthGroupPermission)
                 .where(
                     AuthGroupPermission.group_uid == group_uid,
                     AuthGroupPermission.permission_uid == permission_uid,
+                    AuthGroupPermission.is_active,
                 )
+                .values(is_active=False, **_by(actor))
                 .returning(AuthGroupPermission.uid)
             )
         ) is not None
@@ -234,8 +263,9 @@ class AccessRepository:
         """Make the role carry exactly ``permission_uids`` (what the admin screen saves).
 
         ``None`` if the role does not exist. Otherwise the resulting mappings with how many were
-        added and removed (for the caller to log). Mappings already there are kept, so their
-        ``created_at`` / ``created_by`` stay; only the difference is written, in one transaction.
+        added and removed (for the caller to log). Mappings already active are kept, so their
+        ``created_at`` / ``created_by`` stay; only the difference is written, in one transaction:
+        mappings no longer wanted are deactivated, ones wanted again are switched back on.
         """
         locked = await self._session.scalar(
             select(AuthGroup.uid).where(AuthGroup.uid == group_uid).with_for_update()
@@ -249,20 +279,28 @@ class AccessRepository:
                 select(AuthGroupPermission).where(AuthGroupPermission.group_uid == group_uid)
             )
         }
-        stale = set(existing) - wanted
+        active = {p for p, row in existing.items() if row.is_active}
+        stale = active - wanted
         if stale:
             await self._session.execute(
-                delete(AuthGroupPermission).where(
+                update(AuthGroupPermission)
+                .where(
                     AuthGroupPermission.group_uid == group_uid,
                     AuthGroupPermission.permission_uid.in_(stale),
                 )
+                .values(is_active=False, **_by(actor))
             )
-        added = wanted - set(existing)
+        added = wanted - active
+        revived = {p for p in added if p in existing}
+        for p in revived:
+            existing[p].is_active = True
+            if actor is not None:
+                existing[p].updated_by = actor
         self._session.add_all(
             AuthGroupPermission(
                 group_uid=group_uid, permission_uid=p, created_by=actor, updated_by=actor
             )
-            for p in sorted(added)
+            for p in sorted(added - revived)
         )
         await self._session.flush()
         await self._session.commit()
@@ -289,10 +327,20 @@ class AccessRepository:
         mismatch (a contact with an internal role, staff with a customer-contact role) is a 422. An
         unknown user or role keeps the defaults, so the database reports it as before
         (``not_staff`` / ``role_not_found``). The database still rejects a tenant the user does not
-        belong to and a repeat."""
+        belong to and an active repeat. An assignment that was revoked earlier is switched back on.
+
+        A staff role that carries no active permission is refused too
+        (``RoleHasNoPermissionsError``), after those checks and before the commit, switching back
+        on included: the person would hold a role that grants nothing, and could not sign in. A
+        customer-contact (external) role is exempt: contacts do not sign in to the staff app, and
+        their team roles carry no permission."""
         user_type = await self._session.scalar(select(User.user_type).where(User.uid == user_uid))
+        # The role row is locked FIRST, before anything else is touched. Every transaction that
+        # changes a role and then its mappings takes the role's lock first too, so a wait is always
+        # for a transaction that holds only the role: never a cycle (a lock-order deadlock between
+        # this assignment and such an edit). Keep this the first lock this method takes.
         role_type = await self._session.scalar(
-            select(AuthGroup.role_type).where(AuthGroup.uid == group_uid)
+            select(AuthGroup.role_type).where(AuthGroup.uid == group_uid).with_for_update(read=True)
         )
         if user_type is not None and role_type is not None and user_type != role_type:
             if user_type == UserType.EXTERNAL:
@@ -304,6 +352,28 @@ class AccessRepository:
                 "role_not_for_staff",
                 "That role is for customer contacts and cannot be given to staff",
             )
+        staff_role = role_type == RoleType.INTERNAL  # an unknown role is left to the database
+        earlier = await self._session.scalar(
+            select(UserGroup)
+            .where(
+                UserGroup.user_uid == user_uid,
+                UserGroup.group_uid == group_uid,
+                UserGroup.tenant_uid == tenant_uid,
+                UserGroup.is_active.is_(False),
+            )
+            .with_for_update()
+        )
+        if earlier is not None:
+            earlier.is_active = True
+            if actor is not None:
+                earlier.updated_by = actor
+            await self._session.flush()
+            if staff_role and not await self.group_holds_active_permission(group_uid):
+                await self._session.rollback()
+                raise RoleHasNoPermissionsError
+            await self._session.commit()
+            await self._session.refresh(earlier)
+            return earlier
         row = UserGroup(
             user_uid=user_uid,
             group_uid=group_uid,
@@ -316,8 +386,39 @@ class AccessRepository:
             row.role_type = RoleType.EXTERNAL
         self._session.add(row)
         await self._session.flush()
+        if staff_role and not await self.group_holds_active_permission(group_uid):
+            await self._session.rollback()
+            raise RoleHasNoPermissionsError
         await self._session.commit()
         return row
+
+    async def group_holds_active_permission(self, group_uid: uuid.UUID) -> bool:
+        """True if the role is active and mapped to at least one active permission. A deactivated
+        role, an inactive permission, or a mapping that was removed (deactivated, not deleted)
+        grants nothing, so it does not count: sign-in reads permissions only through active roles,
+        mappings and permissions (``mckesson_db.access``), and this must agree with it.
+
+        The row found is locked ``FOR SHARE`` (the role, the mapping and its permission) until the
+        caller's transaction ends. A plain read would see the last committed state, so an edit
+        committing between this check and the caller's commit (the last mapping removed, the
+        permission or the role deactivated) would leave a role that grants nothing assigned. With
+        the lock, an edit that is already under way makes this wait for it and see the result, and
+        one that comes later waits for the assignment to commit. Call it inside the transaction
+        that saves the assignment, as ``assign`` does."""
+        found = await self._session.scalar(
+            select(AuthGroupPermission.group_uid)
+            .join(AuthPermission, AuthPermission.uid == AuthGroupPermission.permission_uid)
+            .join(AuthGroup, AuthGroup.uid == AuthGroupPermission.group_uid)
+            .where(
+                AuthGroupPermission.group_uid == group_uid,
+                AuthGroupPermission.is_active.is_(True),
+                AuthPermission.is_active.is_(True),
+                AuthGroup.is_active.is_(True),
+            )
+            .limit(1)
+            .with_for_update(read=True, of=(AuthGroupPermission, AuthPermission, AuthGroup))
+        )
+        return found is not None
 
     async def get_assignment(self, uid: uuid.UUID) -> UserGroup | None:
         return await self._session.scalar(
@@ -333,7 +434,7 @@ class AccessRepository:
         limit: int,
         offset: int,
     ) -> tuple[list[UserGroup], int]:
-        conditions: list[ColumnElement[bool]] = []
+        conditions: list[ColumnElement[bool]] = [UserGroup.is_active.is_(True)]
         if user_uids is not None:
             conditions.append(UserGroup.user_uid.in_(user_uids))
         if group_uid is not None:
@@ -352,16 +453,19 @@ class AccessRepository:
         )
         return list(rows), total or 0
 
-    async def revoke(self, uid: uuid.UUID) -> RevokedAssignment | None:
-        """Delete the assignment and return its ids, or ``None`` if it does not exist.
+    async def revoke(
+        self, uid: uuid.UUID, actor: uuid.UUID | None = None
+    ) -> RevokedAssignment | None:
+        """Deactivate the assignment and return its ids, or ``None`` if there is no active one.
 
-        One statement: of two simultaneous revokes exactly one deletes the row and gets the ids,
-        the other matches nothing and gets ``None`` (no read-then-delete to go stale).
+        One statement: of two simultaneous revokes exactly one switches the row off and gets the
+        ids, the other matches nothing and gets ``None`` (no read-then-update to go stale).
         """
         row = (
             await self._session.execute(
-                delete(UserGroup)
-                .where(UserGroup.uid == uid)
+                update(UserGroup)
+                .where(UserGroup.uid == uid, UserGroup.is_active)
+                .values(is_active=False, **_by(actor))
                 .returning(UserGroup.user_uid, UserGroup.group_uid, UserGroup.tenant_uid)
             )
         ).one_or_none()
@@ -394,6 +498,7 @@ class AccessRepository:
             .where(
                 AuthGroup.group_name == role,
                 AuthGroup.is_active,
+                UserGroup.is_active,
                 User.user_type == AuthGroup.role_type,
                 User.status == UserStatus.ACTIVE,
             )
@@ -415,7 +520,7 @@ class AccessRepository:
                 User.status == UserStatus.ACTIVE,
                 select(UserGroup.uid)
                 .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
-                .where(UserGroup.user_uid == User.uid, AuthGroup.is_active)
+                .where(UserGroup.user_uid == User.uid, UserGroup.is_active, AuthGroup.is_active)
                 .exists(),
                 select(UserTenant.user_uid)
                 .where(UserTenant.user_uid == User.uid, UserTenant.tenant_uid == tenant_uid)

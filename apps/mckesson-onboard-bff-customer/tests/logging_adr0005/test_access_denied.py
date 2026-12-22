@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -103,3 +106,34 @@ def test_other_errors_are_left_exactly_as_they_were(client: TestClient) -> None:
     assert unauthorized.status_code == 401
     assert unauthorized.json() == {"detail": "Not authenticated"}
     assert unauthorized.headers["x-a"] == "b"
+
+
+_REFUSAL_CALL = re.compile(
+    r"\blog\.(warning|error|exception|critical)\(\s*(?:event=)?[\"'](access_denied|auth_refused)[\"']"
+)
+
+
+def test_no_refusal_line_is_written_above_info_unless_it_is_an_outage() -> None:
+    """A refused caller is INFO (outcome denied). Only a failure to decide (outcome failure,
+    ERROR) may be higher: the repo has no ``access_denied`` / ``auth_refused`` at WARNING."""
+    root = Path(__file__).resolve().parents[4]
+    checked = 0
+    offenders: list[str] = []
+    for top in ("apps", "packages", "services"):
+        for path in (root / top).rglob("*.py"):
+            if any(
+                part in {"tests", "itests", "testing", ".venv", "node_modules"}
+                for part in path.parts
+            ):
+                continue
+            text = path.read_text(encoding="utf-8")
+            for match in _REFUSAL_CALL.finditer(text):
+                checked += 1
+                level = match.group(1)
+                call = text[match.start() : match.start() + 400]
+                if level == "error" and 'outcome="failure"' in call:
+                    continue
+                offenders.append(f"{path.relative_to(root)}: log.{level}({match.group(2)!r})")
+    if checked == 0:
+        pytest.skip("the sources of the other projects are not in this checkout")
+    assert offenders == []

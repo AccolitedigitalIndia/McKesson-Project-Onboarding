@@ -83,11 +83,16 @@ async def upload(
     uploader = person.name if person is not None and person.name else LOCAL_UPLOADER
     intake = IntakeRepository(session)
     case = await intake.case_by_uid(body.onboarding_id)
-    owner = await intake.case_owner(case.uid) if case is not None else None
+    owner = await intake.owning_tenant_uid(case.uid) if case is not None else None
     if case is None or owner is None or not scope.allows(owner):
         # the same answer for a case that is not there and one the caller's tenants may not see
         if case is not None:
-            log.warning("access_denied", reason="upload_case_out_of_scope")
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="upload_case_out_of_scope",
+            )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     # Inside the tenant scope the caller's roles still decide (app.visibility): a department
     # specialist who has no task on this case may not upload to it, or close its document tasks.

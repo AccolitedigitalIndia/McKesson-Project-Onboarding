@@ -92,12 +92,13 @@ export const PACKET_STATUS_LABELS: Record<PacketStatus, string> = {
   completed: "Completed",
 };
 
-export const CaseOutcomeEnum = z.enum(["completed", "declined"]);
+export const CaseOutcomeEnum = z.enum(["completed", "declined", "cancelled"]);
 export type CaseOutcome = z.infer<typeof CaseOutcomeEnum>;
 
 export const CASE_OUTCOME_LABELS: Record<CaseOutcome, string> = {
   completed: "Completed",
   declined: "Credit declined",
+  cancelled: "Cancelled",
 };
 
 export const CaseActionEnum = z.enum(["assign_owner", "release"]);

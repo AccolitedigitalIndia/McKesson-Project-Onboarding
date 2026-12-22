@@ -4,6 +4,7 @@ import type {
   QueueStaffMember,
   StaffAccess,
 } from "@mckesson/api-types";
+import { staffRolesIn } from "@mckesson/api-types";
 import {
   Alert,
   AppPage,
@@ -24,7 +25,7 @@ import { InternalTopNav } from "../../components/InternalTopNav";
 import { ACTIONS, COLUMNS, QUEUE, TAB_LABELS } from "../../content/queueCopy";
 import { forgetAccess, loadAccess } from "../../lib/access";
 import { QueueApiError, useCaseAction, useRoleQueue } from "../../lib/queueApi";
-import { DetailsLink, RowActions, rowCallToAction, type CaseActionHandlers } from "./CaseActions";
+import { DetailsLink, RowActions, rowCallToAction } from "./CaseActions";
 import { AssignOwnerDrawer } from "./CaseDialogs";
 import { CaseSummary } from "./CaseSummary";
 import { buildColumn, INCOMING_COLUMNS, sortIncoming } from "./columns";
@@ -42,6 +43,7 @@ import { clockTime } from "./format";
 import { IncomingCards, QueueCards } from "./QueueCards";
 import { QueueHero } from "./QueueHero";
 import { QueueToolbar } from "./QueueToolbar";
+import { endReturn, rememberQueue, returningTo } from "./returnTo";
 import {
   applyTarget,
   queueData,
@@ -89,27 +91,60 @@ function RoleQueuePage() {
   const here = { to: "/internal/dashboard/$role", params: { role: roleSlug(role) } } as const;
 
   const query = useRoleQueue(role);
+  // A 403 means this person may no longer see the queue: nothing loaded before is shown (no hero,
+  // tabs, rows or drawers), only the failure and its reference. Any other failed refresh keeps the
+  // last rows on screen.
+  const forbidden = query.error?.status === 403;
+  const queue = forbidden ? undefined : query.data;
   const action = useCaseAction();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [paging, setPaging] = useState({ list: "", page: 1 });
+  // Back to page 1 whenever what is listed changes (not for the List / Cards switch). The page
+  // number is kept with the list it belongs to, so a new list starts at 1 with no extra render.
+  const listKey = JSON.stringify({ ...search, view: undefined });
+  // Coming back from a case to the view it was opened from: the same page of the list and the
+  // same scroll position (see returnTo.ts).
+  const [returned] = useState(() => returningTo(role, search));
+  const [paging, setPaging] = useState(() =>
+    returned ? { list: listKey, page: returned.page } : { list: "", page: 1 },
+  );
   const [assignCase, setAssignCase] = useState<QueueCase | null>(null);
   const [assignError, setAssignError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
-  const data = useMemo(() => (query.data ? queueData(query.data) : null), [query.data]);
-  // Back to page 1 whenever what is listed changes (not for the List / Cards switch). The page
-  // number is kept with the list it belongs to, so a new list starts at 1 with no extra render.
-  const listKey = JSON.stringify({ ...search, view: undefined });
+  const data = useMemo(() => (queue ? queueData(queue) : null), [queue]);
   const page = paging.list === listKey ? paging.page : 1;
   const setPage = (p: number) => setPaging({ list: listKey, page: p });
+  // Keep the dashboard's place up to date for the case page's way back.
+  const scrollY = useRef(returned?.scrollY ?? 0);
+  const placeNow = useRef({ role, search, page });
+  useEffect(() => {
+    placeNow.current = { role, search, page };
+    rememberQueue({ ...placeNow.current, scrollY: scrollY.current });
+  });
+  useEffect(() => {
+    endReturn();
+    const onScroll = () => {
+      scrollY.current = window.scrollY;
+      rememberQueue({ ...placeNow.current, scrollY: scrollY.current });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  // Scroll back to where the list was left, once its rows are on screen.
+  const loaded = !!query.data;
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!returned || !loaded || restored.current) return;
+    restored.current = true;
+    window.scrollTo(0, returned.scrollY);
+  }, [returned, loaded]);
   // A 403 from the queue: re-read access once for that error. If the role is gone, the landing
   // rule sends the person where they now belong. If they still hold it (no staff record, a
   // missing permission), going anywhere would only come back here, so the page stays and shows
   // the failure with its support reference.
   const handled403 = useRef(0);
   const errorAt = query.errorUpdatedAt;
-  const forbidden = query.error?.status === 403;
   useEffect(() => {
     if (!forbidden || handled403.current === errorAt) return;
     handled403.current = errorAt;
@@ -123,17 +158,17 @@ function RoleQueuePage() {
       current = false;
     };
   }, [forbidden, errorAt, role, navigate]);
-  const name = access.name || query.data?.me.name || "";
+  const name = access.name || queue?.me.name || "";
 
   const config = ROLE_CONFIG[role];
   // The server sends only the tabs this person's permissions allow (a tab of other people's
   // cases needs a team permission), so a tab it left out is not offered here either.
   const tabs = useMemo(() => {
-    if (!query.data) return config.tabs;
-    const sent = new Set(query.data.tabs.map((t) => t.id));
+    if (!queue) return config.tabs;
+    const sent = new Set(queue.tabs.map((t) => t.id));
     const allowed = config.tabs.filter((t) => sent.has(t.id));
     return allowed.length ? allowed : config.tabs.slice(0, 1);
-  }, [config, query.data]);
+  }, [config, queue]);
   const firstTab = tabs[0]!;
   const tab = tabs.find((t) => t.id === search.tab) ?? firstTab;
   const archiveTab = tabs.find((t) => t.archive);
@@ -183,6 +218,9 @@ function RoleQueuePage() {
         return next;
       },
       replace,
+      // The page stays where it is: switching List / Cards, a tab, a sort or a search changes
+      // what the list shows, not where the person is looking.
+      resetScroll: false,
     });
   }
 
@@ -196,6 +234,7 @@ function RoleQueuePage() {
         tab: target === firstTab.id ? undefined : target,
         ...a.filters,
       },
+      resetScroll: false, // the list is scrolled into view just below
     });
     requestAnimationFrame(() =>
       panel.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
@@ -232,20 +271,6 @@ function RoleQueuePage() {
     setNotice({ type: "error", text });
   }
 
-  const handlers: CaseActionHandlers = {
-    role,
-    busyId: action.isPending ? (action.variables?.caseId ?? null) : null,
-    pending: action.isPending,
-    onRelease: (c) =>
-      action.mutate(
-        { kind: "release", caseId: c.id },
-        {
-          onSuccess: () => setNotice({ type: "success", text: ACTIONS.released(c.practice) }),
-          onError: (e) => report(e),
-        },
-      ),
-  };
-
   function onAssign(c: QueueCase, owner: QueueStaffMember) {
     setAssignError(null);
     action.mutate(
@@ -277,9 +302,10 @@ function RoleQueuePage() {
 
   const columns = tab.columns.map((k) => buildColumn(k, { role, onAssign: setAssignCase }));
   const hero = data ? config.hero(data) : null;
-  // A failed background refresh keeps the rows on screen; only a first load failure replaces them.
-  const error = query.data ? null : query.error;
-  const refreshFailed = !!query.data && !!query.error;
+  // A failed background refresh keeps the rows on screen; a first load failure, or a 403 at any
+  // time, replaces them.
+  const error = queue ? null : query.error;
+  const refreshFailed = !!queue && !!query.error;
 
   const toggle = (c: QueueCase) =>
     setExpanded((s) => {
@@ -299,6 +325,8 @@ function RoleQueuePage() {
   const pageRows = rows.slice(from - 1, to);
   const pageIncoming = incoming.slice(from - 1, to);
   const noun = tab.noun ?? "cases";
+  const staleShown = !!queue?.source.stale;
+  const hasAlerts = staleShown || refreshFailed || !!notice;
 
   return (
     <AppPage>
@@ -318,9 +346,51 @@ function RoleQueuePage() {
         />
 
         <PageGutter ref={panel} className="scroll-mt-4 pb-20">
+          {/* Alerts sit right under the hero, above the tabs and filters: 48px from the hero, 32px between each block below. */}
+          <div className={hasAlerts ? "mt-12" : undefined}>
+            {queue?.source.stale && (
+              <Alert
+                type="warning"
+                title={QUEUE.staleTitle}
+                actions={
+                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retrySync}</TextButton>
+                }
+              >
+                {QUEUE.staleBody(
+                  queue.source.lastSyncedAt ? clockTime(queue.source.lastSyncedAt) : "",
+                )}
+              </Alert>
+            )}
+
+            {refreshFailed && (
+              <div className={staleShown ? "mt-6" : undefined}>
+                <Alert
+                  type="warning"
+                  title={QUEUE.refreshFailed}
+                  actions={
+                    <TextButton onClick={() => void query.refetch()}>{QUEUE.retry}</TextButton>
+                  }
+                />
+              </div>
+            )}
+
+            {/* Always in the page, so a screen reader announces a notice added to it. The 24px
+                between alerts sits on the alert, not on the region, which stays empty (no height)
+                until a notice arrives. */}
+            <div aria-live="polite">
+              {notice && (
+                <div className={staleShown || refreshFailed ? "mt-6" : undefined}>
+                  <Alert type={notice.type} title={notice.text}>
+                    <TextButton onClick={() => setNotice(null)}>{ACTIONS.dismiss}</TextButton>
+                  </Alert>
+                </div>
+              )}
+            </div>
+          </div>
+
           {visibleTabs.length > 1 ? (
             <Tabs
-              className="mt-8"
+              className={hasAlerts ? "mt-8" : "mt-12"}
               label={QUEUE.tabsLabel}
               idPrefix={TAB_PREFIX}
               panelId={PANEL_ID}
@@ -344,7 +414,9 @@ function RoleQueuePage() {
               }))}
             />
           ) : (
-            <div className="h-8" />
+            // With the 32px above the toolbar, 48px from the hero to the filters (the alerts, when
+            // shown, already carry the 48px).
+            !hasAlerts && <div className="h-4" />
           )}
 
           <div
@@ -359,7 +431,7 @@ function RoleQueuePage() {
           >
             {tab.description && <TabDescription>{tab.description}</TabDescription>}
 
-            <div className="mt-6">
+            <div className="mt-8">
               <QueueToolbar
                 filters={filters}
                 search={search.q ?? ""}
@@ -388,36 +460,7 @@ function RoleQueuePage() {
               />
             </div>
 
-            {query.data?.source.stale && (
-              <div className="mt-4">
-                <Alert type="warning" title={QUEUE.staleTitle}>
-                  {QUEUE.staleBody(
-                    query.data.source.lastSyncedAt ? clockTime(query.data.source.lastSyncedAt) : "",
-                  )}{" "}
-                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retrySync}</TextButton>
-                </Alert>
-              </div>
-            )}
-
-            {refreshFailed && (
-              <div className="mt-4">
-                <Alert type="warning" title={QUEUE.refreshFailed}>
-                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retry}</TextButton>
-                </Alert>
-              </div>
-            )}
-
-            <div aria-live="polite">
-              {notice && (
-                <div className="mt-4">
-                  <Alert type={notice.type} title={notice.text}>
-                    <TextButton onClick={() => setNotice(null)}>{ACTIONS.dismiss}</TextButton>
-                  </Alert>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4">
+            <div className="mt-8">
               {query.isPending ? (
                 <div aria-busy="true" className="flex flex-col gap-2">
                   <span className="sr-only">{QUEUE.loading}</span>
@@ -468,7 +511,6 @@ function RoleQueuePage() {
                 <QueueCards
                   cases={pageRows}
                   columns={columns}
-                  handlers={handlers}
                   label={QUEUE.tableLabel(TAB_LABELS[tab.id])}
                 />
               ) : (
@@ -484,11 +526,13 @@ function RoleQueuePage() {
                     onToggle: toggle,
                     label: (c) => c.practice,
                     title: (c) => c.practice,
-                    action: (c) => <DetailsLink c={c} handlers={handlers} label="full" />,
-                    render: (c, hidden) => <CaseSummary c={c} hidden={hidden} />,
+                    action: (c) => <DetailsLink c={c} label="full" />,
+                    // The open row shows the panel in place of its cells: all of them, not only
+                    // the columns hidden for lack of space.
+                    render: (c) => <CaseSummary c={c} columns={columns} />,
                   }}
                   rowAction={(c) => <RowActions c={c} />}
-                  rowOverlay={(c) => rowCallToAction(c, handlers)}
+                  rowOverlay={rowCallToAction}
                 />
               )}
             </div>
@@ -511,7 +555,7 @@ function RoleQueuePage() {
       </main>
 
       <FilterDrawer
-        open={filtersOpen}
+        open={filtersOpen && !forbidden}
         onClose={() => setFiltersOpen(false)}
         base={data && !tab.archive ? base : data ? data.tab(firstTab.id) : []}
         archived={archiveTab && data ? data.tab(archiveTab.id) : undefined}
@@ -527,8 +571,8 @@ function RoleQueuePage() {
         }}
       />
       <AssignOwnerDrawer
-        c={assignCase}
-        assignees={query.data?.assignees ?? []}
+        c={forbidden ? null : assignCase}
+        assignees={queue?.assignees ?? []}
         busy={action.isPending}
         error={assignError}
         onAssign={onAssign}
@@ -555,7 +599,8 @@ export function NoQueuePage() {
       <main className="flex-1">
         <QueueHero
           name={access.name}
-          role="portal.admin"
+          // Their own role, not a stand-in: the first one this app knows, or no tag.
+          role={staffRolesIn(access.roles)[0]}
           queueRoles={[]}
           onRoleChange={() => {}}
           hero={null}

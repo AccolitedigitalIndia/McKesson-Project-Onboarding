@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import pytest
+from app.main import create_app
 from app.mock import users as mock_staff
 from app.routes.queue import VIEW_QUEUE
+from fastapi.testclient import TestClient
 from mckesson_db.permission_matrix import ROLES
 from shared_api import QUEUE_STAFF_ROLES
+from testing.support import settings
 
 
 @pytest.fixture
@@ -42,6 +45,23 @@ def test_one_person_holds_two_dashboard_roles() -> None:
     person = mock_staff.by_email("lead.and.specialist@mckesson.example")
     assert person is not None
     assert set(person.roles) == {"onboarding.team_lead", "onboarding.specialist"}
+
+
+def test_the_mock_person_with_no_role_gets_the_failure_screen_and_no_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same plain refusal as the real sign-in: a reference, no cookie, no pending page."""
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.setenv("SIGNIN_GATEWAY", "mock")
+    monkeypatch.setenv("SESSION_BACKEND", "memory")
+    client = TestClient(create_app(settings=settings()), follow_redirects=False)
+
+    response = client.get("/auth/login", params={"login_hint": "pending.role@mckesson.example"})
+
+    assert response.status_code == 302
+    assert "ref=MCK-AUTH-R01-" in response.headers["location"]  # R01: no role
+    assert "role-pending" not in response.headers["location"]
+    assert "set-cookie" not in response.headers
 
 
 def test_nobody_is_found_outside_local(monkeypatch: pytest.MonkeyPatch) -> None:

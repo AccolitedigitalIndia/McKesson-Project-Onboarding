@@ -909,8 +909,10 @@ def _require_action_permission(request: Request, action_type: InternalActionType
     if required in caller.permissions:
         return
     route = request.scope.get("route")
-    log.warning(
+    log.info(
         "access_denied",
+        category="security",
+        outcome="denied",
         reason="missing_permission",
         needs="action",
         required=[required],

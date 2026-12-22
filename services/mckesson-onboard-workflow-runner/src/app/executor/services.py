@@ -26,3 +26,6 @@ class ExecutorServices:
     # The invitation service, for ``invite_user``. None: the invitation is the mock (or, in manual
     # mode, a task for a person).
     invitations: InvitationClient | None = None
+    # ``manual`` mode: the system answers the invitation itself instead of raising a task for a
+    # person (``INVITATION_AUTO_APPROVE``, development and QA only).
+    auto_approve_invitation: bool = False

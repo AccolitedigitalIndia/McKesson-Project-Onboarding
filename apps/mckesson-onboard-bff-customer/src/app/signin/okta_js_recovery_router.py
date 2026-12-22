@@ -32,6 +32,7 @@ from app.data import onboard_users
 from app.limiter import limiter
 from app.logging import get_logger
 from app.signin import recovery_state_client
+from app.signin.audience import is_staff_signin
 from app.signin.audit import audit, email_fingerprint
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import GatewayError
@@ -95,7 +96,8 @@ async def start(
 
     email = str(body.email).strip().lower()
     fingerprint = email_fingerprint(email)
-    if config.is_staff_email(email):
+    onboard_users.share_lookup()  # one database query for both questions below
+    if await is_staff_signin(config, email):
         audit("recovery_staff_redirect", email_fp=fingerprint)
         logger.info(
             "okta_recovery_started", outcome="staff_redirect", email_fingerprint=fingerprint
@@ -106,10 +108,23 @@ async def start(
     # Explicit mode answers "not found" for anyone without an active account, so a reset is never
     # started for an invited-but-not-activated address (Okta may leave such an account frozen).
     if config.enumeration_mode is EnumerationMode.EXPLICIT:
-        if await onboard_users.has_active_account(email) is False:
+        active = await onboard_users.has_active_account(email)
+        if active is False:
             audit("recovery_requested", email_fp=fingerprint, result="unknown")
             logger.info("okta_recovery_started", outcome="not_found", email_fingerprint=fingerprint)
             return OktaStartResponse(step="not_found")
+        if active is None and onboard_users.is_db_enabled():
+            # With a database, None means it could not tell (an error, a timeout, or the lookup
+            # cap, which an attacker can cause on purpose), so no reset is started. It is not
+            # "not found" either: a real customer must not be told they have no account because
+            # of an outage. A 503 lets the browser try again.
+            audit("recovery_requested", email_fp=fingerprint, result="lookup_failed")
+            logger.warning(
+                "okta_recovery_started", outcome="lookup_failed", email_fingerprint=fingerprint
+            )
+            raise HTTPException(
+                status_code=503, detail="The account could not be checked, try again"
+            )
 
     state = secrets.token_urlsafe(32)
     # Longer than a sign-in attempt: the reset waits for an email and for the person to come back.

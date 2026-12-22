@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 import pytest
@@ -114,6 +115,7 @@ def test_every_refusal_is_the_same_401_with_a_reference(reason: str) -> None:
     body = response.json()
     assert body["detail"] == "Invalid email or password"
     assert body["reference"].startswith("MCK-AUTH-")
+    assert "-R01-" not in body["reference"]  # only a no-role refusal carries the tag
     assert reason not in response.text
     assert "set-cookie" not in response.headers
 
@@ -123,10 +125,14 @@ def test_a_customer_with_no_role_gets_the_same_401() -> None:
     assert response.status_code == 401
 
 
-def test_staff_with_no_role_are_told_the_role_is_being_set_up() -> None:
+def test_staff_with_no_role_get_the_same_401_with_a_reference() -> None:
+    # A plain refusal: the browser is not told why, only a reference support can look up.
     response = _post(_client(_FakeBackend(LoginRefused(REFUSED_NO_ROLE)), user_type="internal"))
-    assert response.status_code == 403
-    assert response.json() == {"detail": "role_pending"}
+    assert response.status_code == 401
+    body = response.json()
+    assert body["detail"] == "Invalid email or password"
+    assert re.fullmatch(r"MCK-AUTH-R01-\d{5}", body["reference"])  # tagged like the Okta path
+    assert "role" not in response.text.lower().replace("reference", "")
     assert "set-cookie" not in response.headers
 
 
@@ -211,6 +217,7 @@ def test_set_password_refusals_are_one_401_with_a_reference(reason: str) -> None
     body = response.json()
     assert body["detail"] == "The details do not match"
     assert body["reference"].startswith("MCK-AUTH-")
+    assert "-R01-" not in body["reference"]  # only a no-role refusal carries the tag
     assert reason not in response.text
 
 

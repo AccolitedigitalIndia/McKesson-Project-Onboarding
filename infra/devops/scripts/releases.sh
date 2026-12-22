@@ -12,6 +12,15 @@
 #                                      create them again from Key Vault's current keys AND values (REFRESH_DRY_RUN=true only
 #                                      prints). Run BEFORE the helm upgrades. Needs NAMESPACE, a kubeconfig, yq and jq.
 #                                      Why: see the mode below
+#   releases.sh <env> apply-secret-providers
+#                                      kubectl apply the SecretProviderClasses (that already exist in the cluster) of every
+#                                      release, rendered at the deploy's tag, BEFORE the helm upgrades. Needs NAMESPACE, REGISTRY,
+#                                      TAG, a kubeconfig, helm, yq and jq. Why: see the mode below
+#   releases.sh <env> repair-synced-secrets
+#                                      a synced env secret that still lacks a key after the releases rolled out (the CSI driver
+#                                      re-creates a deleted secret for a pod that is still running, from what that pod mounted):
+#                                      delete it and restart the deployment, so the new pods create it from the current
+#                                      SecretProviderClass. Nothing when no secret lacks a key. Run before post-check.
 #   releases.sh <env> snapshot         write "<release> <revision>" for every release of the environment that is installed to
 #                                      $SNAPSHOT_FILE (read-only; run before the deploy, it is what `rollback` goes back to)
 #   releases.sh <env> post-check       the deploy works: every deployment rolled out, no pod crash-looping or failing to pull,
@@ -31,7 +40,7 @@
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
-  echo "usage: $0 <env> render|services|deploy-extra|refresh-synced-secrets|snapshot|post-check|rollback|temporal-deploy|temporal-check" >&2
+  echo "usage: $0 <env> render|services|deploy-extra|refresh-synced-secrets|repair-synced-secrets|snapshot|post-check|rollback|temporal-deploy|temporal-check" >&2
   exit 2
 fi
 env=$1 mode=$2
@@ -109,7 +118,9 @@ case "$mode" in
     while read -r name files; do
       # shellcheck disable=SC2086
       mapfile -t flags < <(file_flags $files)
+      # RENDER_ALLOW_PLACEHOLDERS=true (the CI render only): an identity not created yet may still be a zero id. The deploy never sets it.
       if out=$(helm template "$name" "$chart" -n "${NAMESPACE:-ns}" "${flags[@]}" \
+        --set "global.allowPlaceholders=${RENDER_ALLOW_PLACEHOLDERS:-false}" \
         --set global.registry=example.azurecr.io --set-string global.imageTag=0000000 </dev/null 2>&1 >/dev/null); then
         echo "ok: release $name renders ($files)"
       else
@@ -148,6 +159,27 @@ case "$mode" in
 
   deploy-extra)
     : "${REGISTRY:?}" "${TAG:?}" "${NAMESPACE:?}"
+    # A pod that mounted its Key Vault secrets before the release's SecretProviderClass was updated (Helm applies the
+    # Deployment first) lacks the new files: the synced secret is never created and the container stays in
+    # CreateContainerConfigError, which nothing retries, so `helm --wait` runs out its 10 minutes. While the upgrades run,
+    # recycle such a pod once; the replacement mounts against the current SecretProviderClass.
+    recycle_stuck_pods() {
+      local seen=" " pod
+      while true; do
+        sleep 30
+        while read -r pod; do
+          [ -n "$pod" ] || continue
+          case "$seen" in *" $pod "*) continue ;; esac
+          seen="$seen$pod "
+          echo "::notice::pod $pod has been in CreateContainerConfigError: deleting it so the replacement mounts the current secrets"
+          kubectl -n "$NAMESPACE" delete pod "$pod" --wait=false || true
+        done < <(kubectl -n "$NAMESPACE" get pods -o json 2>/dev/null | jq -r --argjson now "$(date +%s)" '
+          .items[] | select(.metadata.deletionTimestamp == null)
+          | select(($now - (.metadata.creationTimestamp | fromdateiso8601)) > 60)
+          | select([.status.containerStatuses[]?.state.waiting.reason] | index("CreateContainerConfigError"))
+          | .metadata.name' || true)
+      done
+    }
     # The extra releases are independent (own Helm release, own deployments), so they roll out together: the step
     # takes as long as the slowest, not the sum. Each writes to its own log, printed in its own group afterwards so
     # the output stays readable; the step fails if any of them failed, after all have finished.
@@ -164,6 +196,8 @@ case "$mode" in
         --wait --timeout 10m </dev/null >"$logdir/$name.log" 2>&1 &
       pids[$name]=$!
     done < <(releases)
+    recycle_stuck_pods &
+    recycler=$!
     failed=0
     for name in "${!pids[@]}"; do
       if wait "${pids[$name]}"; then status=ok; else status=FAILED; failed=1; fi
@@ -172,6 +206,7 @@ case "$mode" in
       echo "::endgroup::"
       if [ "$status" = FAILED ]; then echo "::error::release $name failed"; fi
     done
+    kill "$recycler" 2>/dev/null || true
     exit "$failed"
     ;;
 
@@ -207,6 +242,67 @@ case "$mode" in
         echo "::notice::deleting secret $secret$note: the next pod that mounts it creates it from Key Vault's current values"
         kubectl -n "$NAMESPACE" delete secret "$secret" --wait=true || status=1
       fi
+    done
+    exit $status
+    ;;
+
+  apply-secret-providers)
+    # Helm applies a custom resource (the SecretProviderClass) after the Deployments, so a pod of this deploy can be created
+    # and mount its Key Vault secrets against the OLD secret list: the file of a newly added secret is missing, the synced
+    # secret is never created and the container stays in CreateContainerConfigError (dev run 50980777169: the workflow runner
+    # after INVITATION_SERVICE_API_KEY was added). So update the SecretProviderClasses first. Only those that exist: on a first
+    # install Helm must create (and own) them, and a class made here would make Helm refuse to adopt it. Helm's later upgrade
+    # finds the object already as it renders it.
+    : "${NAMESPACE:?}" "${REGISTRY:?}" "${TAG:?}"
+    status=0
+    while read -r name files; do
+      # shellcheck disable=SC2086
+      mapfile -t flags < <(file_flags $files)
+      if ! docs=$(helm template "$name" "$chart" -n "$NAMESPACE" "${flags[@]}" \
+        --set global.registry="$REGISTRY" --set-string global.imageTag="$TAG" </dev/null |
+        yq -o=json -I=0 'select(.kind == "SecretProviderClass")'); then
+        echo "::error::release $name: the SecretProviderClasses could not be rendered"
+        status=1
+        continue
+      fi
+      while IFS= read -r doc; do
+        [ -n "$doc" ] || continue
+        spc=$(jq -r '.metadata.name' <<<"$doc")
+        if ! kubectl -n "$NAMESPACE" get secretproviderclass "$spc" >/dev/null 2>&1; then
+          echo "ok: SecretProviderClass $spc does not exist yet (the release creates it)"
+          continue
+        fi
+        echo "::notice::updating SecretProviderClass $spc before the release rolls its pods"
+        kubectl -n "$NAMESPACE" apply -f - <<<"$doc" || status=1
+      done <<<"$docs"
+    done < <(releases)
+    exit $status
+    ;;
+
+  repair-synced-secrets)
+    : "${NAMESPACE:?}"
+    expected=$(mktemp)
+    trap 'rm -f "$expected"' EXIT
+    expected_secret_keys "$expected"
+    status=0
+    for secret in $(cut -d' ' -f1 "$expected" | sort -u); do
+      json=$(kubectl -n "$NAMESPACE" get secret "$secret" -o json 2>/dev/null) || continue
+      have=$(jq -r '(.data // {}) | keys[]' <<<"$json")
+      missing=""
+      while read -r key; do
+        grep -qx -- "$key" <<<"$have" || missing="$missing $key"
+      done < <(grep "^$secret " "$expected" | cut -d' ' -f2)
+      [ -n "$missing" ] || continue
+      deploy=${secret%-env}
+      if ! kubectl -n "$NAMESPACE" get deploy "$deploy" >/dev/null 2>&1; then
+        echo "::warning::synced secret $secret lacks:$missing and there is no deployment $deploy to restart"
+        status=1
+        continue
+      fi
+      echo "::notice::repairing synced secret $secret (it lacks:$missing): deleting it and restarting deploy/$deploy"
+      kubectl -n "$NAMESPACE" delete secret "$secret" --wait=true || status=1
+      kubectl -n "$NAMESPACE" rollout restart "deploy/$deploy" || status=1
+      kubectl -n "$NAMESPACE" rollout status "deploy/$deploy" --timeout=300s || status=1
     done
     exit $status
     ;;
@@ -318,6 +414,24 @@ case "$mode" in
       fi
     done
 
+    # 4b. The runner's key at the case-service (and its URL): a wrong or missing key is a 401/403 there, which the runner
+    #     logs as service_call_misconfigured (never IdentityUnavailable). Same rule as above: only a line still being
+    #     logged a minute later counts.
+    if kubectl -n "$NAMESPACE" get deploy workflow-runner >/dev/null 2>&1; then
+      recent=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --tail=500 2>/dev/null || true)
+      if grep -q 'service_call_misconfigured' <<<"$recent"; then
+        sleep 60
+        recent=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --since=45s 2>/dev/null || true)
+        if grep -q 'service_call_misconfigured' <<<"$recent"; then
+          bad "workflow-runner still logs service_call_misconfigured: its key at the case-service or the user-service is missing or wrong (<env>-case-service-tokens, <env>-user-service-tokens), or CASE_SERVICE_URL points at nothing"
+        else
+          echo "ok: workflow-runner logged service_call_misconfigured at start-up only"
+        fi
+      else
+        echo "ok: workflow-runner logs no service_call_misconfigured"
+      fi
+    fi
+
     # 5. A workflow release that loaded nothing keeps the deploy green: say so (a warning, not a failure: it is a known state).
     if migrate_log=$(kubectl -n "$NAMESPACE" logs job/db-migrate --tail=2000 2>/dev/null); then
       if skipped=$(grep -o 'workflow_release_skipped[^"]*' <<<"$migrate_log" | head -n 3) && [ -n "$skipped" ]; then
@@ -399,10 +513,12 @@ case "$mode" in
         echo "::error::could not list the Temporal namespaces (admintools exec failed): ${listed//$'\n'/ }"; fail=1
       fi
     fi
-    # The runner takes a moment to connect after its rollout: look for up to a minute.
+    # The runner takes a moment to connect after its rollout: look for up to a minute. The whole log, not its last lines:
+    # the line is written two seconds after start-up, and the runner's request and retry lines (dev: ~1700 lines in four
+    # minutes while the configurator restarts) push it out of any fixed tail.
     started=false
     for _ in $(seq 1 12); do
-      runner_log=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --tail=1000 2>/dev/null || true)
+      runner_log=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --tail=-1 2>/dev/null || true)
       if grep -q temporal_worker_started <<<"$runner_log"; then
         started=true; break
       fi

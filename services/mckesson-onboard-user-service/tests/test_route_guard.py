@@ -225,7 +225,8 @@ def test_trusted_route_with_no_service_token_configured_is_refused(
         "message": "A valid service token is required",
     }
     # The misconfiguration itself is one error line (deps.py); the refusal is ONE structured line.
-    assert [e for e in logs if e["event"] == "service_token_unconfigured"]
+    [unconfigured] = [e for e in logs if e["event"] == "service_token_unconfigured"]
+    assert unconfigured["log_level"] == "error" and unconfigured["route"]
     [denied] = [e for e in logs if e["event"] == "access_denied"]
     assert denied["reason"] == "service_token_unconfigured"
     assert TOKEN not in repr(logs)

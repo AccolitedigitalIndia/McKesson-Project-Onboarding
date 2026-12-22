@@ -691,6 +691,41 @@ async def test_one_scheduled_event_that_cannot_be_raised_is_set_aside_and_the_re
     assert await deliver(db, case) == 0, "a failed event is not picked up again"
 
 
+async def test_an_event_due_while_a_service_is_away_stays_scheduled_and_goes_out_later(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 503 (case-service or user-service briefly down) is not a refusal: the reminder or expiry
+    is not lost, it is tried again when the service is back (PR 92 review, item 7)."""
+    from app.errors import ApiError
+    from app.runtime import scheduled as module
+
+    case = await released(client, db, "v21-inv-away")
+    await pull_back(db, case, 73)
+    real = module._raise
+    away = {"on": True}
+
+    async def maybe_away(
+        session: Any, factory: Any, case_uid: Any, event_type: str, key: Any
+    ) -> Any:
+        if away["on"]:
+            raise ApiError(503, "service_unavailable", "A service is not answering")
+        return await real(session, factory, case_uid, event_type, key)
+
+    monkeypatch.setattr(module, "_raise", maybe_away)
+    assert await deliver(db, case) == 0
+    still = await rows(
+        db,
+        "SELECT status FROM runtime.scheduled_event "
+        f"WHERE onboarding_case_uid = '{case}' AND status = 'failed'",
+    )
+    assert still == [], "an outage must not set an event aside as failed"
+    away["on"] = False
+    assert await deliver(db, case) >= 1
+
+
 async def test_an_event_past_its_time_is_reported_as_overdue(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811

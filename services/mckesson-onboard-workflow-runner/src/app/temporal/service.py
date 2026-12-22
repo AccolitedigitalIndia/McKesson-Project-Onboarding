@@ -15,6 +15,7 @@ from app.config import Settings
 from app.runtime.inbox_signal import InboxSignal
 from app.temporal.bridge import run_bridge
 from app.temporal.client import connect
+from app.temporal.scheduled_jobs import ensure_job_schedules
 from app.temporal.worker import run_worker
 
 log = get_logger(__name__)
@@ -69,6 +70,7 @@ async def _run_once(
     this attempt, so tearing one attempt down does not stop the next. ``started`` is set once the
     worker is running."""
     client = await connect(settings)
+    await ensure_job_schedules(client, settings)  # never raises: a failure is logged
     signal = InboxSignal(settings.listen_dsn)
     attempt_stop = asyncio.Event()
     tasks: set[asyncio.Task[None]] = set()

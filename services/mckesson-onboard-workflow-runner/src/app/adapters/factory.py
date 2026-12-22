@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from app.adapters.base import AdapterOperation
 from app.adapters.live import LiveAdapters
+from app.clients import ServiceClients
 from app.executor.base import PermanentFailure
 
 Op = TypeVar("Op", bound=AdapterOperation)
@@ -32,6 +33,9 @@ class AdapterFactory:
         # its (simulated) system. See ``HumanTask`` in base.py. A live operation calls its real
         # system in every mode.
         self.manual = False
+        # A ``timed`` operation (a lookup) gets this long per try, and is tried twice: the flow's
+        # "timeout 60 s, one retry". Set by ``default_adapters`` from the settings.
+        self.lookup_timeout_seconds = 60.0
 
     def register(self, operation: type[Op], client: Any, *, live: bool = False) -> type[Op]:
         """Make this class the one that runs for its ``key``, reaching its system through
@@ -90,26 +94,42 @@ class AdapterFactory:
         return operation(checked, client)
 
 
-def default_adapters(mode: str, live: LiveAdapters | None = None) -> AdapterFactory:
+def default_adapters(
+    mode: str,
+    clients: ServiceClients,
+    live: LiveAdapters | None = None,
+    *,
+    lookup_timeout_seconds: float = 60.0,
+) -> AdapterFactory:
     """The adapters for a mode. ``off``: none, so every ``call_adapter`` row waits. ``simulated``:
     the lookups, answered by a simulation (for development: no real system is called).
 
     ``live``: the systems that are called for real, whatever the mode (the NPI registry so far).
-    Each replaces its simulated operation; the rest follow ``mode``."""
+    Each replaces its simulated operation; the rest follow ``mode``.
+
+    ``clients``: our own services (case-service, user-service), which record the onboarding's
+    entities. They are not third-party systems and have no fallback: ``live`` is for the outside
+    world (the integration framework, ADR-0011), ``clients`` for the records we own."""
     # TODO(adapter): real clients for LexisNexis and HIBCC (the NPI registry is live), and the other
     # operation the snapshot names that has no class at all: okta.create_user_and_invite. Its rows
     # wait, ``pending``. (The Salesforce account number request, the DocuSign sends and the value
     # check are simulated.)
     live = live or LiveAdapters()
     factory = AdapterFactory()
-    # The onboarding's own entities (S01) are real in every mode, ``off`` too: they write our own
-    # records, not an outside system's, and the onboarding cannot start without them.
-    # TODO(service): each is to call its own microservice (see adapters/onboarding.py).
-    from app.adapters.onboarding import ENTITY_OPERATIONS, InProcessOnboardService
+    factory.lookup_timeout_seconds = lookup_timeout_seconds
+    # The onboarding's own entities (S01) are real in every mode, ``off`` too: they are recorded by
+    # our own services (case-service, user-service), and the onboarding cannot start without them.
+    from app.adapters.onboarding import ENTITY_OPERATIONS, OnboardServices
 
-    entities = InProcessOnboardService()
+    entities = OnboardServices(clients)
     for entity_operation in ENTITY_OPERATIONS:
         factory.register(entity_operation, entities)
+    # The contact email check is real too (plain validation, no system), in every mode: the release
+    # waits for it
+    from app.adapters.contact_email import ContactEmailCheck
+
+    factory.register(ContactEmailCheck, None)
+
     if live.npi is not None:
         from app.adapters.npi.operation import NpiRegistryLookup
 

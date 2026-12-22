@@ -22,7 +22,7 @@ class _Intake:
     async def case_by_uid(self, uid: uuid.UUID) -> Any:
         return CASE
 
-    async def case_owner(self, uid: uuid.UUID) -> uuid.UUID:
+    async def owning_tenant_uid(self, uid: uuid.UUID) -> uuid.UUID:
         return OWNER
 
 
