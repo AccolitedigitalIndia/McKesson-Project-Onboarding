@@ -1,6 +1,7 @@
 # Task-driven case queue (design, step 1)
 
-Status: draft for review. Branch `feat/task-driven-case-queue`. No code changed yet.
+Status: built on branch `feat/task-driven-case-queue` (PR 156); see "Built" below. The sales rep question is
+still open: until it is decided the Sales AE queue is not narrowed by the runner's list (`REP_ROLES`).
 
 ## Goal
 
@@ -95,7 +96,14 @@ the Team Lead's assign). Everyone else: a case only through a task. No extra tas
   caller may open, each with `reasons` (`full_view`, `owner`, `open_task`, `task_history`). It reuses
   `case_condition` and `task_condition`, so the rule stays in `visibility.py`.
 - BFF: `RunnerTasks.visible_cases`, `CaseSource.visible_case_ids` (the mock returns `None`: no task
-  rules, every case stays), and in `GET /api/queue` the cases are cut to that list. A runner that is down is a 502/503 and a refused read is no cases: never "every case".
+  rules, every case stays), and the cases are cut to that list by one helper (`cases_for` in
+  `routes/queue.py`) used by the queue, the notifications, the case page and the actions, so a case
+  hidden from the queue is not reachable by a side door. The list is read page by page (the runner's
+  `limit`/`offset`). A runner that is down is a 502/503, an answer it did not mean (401, 404, other
+  4xx) is a 502, and only a 403 (the person may not read cases) is no cases: never "every case".
+- `bd.sales_ae` is exempt (`REP_ROLES`): its tabs are chosen by the sales rep on the case, which the
+  runner's rule does not know, so the Pending tab keeps its cases after the Sales review task is
+  answered.
 - Credit and GPO queues also list cases with an open task for the role (`TASK_TAB` in `rules.py`).
 - Tests: `tests/test_queue.py` (unit), `itests/test_visible_cases.py` (runner, run by the PR build).
 
@@ -107,6 +115,8 @@ the Team Lead's assign). Everyone else: a case only through a task. No extra tas
 - `Viewer.full` is the super tenant, the local Runner, or a person holding the code
   (`Actor.permissions`, read from the database on each call). `FULL_VIEW_ROLES` no longer decides it
   (it still only keeps those roles out of the "addressed by role alone" list).
+- ROLE_0005 (PR 167) must map the code too, or a team lead who gets their permissions from it loses
+  the full view (see `access-matrix-notes.md`).
 - The migration maps the code to `onboarding.team_lead` and `portal.admin` only where the role
   already holds a permission (ROLE_0001 left some roles holding nothing, and a role that holds
   nothing gets no session: no role gains a sign-in). The local reset script does the same after it

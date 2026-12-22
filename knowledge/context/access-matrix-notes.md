@@ -13,6 +13,11 @@ Maps these permissions, so until it merges these roles hold nothing in the datab
 | `onboarding.team_lead` | the specialist's four plus `queue.view_team`, `task.reassign`, `envelope.void_approve`, `validation.override`, `case.view_cross_team` |
 | `credit.team_lead` | `validation.override`, `case.view_cross_team` |
 
+Dependency with PR 156 (`VIS_0001`, `case.view_all_in_tenant`): VIS_0001 maps that code to `onboarding.team_lead` and
+`portal.admin` only where the role already holds a permission, so on a database where ROLE_0005 is the first to map them
+(production) the code is skipped. ROLE_0005 (or the matrix module it is generated from) must include it for both roles, or
+those users sign in with only their own cases. Check the order: VIS_0001, then ROLE_0005, must end with both holding it.
+
 Known holes in that sheet (not this branch's bugs):
 
 - Three actions have no permission code yet: edit for customer, validate GPO packet, build SAP account.

@@ -146,6 +146,12 @@ TASK_TAB: dict[StaffRole, QueueTab] = {
     StaffRole.credit_specialist: QueueTab.credit_queue,
     StaffRole.gpo_specialist: QueueTab.gpo_queue,
 }
+# Roles whose tabs are decided by who the case belongs to (the sales rep, `is_sales_rep`), not by
+# an owner or a task. The runner's visible-case set (`GET /cases/visible`) knows only owner,
+# task and full view, so it must not narrow these queues: a Sales AE keeps the cases they started
+# after the Sales review task is answered (the Pending tab). Decision pending in
+# knowledge/context/task-driven-case-queue.md (the sales rep).
+REP_ROLES: frozenset[StaffRole] = frozenset({StaffRole.bd_sales_ae})
 TASK_NEXT_ACTION = "Respond to a task"
 
 

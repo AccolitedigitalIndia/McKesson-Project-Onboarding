@@ -163,7 +163,7 @@ async def test_visible_cases_are_read_page_by_page_until_the_runner_has_no_more(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [404, 400, 422])
+@pytest.mark.parametrize("status", [401, 404, 400, 422])
 async def test_an_unexpected_visible_cases_answer_is_a_502_not_an_empty_queue(status: int) -> None:
     def handler(_: httpx.Request) -> httpx.Response:
         return httpx.Response(status, json={"detail": "x"})
@@ -184,10 +184,9 @@ async def test_a_server_error_on_visible_cases_is_a_503() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [401, 403])
-async def test_a_runner_that_refuses_the_person_shows_no_cases(status: int) -> None:
+async def test_a_runner_that_refuses_the_person_shows_no_cases() -> None:
     def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(status, json={"detail": "no"})
+        return httpx.Response(403, json={"detail": "no"})
 
     assert await _client(httpx.MockTransport(handler)).visible_cases(WHO) == {}
 

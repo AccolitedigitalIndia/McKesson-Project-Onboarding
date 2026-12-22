@@ -181,10 +181,10 @@ class RunnerTasks:
         `task_history`): the runner's rule (`GET /cases/visible`), the one the task list and the
         case page use, read page by page until the runner has no more (no case is cut off). A
         runner that is down or not configured is an error (503/502); so is an answer that is not
-        a 200 or a plain refusal (a 404 from an older runner, a 4xx it did not mean): an empty
-        queue must never stand for "the runner failed". Only a 401/403 (the person may not read
-        cases there) is no cases. This decides who sees a case, so it never falls back to "every
-        case"."""
+        a 200 or the person's own refusal (a 404 from an older runner, a 401 for a wrong or rotated
+        service key, a 4xx it did not mean): an empty queue must never stand for "the runner
+        failed". Only a 403 (the person may not read cases there) is no cases. This decides who
+        sees a case, so it never falls back to "every case"."""
         visible: dict[str, tuple[str, ...]] = {}
         for page in range(VISIBLE_MAX_PAGES):
             response = await self._send(
@@ -194,7 +194,7 @@ class RunnerTasks:
                 route="cases.visible",
                 params={"limit": str(VISIBLE_PAGE_SIZE), "offset": str(page * VISIBLE_PAGE_SIZE)},
             )
-            if response.status_code in (401, 403):
+            if response.status_code == 403:
                 log.warning(
                     "upstream_read_refused",
                     target="workflow_runner",
