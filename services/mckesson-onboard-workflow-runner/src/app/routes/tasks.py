@@ -309,8 +309,10 @@ def _check_assignee(task: TaskRow, person: Actor | None) -> None:
         return
     if person.uid == task.for_user_uid or REASSIGN_PERMISSION in person.permissions:
         return
-    log.warning(
+    log.info(
         "access_denied",
+        category="security",
+        outcome="denied",
         reason="task_assigned_to_someone_else",
         task_id=str(task.uid),
         user_id=str(person.uid),
@@ -347,7 +349,13 @@ async def approve_task(
         or not await repo.is_visible(task_id, viewer)
     ):
         if task is not None:
-            log.warning("access_denied", reason="task_not_visible", task_id=str(task_id))
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="task_not_visible",
+                task_id=str(task_id),
+            )
         raise ApiError(404, "task_not_found", "No such task")
     if task.status not in OPEN_STATUSES:
         raise ApiError(409, "task_not_open", f"The task is already {task.status}")
@@ -513,14 +521,22 @@ async def assign_task(
         or not await repo.is_visible(task_id, viewer)
     ):
         if task is not None:
-            log.warning("access_denied", reason="task_not_visible", task_id=str(task_id))
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="task_not_visible",
+                task_id=str(task_id),
+            )
         raise ApiError(404, "task_not_found", "No such task")
     department = department_of(task.for_role)
     if department is None:
         raise ApiError(422, "task_not_assignable", "Only a department task can be assigned")
     if team_lead_role(department) not in viewer.roles:
-        log.warning(
+        log.info(
             "access_denied",
+            category="security",
+            outcome="denied",
             reason="not_department_team_lead",
             task_id=str(task_id),
             department=department,

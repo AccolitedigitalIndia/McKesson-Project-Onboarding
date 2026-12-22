@@ -91,7 +91,14 @@ class Interceptor:
         declaration = declaration_of(getattr(route, "endpoint", None))
 
         if declaration is None:
-            log.error("access_denied", reason="route_undeclared", method=method, route=path)
+            log.error(
+                "access_denied",
+                category="security",
+                outcome="failure",
+                reason="route_undeclared",
+                method=method,
+                route=path,
+            )
             raise _forbidden()
         if declaration.kind == "public":
             return
@@ -143,6 +150,8 @@ class Interceptor:
         else:  # an unknown kind or a forged declaration with no codes: never an allow
             log.error(
                 "access_denied",
+                category="security",
+                outcome="failure",
                 reason="invalid_declaration",
                 kind=str(declaration.kind),
                 user_id=_user_id(caller),
@@ -154,8 +163,10 @@ class Interceptor:
             # A signed-in user was refused: the line carries their id and, from the request
             # context, the caller's address (`client_ip`).
             # TODO(CM): also send this refusal to CM once that process is defined; the log stays.
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason="missing_permission",
                 needs=declaration.kind,
                 required=sorted(needed),
@@ -170,8 +181,10 @@ class Interceptor:
     @staticmethod
     def _deny(reason: str, caller: Caller, path: str, method: str) -> NoReturn:
         # TODO(CM): also send this refusal to CM once that process is defined; the log stays.
-        log.warning(
+        log.info(
             "access_denied",
+            category="security",
+            outcome="denied",
             reason=reason,
             user_id=_user_id(caller),
             idp_user_id=caller.idp_user_id,

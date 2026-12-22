@@ -55,13 +55,25 @@ async def retry_action(
     if action is None or owner is None or not scope.allows(owner):
         # the same answer for an action that is not there and one the caller's tenants may not see
         if action is not None:
-            log.warning("access_denied", reason="action_out_of_scope", outbox_uid=str(action_id))
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="action_out_of_scope",
+                outbox_uid=str(action_id),
+            )
         raise ApiError(404, "action_not_found", "No such action")
     # a department team lead holds task.reassign: they may retry only the actions of a case they
     # may see (a case with, or once with, a task of their department), not any case of the tenant
     viewer = await build_viewer(session, person, scope)
     if not await case_visible(session, action.onboarding_case_uid, viewer):
-        log.warning("access_denied", reason="case_not_visible", outbox_uid=str(action_id))
+        log.info(
+            "access_denied",
+            category="security",
+            outcome="denied",
+            reason="case_not_visible",
+            outbox_uid=str(action_id),
+        )
         raise ApiError(404, "action_not_found", "No such action")
     if action.status != "dead_letter":
         raise ApiError(409, "action_not_dead_letter", f"The action is {action.status}")

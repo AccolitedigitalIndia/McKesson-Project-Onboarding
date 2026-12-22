@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 import httpx
 import pytest
+from structlog.testing import capture_logs
 
 from app.invitation_client import InvitationClient, InvitationServiceError
 
@@ -104,6 +105,28 @@ async def test_an_error_says_whether_trying_again_can_help(
         code,
         retryable,
         status,
+    )
+
+
+async def test_already_member_is_logged_skipped_and_other_permanent_failures_as_errors() -> None:
+    """A 409 already_member is a success when the sender repeats its first call: no ERROR alert."""
+    seen: dict[str, dict[str, object]] = {}
+    for status, detail in ((409, {"code": "already_member"}), (422, "bad tenant")):
+        client = client_for(lambda r, s=status, d=detail: httpx.Response(s, json={"detail": d}))
+        with capture_logs() as logs, pytest.raises(InvitationServiceError):
+            await invite(client)
+        [line] = [e for e in logs if e["event"] == "invitation_service_called"]
+        seen[str(status)] = line
+    member, refused = seen["409"], seen["422"]
+    assert (member["log_level"], member["outcome"], member["result"]) == (
+        "warning",
+        "skipped",
+        "already_member",
+    )
+    assert (refused["log_level"], refused["outcome"], refused["result"]) == (
+        "error",
+        "failure",
+        "failed",
     )
 
 

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from mckesson_logging import CorrelationMiddleware, error_envelope
 from shared_api.schemas import ErrorEnvelope
 
-from .conftest import json_lines
+from .conftest import field, json_lines
 
 
 def test_unhandled_error_returns_the_envelope_with_a_matching_reference(
@@ -38,7 +38,7 @@ def test_unhandled_error_is_logged_with_reference_and_context(
     entry = next(e for e in json_lines(log_output) if e.get("event") == "unhandled_exception")
     assert entry["level"] == "error"
     assert entry["request_id"] == "err-ref-2"
-    assert entry["path"] == "/boom" and entry["method"] == "GET"
+    assert field(entry, "path") == "/boom" and field(entry, "method") == "GET"
     assert "exception" in entry  # traceback is attached
 
 
@@ -47,7 +47,7 @@ def test_request_completed_is_logged_with_status_500(
 ) -> None:
     client.get("/boom", headers={"X-Request-ID": "err-ref-3"})
     done = next(e for e in json_lines(log_output) if e.get("event") == "request_completed")
-    assert done["status_code"] == 500 and done["request_id"] == "err-ref-3"
+    assert field(done, "status_code") == 500 and done["request_id"] == "err-ref-3"
 
 
 def test_logged_traceback_is_masked(log_output: io.StringIO, client: TestClient) -> None:

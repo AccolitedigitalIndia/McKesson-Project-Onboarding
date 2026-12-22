@@ -87,8 +87,12 @@ async def handoff_readiness(
         or not await case_visible(session, onboarding_id, viewer)
     ):
         if owner is not None:
-            log.warning(
-                "access_denied", reason="case_not_visible", onboarding_id=str(onboarding_id)
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="case_not_visible",
+                onboarding_id=str(onboarding_id),
             )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     view = ViewRepository(session)
