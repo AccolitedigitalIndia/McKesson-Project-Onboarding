@@ -187,15 +187,25 @@ export function usePermissions() {
 }
 
 // Adds a permission. The code is fixed afterwards; the service answers 409 for a code that exists.
+// Every change to a permission or a role carries the reason for it: the service refuses one without
+// (422) and keeps the reason in the audit record (MPL-1184).
 export function useCreatePermission() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ code, description }: { code: string; description: string }) => {
+    mutationFn: async ({
+      code,
+      description,
+      reason,
+    }: {
+      code: string;
+      description: string;
+      reason: string;
+    }) => {
       const response = await fetch(API_PATHS.adminAccessPermissions, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, description: description || null }),
+        body: JSON.stringify({ code, description: description || null, reason }),
       });
       if (!response.ok) throw await failure(response);
     },
@@ -207,14 +217,22 @@ export function useCreatePermission() {
 export function useSetPermissionActive() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ uid, isActive }: { uid: string; isActive: boolean }) => {
+    mutationFn: async ({
+      uid,
+      isActive,
+      reason,
+    }: {
+      uid: string;
+      isActive: boolean;
+      reason: string;
+    }) => {
       const response = await fetch(
         `${API_PATHS.adminAccessPermissions}/${encodeURIComponent(uid)}`,
         {
           method: "PATCH",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ is_active: isActive }),
+          body: JSON.stringify({ is_active: isActive, reason }),
         },
       );
       if (!response.ok) throw await failure(response);
@@ -243,9 +261,11 @@ export function useSaveRolePermissions() {
     mutationFn: async ({
       roleUid,
       permissionUids,
+      reason,
     }: {
       roleUid: string;
       permissionUids: string[];
+      reason: string;
     }) => {
       const response = await fetch(
         `${API_PATHS.adminAccessRoles}/${encodeURIComponent(roleUid)}/permissions`,
@@ -253,7 +273,7 @@ export function useSaveRolePermissions() {
           method: "PUT",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ permission_uids: permissionUids }),
+          body: JSON.stringify({ permission_uids: permissionUids, reason }),
         },
       );
       if (!response.ok) throw await failure(response);

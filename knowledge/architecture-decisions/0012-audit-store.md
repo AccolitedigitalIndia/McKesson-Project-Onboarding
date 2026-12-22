@@ -82,11 +82,15 @@
 ## 4. Adopted so far
 
 `user-service`: user create, update, Okta details, invite, disable, enable, add and remove tenant;
-role assignment and revoke; a role's permissions (set, add, remove).
+role assignment and revoke; a role's permissions (set, add, remove); a permission and a role
+themselves (create, update, deactivate: entities `permission` and `role`). These last routes **need a
+`reason`** in the body (1 to 500 characters, 422 without one; a DELETE carries it as its body), kept
+in the `reason` column: who changed a permission or a role, when, and why. The loaders keep the id,
+the code or name, the description, the type and whether it is on, never more.
 `workflow-runner`: task approve and assign (the case is the `case_ref`).
 A role assignment that is switched back on (it had been revoked) is recorded as a `create` with no
 old value. User rows have no `tenant_uid` (D6).
-Not yet: creating, changing or deleting a role or a permission itself, tenant create, the Okta status
+Not yet: a role's permissions set by a migration (SQL, not a route, so no row), tenant create, the Okta status
 event and invitation-bounce routes, and the runner's outbox retry, document upload, event and timer
 routes. A route that changes data without `@audited` leaves no audit record.
 

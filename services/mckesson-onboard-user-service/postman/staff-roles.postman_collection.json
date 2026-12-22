@@ -203,7 +203,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"code\": \"{{perm_code}}\",\n  \"description\": \"Escalate cases\"\n}"
+          "raw": "{\n  \"code\": \"{{perm_code}}\",\n  \"description\": \"Escalate cases\",\n  \"reason\": \"Postman check: 04 Create permission\"\n}"
         }
       },
       "event": [
@@ -240,7 +240,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"code\": \"{{perm_code}}\"\n}"
+          "raw": "{\n  \"code\": \"{{perm_code}}\",\n  \"reason\": \"Postman check: 05 Duplicate permission -> 409\"\n}"
         }
       },
       "event": [
@@ -281,7 +281,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"group_name\": \"{{group_name}}\",\n  \"role_type\": \"internal\"\n}"
+          "raw": "{\n  \"group_name\": \"{{group_name}}\",\n  \"role_type\": \"internal\",\n  \"reason\": \"Postman check: 06 Create role (actor = admin)\"\n}"
         }
       },
       "event": [
@@ -319,7 +319,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"group_name\": \"{{group_name}}\",\n  \"role_type\": \"internal\"\n}"
+          "raw": "{\n  \"group_name\": \"{{group_name}}\",\n  \"role_type\": \"internal\",\n  \"reason\": \"Postman check: 07 Duplicate role name -> 409\"\n}"
         }
       },
       "event": [
@@ -358,7 +358,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"permission_uids\": [\n    \"{{perm_uid}}\"\n  ]\n}"
+          "raw": "{\n  \"permission_uids\": [\n    \"{{perm_uid}}\"\n  ],\n  \"reason\": \"Postman check: 08 Set the role's permissions (PUT replaces the list)\"\n}"
         }
       },
       "event": [
@@ -397,7 +397,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"permission_uid\": \"{{perm_uid}}\"\n}"
+          "raw": "{\n  \"permission_uid\": \"{{perm_uid}}\",\n  \"reason\": \"Postman check: 09 Add the same permission again -> 409\"\n}"
         }
       },
       "event": [
@@ -744,7 +744,12 @@
       "name": "19 Delete the assigned role -> 204 (deactivates it; Jane keeps the assignment, which grants nothing)",
       "request": {
         "method": "DELETE",
-        "header": [],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": {
           "raw": "{{baseUrl}}/auth-groups/{{group_uid}}",
           "host": [
@@ -754,6 +759,10 @@
             "auth-groups",
             "{{group_uid}}"
           ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reason\": \"Postman check: 19 Delete the assigned role -> 204 (deactivates it; Jane keeps the assignment, which grants nothing)\"\n}"
         }
       },
       "event": [
@@ -772,7 +781,12 @@
       "name": "20 Delete the mapped permission -> 204 (deactivates it; the role keeps the mapping)",
       "request": {
         "method": "DELETE",
-        "header": [],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": {
           "raw": "{{baseUrl}}/auth-permissions/{{perm_uid}}",
           "host": [
@@ -782,6 +796,10 @@
             "auth-permissions",
             "{{perm_uid}}"
           ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reason\": \"Postman check: 20 Delete the mapped permission -> 204 (deactivates it; the role keeps the mapping)\"\n}"
         }
       },
       "event": [
@@ -818,7 +836,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"is_active\": false\n}"
+          "raw": "{\n  \"is_active\": false,\n  \"reason\": \"Postman check: 19 Deactivate the role\"\n}"
         }
       },
       "event": [
@@ -886,7 +904,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"is_active\": true\n}"
+          "raw": "{\n  \"is_active\": true,\n  \"reason\": \"Postman check: 21 Reactivate the role\"\n}"
         }
       },
       "event": [
@@ -933,7 +951,12 @@
       "name": "23 Delete the role (deactivates it, the row stays)",
       "request": {
         "method": "DELETE",
-        "header": [],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": {
           "raw": "{{baseUrl}}/auth-groups/{{group_uid}}",
           "host": [
@@ -943,6 +966,10 @@
             "auth-groups",
             "{{group_uid}}"
           ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reason\": \"Postman check: 23 Delete the role (deactivates it, the row stays)\"\n}"
         }
       },
       "event": [
@@ -961,7 +988,12 @@
       "name": "24 Delete the permission again -> 404 (it is already inactive)",
       "request": {
         "method": "DELETE",
-        "header": [],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": {
           "raw": "{{baseUrl}}/auth-permissions/{{perm_uid}}",
           "host": [
@@ -971,6 +1003,10 @@
             "auth-permissions",
             "{{perm_uid}}"
           ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reason\": \"Postman check: 24 Delete the permission again -> 404 (it is already inactive)\"\n}"
         }
       },
       "event": [

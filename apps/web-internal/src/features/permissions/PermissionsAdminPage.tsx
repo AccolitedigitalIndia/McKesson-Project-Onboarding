@@ -36,6 +36,7 @@ function PermissionList({ permissions }: { permissions: AdminPermission[] }) {
   const [q, setQ] = useState("");
   const setActive = useSetPermissionActive();
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [reason, setReason] = useState("");
   const text = q.trim().toLowerCase();
   const shown = permissions.filter(
     (p) =>
@@ -55,6 +56,16 @@ function PermissionList({ permissions }: { permissions: AdminPermission[] }) {
           placeholder={T.searchPlaceholder}
           value={q}
           onChange={(e) => setQ(e.target.value)}
+        />
+      </div>
+      <div className="mt-2 max-w-xl">
+        <TextField
+          id="perm-switch-reason"
+          label={T.reasonSwitchLabel}
+          helperText={T.reasonHelp}
+          value={reason}
+          maxLength={500}
+          onChange={(e) => setReason(e.target.value)}
         />
       </div>
       {notice ? <Alert type={notice.type}>{notice.text}</Alert> : null}
@@ -78,12 +89,19 @@ function PermissionList({ permissions }: { permissions: AdminPermission[] }) {
                   <span className="mr-3">{p.is_active ? T.statusActive : T.statusInactive}</span>
                   <TextButton
                     aria-label={`${p.code}: ${p.is_active ? T.switchOff : T.switchOn}`}
-                    disabled={setActive.isPending || (p.is_active && p.code === LOCKOUT_CODE)}
+                    disabled={
+                      setActive.isPending ||
+                      reason.trim() === "" ||
+                      (p.is_active && p.code === LOCKOUT_CODE)
+                    }
                     onClick={() => {
                       setNotice(null);
                       setActive.mutate(
-                        { uid: p.uid, isActive: !p.is_active },
-                        { onError: (e) => setNotice({ type: "error", text: messageFor(e) }) },
+                        { uid: p.uid, isActive: !p.is_active, reason: reason.trim() },
+                        {
+                          onSuccess: () => setReason(""),
+                          onError: (e) => setNotice({ type: "error", text: messageFor(e) }),
+                        },
                       );
                     }}
                   >
@@ -102,16 +120,18 @@ function PermissionList({ permissions }: { permissions: AdminPermission[] }) {
 function AddPermission() {
   const [code, setCode] = useState("");
   const [description, setDescription] = useState("");
+  const [reason, setReason] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
   const create = useCreatePermission();
   const onAdd = () => {
     setNotice(null);
     create.mutate(
-      { code: code.trim().toLowerCase(), description: description.trim() },
+      { code: code.trim().toLowerCase(), description: description.trim(), reason: reason.trim() },
       {
         onSuccess: () => {
           setCode("");
           setDescription("");
+          setReason("");
           setNotice({ type: "success", text: T.added });
         },
         onError: (e) => setNotice({ type: "error", text: messageFor(e) }),
@@ -139,9 +159,20 @@ function AddPermission() {
           maxLength={200}
           onChange={(e) => setDescription(e.target.value)}
         />
+        <TextField
+          id="perm-add-reason"
+          label={T.reasonAddLabel}
+          helperText={T.reasonHelp}
+          value={reason}
+          maxLength={500}
+          onChange={(e) => setReason(e.target.value)}
+        />
         {notice ? <Alert type={notice.type}>{notice.text}</Alert> : null}
         <div>
-          <Button disabled={create.isPending || code.trim() === ""} onClick={onAdd}>
+          <Button
+            disabled={create.isPending || code.trim() === "" || reason.trim() === ""}
+            onClick={onAdd}
+          >
             {T.add}
           </Button>
         </div>
@@ -161,6 +192,7 @@ function RoleEditor({
 }) {
   const save = useSaveRolePermissions();
   const [selected, setSelected] = useState<Set<string>>(() => new Set(carriedUids));
+  const [reason, setReason] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
   const server = useMemo(() => new Set(carriedUids), [carriedUids]);
   const dirty = selected.size !== server.size || [...selected].some((uid) => !server.has(uid));
@@ -205,16 +237,29 @@ function RoleEditor({
         {T.carried(selected.size, offered.length)}
         {dirty ? ` · ${T.unsaved}` : ""}
       </p>
+      <div className="mt-3 max-w-xl">
+        <TextField
+          id="perm-role-reason"
+          label={T.reasonRoleLabel}
+          helperText={T.reasonHelp}
+          value={reason}
+          maxLength={500}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </div>
       {notice ? <Alert type={notice.type}>{notice.text}</Alert> : null}
       <div className="mt-3">
         <Button
-          disabled={save.isPending || !dirty}
+          disabled={save.isPending || !dirty || reason.trim() === ""}
           onClick={() => {
             setNotice(null);
             save.mutate(
-              { roleUid: role.uid, permissionUids: [...selected] },
+              { roleUid: role.uid, permissionUids: [...selected], reason: reason.trim() },
               {
-                onSuccess: () => setNotice({ type: "success", text: T.saved }),
+                onSuccess: () => {
+                  setReason("");
+                  setNotice({ type: "success", text: T.saved });
+                },
                 onError: (e) => setNotice({ type: "error", text: messageFor(e) }),
               },
             );

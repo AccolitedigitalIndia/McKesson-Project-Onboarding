@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from audit_core import audited
+from audit_core import AuditContext, audited
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import RoleType
@@ -32,6 +32,7 @@ from app.access_schemas import (
     PermissionOut,
     PermissionPage,
     PermissionUpdate,
+    ReasonBody,
     RoleMemberList,
     StaffCheckOut,
     UserGroupCreate,
@@ -75,6 +76,53 @@ async def load_role_permissions(service: AccessService, uid: uuid.UUID) -> dict[
     return {"uid": str(uid), "permission_uids": held}
 
 
+def reason_of(ctx: AuditContext) -> str:
+    """The reason the administrator gave: every route that changes a permission or a role takes it
+    in its body (required, so the schema has already refused a call without one)."""
+    return str(ctx.kwargs["body"].reason)
+
+
+def _target(uid: uuid.UUID | None, result: object) -> uuid.UUID:
+    """The id the route was given, or (a create) the id of the row it made."""
+    if uid is not None:
+        return uid
+    made: uuid.UUID = result.uid  # type: ignore[attr-defined]
+    return made
+
+
+async def load_permission(
+    service: AccessService, uid: uuid.UUID | None = None, result: object = None
+) -> dict[str, object] | None:
+    """A permission as it is now: its id, code, description and whether it is on. A create has no
+    ``uid`` argument, so the row the route made says which one to read (a fresh read, not the
+    object the route returned)."""
+    row = await service.get_permission(_target(uid, result))
+    if row is None:
+        return None
+    return {
+        "uid": str(row.uid),
+        "code": row.code,
+        "description": row.description,
+        "is_active": row.is_active,
+    }
+
+
+async def load_group(
+    service: AccessService, uid: uuid.UUID | None = None, result: object = None
+) -> dict[str, object] | None:
+    """A role as it is now: its id, name, type, description and whether it is on."""
+    row = await service.get_group(_target(uid, result))
+    if row is None:
+        return None
+    return {
+        "uid": str(row.uid),
+        "group_name": row.group_name,
+        "role_type": row.role_type,
+        "description": row.description,
+        "is_active": row.is_active,
+    }
+
+
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0)]
 
@@ -90,6 +138,13 @@ permissions_router = APIRouter(prefix="/auth-permissions", tags=["permissions"])
 
 @permissions_router.post("", status_code=201, response_model=PermissionOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="permission",
+    action="create",
+    load=load_permission,
+    session=get_session,
+    reason=reason_of,
+)
 async def create_permission(
     body: PermissionCreate, service: Service, actor: Actor, response: Response
 ) -> object:
@@ -127,10 +182,19 @@ async def get_permission(uid: uuid.UUID, service: Service) -> object:
 
 @permissions_router.patch("/{uid}", response_model=PermissionOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="permission",
+    action="update",
+    load=load_permission,
+    session=get_session,
+    reason=reason_of,
+    ignore_fields=AUDIT_IGNORE,
+)
 async def update_permission(
     uid: uuid.UUID, body: PermissionUpdate, service: Service, actor: Actor
 ) -> object:
-    row = await service.update_permission(uid, body.model_dump(exclude_unset=True), actor)
+    changes = body.model_dump(exclude_unset=True, exclude={"reason"})
+    row = await service.update_permission(uid, changes, actor)
     if row is None:
         raise _not_found("Permission")
     return row
@@ -138,9 +202,18 @@ async def update_permission(
 
 @permissions_router.delete("/{uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
-async def delete_permission(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
+@audited(
+    entity="permission",
+    action="status_change",
+    load=load_permission,
+    session=get_session,
+    reason=reason_of,
+)
+async def delete_permission(
+    uid: uuid.UUID, body: ReasonBody, service: Service, actor: Actor
+) -> Response:
     """Deactivates the permission; the row is kept (same as PATCH ``is_active=false``). 404 if it
-    does not exist or is already inactive."""
+    does not exist or is already inactive. The body carries the reason."""
     if not await service.deactivate_permission(uid, actor):
         raise _not_found("Permission")
     return Response(status_code=204)
@@ -153,6 +226,13 @@ groups_router = APIRouter(prefix="/auth-groups", tags=["roles"])
 
 @groups_router.post("", status_code=201, response_model=GroupOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="role",
+    action="create",
+    load=load_group,
+    session=get_session,
+    reason=reason_of,
+)
 async def create_group(
     body: GroupCreate, service: Service, actor: Actor, response: Response
 ) -> object:
@@ -190,9 +270,18 @@ async def get_group(uid: uuid.UUID, service: Service) -> object:
 
 @groups_router.patch("/{uid}", response_model=GroupOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="role",
+    action="update",
+    load=load_group,
+    session=get_session,
+    reason=reason_of,
+    ignore_fields=AUDIT_IGNORE,
+)
 async def update_group(uid: uuid.UUID, body: GroupUpdate, service: Service, actor: Actor) -> object:
+    changes = body.model_dump(exclude_unset=True, exclude={"reason"})
     try:
-        row = await service.update_group(uid, body.model_dump(exclude_unset=True), actor)
+        row = await service.update_group(uid, changes, actor)
     except IntegrityError as exc:
         raise map_integrity_error(exc) from exc
     if row is None:
@@ -202,9 +291,19 @@ async def update_group(uid: uuid.UUID, body: GroupUpdate, service: Service, acto
 
 @groups_router.delete("/{uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
-async def delete_group(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
+@audited(
+    entity="role",
+    action="status_change",
+    load=load_group,
+    session=get_session,
+    reason=reason_of,
+)
+async def delete_group(
+    uid: uuid.UUID, body: ReasonBody, service: Service, actor: Actor
+) -> Response:
     """Deactivates the role; the row, its permission mappings and its assignments are kept (same as
-    PATCH ``is_active=false``). 404 if it does not exist or is already inactive."""
+    PATCH ``is_active=false``). 404 if it does not exist or is already inactive. The body carries
+    the reason."""
     if not await service.deactivate_group(uid, actor):
         raise _not_found("Role")
     return Response(status_code=204)
@@ -229,6 +328,7 @@ async def list_group_permissions(uid: uuid.UUID, service: Service) -> object:
     action="update",
     load=load_role_permissions,
     session=get_session,
+    reason=reason_of,
     ignore_fields=AUDIT_IGNORE,
 )
 async def set_group_permissions(
@@ -251,6 +351,7 @@ async def set_group_permissions(
     action="update",
     load=load_role_permissions,
     session=get_session,
+    reason=reason_of,
     ignore_fields=AUDIT_IGNORE,
 )
 async def add_group_permission(
@@ -272,12 +373,14 @@ async def add_group_permission(
     action="update",
     load=load_role_permissions,
     session=get_session,
+    reason=reason_of,
     ignore_fields=AUDIT_IGNORE,
 )
 async def remove_group_permission(
-    uid: uuid.UUID, permission_uid: uuid.UUID, service: Service, actor: Actor
+    uid: uuid.UUID, permission_uid: uuid.UUID, body: ReasonBody, service: Service, actor: Actor
 ) -> Response:
-    """Deactivates the mapping; the row is kept. 404 if there is no active one."""
+    """Deactivates the mapping; the row is kept. 404 if there is no active one. The body carries
+    the reason."""
     if not await service.remove_group_permission(uid, permission_uid, actor):
         raise _not_found("Mapping")
     return Response(status_code=204)

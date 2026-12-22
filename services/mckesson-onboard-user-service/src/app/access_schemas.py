@@ -20,6 +20,9 @@ PermissionCode = Annotated[
     ),
 ]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+# MPL-1184: why a permission or a role was changed. Required on every call that changes one, and
+# kept in the audit record, so it is free text an administrator types: no personal data in it.
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class _Audited(BaseModel):
@@ -38,6 +41,14 @@ class _Page(BaseModel):
     offset: int
 
 
+class ReasonBody(BaseModel):
+    """The body of a call that changes something and has nothing else to send (a deactivation)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Reason
+
+
 # --- auth_permission ---------------------------------------------------------------------------
 
 
@@ -47,6 +58,7 @@ class PermissionCreate(BaseModel):
     code: PermissionCode
     description: Description | None = None
     is_active: bool = True
+    reason: Reason
 
 
 class PermissionUpdate(BaseModel):
@@ -56,10 +68,11 @@ class PermissionUpdate(BaseModel):
 
     description: Description | None = None
     is_active: bool | None = None
+    reason: Reason
 
     @model_validator(mode="after")
     def _not_empty(self) -> Self:
-        if not self.model_fields_set:
+        if not self.model_fields_set - {"reason"}:
             raise ValueError("at least one of description, is_active is required")
         if "is_active" in self.model_fields_set and self.is_active is None:
             raise ValueError("is_active cannot be null")
@@ -87,6 +100,7 @@ class GroupCreate(BaseModel):
     role_type: RoleType
     description: Description | None = None
     is_active: bool = True
+    reason: Reason
 
 
 class GroupUpdate(BaseModel):
@@ -95,10 +109,11 @@ class GroupUpdate(BaseModel):
     group_name: GroupName | None = None
     description: Description | None = None
     is_active: bool | None = None
+    reason: Reason
 
     @model_validator(mode="after")
     def _not_empty(self) -> Self:
-        if not self.model_fields_set:
+        if not self.model_fields_set - {"reason"}:
             raise ValueError("at least one of group_name, description, is_active is required")
         if {"group_name", "is_active"} & self.model_fields_set and (
             ("group_name" in self.model_fields_set and self.group_name is None)
@@ -127,6 +142,7 @@ class GroupPermissionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     permission_uid: uuid.UUID
+    reason: Reason
 
 
 class GroupPermissionSet(BaseModel):
@@ -135,6 +151,7 @@ class GroupPermissionSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     permission_uids: list[uuid.UUID] = Field(max_length=500)
+    reason: Reason
 
 
 class GroupPermissionOut(BaseModel):

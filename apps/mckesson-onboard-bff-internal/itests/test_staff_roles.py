@@ -8,6 +8,7 @@ test_authz_matrix.py).
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Callable, Iterator
 
 import httpx
@@ -244,6 +245,30 @@ async def test_an_admin_is_passed_through_with_their_uid_as_actor(
     assert sent.method == "POST" and str(sent.url) == "http://user-service.test/auth-groups?limit=1"
     assert sent.headers["x-actor-uid"] == await _user_uid(engine)
     assert sent.headers["x-service-token"] == "s" * 24
+
+
+async def test_the_reason_of_a_change_reaches_the_service_in_the_body_of_a_delete(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    upstream: list[httpx.Request],
+) -> None:
+    """MPL-1184: deactivating a role, a permission or a mapping carries its reason in the body; the
+    pass-through must not drop it (the service refuses a change without one)."""
+    sign_in()
+    await provision(engine)
+    await _make_admin(engine)
+    r = await client.request(
+        "DELETE",
+        "/api/admin/access/auth-groups/abc/permissions/def",
+        json={"reason": "too broad"},
+        headers=ORIGIN,
+    )
+    assert r.status_code == 201
+    (sent,) = upstream
+    assert sent.method == "DELETE" and sent.url.path == "/auth-groups/abc/permissions/def"
+    assert json.loads(sent.content) == {"reason": "too broad"}
+    assert sent.headers["content-type"] == "application/json"
 
 
 async def test_only_the_role_resources_can_be_reached(

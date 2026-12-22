@@ -30,7 +30,7 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | GET    | `/tenants/{tenant_uid}/staff/{user_uid}` | whether the user is an active staff member of the tenant and the roles they hold, for the runner's check before a case is given to them (`workflow-runner` only); 404 `user_not_found` |
 | GET    | `/tenants/{tenant_uid}/primary-users` | the primary users of the tenant and its member count (`workflow-runner` only)               |
 | GET    | `/users/{uid}/access` | staff access: active roles and permissions in a tenant (`tenant_uid`, default McKesson)            |
-| POST/GET | `/auth-permissions`, `/auth-permissions/{uid}` | permissions: create (409 `code_conflict`), list (`q`, `is_active`), one              |
+| POST/GET | `/auth-permissions`, `/auth-permissions/{uid}` | permissions: create (409 `code_conflict`), list (`q`, `is_active`), one. Every call that changes a permission or a role (this row to the `/auth-groups/{uid}/permissions` rows) needs a `reason` in its body, 1 to 500 characters (422 without one; a DELETE takes `{"reason": "..."}` as its body); it is audited with the reason (ADR-0012) |
 | PATCH/DELETE | `/auth-permissions/{uid}` | change `description` / `is_active` (the code is fixed); delete deactivates it (204; the row stays, `deactivated_at` says since when; a second delete is 404, `GET` still returns it) |
 | POST/GET | `/auth-groups`, `/auth-groups/{uid}` | roles: create (`role_type` `internal` or `external` is required, 422 without it; 409 `name_conflict`), list (`q`, `is_active`), one |
 | PATCH/DELETE | `/auth-groups/{uid}` | rename / describe / (de)activate (`role_type` cannot be changed, 422); delete deactivates it (204; its mappings and assignments stay but grant nothing) |

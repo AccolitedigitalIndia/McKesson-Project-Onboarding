@@ -24,6 +24,10 @@ export const PERMISSIONS_ADMIN = {
   codeHelp:
     "Lower case letters, digits and . _ : only, starting with a letter. It cannot be changed.",
   descriptionLabel: "Description",
+  reasonHelp: "Required. It is kept in the audit log with your name and the time.",
+  reasonAddLabel: "Reason for adding the permission",
+  reasonSwitchLabel: "Reason for switching a permission on or off",
+  reasonRoleLabel: "Reason for changing the permissions of this role",
   add: "Add permission",
   added: "Permission added.",
   assignTitle: "Permissions of a role",
@@ -38,7 +42,7 @@ export const PERMISSIONS_ADMIN = {
   unsaved: "You have unsaved changes.",
   errors: {
     code_conflict: "A permission with that code already exists.",
-    validation_error: "That code or description is not valid.",
+    validation_error: "That code, description or reason is not valid.",
     not_found: "That role or permission no longer exists. Reload the page.",
   } as Record<string, string>,
   signedOut: "Your session has ended. Sign in again.",

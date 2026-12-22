@@ -10,7 +10,7 @@ from mckesson_db import INTERNAL_TENANT_UID, PROVIDER_SOLUTIONS_TENANT_UID
 
 from app.callers import WORKFLOW_RUNNER
 from itests.test_create_get import external
-from itests.test_roles_and_permissions import new_staff, new_usable_group
+from itests.test_roles_and_permissions import WHY, new_staff, new_usable_group
 from testing.helpers import TEST_SERVICE_TOKENS
 
 NewTenant = Callable[..., Awaitable[str]]
@@ -108,7 +108,7 @@ async def test_a_role_held_in_another_tenant_does_not_count(
     group = (
         await client.post(
             "/auth-groups",
-            json={"group_name": f"t.team.{uuid.uuid4().hex[:6]}", "role_type": "external"},
+            json={**WHY, "group_name": f"t.team.{uuid.uuid4().hex[:6]}", "role_type": "external"},
         )
     ).json()
     email = f"c-{uuid.uuid4().hex[:6]}@acme.com"
@@ -178,7 +178,7 @@ async def test_staff_check_counts_active_roles_only(client: httpx.AsyncClient) -
     await assign(client, staff, group["uid"])
     live = await client.get(f"/users/{staff}/staff-check", params={"tenant_uid": INTERNAL})
     assert live.json()["eligible"] is True
-    off = await client.patch(f"/auth-groups/{group['uid']}", json={"is_active": False})
+    off = await client.patch(f"/auth-groups/{group['uid']}", json={**WHY, "is_active": False})
     assert off.status_code == 200, off.text
     gone = await client.get(f"/users/{staff}/staff-check", params={"tenant_uid": INTERNAL})
     assert gone.json()["eligible"] is False
@@ -265,7 +265,9 @@ async def test_a_customer_role_is_listed_per_tenant_only(
     client: httpx.AsyncClient, new_tenant: NewTenant
 ) -> None:
     name = f"t.ext.{uuid.uuid4().hex[:6]}"
-    made = await client.post("/auth-groups", json={"group_name": name, "role_type": "external"})
+    made = await client.post(
+        "/auth-groups", json={**WHY, "group_name": name, "role_type": "external"}
+    )
     assert made.status_code == 201, made.text
     refused = await client.get("/role-members", params={"role": name})
     assert refused.status_code == 422 and refused.json()["code"] == "tenant_uids_required"
