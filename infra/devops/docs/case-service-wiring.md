@@ -94,10 +94,11 @@ database) and the runner Running. A runner pod stuck in `ContainerCreating` with
 ## QA
 
 QA has the runner release (`environments/qa.conf`, `values-workflow-qa.yaml`), so the same steps apply with `qa-` names and
-`kv-mckesson-onboard-qa`. The identity `id-case-service-qa` is made (`create-workload-identity.sh qa case-service`) and its
-client ID is in `values-customer-okta-qa.yaml`. Before QA deploys this change, create `qa-workflow-runner-case-service-token`
-and `qa-case-service-tokens` (`create-case-service-secrets.sh qa`) and make sure `qa-user-service-tokens` has the
-`workflow-runner` entry: without them the QA runner pod does not start.
+`kv-mckesson-onboard-qa`. The identity `id-case-service-qa` exists and its client ID is in `values-customer-okta-qa.yaml`. The
+two vault secrets (`qa-workflow-runner-case-service-token`, `qa-case-service-tokens`) are written by the deploy step
+"Case-service secrets" (`infra/devops/jobs/case-service-secrets.yaml`, from inside the cluster) once `SECRETS_WRITER_CLIENT_ID`
+is set in `environments/qa.conf`. Make sure `qa-user-service-tokens` has the `workflow-runner` entry: without these the QA runner
+pod does not start.
 
 ## Not done here
 
