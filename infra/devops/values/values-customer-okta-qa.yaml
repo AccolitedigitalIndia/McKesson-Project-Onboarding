@@ -154,7 +154,7 @@ services:
   # Order and commands: infra/devops/docs/case-service-wiring.md.
   case-service:
     enabled: true
-    workloadIdentityClientId: f68726d6-4c69-49d3-8dbf-6cb970fd1ebc # id-case-service-qa
+    workloadIdentityClientId: 6983e94b-f87f-4ee3-bfa6-5804ab6f106c # id-case-service-qa
     secrets:
       - { objectName: qa-database-url, envName: DATABASE_URL }
       # One key per caller, JSON: {"workflow-runner": <qa-workflow-runner-case-service-token>}, 24+ characters
