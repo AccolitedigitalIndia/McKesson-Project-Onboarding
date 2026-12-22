@@ -11,6 +11,8 @@ tools:
   - Bash(git grep:*)
   - Bash(git log:*)
   - Bash(git ls-tree:*)
+  - Bash(gh pr view:*)
+  - Bash(gh pr diff:*)
   - Bash(git rev-parse:*)
   - Bash(git merge-base:*)
   - Bash(nl:*)

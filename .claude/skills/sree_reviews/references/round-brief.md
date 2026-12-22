@@ -22,7 +22,7 @@ merging, posting) are in SKILL.md and are not yours. A round never posts, never 
 
 ## Finding categories (what every round looks for, in any check)
 
-Each finding carries one of these as its `category` (and the letter of the check that found it as `check`).
+Each finding carries the letter of the check that found it as `check`; these five are the kinds of problem to look for in any check.
 
 - **Correctness**: off-by-one errors, null or empty handling, a wrong operator, unhandled error paths, race conditions (checks C, I).
 - **Security**: injection, missing authorization checks, secrets in code, unsafe deserialization (checks E, F, H).
@@ -30,7 +30,7 @@ Each finding carries one of these as its `category` (and the letter of the check
 - **Tests**: new logic without tests, tests that cannot fail (check G).
 - **Resources**: leaks (connections, files, clients, tasks), N+1 queries, unbounded loops or lists (check C).
 
-## 3. The fifteen checks
+## The fifteen checks
 
 Run all of them; do not stop after the first few findings. The detail of each check is in `references/`: **a round reads the file of every check it owns before starting it** (and only those).
 
@@ -78,7 +78,7 @@ The `react-code-quality` and `python-code-quality` skills hold the language chec
 Each finding:
 
 ```
-{"severity": "Critical|High", "check": "A-O", "category": "correctness|security|behavior change|tests|resources|design|deploy|PR|UI",
+{"severity": "Critical|High", "check": "A-O",
  "path": "<repo path>", "line": <line of the PR's version of the file>, "anchored": true|false,
  "pre_existing": false, "confidence": "confirmed|uncertain",
  "claim": "<one line>",

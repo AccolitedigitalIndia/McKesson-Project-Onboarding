@@ -1,6 +1,6 @@
 # Standards the change is judged against
 
-Reference for `sree_reviews` (SKILL.md step 2). Read it once per round, then only the documents the diff touches.
+Reference for `sree_reviews` (named in `references/round-brief.md`). Read it once per round, then only the documents the diff touches.
 
 
 Always read `CLAUDE.md` (stack, auth, tenancy, staff tasks, logging, integrations, conventions). Three generated context

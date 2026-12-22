@@ -14,13 +14,13 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
 - Skip what ruff, prettier or mypy already enforce.
 
 ### B. Design docs
-- Compare the change with the ADRs, `knowledge/`, `docs/` and the READMEs loaded in step 2. Report: a rule the change breaks
+- Compare the change with the ADRs, `knowledge/`, `docs/` and the READMEs listed in `references/standards.md`. Report: a rule the change breaks
   (quote the sentence and the file), a documented default or status code the change alters without updating the doc, a
   design decision re-opened silently, a "not yet built" item built or a built item removed without the doc following.
 - A service that gains a second caller, or a table another service starts to read, while CLAUDE.md or a README says "only caller" /
   "owned by": the caller list and schema-ownership sentences are updated in the same PR.
 - Grep outside the diff for statements the change makes stale (CLAUDE.md, READMEs, test names and titles, Helm values comments).
-- **Every markdown file, not only the ones in the table of step 2**: for each role name, permission code, route path, env var,
+- **Every markdown file, not only the ones in the table of `references/standards.md`**: for each role name, permission code, route path, env var,
   status code, migration id or event key the change adds, removes or alters, `git grep -n` it in all `*.md` files of the base
   (`CLAUDE.md`, `README.md`s, `knowledge/`, `docs/`, `PROGRESS.md`) and read each hit. A sentence the change makes false is a
   finding (quote it with its file and line); an MD file that states the new behaviour wrongly or not at all in a place that
@@ -75,7 +75,7 @@ For every changed function, route and query, walk these and report the ones that
 - The PR has a ticket id in the title, a description that matches the diff (no claim the code does not meet, no change the
   description does not mention), and a testing section that says what was actually run.
 - Compare the description with the **deleted-file list** (`git diff --name-status <merge-base> pr-<n> | grep ^D`): a PR that says
-  "Case Details only" but deletes files, or arrives as a revert of dev merges, is a finding. Read every deleted file (step 1).
+  "Case Details only" but deletes files, or arrives as a revert of dev merges, is a finding. Read every deleted file (SKILL.md step 1).
 - Compare a changed `visibility.py` with `knowledge/context/visibility-matrix.md` line by line.
 - Scope: unrelated changes, drive-by refactors, reformatted files, generated or local files (`.env`, logs, lock-file churn,
   `.terraform.lock.hcl`), commented-out code and leftover debug code mixed into the change.

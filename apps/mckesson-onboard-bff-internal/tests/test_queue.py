@@ -713,7 +713,7 @@ def test_the_queue_keeps_every_case_when_the_source_has_no_task_rules() -> None:
 def test_the_queue_lists_only_the_cases_the_runner_allows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def only_c06(self: MockCaseSource) -> frozenset[str]:
+    async def only_c06(self: MockCaseSource, case_id: str | None = None) -> frozenset[str]:
         return frozenset({"c06"})
 
     monkeypatch.setattr(MockCaseSource, "visible_case_ids", only_c06)
@@ -724,7 +724,7 @@ def test_the_queue_lists_only_the_cases_the_runner_allows(
 def test_an_empty_answer_from_the_runner_is_no_case_never_every_case(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def nothing(self: MockCaseSource) -> frozenset[str]:
+    async def nothing(self: MockCaseSource, case_id: str | None = None) -> frozenset[str]:
         return frozenset()
 
     monkeypatch.setattr(MockCaseSource, "visible_case_ids", nothing)

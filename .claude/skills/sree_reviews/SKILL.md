@@ -77,7 +77,8 @@ reply). This list is **never** put in a round's prompt (the rounds stay independ
 ## 6. Run the rounds, merge, rank
 
 1. After step 0.5, start **all rounds in a single message** (`Agent` calls with `subagent_type: sree-review-round`, the read-only agent
-   in `.claude/agents/`, in parallel; if it is not available, use `general-purpose` and say so). One
+   in `.claude/agents/`, in parallel). If that agent type is not available (it is a file in this repo), **stop and ask the user**:
+   `general-purpose` can call `gh api` with a method that writes, so it is never a silent fallback). One
    round reading everything catches a given issue less than half the time (a round makes only 10-30 tool calls), so coverage is
    built in three ways: every check has **two owners**, a big diff is **read by area**, and every round **shows what it read**.
    A round works its **owned checks line by line** and reports anything else it happens to see; it does not hunt outside them (its
@@ -97,7 +98,7 @@ reply). This list is **never** put in a round's prompt (the rounds stay independ
    only to trace a caller, a sibling path or a test; a finding can be anywhere. Give every round the whole file list and its area.
 
    Every prompt contains: the PR number or ref, the base, the **Facts** of step 0.5 verbatim, "follow
-   `.claude/skills/sree_reviews/references/round-brief.md`", "Round k of N", its focus (and area), the list of checks it owns **and the `references/` files of those checks (it reads them before starting)**, and the output contract of step 5 (with
+   `.claude/skills/sree_reviews/references/round-brief.md`", "Round k of N", its focus (and area), the list of checks it owns **and the `references/` files of those checks (it reads them before starting)**, and the output contract of `references/round-brief.md` (with
    the `ledger`). It must not contain findings, hints or opinions about the change, the **Known findings** list, or any earlier
    review of this PR (including the user's). Rounds never fetch (you did in step 0; they would race on the same `pr-<n>` ref). Because owners overlap,
    `found_in` counts rounds that reported the same issue, not a vote: a finding reported by one round is normal and is judged by

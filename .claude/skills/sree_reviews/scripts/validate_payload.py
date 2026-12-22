@@ -28,7 +28,9 @@ def diff_lines(base: str, head: str) -> dict[str, set[int]]:
     """Right-side line numbers inside the hunks of the PR diff, by file."""
     out: dict[str, set[int]] = {}
     path = ""
-    for line in git("diff", "--unified=3", f"{base}...{head}").splitlines():
+    for line in git(
+        "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", f"{base}...{head}"
+    ).splitlines():
         if line.startswith("+++ b/"):
             path = line[6:]
             out.setdefault(path, set())
@@ -80,7 +82,7 @@ def main() -> int:
         payload["comments"] = [c for c in payload["comments"] if c not in [{k: v for k, v in b.items() if k != "why"} for b in bad]]
         with open(payload_path, "w", encoding="utf-8") as f:
             json.dump(payload, f)
-        print(f"moved {len(bad)} comment(s) into the review body")
+        print(f"WARNING: moved {len(bad)} of {len(bad) + len(payload['comments'])} inline comment(s) into the review body (not on a changed line)")
         bad = []
     if problems or bad:
         return 1

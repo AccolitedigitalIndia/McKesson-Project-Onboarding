@@ -138,3 +138,49 @@ def test_the_validator_accepts_a_changed_line_and_moves_any_other_into_the_body(
     assert [c["line"] for c in bad] == [99, 1]
     problems, _ = module.check({**payload, "commit_id": "abc"}, "origin/dev", "pr-7")
     assert problems and "40-character" in problems[0]
+
+
+def test_the_validator_reads_the_diff_whatever_the_users_git_prefix_settings(repo: Path) -> None:
+    _pr(repo, "pr-8", ("c", '"b"'))
+    _git(repo, "config", "diff.noprefix", "true")
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+    payload = {
+        "commit_id": sha,
+        "event": "COMMENT",
+        "comments": [{"path": f"{_VERSIONS}/c.py", "line": 1, "side": "RIGHT", "body": "x"}],
+    }
+    problems, bad = _validator().check(payload, "origin/dev", "pr-8")
+    assert problems == [] and bad == []
+
+
+def test_known_threads_survive_a_deleted_author_and_are_read_page_by_page(capsys: pytest.CaptureFixture[str]) -> None:
+    import json
+
+    module = _load()
+
+    def thread(author: dict | None, body: str, resolved: bool = False, reply: dict | None = None) -> dict:
+        comments = [{"author": author, "body": body}] + ([{"author": reply, "body": "ok"}] if reply else [])
+        return {"isResolved": resolved, "path": "a.py", "line": 1, "comments": {"nodes": comments}}
+
+    me = {"login": "me"}
+    pages = [
+        {"pageInfo": {"hasNextPage": True, "endCursor": "c1"}, "nodes": [thread(None, "deleted user's thread"), thread(me, "first")]},
+        {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [thread(me, "second page", True, me)]},
+    ]
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(*args: str) -> str:
+        calls.append(args)
+        if args[:3] == ("gh", "api", "user"):
+            return "me\n"
+        if args[:2] == ("gh", "repo"):
+            return "o/r\n"
+        page = pages[1] if any(a == "c=c1" for a in args) else pages[0]
+        return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": page}}}})
+
+    module.run = fake_run
+    module.earlier_reviews("1")
+    out = capsys.readouterr().out
+    assert "first" in out and "second page" in out, "both pages are read"
+    assert "deleted user" not in out, "a thread by a deleted user is skipped, not a crash"
+    assert "[resolved, answered]" in out and "[open, no reply]" in out
