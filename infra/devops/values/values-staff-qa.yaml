@@ -22,7 +22,7 @@
 # Shape (same as dev): ONE hostname for the staff web app and its API, so the session cookie is same-origin. The
 # staff app has mck.staging-bounteous.com (certificate onboarding-tls); the customer app has
 # mck-customer.staging-bounteous.com (values-customer-okta-qa.yaml). The host appears in several places and they
-# must all match: internalIngress.host, the TLS certificate, WEB_ORIGIN / OKTA_REDIRECT_URI / STAFF_PENDING_URL
+# must all match: internalIngress.host, the TLS certificate, WEB_ORIGIN / OKTA_REDIRECT_URI
 # below, STAFF_APP_URL / STAFF_SIGNIN_URL / webCustomer.staffAppUrl in values-customer-okta-qa.yaml, and Okta.
 # The web-internal image bakes in the CUSTOMER app's URL, not this one (deploy.yml reads it from
 # values-customer-okta-qa.yaml).
@@ -58,10 +58,9 @@ services:
       OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
       OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
       OIDC_AUDIENCE: api://default
-      # A failed sign-in lands on the failure screen in the CUSTOMER app; a staff member with no role yet lands on
-      # web-internal's "role being set up" page.
+      # A failed sign-in lands on the failure screen in the CUSTOMER app, and so does a staff member with no role
+      # yet (with a support reference): STAFF_PENDING_URL is no longer used.
       LOGIN_FAILURE_URL: https://mck-customer.staging-bounteous.com/login/error?who=staff
-      STAFF_PENDING_URL: https://mck.staging-bounteous.com/role-pending
       # Dev/QA-only email + password sign-in at /login/ba (ADR-0009).
       PASSWORD_LOGIN: "true"
       USER_SERVICE_URL: http://user-service:8003

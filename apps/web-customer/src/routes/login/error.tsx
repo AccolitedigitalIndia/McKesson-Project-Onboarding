@@ -5,8 +5,9 @@ import { Route as rootRoute } from "../__root";
 import { Button, ButtonAnchor, Heading, Intro } from "@mckesson/ui";
 import { SignInLayout } from "../../components/signin/SignInLayout";
 
-// Only a well-formed reference is shown, so the URL cannot inject text.
-const REFERENCE = /^[A-Z]{2,10}-[A-Z]{2,10}-\d{5}$/;
+// Only a well-formed reference is shown, so the URL cannot inject text. It may carry one opaque
+// reason code between the prefix and the number (MCK-AUTH-R01-48213).
+const REFERENCE = /^[A-Z]{2,10}-[A-Z]{2,10}(?:-[A-Z]\d{2})?-\d{5}$/;
 
 export const Route = createRoute({
   getParentRoute: () => rootRoute,

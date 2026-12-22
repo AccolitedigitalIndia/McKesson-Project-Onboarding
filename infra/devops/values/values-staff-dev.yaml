@@ -23,7 +23,7 @@
 #   3. In the staff Okta Web app: sign-in redirect URI https://<host>/auth/callback and the host as a Trusted
 #      Origin (CORS + Redirect).
 # The host appears in several places and they must all match: internalIngress.host, the TLS certificate,
-# WEB_ORIGIN / OKTA_REDIRECT_URI / STAFF_PENDING_URL below, and the Okta app. The web-internal image bakes in
+# WEB_ORIGIN / OKTA_REDIRECT_URI below, and the Okta app. The web-internal image bakes in
 # the CUSTOMER app's URL, not this one (see the build args at the bottom).
 
 internalIngress:
@@ -65,10 +65,9 @@ services:
       OIDC_JWKS_URL: https://integrator-5878844.okta.com/oauth2/default/v1/keys
       OIDC_AUDIENCE: api://default
       # Where a failed sign-in lands (the failure screen 1.10 lives in the CUSTOMER app, so the customer host:
-      # web-internal has no /login/error) and where a staff member with no role yet lands (web-internal's
-      # "role being set up" page, on the staff host).
+      # web-internal has no /login/error). A staff member with no role yet lands there too, with a support
+      # reference: STAFF_PENDING_URL is no longer used.
       LOGIN_FAILURE_URL: https://mck-customer.dev-bounteous.com/login/error?who=staff
-      STAFF_PENDING_URL: https://mck.dev-bounteous.com/role-pending
       # bff-internal's admin proxy (/api/admin/access/*: roles, role assignments, the staff list) calls user-service
       # inside the cluster, so the /api path of internalIngress carries it. /me/* is outside /api and is not exposed.
       # Dev/QA-only email + password sign-in at /login/ba (ADR-0009): the chart refuses to render it in any other

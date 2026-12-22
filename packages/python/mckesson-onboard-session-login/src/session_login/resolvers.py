@@ -64,6 +64,9 @@ def _deny(reason: str, path: str, method: str, status: int = 403) -> None:
     for a 403 (authenticated, not allowed), ``auth_refused`` for a 401 or 503 (no usable
     identity, or the store is down). Ids only: never the cookie, a token or an email."""
     event = "access_denied" if status == 403 else "auth_refused"
+    # The caller's address is on this line through the request context (`client_ip`). A 401 has no
+    # user to link it to; a 403 is a signed-in user, whose id the context adds once resolved.
+    # TODO(CM): also send this refusal to CM once that process is defined; the log line stays.
     log.warning(event, reason=reason, route=path, method=method)
 
 

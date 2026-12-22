@@ -93,17 +93,16 @@ export function Tabs<T extends string>({
             onClick={() => onChange(item.id)}
             onKeyDown={(e) => onKeyDown(e, index)}
             className={cx(
-              "text-(--tabs-fg) -mb-[1.5px] inline-flex cursor-pointer items-center gap-2 border-b-[3px] pb-2 text-sm leading-6",
-              "focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-(--link-focus-ring) focus-visible:outline-offset-2",
+              // Hover: a Blue · 5 background; focus: a 1px Navy box (DS Simple Tabs, 7501:393).
+              "text-(--tabs-fg) rounded-t-(--control-hover-radius) -mx-2 -mb-[1.5px] inline-flex cursor-pointer items-center gap-2 border-b-[3px] px-2 pb-2 text-sm leading-6",
+              "hover:bg-(--control-hover-bg) focus-visible:rounded-(--link-focus-radius) focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-(--control-focus-ring) focus-visible:outline-offset-2",
               selected
                 ? "border-(--tabs-indicator) font-semibold"
                 : "border-transparent font-normal",
             )}
           >
             {item.label}
-            {item.count !== undefined && (
-              <CountTag className={selected ? "font-medium" : "font-normal"}>{item.count}</CountTag>
-            )}
+            {item.count !== undefined && <CountTag>{item.count}</CountTag>}
           </button>
         );
       })}

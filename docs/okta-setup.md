@@ -122,8 +122,17 @@ Okta-hosted redirect login (`/auth/login`) is unaffected.
 
 Staff never use the customer password and code screens.
 
-1. On the shared email screen (0.1, in the customer app), an address on a
-   `STAFF_EMAIL_DOMAINS` domain shows 1.1 "Taking you to McKesson sign-in…".
+1. On the shared email screen (0.1, in the customer app), an address that belongs to a staff user
+   (`onboard.user.user_type` is `internal`) shows 1.1 "Taking you to McKesson sign-in…". The
+   `STAFF_EMAIL_DOMAINS` list decides only for an address the database does not know or cannot be
+   asked about; in generic enumeration mode the database never says "staff" on its own for a domain
+   outside that list, so an anonymous caller cannot learn that an address is a staff member's. When
+   the customer sign-in finishes, an internal user is refused whatever the mode (`staff_identity`),
+   so a staff member on an unlisted domain never gets a customer session.
+   Known limit: a customer contact whose address is on a listed staff domain gets the customer
+   sign-in, while an unknown or staff address on that domain goes to the staff app, so in generic
+   mode those contacts can be told apart from other addresses (sign-in start and recovery start
+   alike). A follow-up ticket covers it (PR 120).
 2. The browser goes to the staff app's `/auth/login?login_hint=<email>` (bff-internal).
 3. bff-internal starts the Okta authorization code flow (PKCE, state, nonce)
    against the **workforce app**, forwarding `login_hint`. (In production the workforce
@@ -136,8 +145,8 @@ Staff never use the customer password and code screens.
    person to their staff row by **verified email** (ID token, else `/userinfo`), loads
    their permissions from the database and creates the session (`onboard.user_session`,
    cookie `bff_internal_session`). It then lands on 1.4 "Setting up your workspace…" and
-   the Command Center (1.5). A person with no role yet gets no session and lands on the
-   "role being set up" page (1.7, `STAFF_PENDING_URL`).
+   the Command Center (1.5). A person with no role yet gets no session and is refused like any other failure
+   (the failure page with a reference, `MCK-AUTH-R01-nnnnn`; there is no separate page).
 6. Any callback failure (IdP error, bad state, token or ID-token problem) lands on
    1.10 with a support reference. So does a sign-in that matches no staff row, or a
    staff row that is not active. The reason is logged against that reference; the
@@ -171,7 +180,7 @@ Staff access is decided in the database, not in Okta (ADR-0006, ADR-0007). Staff
 | Layer      | Rule                                                                                   | Screen         |
 | ---------- | -------------------------------------------------------------------------------------- | -------------- |
 | Sign-in    | An active internal user with this verified email exists. Otherwise no session.         | 1.10           |
-| Role       | The person holds at least one permission through a portal role. Otherwise no session.  | 1.7            |
+| Role       | The person holds at least one permission through a portal role. Otherwise no session.  | 1.10           |
 | Page / API | Every route declares the permission it needs; permission codes are read on every call. | 1.8 (HTTP 403) |
 
 Okta only proves who the person is (and the email). It carries no staff account type, no
@@ -185,8 +194,9 @@ only matters for a Bearer-token caller of bff-customer, never for a staff cookie
 - `GET /auth/session` returns the seconds left and does **not** count as activity.
   `POST /auth/session/extend` (same-origin) does count.
 - While the user is active, the web app extends the session at most once a minute.
-- `SESSION_WARNING_SECONDS` (default 300) before the idle timeout, the 1.9a warning
-  shows a countdown. Activity alone no longer extends the session; the user must choose
+- `SESSION_WARNING_SECONDS` before the idle timeout, the 1.9a warning shows a countdown. Unset, it
+  is a fifth of the idle timeout, at most 300: 60 s with the db backend's 300 s idle timeout, and
+  300 s with the in-memory login's 1800 s (`SESSION_IDLE_SECONDS`). Activity alone no longer extends the session; the user must choose
   "Stay logged in".
 - At zero the session is ended and the user lands on 1.9b "You've been signed out"
   (in the customer app, for both apps).
@@ -383,9 +393,9 @@ Phase 2 additions:
 | App          | Variable                                                                | Notes                                                                    |
 | ------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | bff-customer | `STAFF_EMAIL_DOMAINS`, `STAFF_SIGNIN_URL`                               | Staff domain discovery; off unless both are set (TBC domains)            |
-| bff-internal | `STAFF_PENDING_URL`                                                     | Where a sign-in with no role lands (default `<web origin>/role-pending`) |
+| bff-internal | `STAFF_PENDING_URL`                                                     | No longer used: a sign-in with no role is a plain refusal with a reference                 |
 | bff-internal | `LOGIN_FAILURE_URL`                                                     | 1.10 lives in the customer app: `<customer app>/login/error?who=staff`   |
-| both BFFs    | `SESSION_WARNING_SECONDS`                                               | 1.9a lead time (default 300)                                             |
+| both BFFs    | `SESSION_WARNING_SECONDS`                                               | 1.9a lead time (a fifth of idle, max 300)                                         |
 | bff-internal | `SIGNIN_GATEWAY=mock`, `CUSTOMER_SIGNIN_URL`                            | LOCAL DEV ONLY mock McKesson sign-in                                     |
 | web-internal | `VITE_CUSTOMER_APP_URL`, `VITE_IT_SUPPORT_URL`, `VITE_REQUEST_ROLE_URL` | Links (TBC; contact links default to mckesson.com/contact-us)            |
 

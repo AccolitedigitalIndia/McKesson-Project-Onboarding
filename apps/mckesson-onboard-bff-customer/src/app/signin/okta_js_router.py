@@ -39,6 +39,7 @@ import httpx
 from app.data import onboard_users
 from app.limiter import limiter
 from app.logging import get_logger
+from app.signin.audience import completion_refusal, is_staff_signin
 from app.signin.audit import audit, email_fingerprint
 from app.signin.config import EnumerationMode, SigninConfig
 from app.signin.gateway import SignedInIdentity
@@ -116,7 +117,8 @@ async def start(
 
     email = str(body.email).strip().lower()
     fingerprint = email_fingerprint(email)
-    if config.is_staff_email(email):
+    onboard_users.share_lookup()  # one database query for both questions below
+    if await is_staff_signin(config, email):
         audit("signin_staff_redirect", email_fp=fingerprint)
         logger.info("okta_idx_started", outcome="staff_redirect", email_fingerprint=fingerprint)
         return OktaStartResponse(step="staff", redirect_to=staff_redirect_target(config, email))
@@ -310,8 +312,10 @@ async def complete(
     elif not activation and token_email != txn.email:
         # Someone else's code (or a swapped verifier): not who this attempt started for.
         rejection = "identity_mismatch"
-    elif config.is_staff_email(token_email):
-        rejection = "staff_identity"
+    else:
+        # staff, or the database could not say who this is: refused either way, but the logged
+        # stage says which, so an outage is not read as a staff problem
+        rejection = await completion_refusal(config, token_email)
     if rejection is not None:
         result = failed(response, settings, signin, txn_id, ValueError(rejection), rejection)
         logger.error(

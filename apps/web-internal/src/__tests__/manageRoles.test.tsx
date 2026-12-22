@@ -241,6 +241,7 @@ describe("the manage roles popup", () => {
     [409, "already_assigned", ROLE_ADMIN.errors.already_assigned],
     [422, "not_a_member", ROLE_ADMIN.errors.not_a_member],
     [422, "role_not_for_staff", ROLE_ADMIN.errors.role_not_for_staff],
+    [422, "role_has_no_permissions", ROLE_ADMIN.errors.role_has_no_permissions],
     [403, "access_denied", ROLE_ADMIN.forbidden],
     [503, "x", ROLE_ADMIN.unavailable],
     [500, "internal_error", ROLE_ADMIN.failed],

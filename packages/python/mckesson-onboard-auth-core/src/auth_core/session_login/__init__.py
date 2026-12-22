@@ -29,7 +29,7 @@ from auth_core.session_login.oidc_client import (
     refresh_tokens,
     revoke_token,
 )
-from auth_core.session_login.reference import new_reference
+from auth_core.session_login.reference import NO_ROLE_TAG, new_reference
 from auth_core.session_login.sessions import InMemorySessionStore, Session, SessionStore
 from auth_core.session_login.settings import ConfigError, Settings
 
@@ -54,6 +54,7 @@ __all__ = [
     "clear_session_cookie",
     "init_session_login",
     "install_session_login",
+    "NO_ROLE_TAG",
     "new_reference",
     "optional_auth_context",
     "optional_session",

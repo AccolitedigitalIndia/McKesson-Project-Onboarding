@@ -57,15 +57,18 @@ import {
 import { STAFF_LINKS } from "./lib/config";
 import { setSessionExpiredHandler } from "./lib/queryClient";
 import { useAdminSettings } from "./lib/staffApi";
+import { CaseDetailsPage } from "./features/case/CaseDetailsPage";
+import { parseCaseSearch } from "./features/case/search";
 import { MyQueuePage, NoQueuePage } from "./features/queue/MyQueuePage";
 import { landingFor, queueRolesOf, roleFromSlug } from "./features/queue/landing";
 import { QUEUE_ROLES } from "./features/queue/roles";
 import { parseQueueSearch } from "./features/queue/search";
-import { CASE_PLACEHOLDER, START_ONBOARDING_PLACEHOLDER } from "./content/queueCopy";
+import { START_ONBOARDING_PLACEHOLDER } from "./content/queueCopy";
 
-// Reachable without a session. A staff member with no role gets no session (the
-// BFF refuses the sign-in and sends the browser to /role-pending), so that
-// screen is static: no access call, no session needed.
+// Reachable without a session, so the screens that never need one stay static: no access call.
+// A sign-in with no role never reaches /role-pending: it gets no session and is refused at the
+// failure screen with a reference. /role-pending is for someone already signed in whose role was
+// taken away (the access call answers `role_pending`).
 const PUBLIC_PATHS = ["/login", "/login/ba", "/auth/callback", "/role-pending"];
 
 // Where each access status belongs.
@@ -141,8 +144,8 @@ function RoleResolutionScreen() {
   return <WorkspaceLoading title={ROLE_RESOLUTION.title} body={ROLE_RESOLUTION.body} />;
 }
 
-// Case details and the page that starts a customer's onboarding are not built yet: rows,
-// notifications and "Start Onboarding" link here so the routes exist.
+// The page that starts a customer's onboarding is not built yet: "Start Onboarding" links here
+// so the route exists.
 function ComingSoonPage({ copy }: { copy: { title: string; body: string; back: string } }) {
   return (
     <AppPage>
@@ -161,10 +164,6 @@ function ComingSoonPage({ copy }: { copy: { title: string; body: string; back: s
       </PageGutter>
     </AppPage>
   );
-}
-
-function CasePlaceholderPage() {
-  return <ComingSoonPage copy={CASE_PLACEHOLDER} />;
 }
 
 function StartOnboardingPlaceholderPage() {
@@ -403,15 +402,23 @@ export const routeTree = rootRoute.addChildren([
     pendingComponent: RoleResolutionScreen,
     component: MyQueuePage,
   }),
+  // Case Details: one case, opened in one of the person's roles (?role=, as in the dashboard's
+  // address). A role the person does not hold is "access denied" (1.8); the server checks the
+  // same thing, and that the role may see the case, on the case call. The open section (?tab=)
+  // lives in the URL too.
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/internal/cases/$caseId",
-    async beforeLoad() {
+    validateSearch: parseCaseSearch,
+    async beforeLoad({ search }) {
       const access = await accessOrSignIn();
       if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
+      if (search.role && !roleFromSlug(search.role, queueRolesOf(access)))
+        throw redirect({ to: "/access-denied" });
+      return { access };
     },
     pendingComponent: RoleResolutionScreen,
-    component: CasePlaceholderPage,
+    component: CaseDetailsPage,
   }),
   // Where "Start Onboarding" on the dashboard leads: start the customer's onboarding.
   createRoute({

@@ -64,9 +64,9 @@ exception.
    - A startup warning, `password_login_enabled`, makes it visible in the logs.
 6. **D6: every refusal looks the same.** Unknown email, wrong password, wrong user type, no
    credential, locked, disabled, no tenant: one `401` with a support reference; the reason is only in
-   the log. Unknown accounts cost the same hash verification. The one exception is staff with no
-   role yet, who get `403 role_pending` after a correct password, as the Okta flow sends them to the
-   "role being set up" page.
+   the log. Unknown accounts cost the same hash verification. There is no exception: staff with no
+   role yet get the same `401` and reference as any other refusal, as the Okta flow now refuses them
+   at the failure screen (a plain refusal with a reference, no "role being set up" page).
 7. **D7: the page.** The web apps get one new page, `/login/ba`, that nobody links to: people type
    the address. It posts to the route above. The only existing screen that changed is the staff admin
    page (D8), which gains the import section.
@@ -96,8 +96,7 @@ exception.
 - **Accepted risks (dev and QA only).** The password door works for every staff user who has a
   credential, a `portal.admin` holding `roles.manage` included; until a person chooses a password,
   the two answers are the only protection of that account, and they are only as
-  secret as the person keeps them. The staff `403 role_pending` after a correct password tells a
-  caller that the password was right; accepted, as the Okta flow shows the same page. The staff admin page
+  secret as the person keeps them. The staff admin page
   shows the "Import users" section in every build, production included (one build serves every environment);
   where the feature is off the server answers 404, so the section is a dead control there, not a door. No production
   or real customer data may be loaded into dev or QA. The request limit trusts exactly one proxy
