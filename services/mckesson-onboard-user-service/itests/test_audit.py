@@ -86,10 +86,10 @@ async def test_a_disable_and_an_enable_record_the_old_and_new_status(
 async def test_giving_and_taking_a_role_and_a_permission_are_recorded(
     client: httpx.AsyncClient, audit_db: AsyncEngine
 ) -> None:
-    from itests.test_roles_and_permissions import WHY, new_group, new_permission, new_staff
+    from itests.test_roles_and_permissions import WHY, new_permission, new_staff, new_usable_group
 
     staff = await new_staff(client, "audited-staff@mckesson.com")
-    group = await new_group(client)
+    group = await new_usable_group(client)  # a role must carry a permission to be given
     permission = await new_permission(client)
 
     given = (
@@ -121,7 +121,8 @@ async def test_giving_and_taking_a_role_and_a_permission_are_recorded(
                 await conn.execute(
                     text(
                         "SELECT old_values, new_values FROM audit.audit_log "
-                        "WHERE entity_type = 'role_permissions' AND entity_uid = :u"
+                        "WHERE entity_type = 'role_permissions' AND entity_uid = :u "
+                        "ORDER BY occurred_at, uid"
                     ),
                     {"u": str(group["uid"])},
                 )
@@ -133,9 +134,12 @@ async def test_giving_and_taking_a_role_and_a_permission_are_recorded(
     assert created["action"] == "create" and created["old_values"] is None
     assert created["new_values"]["is_active"] is True
     assert (revoked["old_values"]["is_active"], revoked["new_values"]["is_active"]) == (True, False)
-    (added,) = mapping
-    assert added["old_values"]["permission_uids"] == []
-    assert added["new_values"]["permission_uids"] == [permission["uid"]]
+    first, added = mapping  # the permission the usable role started with, then the one added here
+    assert first["old_values"]["permission_uids"] == []
+    assert added["old_values"]["permission_uids"] == first["new_values"]["permission_uids"]
+    assert sorted(added["new_values"]["permission_uids"]) == sorted(
+        [*first["new_values"]["permission_uids"], permission["uid"]]
+    )
 
 
 async def history(

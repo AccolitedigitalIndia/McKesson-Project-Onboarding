@@ -158,6 +158,7 @@ async def test_group_name_is_unique_and_patch_rejects_nulls(client: httpx.AsyncC
             f"/auth-groups/{first['uid']}",
             json={
                 **WHY,
+                **WHY,
             },
         )
     ).status_code == 422
@@ -300,9 +301,9 @@ async def test_a_role_whose_only_permission_is_inactive_cannot_be_assigned(
         await new_permission(client),
     )
     await client.post(
-        f"/auth-groups/{group['uid']}/permissions", json={"permission_uid": perm["uid"]}
+        f"/auth-groups/{group['uid']}/permissions", json={**WHY, "permission_uid": perm["uid"]}
     )
-    await client.patch(f"/auth-permissions/{perm['uid']}", json={"is_active": False})
+    await client.patch(f"/auth-permissions/{perm['uid']}", json={**WHY, "is_active": False})
 
     refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
 
@@ -316,7 +317,9 @@ async def test_a_deactivated_role_cannot_be_assigned_even_with_an_active_permiss
     however many active permissions it is mapped to: giving it to staff is refused the same way,
     and nothing is saved."""
     staff, group = await new_staff(client), await new_usable_group(client)
-    deactivated = await client.patch(f"/auth-groups/{group['uid']}", json={"is_active": False})
+    deactivated = await client.patch(
+        f"/auth-groups/{group['uid']}", json={**WHY, "is_active": False}
+    )
     assert deactivated.status_code == 200 and deactivated.json()["is_active"] is False
 
     refused = await client.post("/user-groups", json={"user_uid": staff, "group_uid": group["uid"]})
@@ -335,7 +338,7 @@ async def test_a_revoked_assignment_is_not_switched_back_on_for_a_deactivated_ro
     given = await client.post("/user-groups", json=payload)
     assert given.status_code == 201, given.text
     assert (await client.delete(f"/user-groups/{given.json()['uid']}")).status_code == 204
-    await client.patch(f"/auth-groups/{group['uid']}", json={"is_active": False})
+    await client.patch(f"/auth-groups/{group['uid']}", json={**WHY, "is_active": False})
 
     refused = await client.post("/user-groups", json=payload)
 
@@ -352,14 +355,12 @@ async def test_a_revoked_assignment_is_not_switched_back_on_for_a_role_that_lost
     staff, group = await new_staff(client), await new_group(client)
     perm = await new_permission(client)
     url = f"/auth-groups/{group['uid']}/permissions"
-    await client.post(url, json={"permission_uid": perm["uid"]})
+    await client.post(url, json={**WHY, "permission_uid": perm["uid"]})
     payload = {"user_uid": staff, "group_uid": group["uid"]}
     given = await client.post("/user-groups", json=payload)
     assert given.status_code == 201, given.text
     assert (await client.delete(f"/user-groups/{given.json()['uid']}")).status_code == 204
-    assert (
-        await client.delete(f"{url}/{perm['uid']}")
-    ).status_code == 204  # the role holds nothing
+    assert (await drop(client, f"{url}/{perm['uid']}")).status_code == 204  # the role holds nothing
 
     refused = await client.post("/user-groups", json=payload)
 
@@ -379,7 +380,7 @@ async def test_the_same_role_is_assigned_once_it_carries_a_permission(
     assert (await client.post("/user-groups", json=payload)).status_code == 422
 
     await client.post(
-        f"/auth-groups/{group['uid']}/permissions", json={"permission_uid": perm["uid"]}
+        f"/auth-groups/{group['uid']}/permissions", json={**WHY, "permission_uid": perm["uid"]}
     )
 
     assert (await client.post("/user-groups", json=payload)).status_code == 201

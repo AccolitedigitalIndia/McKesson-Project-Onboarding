@@ -21,6 +21,7 @@ from app.db import build_engine, build_session_factory
 from app.errors import RoleHasNoPermissionsError
 from app.repository import UserRepository
 from itests.test_roles_and_permissions import (
+    WHY,
     new_group,
     new_permission,
     new_staff,
@@ -102,7 +103,8 @@ async def test_an_assignment_waits_for_a_removal_of_the_roles_last_permission(
     staff = uuid.UUID(await new_staff(client))
     group, permission = await new_group(client), await new_permission(client)
     mapped = await client.post(
-        f"/auth-groups/{group['uid']}/permissions", json={"permission_uid": permission["uid"]}
+        f"/auth-groups/{group['uid']}/permissions",
+        json={**WHY, "permission_uid": permission["uid"]},
     )
     assert mapped.status_code == 201, mapped.text
     group_uid, permission_uid = uuid.UUID(str(group["uid"])), uuid.UUID(str(permission["uid"]))
@@ -179,7 +181,7 @@ async def test_an_assignment_and_an_edit_of_the_role_never_deadlock(
             group, permission = await new_group(client), await new_permission(client)
             mapped = await client.post(
                 f"/auth-groups/{group['uid']}/permissions",
-                json={"permission_uid": permission["uid"]},
+                json={**WHY, "permission_uid": permission["uid"]},
             )
             assert mapped.status_code == 201, mapped.text
             group_uid = uuid.UUID(str(group["uid"]))
@@ -216,7 +218,8 @@ async def test_an_edit_that_changes_the_role_then_its_mapping_does_not_deadlock_
     staff = uuid.UUID(await new_staff(client))
     group, permission = await new_group(client), await new_permission(client)
     mapped = await client.post(
-        f"/auth-groups/{group['uid']}/permissions", json={"permission_uid": permission["uid"]}
+        f"/auth-groups/{group['uid']}/permissions",
+        json={**WHY, "permission_uid": permission["uid"]},
     )
     assert mapped.status_code == 201, mapped.text
     group_uid = uuid.UUID(str(group["uid"]))
