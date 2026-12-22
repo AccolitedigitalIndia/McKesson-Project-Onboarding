@@ -2,7 +2,7 @@
 
 Hand-written from `services/mckesson-onboard-workflow-runner/src/app/visibility.py` (its module docstring is the rule) and
 `mckesson_db.access` / `mckesson_db.departments` / `mckesson_db.permission_matrix`. **When `visibility.py` changes, change this file in
-the same PR** (the `review_sree` skill checks that). Read by the skill for checks E and F. Not generated: if this file and the code
+the same PR** (the `sree_reviews` skill checks that). Read by the skill for checks E and F. Not generated: if this file and the code
 disagree, the code is right and this file is a finding.
 
 ## Order of the rules

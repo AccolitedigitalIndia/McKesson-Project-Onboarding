@@ -1,7 +1,7 @@
 # Lessons learned: things that broke before, as a review checklist
 
 Hand-written. Each item is something that actually failed in this repo (the PR or deploy it came from is named). A reviewer
-(the `review_sree` skill, checks A, C, G, I, J) checks every change against the matching items. Add an item when something
+(the `sree_reviews` skill, checks A, C, G, I, J) checks every change against the matching items. Add an item when something
 breaks that a review could have caught; keep each to what to look for.
 
 ## Code and framework traps

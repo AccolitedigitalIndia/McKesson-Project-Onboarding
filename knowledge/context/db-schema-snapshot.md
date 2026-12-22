@@ -1,8 +1,8 @@
 # Database schema snapshot (dev)
 
 Generated on 2026-12-22 from the dev database at Alembic revision `JOBS_0001` (queries in
-`.claude/skills/review_sree/queries/`). Schema only: no row data. A `?` after a type means nullable. The branch under review may be
-ahead of this revision: check its migrations. Read by the `review_sree` skill (checks C, E, F).
+`.claude/skills/sree_reviews/queries/`). Schema only: no row data. A `?` after a type means nullable. The branch under review may be
+ahead of this revision: check its migrations. Read by the `sree_reviews` skill (checks C, E, F).
 
 ## Schema `audit` (1 tables)
 

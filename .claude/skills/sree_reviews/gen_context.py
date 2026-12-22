@@ -1,4 +1,4 @@
-"""Builds the three context documents the review_sree skill reads (all under knowledge/context/):
+"""Builds the three context documents the sree_reviews skill reads (all under knowledge/context/):
 
   api-contract-map.md   routes of every backend with their declared authorization, who calls which service,
                         and which UI files use which API path (from the code: no database needed)
@@ -11,9 +11,9 @@
   known-gaps.md         TODO / FIXME / "pending" / "not yet built" markers in the code (from the code)
 
 Usage (repo root):
-    python .claude/skills/review_sree/gen_context.py code                       # api-contract-map, ui-access-map, env-parity, known-gaps
-    python .claude/skills/review_sree/gen_context.py check                      # same, fails if a committed file is stale (CI)
-    python .claude/skills/review_sree/gen_context.py db  <dir with the exports>  # the other two
+    python .claude/skills/sree_reviews/gen_context.py code                       # api-contract-map, ui-access-map, env-parity, known-gaps
+    python .claude/skills/sree_reviews/gen_context.py check                      # same, fails if a committed file is stale (CI)
+    python .claude/skills/sree_reviews/gen_context.py db  <dir with the exports>  # the other two
 
 The database exports are the pipe-separated output of the queries in queries/ (see queries/README.md). They hold schema,
 role and permission names, tenant codes of the internal tenants and counts: no user, email or customer data.
@@ -188,8 +188,8 @@ def write_api_map() -> None:
     lines = [
         "# API contract and caller map",
         "",
-        "Generated from the code by `.claude/skills/review_sree/gen_context.py code`, and checked for drift in CI. Do not edit by hand:",
-        "regenerate. Read by the `review_sree` skill (checks D, E, F). Router prefixes come from `APIRouter(prefix=)` in the",
+        "Generated from the code by `.claude/skills/sree_reviews/gen_context.py code`, and checked for drift in CI. Do not edit by hand:",
+        "regenerate. Read by the `sree_reviews` skill (checks D, E, F). Router prefixes come from `APIRouter(prefix=)` in the",
         "same file; a prefix added by `include_router(..., prefix=)` is not included. `dep:` is a permission or scope taken",
         "through a FastAPI dependency instead of a decorator (the runner). A route with no entry is either declared in the service's `authz_wiring.py`/`main.py` (the two BFFs) or a gap to check.",
         "",
@@ -248,8 +248,8 @@ def write_db_docs(folder: Path) -> None:
         "# Database schema snapshot (dev)",
         "",
         f"Generated on {date.today()} from the dev database at Alembic revision `{version}` (queries in",
-        "`.claude/skills/review_sree/queries/`). Schema only: no row data. A `?` after a type means nullable. The branch under review may be",
-        "ahead of this revision: check its migrations. Read by the `review_sree` skill (checks C, E, F).",
+        "`.claude/skills/sree_reviews/queries/`). Schema only: no row data. A `?` after a type means nullable. The branch under review may be",
+        "ahead of this revision: check its migrations. Read by the `sree_reviews` skill (checks C, E, F).",
         "",
     ]
     by_schema: dict[str, list[list[str]]] = defaultdict(list)
@@ -297,9 +297,9 @@ def write_db_docs(folder: Path) -> None:
         "# Access matrix (dev)",
         "",
         f"Generated on {date.today()} from the dev database at revision `{version}` and from the code",
-        "(`.claude/skills/review_sree/gen_context.py db`). Role and permission names, counts and the internal tenants only: no user data.",
+        "(`.claude/skills/sree_reviews/gen_context.py db`). Role and permission names, counts and the internal tenants only: no user data.",
         "The proposed matrix in code is `mckesson_db.permission_matrix`; migrations decide what each environment holds, so",
-        "check the branch's migrations against this table. Read by the `review_sree` skill (checks E and F).",
+        "check the branch's migrations against this table. Read by the `sree_reviews` skill (checks E and F).",
         "",
         "Rules that sit outside this table: a role that holds no permission gets no session; a staff member's roles are the",
         "union over their internal tenants; being in the McKesson tenant is visibility only; who sees which case or task is",
@@ -460,8 +460,8 @@ def write_ui_map() -> None:
     lines = [
         "# UI access map",
         "",
-        "Generated from the code by `.claude/skills/review_sree/gen_context.py code`, and checked for drift in CI. Do not edit by hand.",
-        "Read by the `review_sree` skill (checks D, E, F, L).",
+        "Generated from the code by `.claude/skills/sree_reviews/gen_context.py code`, and checked for drift in CI. Do not edit by hand.",
+        "Read by the `sree_reviews` skill (checks D, E, F, L).",
         "",
         "What the browser guards (a route guard decides only what to show: the backend enforces every call) next to the API paths",
         "the page's code reaches (relative imports, three levels deep, `API_PATHS.*` and literal `/api/` or `/wfr/` paths) and the",
@@ -538,8 +538,8 @@ def write_env_parity() -> None:
     lines = [
         "# Environment parity: dev against QA (Helm values)",
         "",
-        "Generated from `infra/devops/values/values*-dev.yaml` and `values*-qa.yaml` by `.claude/skills/review_sree/gen_context.py code`,",
-        "checked for drift in CI. Do not edit by hand. Read by the `review_sree` skill (check J). Names only, never values.",
+        "Generated from `infra/devops/values/values*-dev.yaml` and `values*-qa.yaml` by `.claude/skills/sree_reviews/gen_context.py code`,",
+        "checked for drift in CI. Do not edit by hand. Read by the `sree_reviews` skill (check J). Names only, never values.",
         "A key set in one environment and not the other is listed: it may be intended (a dev-only switch) or a forgotten value.",
         "Keys that a service's chart default supplies are not in the values files and so not listed here.",
         "",
@@ -585,7 +585,7 @@ def write_known_gaps() -> None:
     lines = [
         "# Known gaps (markers in the code)",
         "",
-        "Generated by `.claude/skills/review_sree/gen_context.py code`; not checked in CI (it changes with every comment). Lines with",
+        "Generated by `.claude/skills/sree_reviews/gen_context.py code`; not checked in CI (it changes with every comment). Lines with",
         'TODO / FIXME / XXX / HACK, "pending product / sign-off / confirmation", "not yet built / implemented" or "placeholder"',
         "(HTML `placeholder=` attributes left out). A reviewer should not flag these as new problems unless the change relies on them.",
         "",
@@ -620,7 +620,7 @@ def check() -> None:
     if result.stdout.strip():
         print(result.stdout)
         sys.exit(
-            "These context documents are stale. Run `python .claude/skills/review_sree/gen_context.py code` and commit them."
+            "These context documents are stale. Run `python .claude/skills/sree_reviews/gen_context.py code` and commit them."
         )
     print("context documents are up to date")
 

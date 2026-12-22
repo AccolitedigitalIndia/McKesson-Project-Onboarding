@@ -1,9 +1,9 @@
 # Access matrix (dev)
 
 Generated on 2026-12-22 from the dev database at revision `JOBS_0001` and from the code
-(`.claude/skills/review_sree/gen_context.py db`). Role and permission names, counts and the internal tenants only: no user data.
+(`.claude/skills/sree_reviews/gen_context.py db`). Role and permission names, counts and the internal tenants only: no user data.
 The proposed matrix in code is `mckesson_db.permission_matrix`; migrations decide what each environment holds, so
-check the branch's migrations against this table. Read by the `review_sree` skill (checks E and F).
+check the branch's migrations against this table. Read by the `sree_reviews` skill (checks E and F).
 
 Rules that sit outside this table: a role that holds no permission gets no session; a staff member's roles are the
 union over their internal tenants; being in the McKesson tenant is visibility only; who sees which case or task is

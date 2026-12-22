@@ -40,7 +40,7 @@
 ## How to verify
 <!-- What you ran and saw (tests, a request, a screenshot or recording for a UI change). Do not tick a box you did not run. -->
 - [ ] `pnpm verify` or the relevant package gates (`pnpm lint:python`, `pnpm test`, `pnpm test:int`, `pnpm db:test`)
-- [ ] Context documents regenerated if routes, UI routes or Helm values changed (`python .claude/skills/review_sree/gen_context.py code`)
+- [ ] Context documents regenerated if routes, UI routes or Helm values changed (`python .claude/skills/sree_reviews/gen_context.py code`)
 - Manual check:
 
 ## Reviewer notes
