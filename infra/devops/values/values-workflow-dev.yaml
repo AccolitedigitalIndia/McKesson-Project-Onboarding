@@ -62,7 +62,6 @@ services:
       # The console APIs (allowed in local, dev and qa only; the worker refuses them elsewhere). They replace WORKER_TEST_UI:
       # redeploy with the new name, the worker stops at start-up while WORKER_TEST_UI=true is still set. Reached through the
       # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
-      WORKER_TEST_UI: "true"
       WORKER_CONSOLE_API: "true"
       # The services the runner calls over the cluster network (plain http, by Service name). The runner refuses to
       # start without these values, so the secrets below must exist in the vault BEFORE this is deployed:
