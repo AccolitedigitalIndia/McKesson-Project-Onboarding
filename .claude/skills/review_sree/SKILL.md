@@ -341,7 +341,8 @@ branch, or with `--no-post`, stop after step 6. With no Critical or High finding
    `gh api -X POST repos/<owner>/<repo>/pulls/<n>/reviews --input <payload.json>`:
    `{"commit_id": "<sha>", "event": "REQUEST_CHANGES", "body": "<summary>", "comments": [{"path","line","side":"RIGHT","body"}...]}`.
    - `event` is `REQUEST_CHANGES` whenever the review carries at least one finding (a line comment or an unanchored item in
-     the body). With none, see 7.5.
+     the body) **or the PR has merge conflicts** (7.6). With neither, see 7.5. When the PR conflicts, add one sentence to the
+     review body: `This PR has merge conflicts with <base>; please resolve them.`
    - GitHub refuses `REQUEST_CHANGES` on the user's own PR (422, "can not request changes on your own pull request"). Then
      resubmit once as `COMMENT` and say so in the report.
    - Comment body: `**[Critical|High] <area>: <claim>**`, a blank line, the detail, a blank line, `**Fix:** <fix>`. Plain text
@@ -353,9 +354,27 @@ branch, or with `--no-post`, stop after step 6. With no Critical or High finding
    if the post failed; do not retry blindly and never post a second review for the same run.
 5. **No Critical or High finding survived step 6: approve.** Submit `{"commit_id": "<sha>", "event": "APPROVE", "body":
    "Reviewed in 4 independent rounds: no Critical or High findings."}` (same endpoint, same `commit_id` check as 7.1). Do not
-   approve a draft PR, a closed one, or the user's own PR (GitHub refuses it with a 422): say so and stop. An approval is a
+   approve a draft PR, a closed one, or the user's own PR (GitHub refuses it with a 422): say so and stop.
+   **Conflicts and checks decide whether the PR may be approved.** Read the merge state in step 7.1 and again immediately
+   before approving: `gh pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup` (an `UNKNOWN` merge state is read
+   again once after a few seconds).
+   - **Merge conflict** (`mergeable` is `CONFLICTING` or `mergeStateStatus` is `DIRTY`): never approve. Submit a
+     **Request changes** review (see 7.6) that asks the author to resolve the conflicts, whether or not there are findings.
+   - **Checks not passed** (any entry of `statusCheckRollup` with a conclusion `FAILURE`, `ERROR`, `CANCELLED`, `TIMED_OUT`,
+     `ACTION_REQUIRED` or `STARTUP_FAILURE`, or a state `FAILURE`/`ERROR`; or any check still `IN_PROGRESS`/`QUEUED`/`PENDING`;
+     or no checks at all where the repo requires them): never approve. Submit **no** approval and no review of its own; say
+     which checks failed or are pending, and that the review can be run again once they pass. (Findings-bearing reviews are
+     posted regardless.) A skipped or neutral check does not block.
+   An approval is a
    merge-gating statement, so approve only when all four rounds finished and returned valid answers; if a round failed or
    timed out, re-run that round once and, if it fails again, do not approve and say why.
+
+6. **Request changes because of conflicts.** When the PR conflicts with its base (7.5), the review is `REQUEST_CHANGES` even
+   with no finding: `{"commit_id": "<sha>", "event": "REQUEST_CHANGES", "body": "This PR has merge conflicts with <base>.
+   Please resolve them (merge or rebase <base> into the branch) and push; the review will be run again after that."}`, with
+   the review body of 7.2 (and the line comments) added when there are findings. No line comment is needed for the conflict.
+   This is posted once per run like any review, and it is the **only** thing posted when there are no findings. In
+   `sree_review_all` such a PR is `updated` only after the author pushes, so the conflict request is not repeated on the same commit.
 
 ## 8. Record the notes (after every review, posted or not)
 
