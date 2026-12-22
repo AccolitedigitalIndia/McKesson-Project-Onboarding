@@ -76,7 +76,7 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 - Tests follow `docs/testing-standard.md` in every project, and `pnpm check:test-layout` checks it on every PR: unit tests in `<project>/tests/` (no database, no network, no running service), integration tests in `<project>/itests/`, shared helpers in an importable `<project>/testing/` package, fixtures in the project-root `conftest.py`, scripts `test` and `test:int`. No `unit`/`integration` subfolders of `tests/`, no `int-test(s)` folder, no `__tests__` folder. A test that opens a database goes in `itests/`; a new project gets this layout from the start
 - Python targets 3.11+, uses ruff for linting and formatting
 - API path constants defined in `@mckesson/api-types` `api.ts`
-- A new route that changes a value or a status carries `@audited(...)` (`audit_core`, ADR-0012): it records what changed, who changed it and when in the append-only `audit.audit_log`. Add it in the same change as the route (ADR-0012 section 4 lists the routes that have it; the others are not yet audited)
+- A new route that changes a value or a status carries `@audited(...)` (`audit_core`, ADR-0012): it records what changed, who changed it and when in the append-only `audit.audit_log`. Add it in the same change as the route (ADR-0012 section 4 lists the routes that have it; the others are not yet audited). The decorator only marks the route: it never blocks or fails a request (a problem with the audit is logged as `audit_record_failed` and the route answers as if it were not decorated). A change to a role or a permission also takes a required `reason` in its body, kept with the record
 
 ## Logging (ADR-0005) — apply to every new feature, route, service or integration
 

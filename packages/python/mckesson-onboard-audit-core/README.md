@@ -49,8 +49,11 @@ async def update_user(uid: UUID, body: UserUpdate, service: Service, actor: Acto
   the route answers as if it were not decorated and `audit_record_failed` is logged at ERROR (with
   the `stage`; error type only, never the values). The change IS made, so a retry is usually refused
   as a repeat (409) and does not write the missing row: the log line is the only trace.
-* A handler may take `request: Request` itself: the decorator reuses that parameter instead of adding
-  a second one (FastAPI injects one `Request` per route).
+* A handler may take `request: Request` itself (the workflow runner's `approve_task` does).
+  FastAPI injects one `Request` per route, and the decorator needs the request too, so it leaves the
+  handler's own `Request` parameters out of the route signature and passes the real request to them
+  when it calls the handler. Without that, the decorator's parameter replaced the handler's and the
+  call failed with `missing 1 required positional argument: 'request'` (a 500).
 * A handler must be defined at module level (the decorator resolves its annotations with
   `typing.get_type_hints`, which cannot see names local to a function).
 * The host app needs the authorization interceptor (`request.state.caller`); call

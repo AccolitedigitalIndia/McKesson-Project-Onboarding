@@ -67,9 +67,10 @@
    that log line is the only trace: alert on it. (An earlier version answered 503 `audit_unavailable`;
    it was dropped because an audit fault must not stop staff from working.) The one refusal left is
    an `override` without a reason or a person (422, before the handler runs): the reason is part of
-   what an override is. A handler may take `request: Request` itself: the decorator reuses that
-   parameter (FastAPI injects one `Request` per route; a second one added by the decorator won and
-   the handler failed with a missing argument).
+   what an override is. A handler may take `request: Request` itself: FastAPI injects one `Request`
+   per route, so the decorator leaves the handler's own out of the route signature and passes the real
+   request to it when it calls the handler (before this, the decorator's parameter replaced the
+   handler's and the call failed with a missing argument: a 500 on task approve).
 
 ## 3. Consequences
 
