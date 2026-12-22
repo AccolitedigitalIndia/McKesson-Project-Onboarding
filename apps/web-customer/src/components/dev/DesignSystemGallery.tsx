@@ -29,6 +29,9 @@ import {
   EmptyState,
   ExpandLessIcon,
   ExpandMoreIcon,
+  MoreHorizIcon,
+  NumberBadge,
+  SimpleDropdown,
   FilterChip,
   GridViewIcon,
   HeroBanner,
@@ -38,7 +41,9 @@ import {
   HeroStatusRow,
   HeroMetric,
   HeroPanel,
+  CallIcon,
   IconButton,
+  MailIcon,
   ListIcon,
   PauseIcon,
   Pill,
@@ -49,6 +54,13 @@ import {
   SearchIcon,
   SegmentedControl,
   ShippingIcon,
+  SideNavAccordion,
+  DataTableGlyph,
+  DraftGlyph,
+  EventNoteGlyph,
+  HomeStorageGlyph,
+  ListAltGlyph,
+  SideNavPerson,
   Skeleton,
   Tabs,
   Tag,
@@ -78,6 +90,7 @@ import {
   StatusMessage,
   TextAnchor,
   TextButton,
+  TextArea,
   TextField,
   TextLink,
   VerifiedIcon,
@@ -100,6 +113,42 @@ import {
   SummaryPanel,
   SummaryText,
   ToneText,
+  Carousel,
+  DetailList,
+  DetailRow,
+  FieldError,
+  GlanceTile,
+  MilestoneColumn,
+  Milestones,
+  PageSection,
+  PageSections,
+  Panel,
+  PanelCard,
+  PanelHeading,
+  PanelText,
+  ProgressCard,
+  ProgressCircle,
+  StatusDot,
+  StepList,
+  TileDivider,
+  TileEntries,
+  TileEntry,
+  TileFact,
+  TileContact,
+  TileContacts,
+  TileFooter,
+  TilePerson,
+  TileRecordLink,
+  TileState,
+  TileRow,
+  TileRows,
+  TileText,
+  DetailLayout,
+  OpenInNewIcon,
+  SideNav,
+  SideNavAnchor,
+  SideNavSection,
+  SideNavTitle,
 } from "@mckesson/ui";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { PasswordRules } from "../signin/PasswordRules";
@@ -122,6 +171,7 @@ const SECTIONS = [
   ["legal-page", "Legal page"],
   ["status-page", "Status page"],
   ["work-queue", "Work queue"],
+  ["detail-page", "Detail page"],
 ] as const;
 
 const FAMILIES = [
@@ -596,6 +646,16 @@ function Fields() {
             errorText="That password isn't right"
           />
         </Example>
+        <Example label="Text area (not in the DS file yet)">
+          <TextArea
+            id="ds-text-area"
+            label="Handoff note"
+            helperText="Required and permanent. It can't be edited after you submit."
+          />
+        </Example>
+        <Example label="Text area, error">
+          <TextArea id="ds-text-area-error" label="Reason" errorText="Required" />
+        </Example>
         <Example label="Password with live rules (RequirementList)">
           <PasswordWithRules />
         </Example>
@@ -740,7 +800,37 @@ function Alerts() {
         <Alert type="success" title="Success">
           {LOREM}
         </Alert>
+        <Alert type="paused" title="Paused">
+          On hold: nothing to do until someone else acts.
+        </Alert>
+        <Alert
+          type="error"
+          live={false}
+          title="Action item · actions at the end"
+          actions={
+            <Button variant="tertiary" compact>
+              Review
+            </Button>
+          }
+          actionsAlign="end"
+        >
+          An alert that is part of the page (live=false) is not announced. With actions, or
+          size=&quot;l&quot;, it is the large size.
+        </Alert>
+        <FieldError>FieldError: the error under a radio group or a list.</FieldError>
         <Alert>Without a title: too many attempts. Try again in 15 minutes.</Alert>
+        <Alert
+          type="info"
+          title="Advisory · system suggestion"
+          actions={
+            <>
+              <Button variant="tertiary">Nudge</Button>
+              <TextButton>Mark as resolved</TextButton>
+            </>
+          }
+        >
+          With actions (Button=True): customer has not logged in for 6 days after two reminders.
+        </Alert>
       </div>
     </Section>
   );
@@ -904,6 +994,7 @@ function WorkQueue() {
   const [view, setView] = useState("list");
   const [open, setOpen] = useState<Set<string>>(new Set(["2"]));
   const [drawer, setDrawer] = useState(false);
+  const [wideDrawer, setWideDrawer] = useState(false);
   const [owner, setOwner] = useState("");
   const [milestones, setMilestones] = useState<string[]>(["not_started"]);
   const [sectionOpen, setSectionOpen] = useState(true);
@@ -998,9 +1089,35 @@ function WorkQueue() {
           />
         </HeroPanel>
       </Example>
-      <Example label="StatusBadge (with and without a count) · PriorityBadge · CountTag">
+      <Example label="Side nav accordion (Owners & contacts, with a footer link; Functions, closed) · SideNavPerson · 40px Initials">
+        <div className="bg-(--side-nav-bg) w-(--side-nav-width) flex flex-col gap-5 px-6 py-6">
+          <SideNavAccordion
+            title="Owners & contacts"
+            footer={<TextButton chevron="right">View all contacts</TextButton>}
+          >
+            <SideNavPerson label="Owner" name="Tiffany Ritz" strong after={<Tag>You</Tag>} />
+            <SideNavPerson label="Sales rep" name="Rachel Kim" />
+            <SideNavPerson label="Primary contact" name="Dana Lee" />
+          </SideNavAccordion>
+          <SideNavAccordion title="Functions" defaultOpen={false}>
+            <SideNavAnchor href="#detail-page" meta="In review" tone="blue">
+              Credit & Underwriting
+            </SideNavAnchor>
+          </SideNavAccordion>
+        </div>
+      </Example>
+      <Example label="StatusBadge (with and without a count, data states) · NumberBadge · PriorityBadge · CountTag">
         <div className="flex flex-wrap items-center gap-3">
           <StatusBadge tone="on_track">On Track</StatusBadge>
+          <StatusBadge tone="on_track" count={6} wide>
+            On Track
+          </StatusBadge>
+          <StatusBadge tone="needs_review">Needs Review</StatusBadge>
+          <StatusBadge tone="validated">Validated</StatusBadge>
+          <StatusBadge tone="captured">Captured</StatusBadge>
+          <StatusBadge tone="externally_sourced">Externally Sourced</StatusBadge>
+          <NumberBadge>6</NumberBadge>
+          <NumberBadge variant="blue">6</NumberBadge>
           <StatusBadge tone="at_risk">At Risk</StatusBadge>
           <StatusBadge tone="overdue">Overdue</StatusBadge>
           <StatusBadge tone="info">Unassigned</StatusBadge>
@@ -1017,7 +1134,7 @@ function WorkQueue() {
             $90K
           </PriorityBadge>
           <CountTag>8</CountTag>
-          <CountTag active>1</CountTag>
+          <CountTag urgent>1</CountTag>
         </div>
       </Example>
       <Example label="Pill: blue, amber, red, teal, gray · Tag · Toggletip">
@@ -1065,7 +1182,17 @@ function WorkQueue() {
             <Button variant="secondary" icon={FilterGlyph} onClick={() => setDrawer(true)}>
               Filter By (1)
             </Button>
+            <Button variant="secondary" onClick={() => setWideDrawer(true)}>
+              Wide drawer
+            </Button>
             <SearchField label="Search by customer" placeholder="Search" />
+            <SearchField
+              label="Search by customer"
+              placeholder="Search"
+              value="Patel"
+              onChange={() => {}}
+              onClear={() => {}}
+            />
             <SegmentedControl
               label="View as"
               value={view}
@@ -1078,6 +1205,8 @@ function WorkQueue() {
             <FilterChip onRemove={() => {}}>Status: At Risk</FilterChip>
             <IconButton icon={ArrowForwardGlyph} label="Open" />
             <IconButton icon={ExpandMoreIcon} label="Expand" shape="square" />
+            <IconButton icon={MoreHorizIcon} label="More actions" shape="more" />
+            <SimpleDropdown>Go-Live</SimpleDropdown>
           </div>
         </div>
       </Example>
@@ -1224,7 +1353,7 @@ function WorkQueue() {
                 label: "Blocker",
                 value: (
                   <CellText tone="muted">
-                    Awaiting credit decision <CountTag active>+1</CountTag>
+                    Awaiting credit decision <CountTag>+1</CountTag>
                   </CellText>
                 ),
               },
@@ -1300,6 +1429,274 @@ function WorkQueue() {
           </AccordionSection>
         </div>
       </Drawer>
+      <Drawer
+        open={wideDrawer}
+        size="wide"
+        onClose={() => setWideDrawer(false)}
+        title="Action items"
+      >
+        <p className="m-0 text-sm">The 607px sheet of the case details page.</p>
+      </Drawer>
+    </Section>
+  );
+}
+
+const GALLERY_STEPS = { done: "done", current: "Next", todo: "not started", blocked: "blocked" };
+const GALLERY_MILESTONES = [
+  { label: "Customer intake complete", state: "done" as const },
+  { label: "Credit documents received", state: "current" as const },
+  { label: "Ready for credit review", state: "todo" as const },
+  { label: "Credit decision complete", state: "blocked" as const, note: "Declined" },
+];
+
+function DetailPageBlocks() {
+  const [filter, setFilter] = useState("all");
+  return (
+    <Section
+      id="detail-page"
+      title="Detail page"
+      intro="A record's own page (Command Center Case Details): the panels and rows of its sections, and the overview blocks of its body (Figma UI - case details, 197:32698)."
+    >
+      <Example label="DetailLayout · SideNav · SideNavTitle · SideNavSection · SideNavAnchor with the rail glyphs (SideNavLink is the same item as a router link) · OpenInNewIcon">
+        <DetailLayout
+          nav={
+            <SideNav
+              label="Case sections"
+              header={<SideNavTitle title="Lakeshore Orthopedics" eyebrow="Case OB-10388" />}
+            >
+              <SideNavSection label="Case">
+                <SideNavAnchor href="#detail-page" icon={HomeStorageGlyph} active count={2}>
+                  Overview
+                </SideNavAnchor>
+                <SideNavAnchor href="#detail-page" icon={DataTableGlyph} count={1}>
+                  Data verification
+                </SideNavAnchor>
+                <SideNavAnchor href="#detail-page" icon={DraftGlyph}>
+                  Documents
+                </SideNavAnchor>
+                <SideNavAnchor href="#detail-page" icon={ListAltGlyph} count={3} urgent>
+                  Tasks
+                </SideNavAnchor>
+                <SideNavAnchor href="#detail-page" icon={EventNoteGlyph}>
+                  Activity
+                </SideNavAnchor>
+              </SideNavSection>
+              <SideNavSection label="Functions">
+                <SideNavAnchor href="#detail-page" meta="In review" tone="blue">
+                  Credit & Underwriting
+                </SideNavAnchor>
+                <SideNavAnchor href="#detail-page" meta="Not ready" tone="gray">
+                  GPO Enrollment
+                </SideNavAnchor>
+              </SideNavSection>
+            </SideNav>
+          }
+        >
+          <div className="p-6">
+            <TextAnchor
+              href="https://example.com"
+              newTab
+              className="inline-flex items-center gap-1"
+            >
+              OPP-10388
+              <OpenInNewIcon size={16} />
+            </TextAnchor>
+          </div>
+        </DetailLayout>
+      </Example>
+      <Example label="Panel · PanelCard · PanelHeading · PanelText · DetailList / DetailRow · StatusDot">
+        <Panel title="Review & release" count={2} description="A titled section on the tint.">
+          <PanelHeading>Issues to review</PanelHeading>
+          <PanelText>Supporting text under a sub-heading.</PanelText>
+          <PanelCard>
+            <PanelHeading size="sm">Configuration</PanelHeading>
+            <DetailList>
+              <DetailRow label="Target go-live" note="In 25 days">
+                Jan 1, 2027
+              </DetailRow>
+              <DetailRow label="Created">Nov 30, 2026</DetailRow>
+            </DetailList>
+            <div className="mt-3 flex items-center gap-3">
+              {(["blue", "amber", "red", "teal", "gray"] as const).map((tone) => (
+                <StatusDot key={tone} tone={tone} />
+              ))}
+            </div>
+          </PanelCard>
+        </Panel>
+      </Example>
+      <Example label="StepList (plain, and connected for milestones)">
+        <div className="grid gap-8 sm:grid-cols-2">
+          <StepList labels={GALLERY_STEPS} steps={GALLERY_MILESTONES} />
+          <StepList connected labels={GALLERY_STEPS} steps={GALLERY_MILESTONES} />
+        </div>
+      </Example>
+      <Example label="PageSections · PageSection · action items (SegmentedControl filter, Alert live=false)">
+        <PageSections>
+          <PageSection title="Action items" description="Here's what's happening right now.">
+            <SegmentedControl
+              label="Show action items"
+              options={["all", "critical", "success", "warning", "paused"].map((value) => ({
+                value,
+                label: value[0]!.toUpperCase() + value.slice(1),
+              }))}
+              value={filter}
+              onChange={setFilter}
+              className="w-full"
+            />
+            <Alert
+              type="error"
+              size="l"
+              live={false}
+              title="Federal tax ID & EIN failed validation"
+              actions={
+                <Button variant="tertiary" compact>
+                  Review
+                </Button>
+              }
+              actionsAlign="end"
+            >
+              The EIN on the W-9 does not match the application.
+            </Alert>
+            <Alert type="paused" size="l" live={false} title="Waiting on customer">
+              Customer side · 2 days
+            </Alert>
+          </PageSection>
+          <PageSection title="At a glance">
+            <Carousel
+              label="At a glance"
+              labels={{ previous: "Previous tiles", next: "Next tiles" }}
+            >
+              <GlanceTile
+                fit
+                title="Customer team"
+                footer={
+                  <TileFooter>
+                    <TextButton chevron="right">View full contact list</TextButton>
+                  </TileFooter>
+                }
+              >
+                <div className="flex flex-col gap-4">
+                  <TilePerson name="Dr. Amit Patel" title="Physician owner" />
+                  <TileDivider className="mt-1" />
+                  <TileState label="Active" detail="Signed in 2 days ago" />
+                  <TileDivider />
+                  <TileContacts>
+                    <TileContact
+                      href="tel:123-456-7890"
+                      icon={<CallIcon size={16} />}
+                      label="Call Dr. Amit Patel"
+                    >
+                      123-456-7890
+                    </TileContact>
+                    <TileContact
+                      href="mailto:drpatel@example.com"
+                      icon={<MailIcon size={16} />}
+                      label="Email Dr. Amit Patel"
+                    >
+                      drpatel@example.com
+                    </TileContact>
+                  </TileContacts>
+                </div>
+              </GlanceTile>
+              <GlanceTile title="Recent activity">
+                <TileEntries>
+                  <TileEntry who="Tiffany Ritz" when="Dec 6, 7:59 AM">
+                    Rejected the bank reference letter. Customer notified.
+                  </TileEntry>
+                  <TileEntry who="System" when="Dec 5, 9:00 AM">
+                    Invitation sent to customer
+                  </TileEntry>
+                </TileEntries>
+              </GlanceTile>
+              <GlanceTile
+                title="Dates & SLA"
+                aside={<StatusBadge tone="on_track">On Track</StatusBadge>}
+              >
+                <dl className="m-0 grid grid-cols-2 gap-x-4">
+                  <TileFact label="Target go-live" note="In 25 days">
+                    Jan 1, 2027
+                  </TileFact>
+                  <TileFact label="Created">Nov 30, 2026</TileFact>
+                </dl>
+              </GlanceTile>
+              <GlanceTile title="Salesforce records">
+                <TileRows>
+                  <TileRow label="Opportunity">
+                    <TileRecordLink href="https://example.com">OPP-10388</TileRecordLink>
+                  </TileRow>
+                  <TileRow label="Project">PRJ-10388</TileRow>
+                  <TileRow label="Underwriting case" muted>
+                    Not created
+                  </TileRow>
+                </TileRows>
+              </GlanceTile>
+              <GlanceTile title="A fifth tile">
+                <TileText>More tiles than fit: the track and arrows appear.</TileText>
+              </GlanceTile>
+            </Carousel>
+          </PageSection>
+          <PageSection title="Progress by function" description="ProgressCard · ProgressCircle">
+            <ul className="m-0 grid list-none grid-cols-1 gap-x-6 gap-y-5 p-0 sm:grid-cols-3">
+              <ProgressCard
+                label="Customer Response"
+                percent={88}
+                tone="on_track"
+                status={<StatusBadge tone="on_track">On Track</StatusBadge>}
+                statusLabel="On Track"
+              />
+              <ProgressCard
+                label="Credit & Underwriting"
+                percent={36}
+                tone="at_risk"
+                status={<StatusBadge tone="at_risk">At Risk</StatusBadge>}
+                statusLabel="At Risk"
+                note="Awaiting credit decision"
+              />
+              <ProgressCard
+                label="MDM & Identity"
+                percent={88}
+                tone="overdue"
+                status={<StatusBadge tone="overdue">Overdue</StatusBadge>}
+                statusLabel="Overdue"
+              />
+            </ul>
+            <ProgressCircle percent={50} tone="on_track" label="50%" />
+          </PageSection>
+          <PageSection title="Handoff readiness" description="Milestones · MilestoneColumn">
+            <Milestones>
+              <MilestoneColumn
+                title="Credit"
+                count="1 / 4"
+                status={<Pill tone="blue">In progress</Pill>}
+              >
+                <StepList connected labels={GALLERY_STEPS} steps={GALLERY_MILESTONES} />
+              </MilestoneColumn>
+              <MilestoneColumn
+                title="GPO enrollment"
+                count="3 / 3"
+                status={<Pill tone="teal">Complete</Pill>}
+              >
+                <StepList
+                  connected
+                  labels={GALLERY_STEPS}
+                  steps={GALLERY_MILESTONES.slice(0, 3).map((m) => ({ ...m, state: "done" }))}
+                />
+              </MilestoneColumn>
+              <MilestoneColumn
+                title="MDM account setup"
+                count="0 / 2"
+                status={<Pill tone="gray">Not started</Pill>}
+              >
+                <StepList
+                  connected
+                  labels={GALLERY_STEPS}
+                  steps={GALLERY_MILESTONES.slice(0, 2).map((m) => ({ ...m, state: "todo" }))}
+                />
+              </MilestoneColumn>
+            </Milestones>
+          </PageSection>
+        </PageSections>
+      </Example>
     </Section>
   );
 }
@@ -1348,6 +1745,7 @@ export function DesignSystemGallery() {
         <LegalPageTemplate />
         <StatusPageTemplate />
         <WorkQueue />
+        <DetailPageBlocks />
       </main>
     </div>
   );

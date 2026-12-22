@@ -19,7 +19,10 @@ import {
   RequirementsConfigItemSchema,
 } from "../index.js";
 
-const FIXTURE_DIR = join(import.meta.dirname, "../../../../../../apps/mckesson-onboard-bff-customer/src/app/data");
+const FIXTURE_DIR = join(
+  import.meta.dirname,
+  "../../../../../../apps/mckesson-onboard-bff-customer/src/app/data",
+);
 
 function loadFixture(name: string): unknown[] {
   const raw = readFileSync(join(FIXTURE_DIR, name), "utf-8");

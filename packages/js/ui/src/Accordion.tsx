@@ -45,7 +45,7 @@ export function AccordionSection({
           <span className="flex items-center gap-2">
             {title}
             {count ? (
-              <CountTag active>
+              <CountTag>
                 {count}
                 <span className="sr-only"> selected</span>
               </CountTag>
@@ -111,26 +111,47 @@ export function CheckboxGroup<T extends string>({
   );
 }
 
+/**
+ * Checkbox (DS 461:48175): 20px, 4px corners, 0.5px Gray · 60; checked Link Blue with a white
+ * check; a 24px Blue · 10 square behind it on hover; a 1px Navy focus ring 2px out; disabled
+ * Navy · 20.
+ */
 export function Checkbox({
   label,
   checked,
   onChange,
+  disabled = false,
 }: {
   label: ReactNode;
   checked: boolean;
   onChange: () => void;
+  disabled?: boolean;
 }) {
   return (
-    <label className="text-(--table-fg) flex min-w-[150px] cursor-pointer items-start gap-3 text-sm leading-6">
-      <span className="relative mt-0.5 inline-flex shrink-0">
+    <label
+      className={cx(
+        "group flex min-w-[150px] items-start gap-3 text-sm leading-6",
+        disabled
+          ? "text-(--checkbox-disabled) cursor-not-allowed"
+          : "text-(--table-fg) cursor-pointer",
+      )}
+    >
+      <span
+        className={cx(
+          "rounded-(--checkbox-radius) relative inline-flex size-6 shrink-0 items-center justify-center",
+          !disabled && "group-hover:bg-(--control-hover-bg-strong)",
+        )}
+      >
         <input
           type="checkbox"
           checked={checked}
+          disabled={disabled}
           onChange={onChange}
           className={cx(
             "size-(--checkbox-size) rounded-(--checkbox-radius) border-(--checkbox-border) peer m-0 cursor-pointer appearance-none border-[0.5px] bg-white",
             "checked:bg-(--checkbox-checked-bg) checked:border-(--checkbox-checked-bg) checked:border",
-            "focus-visible:outline-(--link-focus-ring) focus-visible:outline-2 focus-visible:outline-offset-2",
+            "disabled:border-(--checkbox-disabled) disabled:checked:bg-(--checkbox-disabled) disabled:cursor-not-allowed",
+            "focus-visible:outline-(--control-focus-ring) focus-visible:outline-1 focus-visible:outline-offset-2",
           )}
         />
         <span className="text-(--checkbox-check) pointer-events-none absolute inset-0 hidden items-center justify-center peer-checked:flex">

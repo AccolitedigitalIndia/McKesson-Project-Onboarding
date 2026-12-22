@@ -66,6 +66,8 @@ if ($NoTemporal) {
 
 if (-not $env:WORKER_ADAPTERS) { $env:WORKER_ADAPTERS = 'manual' }
 if (-not $env:WORKER_RULES) { $env:WORKER_RULES = 'mock' }
+# The system answers the invitation itself (no task to approve); the lookups stay manual.
+if (-not $env:INVITATION_AUTO_APPROVE) { $env:INVITATION_AUTO_APPROVE = 'true' }
 
 $logs = Join-Path $repo 'logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
