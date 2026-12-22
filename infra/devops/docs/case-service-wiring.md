@@ -81,8 +81,11 @@ database) and the runner Running. A runner pod stuck in `ContainerCreating` with
 
 ## QA
 
-QA has no runner release yet (`workflow-runner-environments.md`, "Doing it in QA"), so only steps 1, 2 (case-service and
-the user-service `workflow-runner` entry) and 4 apply until it does. The runner's two secrets are created then.
+QA has the runner release (`environments/qa.conf`, `values-workflow-qa.yaml`), so the same steps apply with `qa-` names and
+`kv-mckesson-onboard-qa`. The identity `id-case-service-qa` is made (`create-workload-identity.sh qa case-service`) and its
+client ID is in `values-customer-okta-qa.yaml`. Before QA deploys this change, create `qa-workflow-runner-case-service-token`
+and `qa-case-service-tokens` (`create-case-service-secrets.sh qa`) and make sure `qa-user-service-tokens` has the
+`workflow-runner` entry: without them the QA runner pod does not start.
 
 ## Not done here
 
