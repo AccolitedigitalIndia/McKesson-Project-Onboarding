@@ -1,0 +1,316 @@
+"""Stores an uploaded document in Azure Blob Storage.
+
+Layout, in the container ``mckesson-customer-documents`` (``DOCUMENT_STORAGE_CONTAINER``)::
+
+    {tenant_uid}/{case_id}/{document_uid}/{safe_filename}
+
+Only ids in the path. ``tenant_uid`` and ``case_id`` are the database ids of the customer's tenant
+and of the onboarding case; ``document_uid`` is made here for each upload, so two files with the
+same name never meet and a blob is never overwritten. ``safe_filename`` is the file's own name
+cleaned to letters, digits, ``.``, ``_`` and ``-``; the name as the person typed it is kept in the
+blob metadata.
+
+Nothing creates the "folders": Blob Storage has none, the prefix appears with the first file. Only
+the container must exist (one-time setup) and the app's identity needs ``Storage Blob Data
+Contributor`` on it. Login is ``DefaultAzureCredential`` (managed identity / workload identity
+when deployed, ``az login`` on a laptop): no key and no connection string anywhere.
+
+Where the tenant and the case come from: never from the browser. The tenant is the one of the
+customer the caller is allowed to use (`app.access` has already checked that), found by its
+``tenant_code``; the case must exist and belong to that tenant, or the answer is 404 and nothing is
+stored. The upload route calls `resolve_upload_target` first and `store_document` last, after the
+type and size checks. There is no virus scan yet, so the blob is marked ``scan_status=not_scanned``.
+
+``DOCUMENT_STORAGE_BACKEND`` is ``azure`` (the default outside ``ENVIRONMENT=local``) or ``none``
+(the default in local development: the upload then behaves as before and keeps no file). The app
+refuses to start with ``none``, or without ``DOCUMENT_STORAGE_ACCOUNT_URL``, anywhere but local
+(`app.boot_checks.assert_document_storage_configured`).
+
+Logs carry ids, sizes and durations only: never a file name or content (ADR-0005).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import time
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any, Protocol
+from urllib.parse import quote
+
+from app.auth import is_development_env
+from app.db.engine import get_sessionmaker, is_db_enabled
+from app.logging import get_logger
+from azure.core.exceptions import AzureError
+from fastapi import HTTPException, UploadFile
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+log = get_logger(__name__)
+
+DEFAULT_CONTAINER = "mckesson-customer-documents"
+_TIERS = ("Hot", "Cool", "Cold")
+_CHUNK = 256 * 1024
+_MAX_NAME = 100
+_UNAVAILABLE = "Document storage is unavailable right now. Please try again."
+
+
+@dataclass(frozen=True)
+class StorageSettings:
+    account_url: str
+    container: str
+    tier: str
+
+
+def storage_backend() -> str:
+    backend = os.getenv("DOCUMENT_STORAGE_BACKEND", "").strip().lower()
+    return backend or ("none" if is_development_env() else "azure")
+
+
+def storage_settings() -> StorageSettings | None:
+    """The settings, or None when storage is off. Read at each call, so tests see their own."""
+    if storage_backend() == "none":
+        return None
+    account_url = os.getenv("DOCUMENT_STORAGE_ACCOUNT_URL", "").strip().rstrip("/")
+    tier = os.getenv("DOCUMENT_STORAGE_BLOB_TIER", "").strip() or "Hot"
+    return StorageSettings(
+        account_url=account_url,
+        container=os.getenv("DOCUMENT_STORAGE_CONTAINER", "").strip() or DEFAULT_CONTAINER,
+        tier=tier,
+    )
+
+
+def settings_problem(settings: StorageSettings) -> str | None:
+    """Why `settings` cannot be used, or None. Used by the start-up check."""
+    if not settings.account_url.startswith("https://"):
+        return "DOCUMENT_STORAGE_ACCOUNT_URL must be an https:// URL"
+    if settings.tier not in _TIERS:
+        return f"DOCUMENT_STORAGE_BLOB_TIER must be one of {', '.join(_TIERS)}"
+    return None
+
+
+# ── the path ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def safe_filename(name: str | None) -> str:
+    """The file's name reduced to letters, digits, ``.``, ``_`` and ``-``, at most 100 characters.
+
+    The extension is kept. A name with nothing usable in it becomes ``file``. A leading dot is
+    removed so the blob is never a hidden file, and ``..`` can never appear.
+    """
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (name or "").replace("\\", "/").split("/")[-1])
+    cleaned = re.sub(r"\.{2,}", ".", cleaned).lstrip(".")
+    if len(cleaned) > _MAX_NAME:
+        stem, dot, ext = cleaned.rpartition(".")
+        ext = ext[:10] if dot else ""
+        base = (stem if dot else cleaned)[: _MAX_NAME - len(ext) - (1 if ext else 0)]
+        cleaned = f"{base}.{ext}" if ext else base
+    return cleaned or "file"
+
+
+def blob_path(tenant_uid: str, case_id: str, document_uid: str, filename: str | None) -> str:
+    """``{tenant_uid}/{case_id}/{document_uid}/{safe_filename}``."""
+    return f"{tenant_uid}/{case_id}/{document_uid}/{safe_filename(filename)}"
+
+
+# ── which tenant and which case ──────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class UploadTarget:
+    tenant_uid: str
+    case_id: str
+
+
+# A customer's tenant has the customer code, upper-cased, without "cust-" and with "_" for "-"
+# (customer `cust-patel-ophthalmology` is tenant PATEL_OPHTHALMOLOGY; see data/onboard_users.py).
+_TENANT_BY_CODE = text(
+    "SELECT uid::text FROM onboard.tenant WHERE tenant_code = :code AND status = 'active'"
+)
+# A case belongs to exactly one tenant (onboarding_case_uid_tenant_uid_uk).
+_CASE_OF_TENANT = text(
+    "SELECT 1 FROM runtime.onboarding_case "
+    "WHERE uid = CAST(:case_id AS uuid) AND tenant_uid = CAST(:tenant_uid AS uuid)"
+)
+
+
+def tenant_code_for(customer_id: str) -> str:
+    return customer_id.removeprefix("cust-").upper().replace("-", "_")
+
+
+async def resolve_upload_target(
+    customer_id: str | None, case_id: str | None
+) -> UploadTarget | None:
+    """The tenant and the case this upload belongs to, or None when storage is off.
+
+    422 when `customer_id` or `case_id` is missing or not an id; 404 (which does not say which) when
+    the customer has no tenant or the case is not one of that tenant's; 503 when the database is
+    needed and cannot answer. The caller has already checked that the user may use `customer_id`.
+    """
+    if storage_settings() is None:
+        return None
+    if not customer_id:
+        raise HTTPException(status_code=422, detail="customer_id is required")
+    if not case_id:
+        raise HTTPException(status_code=422, detail="case_id is required")
+    try:
+        case_uid = str(uuid.UUID(case_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="case_id must be an id") from exc
+    if not is_db_enabled():
+        log.error("document_target_unavailable", reason="no_database")
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE)
+
+    started = time.monotonic()
+    try:
+        async with get_sessionmaker()() as session:
+            tenant = (
+                await session.execute(_TENANT_BY_CODE, {"code": tenant_code_for(customer_id)})
+            ).scalar()
+            found = (
+                tenant is not None
+                and (
+                    await session.execute(
+                        _CASE_OF_TENANT, {"case_id": case_uid, "tenant_uid": tenant}
+                    )
+                ).first()
+                is not None
+            )
+    except (SQLAlchemyError, OSError) as exc:
+        log.error(
+            "document_target_failed",
+            error_type=type(exc).__name__,
+            duration_ms=round((time.monotonic() - started) * 1000),
+        )
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE) from exc
+    if not found:
+        log.warning("document_target_not_found", customer_id=customer_id, case_id=case_uid)
+        raise HTTPException(status_code=404, detail="Case not found")
+    return UploadTarget(tenant_uid=str(tenant), case_id=case_uid)
+
+
+# ── the blob ─────────────────────────────────────────────────────────────────────────────────────
+
+
+class BlobContainer(Protocol):
+    """The part of `ContainerClient` used here (tests supply a fake)."""
+
+    async def upload_blob(self, name: str, data: Any, **kwargs: Any) -> Any: ...
+
+    async def close(self) -> None: ...
+
+
+_container: BlobContainer | None = None
+_credential: Any = None
+
+
+def set_container(container: BlobContainer | None) -> None:
+    """Use `container` instead of a real one (tests); None forgets the current one."""
+    global _container, _credential
+    _container = container
+    _credential = None
+
+
+def _get_container(settings: StorageSettings) -> BlobContainer:
+    """The shared container client, created on first use (needs the running event loop)."""
+    global _container, _credential
+    if _container is None:
+        from azure.identity.aio import DefaultAzureCredential
+        from azure.storage.blob.aio import ContainerClient
+
+        _credential = DefaultAzureCredential()
+        _container = ContainerClient(
+            account_url=settings.account_url,
+            container_name=settings.container,
+            credential=_credential,
+        )
+    return _container
+
+
+async def close_document_store() -> None:
+    """Close the storage client at shutdown."""
+    global _container, _credential
+    container, credential = _container, _credential
+    _container = _credential = None
+    if container is not None:
+        await container.close()
+    if credential is not None:
+        await credential.close()
+
+
+async def _chunks(file: UploadFile) -> AsyncIterator[bytes]:
+    """The file from the start, one chunk at a time: never the whole file in memory."""
+    await file.seek(0)
+    while True:
+        chunk = await file.read(_CHUNK)
+        if not chunk:
+            break
+        yield chunk
+
+
+async def store_document(
+    target: UploadTarget,
+    file: UploadFile,
+    *,
+    size_bytes: int,
+    content_type: str,
+    filename: str | None,
+    uploaded_by: str,
+    customer_id: str | None,
+) -> str:
+    """Upload `file` under `target`; returns the blob path. 503 if the upload fails.
+
+    Call it only after the file passed every check.
+    """
+    settings = storage_settings()
+    # The route calls this only when resolve_upload_target found a target, so settings exist; an
+    # unusable setting is refused at start-up, and here it would be a 503, never a silent skip.
+    if settings is None or settings_problem(settings) is not None:
+        log.error("document_store_failed", reason="not_configured")
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE)
+    document_uid = str(uuid.uuid4())
+    path = blob_path(target.tenant_uid, target.case_id, document_uid, filename)
+    # Blob metadata must be plain ASCII: the name as typed is percent-encoded.
+    metadata = {
+        "original_filename": quote((filename or "unnamed")[:200], safe=""),
+        "uploaded_by": quote(uploaded_by, safe=""),
+        "customer_id": quote(customer_id or "", safe=""),
+        # Honest label: nothing scans the file yet. A scanner (ClamAV, Defender) will set it later.
+        "scan_status": "not_scanned",
+    }
+    started = time.monotonic()
+    try:
+        from azure.storage.blob import ContentSettings, StandardBlobTier
+
+        await _get_container(settings).upload_blob(
+            path,
+            _chunks(file),
+            length=size_bytes,
+            overwrite=False,
+            standard_blob_tier=StandardBlobTier(settings.tier),
+            content_settings=ContentSettings(content_type=content_type),
+            metadata=metadata,
+        )
+    except (AzureError, OSError) as exc:
+        # The class name only: SDK messages can hold the account URL and request headers.
+        log.error(
+            "document_store_failed",
+            tenant_uid=target.tenant_uid,
+            case_id=target.case_id,
+            document_uid=document_uid,
+            error_type=type(exc).__name__,
+            duration_ms=round((time.monotonic() - started) * 1000),
+        )
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE) from exc
+    log.info(
+        "document_stored",
+        tenant_uid=target.tenant_uid,
+        case_id=target.case_id,
+        document_uid=document_uid,
+        size_bytes=size_bytes,
+        tier=settings.tier,
+        duration_ms=round((time.monotonic() - started) * 1000),
+    )
+    return path

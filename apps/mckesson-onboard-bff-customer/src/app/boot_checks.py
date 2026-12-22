@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from app.auth import is_development_env
+from app.document_storage import settings_problem, storage_backend, storage_settings
 from app.logging import get_logger
 
 log = get_logger(__name__)
@@ -45,6 +46,33 @@ def assert_bounce_forwarding_configured() -> None:
                 f"{name} must be set outside ENVIRONMENT=local: without it a bounced "
                 "invitation cannot be passed to the workflow runner."
             )
+
+
+def assert_document_storage_configured() -> None:
+    """Refuse to start where an accepted upload would not be kept anywhere.
+
+    Outside ``ENVIRONMENT=local`` (an unset ENVIRONMENT counts as production) the backend must be
+    ``azure`` (``DOCUMENT_STORAGE_BACKEND``, the default there), ``DOCUMENT_STORAGE_ACCOUNT_URL``
+    must be an https URL of the storage account, and a set ``DOCUMENT_STORAGE_BLOB_TIER`` must be
+    Hot, Cool or Cold. The container defaults to ``mckesson-customer-documents``.
+    """
+    if is_development_env():
+        return
+    if storage_backend() != "azure":
+        raise RuntimeError(
+            "DOCUMENT_STORAGE_BACKEND must be 'azure' outside ENVIRONMENT=local: an uploaded "
+            "document must be kept."
+        )
+    settings = storage_settings()
+    assert settings is not None  # noqa: S101 - the backend is azure
+    if not settings.account_url:
+        raise RuntimeError(
+            "DOCUMENT_STORAGE_ACCOUNT_URL must be set outside ENVIRONMENT=local: without it an "
+            "uploaded document is not kept anywhere."
+        )
+    problem = settings_problem(settings)
+    if problem:
+        raise RuntimeError(problem)
 
 
 def check_okta_lifecycle_configured() -> list[str]:

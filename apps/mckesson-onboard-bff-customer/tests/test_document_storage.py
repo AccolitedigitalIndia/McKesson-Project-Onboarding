@@ -1,0 +1,383 @@
+"""Document storage (Azure Blob): the path, the tenant and case lookup, the upload, the routes."""
+
+from __future__ import annotations
+
+import io
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from app import document_storage as ds
+from app.boot_checks import assert_document_storage_configured
+from app.document_storage import (
+    UploadTarget,
+    blob_path,
+    resolve_upload_target,
+    safe_filename,
+    store_document,
+    tenant_code_for,
+)
+from app.limiter import limiter
+from app.main import app
+from app.routes import documents as documents_module
+from azure.core.exceptions import ServiceRequestError
+from fastapi import HTTPException, UploadFile
+from fastapi.testclient import TestClient
+
+TENANT = "11111111-1111-1111-1111-111111111111"
+CASE = "22222222-2222-2222-2222-222222222222"
+CUSTOMER = "cust-patel-ophthalmology"
+PDF = b"%PDF-1.4 stub"
+
+
+@pytest.fixture(autouse=True)
+def _reset() -> Iterator[None]:
+    documents_module._UPLOAD_STORE.clear()
+    limiter.reset()
+    yield
+    ds.set_container(None)
+    documents_module._UPLOAD_STORE.clear()
+    limiter.reset()
+
+
+class FakeContainer:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.uploads: list[dict[str, Any]] = []
+        self.closed = False
+
+    async def upload_blob(self, name: str, data: Any, **kwargs: Any) -> None:
+        if self.error is not None:
+            raise self.error
+        body = b""
+        async for chunk in data:
+            body += chunk
+        self.uploads.append({"name": name, "body": body, **kwargs})
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class FakeSession:
+    """Answers the two lookups: the tenant of a code, and whether the case is that tenant's."""
+
+    def __init__(self, tenant: str | None, case_found: bool) -> None:
+        self.tenant, self.case_found = tenant, case_found
+        self.asked: list[dict[str, Any]] = []
+
+    async def __aenter__(self) -> FakeSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def execute(self, statement: Any, params: dict[str, Any]) -> Any:
+        self.asked.append(params)
+        sql = str(statement)
+        outer = self
+
+        class Result:
+            def scalar(self) -> str | None:
+                return outer.tenant
+
+            def first(self) -> tuple[int] | None:
+                return (1,) if outer.case_found else None
+
+        assert ("tenant_code" in sql) or ("onboarding_case" in sql)
+        return Result()
+
+
+def _db(
+    monkeypatch: pytest.MonkeyPatch, tenant: str | None = TENANT, case: bool = True
+) -> FakeSession:
+    session = FakeSession(tenant, case)
+    monkeypatch.setattr(ds, "is_db_enabled", lambda: True)
+    monkeypatch.setattr(ds, "get_sessionmaker", lambda: lambda: session)
+    return session
+
+
+def _azure(monkeypatch: pytest.MonkeyPatch, tier: str = "Hot") -> None:
+    monkeypatch.setenv("DOCUMENT_STORAGE_BACKEND", "azure")
+    monkeypatch.setenv("DOCUMENT_STORAGE_ACCOUNT_URL", "https://acct.blob.core.windows.net")
+    monkeypatch.setenv("DOCUMENT_STORAGE_BLOB_TIER", tier)
+
+
+# ── the path ─────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("license.pdf", "license.pdf"),
+        ("Patel DEA Certificate (2).pdf", "Patel_DEA_Certificate_2_.pdf"),
+        ("../../etc/passwd", "passwd"),
+        ("C:\\Users\\x\\scan.pdf", "scan.pdf"),
+        ("..hidden..pdf", "hidden.pdf"),
+        ("résumé.pdf", "r_sum_.pdf"),
+        ("", "file"),
+        (None, "file"),
+        ("///", "file"),
+        ("   ", "_"),
+    ],
+)
+def test_safe_filename(name: str | None, expected: str) -> None:
+    assert safe_filename(name) == expected
+
+
+def test_a_long_name_is_cut_but_keeps_its_extension() -> None:
+    cleaned = safe_filename("a" * 300 + ".pdf")
+    assert len(cleaned) <= 100
+    assert cleaned.endswith(".pdf")
+
+
+def test_the_path_is_tenant_case_document_filename() -> None:
+    assert (
+        blob_path(TENANT, CASE, "doc-1", "License 1.pdf") == f"{TENANT}/{CASE}/doc-1/License_1.pdf"
+    )
+
+
+def test_the_tenant_code_of_a_customer() -> None:
+    assert tenant_code_for(CUSTOMER) == "PATEL_OPHTHALMOLOGY"
+
+
+# ── settings ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_storage_is_off_locally_and_on_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DOCUMENT_STORAGE_BACKEND", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    assert ds.storage_settings() is None
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    settings = ds.storage_settings()
+    assert settings is not None
+    assert settings.container == "mckesson-customer-documents"
+    assert settings.tier == "Hot"
+
+
+def test_boot_check_needs_azure_and_an_https_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    assert_document_storage_configured()  # the autouse settings are complete
+
+    monkeypatch.setenv("DOCUMENT_STORAGE_BACKEND", "none")
+    with pytest.raises(RuntimeError, match="DOCUMENT_STORAGE_BACKEND"):
+        assert_document_storage_configured()
+    monkeypatch.delenv("DOCUMENT_STORAGE_BACKEND")
+    monkeypatch.delenv("DOCUMENT_STORAGE_ACCOUNT_URL")
+    with pytest.raises(RuntimeError, match="DOCUMENT_STORAGE_ACCOUNT_URL"):
+        assert_document_storage_configured()
+    monkeypatch.setenv("DOCUMENT_STORAGE_ACCOUNT_URL", "http://insecure")
+    with pytest.raises(RuntimeError, match="https"):
+        assert_document_storage_configured()
+    monkeypatch.setenv("DOCUMENT_STORAGE_ACCOUNT_URL", "https://acct.blob.core.windows.net")
+    monkeypatch.setenv("DOCUMENT_STORAGE_BLOB_TIER", "Archive")
+    with pytest.raises(RuntimeError, match="TIER"):
+        assert_document_storage_configured()
+
+
+def test_boot_check_is_off_locally(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.delenv("DOCUMENT_STORAGE_ACCOUNT_URL")
+    assert_document_storage_configured()
+
+
+# ── which tenant, which case ─────────────────────────────────────────────────────────────────────
+
+
+async def test_no_target_when_storage_is_off() -> None:
+    assert await resolve_upload_target(None, None) is None
+
+
+async def test_the_target_is_the_customers_tenant_and_the_case(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _azure(monkeypatch)
+    session = _db(monkeypatch)
+    target = await resolve_upload_target(CUSTOMER, CASE.upper())
+    assert target == UploadTarget(tenant_uid=TENANT, case_id=CASE)
+    assert session.asked[0] == {"code": "PATEL_OPHTHALMOLOGY"}
+    assert session.asked[1] == {"case_id": CASE, "tenant_uid": TENANT}
+
+
+@pytest.mark.parametrize(
+    ("customer", "case", "detail"),
+    [(None, CASE, "customer_id"), (CUSTOMER, None, "case_id"), (CUSTOMER, "nope", "an id")],
+)
+async def test_a_missing_or_bad_id_is_422(
+    monkeypatch: pytest.MonkeyPatch, customer: str | None, case: str | None, detail: str
+) -> None:
+    _azure(monkeypatch)
+    _db(monkeypatch)
+    with pytest.raises(HTTPException) as caught:
+        await resolve_upload_target(customer, case)
+    assert caught.value.status_code == 422
+    assert detail in str(caught.value.detail)
+
+
+@pytest.mark.parametrize(("tenant", "case_found"), [(None, True), (TENANT, False)])
+async def test_an_unknown_tenant_or_another_tenants_case_is_404(
+    monkeypatch: pytest.MonkeyPatch, tenant: str | None, case_found: bool
+) -> None:
+    _azure(monkeypatch)
+    _db(monkeypatch, tenant=tenant, case=case_found)
+    with pytest.raises(HTTPException) as caught:
+        await resolve_upload_target(CUSTOMER, str(uuid.uuid4()))
+    assert caught.value.status_code == 404
+    assert caught.value.detail == "Case not found"  # the same answer for both
+
+
+async def test_no_database_is_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    _azure(monkeypatch)
+    monkeypatch.setattr(ds, "is_db_enabled", lambda: False)
+    with pytest.raises(HTTPException) as caught:
+        await resolve_upload_target(CUSTOMER, CASE)
+    assert caught.value.status_code == 503
+
+
+# ── the upload ───────────────────────────────────────────────────────────────────────────────────
+
+
+def _file() -> UploadFile:
+    return UploadFile(file=io.BytesIO(PDF), filename="Patel DEA.pdf")
+
+
+async def test_the_file_is_stored_under_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    _azure(monkeypatch, tier="Cool")
+    container = FakeContainer()
+    ds.set_container(container)
+
+    path = await store_document(
+        UploadTarget(TENANT, CASE),
+        _file(),
+        size_bytes=len(PDF),
+        content_type="application/pdf",
+        filename="Patel DEA.pdf",
+        uploaded_by="user-1",
+        customer_id=CUSTOMER,
+    )
+
+    tenant, case, document, name = path.split("/")
+    assert (tenant, case, name) == (TENANT, CASE, "Patel_DEA.pdf")
+    uuid.UUID(document)
+    sent = container.uploads[0]
+    assert sent["name"] == path
+    assert sent["body"] == PDF
+    assert sent["length"] == len(PDF)
+    assert sent["overwrite"] is False  # a blob is never replaced
+    assert sent["standard_blob_tier"].value == "Cool"
+    assert sent["content_settings"].content_type == "application/pdf"
+    assert sent["metadata"]["original_filename"] == "Patel%20DEA.pdf"
+    assert sent["metadata"]["scan_status"] == "not_scanned"
+
+
+async def test_two_uploads_of_the_same_name_get_different_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _azure(monkeypatch)
+    ds.set_container(FakeContainer())
+    paths = {
+        await store_document(
+            UploadTarget(TENANT, CASE),
+            _file(),
+            size_bytes=len(PDF),
+            content_type="application/pdf",
+            filename="a.pdf",
+            uploaded_by="u",
+            customer_id=CUSTOMER,
+        )
+        for _ in range(2)
+    }
+    assert len(paths) == 2
+
+
+async def test_a_storage_failure_is_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    _azure(monkeypatch)
+    ds.set_container(FakeContainer(error=ServiceRequestError("boom https://acct.blob...")))
+    with pytest.raises(HTTPException) as caught:
+        await store_document(
+            UploadTarget(TENANT, CASE),
+            _file(),
+            size_bytes=len(PDF),
+            content_type="application/pdf",
+            filename="a.pdf",
+            uploaded_by="u",
+            customer_id=CUSTOMER,
+        )
+    assert caught.value.status_code == 503
+    assert "acct" not in str(caught.value.detail)
+
+
+async def test_closing_closes_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    container = FakeContainer()
+    ds.set_container(container)
+    await ds.close_document_store()
+    assert container.closed
+
+
+# ── through the upload route ─────────────────────────────────────────────────────────────────────
+
+
+def _post(client: TestClient, headers: dict[str, str], **form: str) -> Any:
+    return client.post(
+        "/documents/upload",
+        headers=headers,
+        files={"file": ("Patel DEA.pdf", PDF, "application/pdf")},
+        data=form,
+    )
+
+
+def _route_env(monkeypatch: pytest.MonkeyPatch, container: FakeContainer) -> FakeSession:
+    _azure(monkeypatch)
+    ds.set_container(container)
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    return _db(monkeypatch)
+
+
+def test_the_route_keeps_the_file_under_tenant_and_case(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    container = FakeContainer()
+    _route_env(monkeypatch, container)
+    with TestClient(app) as client:
+        response = _post(client, mock_jwt_headers, customer_id=CUSTOMER, case_id=CASE)
+    assert response.status_code == 200, response.text
+    assert container.uploads[0]["name"].startswith(f"{TENANT}/{CASE}/")
+    assert container.uploads[0]["name"].endswith("/Patel_DEA.pdf")
+    (record,) = documents_module._UPLOAD_STORE.values()
+    assert record.blob_path == container.uploads[0]["name"]
+
+
+def test_the_route_needs_a_case_when_storage_is_on(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    container = FakeContainer()
+    _route_env(monkeypatch, container)
+    with TestClient(app) as client:
+        response = _post(client, mock_jwt_headers, customer_id=CUSTOMER)
+    assert response.status_code == 422
+    assert not container.uploads
+
+
+def test_another_tenants_case_is_404_and_nothing_is_stored(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    container = FakeContainer()
+    _azure(monkeypatch)
+    ds.set_container(container)
+    _db(monkeypatch, case=False)
+    with TestClient(app) as client:
+        response = _post(client, mock_jwt_headers, customer_id=CUSTOMER, case_id=CASE)
+    assert response.status_code == 404
+    assert not container.uploads
+    assert not documents_module._UPLOAD_STORE
+
+
+def test_a_failed_store_means_the_upload_is_not_accepted(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    container = FakeContainer(error=ServiceRequestError("down"))
+    _route_env(monkeypatch, container)
+    with TestClient(app) as client:
+        response = _post(client, mock_jwt_headers, customer_id=CUSTOMER, case_id=CASE)
+    assert response.status_code == 503
+    assert not documents_module._UPLOAD_STORE

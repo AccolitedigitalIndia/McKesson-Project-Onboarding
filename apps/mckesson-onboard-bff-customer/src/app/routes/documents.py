@@ -26,6 +26,7 @@ from typing import Any
 from app.access import require_customer_access
 from app.auth import CurrentUser
 from app.data.fixtures import load_customers
+from app.document_storage import resolve_upload_target, store_document
 from app.limiter import limiter
 from app.logging import get_logger
 from app.settings_store import current_upload_settings
@@ -92,6 +93,8 @@ class _UploadRecord:
     size_bytes: int
     created_at: datetime
     forced_outcome: str | None
+    # Where the file is in Azure Blob (None when storage is off, as in local development).
+    blob_path: str | None = None
 
 
 # Module-level so tests can clear it via an autouse fixture (see
@@ -210,8 +213,9 @@ _DOCUMENT_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     413: {"description": "File exceeds 10 MB limit"},
     415: {"description": "Unsupported media type"},
+    503: {"description": "Settings or document storage are unavailable; try again"},
     422: {
-        "description": "Form validation failed (customer_id too long, or unknown customer_id)",
+        "description": ("Form validation failed (customer_id too long, or unknown customer_id)"),
         "content": {
             "application/json": {
                 "examples": {
@@ -256,6 +260,7 @@ async def upload_document(
     user: CurrentUser,
     file: UploadFile = File(...),
     customer_id: str | None = Form(default=None, max_length=_MAX_CUSTOMER_ID_LEN),
+    case_id: str | None = Form(default=None, max_length=64),
 ) -> DocumentUploadResponse:
     # The rules an administrator saved (or the built-in ones). 503 if they cannot be read: an
     # upload is never checked against rules nobody chose.
@@ -285,6 +290,12 @@ async def upload_document(
         if not _customer_exists(customer_id):
             raise HTTPException(status_code=422, detail="Unknown customer_id")
 
+    # Where the file will be kept: the customer's tenant and the onboarding case, checked against
+    # the database (404 if the case is not that tenant's). None when document storage is off
+    # (local development).
+    # Done before the body is read, so a wrong case costs nothing.
+    target = await resolve_upload_target(customer_id, case_id)
+
     # Stream-count bytes so we reject oversized uploads without retaining
     # them in memory. `file.size` would be cheaper but isn't populated by
     # all multipart parsers; reading is the portable check.
@@ -313,10 +324,25 @@ async def upload_document(
             detail="File contents do not match the declared media type.",
         )
 
+    filename = (file.filename or "unnamed")[:_MAX_FILENAME_LEN]
+    # Keep it: {tenant_uid}/{case_id}/{document_uid}/{safe_filename} in Azure Blob. The file is NOT
+    # virus-scanned yet (MK2-03-02 AC3 is open). A failed upload is a 503 and nothing below runs,
+    # so a document that was not kept is never "accepted".
+    stored_path = None
+    if target is not None:
+        stored_path = await store_document(
+            target,
+            file,
+            size_bytes=total,
+            content_type=detected_mime,
+            filename=filename,
+            uploaded_by=user.user_id,
+            customer_id=customer_id,
+        )
+
     now = _now_utc()
     _evict_expired(now)
 
-    filename = (file.filename or "unnamed")[:_MAX_FILENAME_LEN]
     upload_id = f"upl-{uuid.uuid4().hex[:24]}"
     record = _UploadRecord(
         upload_id=upload_id,
@@ -329,6 +355,7 @@ async def upload_document(
         size_bytes=total,
         created_at=now,
         forced_outcome=_detect_forced_outcome(filename),
+        blob_path=stored_path,
     )
     _UPLOAD_STORE[upload_id] = record
 
