@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from fastapi import Request
 
 from audit_core import AuditRecord, AuditWriteError
 from audit_core import decorator as decorator_module
@@ -376,8 +377,6 @@ async def test_a_handler_that_takes_the_request_itself_still_receives_it(
     written: list[AuditRecord],
 ) -> None:
     """FastAPI injects one Request per route: the decorator's own must not take the handler's."""
-    from fastapi import Request
-
     from audit_core import audited
 
     seen: dict[str, object] = {}
