@@ -137,6 +137,10 @@ module names it `<namespace>-<service_account>` (`bounteous-mack-onboard-dev-con
 shows a replace of the credential: expected, harmless (same issuer and subject), apply it once the import is done. The
 other hand-made dev identities (for example `id-workflow-runner-dev`) have the same `aks-dev` naming.
 
+**Dev import: `id-case-service-dev`** (made by `infra/devops/scripts/create-workload-identity.sh dev case-service`): same three
+imports as above with `module.workload_identity["case-service"]`. The script names the credential
+`bounteous-mack-onboard-dev-case-service`, the module's own name, so the first plan shows no replace for it.
+
 Import commands for `id-configurator-service-dev`, run in `layers/30-cluster` after `init` with dev's backend (not run yet;
 Terraform is not installed on the author's machine; replace `<sub>` with the subscription id and `<guid>` with the id of the
 existing role assignment, read from `az role assignment list --assignee <principalId> --scope <vault id>`):
