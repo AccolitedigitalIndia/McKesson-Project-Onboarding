@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 from temporalio.client import (
     ScheduleActionStartWorkflow,
     ScheduleAlreadyRunningError,
@@ -78,6 +79,21 @@ class FakeClient:
         self._exists = exists
         self._error = error
         self._hang = hang
+        self.listed = 0
+        self.existing_ids: list[str] = []
+        self.list_error: Exception | None = None
+
+    async def list_schedules(self) -> Any:
+        self.listed += 1  # not in ``calls``: the tests of create and delete compare that list
+        if self.list_error is not None:
+            raise self.list_error
+        ids = self.existing_ids
+
+        async def items() -> Any:
+            for schedule_id in ids:
+                yield SimpleNamespace(id=schedule_id)
+
+        return items()
 
     async def create_schedule(self, schedule_id: str, schedule: Any) -> None:
         self.calls.append("create")
@@ -166,6 +182,35 @@ async def test_a_server_error_is_logged_and_does_not_stop_the_worker() -> None:
     await ensure_job_schedules(delete, OFF_SAID)  # type: ignore[arg-type]  # must not raise
 
     assert create.created == []
+
+
+async def test_a_job_schedule_nobody_owns_is_reported_and_left_in_place() -> None:
+    client = FakeClient()
+    client.existing_ids = ["job-inactive-users", "job-retired", "other-thing"]
+
+    with capture_logs() as logs:
+        await ensure_job_schedules(client, ON)  # type: ignore[arg-type]
+
+    orphaned = [entry["schedule_id"] for entry in logs if entry["event"] == "job_schedule_orphaned"]
+    assert orphaned == ["job-retired"]  # only a ``job-`` one the code does not know
+    assert "delete" not in client.calls
+
+
+async def test_a_server_that_cannot_list_schedules_does_not_stop_the_rest() -> None:
+    client = FakeClient()
+    client.list_error = rpc(RPCStatusCode.UNIMPLEMENTED)
+
+    await ensure_job_schedules(client, ON)  # type: ignore[arg-type]
+
+    assert [schedule_id for schedule_id, _ in client.created] == ["job-inactive-users"]
+
+
+async def test_nothing_is_listed_when_the_flag_is_not_set() -> None:
+    client = FakeClient()
+
+    await ensure_job_schedules(client, OFF)  # type: ignore[arg-type]
+
+    assert client.listed == 0
 
 
 async def test_a_server_that_does_not_answer_is_given_up_on() -> None:

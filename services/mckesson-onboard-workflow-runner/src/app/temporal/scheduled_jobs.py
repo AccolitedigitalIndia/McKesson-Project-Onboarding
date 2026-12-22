@@ -14,6 +14,9 @@ its worker connects to Temporal (``ensure_job_schedules``), so a deployment need
   environment that never had jobs (QA, prod) or a developer's runner sends nothing to Temporal.
   The Schedule id has no environment in it: each environment must have its own namespace, which
   it has (``TEMPORAL_NAMESPACE``).
+* The flag is read when the worker connects: changing it takes a restart of the runner.
+* A ``job-`` Schedule of a job that is no longer in the code is logged (``job_schedule_orphaned``)
+  and left in place; delete it in the Temporal UI.
 * ``SKIP`` overlap: a tick that finds the previous run still going is dropped.
 * Each call to the server has a time limit, and a failure is logged and does not stop the worker:
   the cases come first. That is why this catches ``Exception``: a bug here must not keep the
@@ -120,6 +123,25 @@ async def _remove(client: Client, wanted: JobSchedule) -> str:
     return "removed"
 
 
+async def _warn_about_orphans(client: Client, settings: Settings, timeout: float) -> None:
+    """Log a ``job-`` Schedule that no job of this runner owns (a job removed from the code).
+
+    It is only reported, never deleted: during a rolling deploy an older runner does not know a
+    newer job, and deleting its Schedule would switch that job off. A person deletes it.
+    """
+    known = {schedule.schedule_id for schedule in all_job_schedules(settings)}
+    try:
+        async with asyncio.timeout(timeout):
+            ids = [item.id async for item in await client.list_schedules()]
+    except Exception:
+        # listing needs the server's visibility store: not having it must not stop the worker
+        log.warning("job_schedule_list_failed", outcome="failed", exc_info=True)
+        return
+    for schedule_id in sorted(ids):
+        if schedule_id.startswith("job-") and schedule_id not in known:
+            log.warning("job_schedule_orphaned", schedule_id=schedule_id, outcome="orphaned")
+
+
 async def ensure_job_schedules(
     client: Client,
     settings: Settings,
@@ -131,6 +153,8 @@ async def ensure_job_schedules(
     (A ``CancelledError`` is not an ``Exception`` and still goes through.)
     """
     wanted_now = {schedule.schedule_id for schedule in job_schedules(settings)}
+    if wanted_now or settings.scheduled_jobs_remove_when_off:  # flag unset: send nothing
+        await _warn_about_orphans(client, settings, timeout)
     for wanted in all_job_schedules(settings):
         if wanted.schedule_id not in wanted_now and not settings.scheduled_jobs_remove_when_off:
             continue  # off but not said so: leave whatever exists alone

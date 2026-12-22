@@ -11,7 +11,7 @@ with the real migrations of ``packages/python/mckesson-onboard-db``.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -200,3 +200,47 @@ async def test_a_run_that_cannot_be_closed_raises_and_stays_running(factory: Fac
 
     (run,) = await runs(factory, "job")
     assert run.status == "running"
+
+
+def _failing_on_the_second_use(factory: Factory) -> Callable[[], AsyncSession]:
+    uses = 0
+
+    def opener() -> AsyncSession:
+        nonlocal uses
+        uses += 1
+        if uses == 2:  # the first is the start, the second the close
+            raise ConnectionError("database went away")
+        return factory()
+
+    return opener
+
+
+async def test_a_failed_job_whose_run_cannot_be_closed_still_reports_the_job_error(
+    factory: Factory,
+) -> None:
+    opener = _failing_on_the_second_use(factory)
+
+    outcome = await run_job(opener, "job", broken, {}, clock=clock)  # type: ignore[arg-type]
+
+    assert (outcome.status, outcome.error_type) == (JobStatus.FAILED, "RuntimeError")
+    (run,) = await runs(factory, "job")
+    assert run.status == "running"  # the next start closes it as abandoned
+
+
+async def test_a_cancelled_run_that_cannot_be_closed_is_still_a_cancellation(
+    factory: Factory,
+) -> None:
+    started = asyncio.Event()
+
+    async def forever(ctx: JobContext) -> Mapping[str, int]:
+        started.set()
+        await asyncio.sleep(60)
+        return {}
+
+    opener = _failing_on_the_second_use(factory)
+    task = asyncio.create_task(run_job(opener, "job", forever, {}, clock=clock))  # type: ignore[arg-type]
+    await asyncio.wait_for(started.wait(), timeout=30)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task

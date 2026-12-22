@@ -8,11 +8,16 @@ Temporal activity ``run_scheduled_job`` (started by a Temporal Schedule) and the
 A run is written when it starts and closed when it ends. A job that raises is recorded as failed
 (the exception class only; the trace goes to the log) and the next scheduled run starts normally.
 A run that is cancelled (the activity timed out or the worker is stopping) is recorded as failed
-with ``error_type = 'cancelled'`` and the cancellation goes on.
+with ``error_type = 'cancelled'`` and the cancellation goes on. If closing a run that failed or was
+cancelled itself fails, that is logged (``job_run_unrecorded``) and the caller still sees the
+original failure or cancellation, not the database error. A run that succeeded and cannot be closed
+raises: the caller must not report success for a run that is not recorded.
 
 A run found still ``running`` at the next start that began more than ``STALE_AFTER`` ago was cut
 off (a killed pod): it is closed as failed with ``error_type = 'abandoned'``. A younger one may be
-alive (a run by hand next to a scheduled one) and is left alone. Closing a run only changes a row
+alive (a run by hand next to a scheduled one) and is left alone: both then run, as no lock keeps a
+second run out. That is right for a job that only reports (each run writes its own rows); a job
+that is not safe to run twice at once needs its own lock. Closing a run only changes a row
 that is still ``running``, so a run that was closed as abandoned and then finishes late does not
 overwrite that: it logs ``job_run_lost``.
 """
@@ -162,16 +167,19 @@ async def run_job(
             "job_run_cancelled", job=name, run_id=str(run_uid), duration_ms=_ms(started),
             outcome="cancelled",
         )  # fmt: skip
-        await asyncio.shield(
-            _finish(
-                factory,
-                name,
-                run_uid,
-                status=JobStatus.FAILED,
-                finished_at=clock(),
-                error_type=CANCELLED,
-            )  # fmt: skip
-        )
+        try:
+            await asyncio.shield(
+                _finish(
+                    factory,
+                    name,
+                    run_uid,
+                    status=JobStatus.FAILED,
+                    finished_at=clock(),
+                    error_type=CANCELLED,
+                )  # fmt: skip
+            )
+        except Exception:
+            pass  # _finish logged job_run_unrecorded; the cancellation must still go on
         raise
     except Exception as error:  # a scheduled job: record it and fail the run, never swallow it
         error_type = type(error).__name__
@@ -183,10 +191,13 @@ async def run_job(
             duration_ms=_ms(started),
             outcome="failed",
         )
-        await _finish(
-            factory, name, run_uid,
-            status=JobStatus.FAILED, finished_at=clock(), error_type=error_type,
-        )  # fmt: skip
+        try:
+            await _finish(
+                factory, name, run_uid,
+                status=JobStatus.FAILED, finished_at=clock(), error_type=error_type,
+            )  # fmt: skip
+        except Exception:
+            pass  # _finish logged job_run_unrecorded; the job's own error is what the caller gets
         return RunOutcome(run_uid, JobStatus.FAILED, error_type=error_type)
     # shielded: if the budget runs out or the worker stops during this last update, a run that
     # finished is still recorded as finished (the update goes on without us)
