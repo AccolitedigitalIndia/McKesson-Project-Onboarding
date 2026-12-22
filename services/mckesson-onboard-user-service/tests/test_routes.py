@@ -427,3 +427,78 @@ def test_inviting_an_internal_user_is_a_404(client: TestClient, repo: FakeReposi
 
     assert response.status_code == 404
     assert staff.status == "pending_approval"
+
+
+# --- the audit record of a change (MPL-1184) --------------------------------------------------
+
+
+def test_a_status_change_is_audited_with_old_and_new_status_and_who(
+    client: TestClient, repo: FakeRepository, audit_records: list[Any]
+) -> None:
+    user = _external(repo, "pending_approval")
+    actor = uuid.uuid4()
+
+    client.post(f"/users/{user.uid}/invite", headers={"X-Actor-Uid": str(actor)})
+
+    (record,) = audit_records
+    assert (record.action, record.entity_type, record.entity_uid) == (
+        "status_change",
+        "user",
+        str(user.uid),
+    )
+    assert record.old_values["status"] == "pending_approval"
+    assert record.new_values["status"] == "invited"
+    assert "status" in record.changed_fields
+    assert record.actor.user_uid == actor
+    assert record.actor.service is not None
+
+
+def test_personal_data_is_not_stored_in_the_audit_record(
+    client: TestClient, repo: FakeRepository, audit_records: list[Any]
+) -> None:
+    user = _external(repo, "active")
+
+    response = client.patch(f"/users/{user.uid}", json={"display_name": "Someone Else"})
+
+    assert response.status_code == 200
+    (record,) = audit_records
+    assert record.changed_fields == ["display_name"]
+    assert record.old_values["display_name"] == record.new_values["display_name"] == "[redacted]"
+    assert record.old_values["email"] == "[redacted]"
+
+
+def test_nothing_is_audited_when_the_request_changes_nothing_or_fails(
+    client: TestClient, repo: FakeRepository, audit_records: list[Any]
+) -> None:
+    invited = _external(repo, "invited")
+    client.post(f"/users/{invited.uid}/invite")  # already invited: a retry
+    client.patch(f"/users/{uuid.uuid4()}", json={"display_name": "x"})  # unknown user: 404
+
+    assert audit_records == []
+
+
+def test_no_email_or_okta_id_is_stored_in_the_audit_record(
+    client: TestClient, repo: FakeRepository, audit_records: list[Any]
+) -> None:
+    user = _external(repo, "pending_approval")
+    user.addon_info = SimpleNamespace(
+        okta_login=user.email,  # the Okta login is the email address
+        okta_user_id="00uSECRETID",
+        okta_status=None,
+        okta_created_at=None,
+        okta_activated_at=None,
+        sync_state="pending",
+        last_synced_at=None,
+        is_primary=True,
+        invitation_bounced_at=None,
+        invitation_bounce_event_id="evt-123",
+    )
+
+    client.post(f"/users/{user.uid}/invite")
+
+    (record,) = audit_records
+    stored = f"{record.old_values} {record.new_values}"
+    assert user.email not in stored
+    assert "00uSECRETID" not in stored
+    assert "evt-123" not in stored
+    assert record.new_values["is_primary"] is True

@@ -17,6 +17,9 @@
 !packages/python/mckesson-onboard-jobs/pyproject.toml
 !packages/python/mckesson-onboard-jobs/README.md
 !packages/python/mckesson-onboard-jobs/src/
+!packages/python/mckesson-onboard-audit-core/pyproject.toml
+!packages/python/mckesson-onboard-audit-core/README.md
+!packages/python/mckesson-onboard-audit-core/src/
 !packages/python/mckesson-onboard-kafka/pyproject.toml
 !packages/python/mckesson-onboard-kafka/README.md
 !packages/python/mckesson-onboard-kafka/src/

@@ -116,8 +116,10 @@ async def may_access_customer(customer_id: str | None, user: AuthContext) -> boo
         return False
     if link is None or link.customer_code != customer_id:
         # Ids only (the caller's idp_user_id is already on the log line): the customer asked for.
-        logger.warning(
+        logger.info(
             "access_denied",
+            category="security",
+            outcome="denied",
             reason="other_customer" if link is not None else "no_customer_link",
             customer_id=customer_id,
         )

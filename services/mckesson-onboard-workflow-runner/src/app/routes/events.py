@@ -125,8 +125,12 @@ async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope
     if case is None:
         types = await _prerequisite_types(repo, body)
         if _CASE_MAKING & types and not scope.allows(OWNING_TENANT_UID):
-            log.warning(
-                "access_denied", reason="start_event_owner_out_of_scope", event_type=body.event_type
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="start_event_owner_out_of_scope",
+                event_type=body.event_type,
             )
             raise ApiError(404, "onboarding_not_found", "No such onboarding")
         if _CASE_MAKING & types:
@@ -136,7 +140,13 @@ async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope
         return  # no case yet: ``_check_resolved_tenant`` will not keep it for a scoped caller
     owner = await repo.case_owner(case.uid)
     if owner is None or not scope.allows(owner):
-        log.warning("access_denied", reason="event_case_out_of_scope", event_type=body.event_type)
+        log.info(
+            "access_denied",
+            category="security",
+            outcome="denied",
+            reason="event_case_out_of_scope",
+            event_type=body.event_type,
+        )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
 
 
@@ -159,15 +169,21 @@ async def _check_resolved_tenant(
         # event that arrives before its start event.
         if not scope.everything:
             await repo.session.rollback()
-            log.warning(
-                "access_denied", reason="event_subject_unresolved", event_type=body.event_type
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="event_subject_unresolved",
+                event_type=body.event_type,
             )
             raise ApiError(404, "onboarding_not_found", "No such onboarding")
         return
     if not scope.allows(tenant):
         await repo.session.rollback()
-        log.warning(
+        log.info(
             "access_denied",
+            category="security",
+            outcome="denied",
             reason="event_tenant_out_of_scope",
             event_type=body.event_type,
             duplicate=accepted.duplicate,
@@ -206,7 +222,13 @@ async def post_event(
     if scope is not None:  # a person's event, forwarded by a BFF; a system event has no scope
         if not scope.everything and not scope.tenant_uids:
             # no tenants means nothing: never "no filter" (a blank header, a user with no tenants)
-            log.warning("access_denied", reason="event_scope_empty", event_type=body.event_type)
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="event_scope_empty",
+                event_type=body.event_type,
+            )
             raise AccessDenied(reason="event_scope_empty", logged=True)
         await _check_scope(repo, body, scope)
     # Saved only after the tenant the event lands in has been checked against the caller's scope
