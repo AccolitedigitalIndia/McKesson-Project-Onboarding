@@ -1,6 +1,6 @@
 # API contract and caller map
 
-Generated from the code by `.claude/skills/sree_reviews/gen_context.py code`, and checked for drift in CI. Do not edit by hand:
+Generated from the code by `.claude/skills/sree_reviews/scripts/gen_context.py code`, and checked for drift in CI. Do not edit by hand:
 regenerate. Read by the `sree_reviews` skill (checks D, E, F). Router prefixes come from `APIRouter(prefix=)` in the
 same file; a prefix added by `include_router(..., prefix=)` is not included. `dep:` is a permission or scope taken
 through a FastAPI dependency instead of a decorator (the runner). A route with no entry is either declared in the service's `authz_wiring.py`/`main.py` (the two BFFs) or a gap to check.

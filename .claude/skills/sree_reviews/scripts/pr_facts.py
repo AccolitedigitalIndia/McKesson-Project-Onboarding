@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Mechanical facts about a PR, computed before the review rounds start (sree_reviews step 0.5).
 
-Usage: python3 -I .claude/skills/sree_reviews/pr_facts.py <pr-number>          (facts for the rounds)
-       python3 -I .claude/skills/sree_reviews/pr_facts.py <pr-number> --known  (ORCHESTRATOR ONLY)
+Usage: python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py <pr-number>          (facts for the rounds)
+       python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py <pr-number> --known  (ORCHESTRATOR ONLY)
 
 Needs the PR fetched as `pr-<n>` and `origin/dev` fetched (step 0). Read-only: git reads only.
 Prints markdown: Alembic heads of the base and of the PR, the revisions the PR adds, the heads dev

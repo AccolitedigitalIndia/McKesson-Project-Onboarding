@@ -1,6 +1,6 @@
 # Environment parity: dev against QA (Helm values)
 
-Generated from `infra/devops/values/values*-dev.yaml` and `values*-qa.yaml` by `.claude/skills/sree_reviews/gen_context.py code`,
+Generated from `infra/devops/values/values*-dev.yaml` and `values*-qa.yaml` by `.claude/skills/sree_reviews/scripts/gen_context.py code`,
 checked for drift in CI. Do not edit by hand. Read by the `sree_reviews` skill (check J). Names only, never values.
 A key set in one environment and not the other is listed: it may be intended (a dev-only switch) or a forgotten value.
 Keys that a service's chart default supplies are not in the values files and so not listed here.

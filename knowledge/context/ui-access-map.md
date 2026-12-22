@@ -1,6 +1,6 @@
 # UI access map
 
-Generated from the code by `.claude/skills/sree_reviews/gen_context.py code`, and checked for drift in CI. Do not edit by hand.
+Generated from the code by `.claude/skills/sree_reviews/scripts/gen_context.py code`, and checked for drift in CI. Do not edit by hand.
 Read by the `sree_reviews` skill (checks D, E, F, L).
 
 What the browser guards (a route guard decides only what to show: the backend enforces every call) next to the API paths
