@@ -133,7 +133,8 @@ class CallAdapterSender(ActionSender):
         """How to call this lookup: the source's onboarding setting (tries, time per try, wait
         between
         tries), cut down to the send budget. None: the source is switched off. A source with no
-        setting (or no settings read at all) gets the catalog timeout (else the environment's) and two tries."""
+        setting (or no settings read at all) gets the catalog timeout (else the environment's), two
+        tries."""
         source = operation.key.partition(".")[0]
         setting = None
         if ctx.services.settings_source is not None:
@@ -212,8 +213,8 @@ class CallAdapterSender(ActionSender):
         ctx: SendContext,
         operation: AdapterOperation,
         adapter_ctx: AdapterContext,
-        began: float,
         plan: LookupPlan,
+        began: float,
     ) -> AdapterResult:
         """A lookup: each try is cut off at the plan's timeout (the source's setting, 60 s by
         default: the flow's rule), it is tried ``plan.attempts`` times (two by default) with the
@@ -279,7 +280,7 @@ class CallAdapterSender(ActionSender):
             result = operation.not_enriched()
         else:
             if plan is not None:
-                result = await self._call_timed(ctx, operation, adapter_ctx, began, plan)
+                result = await self._call_timed(ctx, operation, adapter_ctx, plan, began)
             else:
                 result = await self._call_once(ctx, operation, adapter_ctx, policy, began)
             # the call got an answer. An "error" answer (the system could not look the subject up)

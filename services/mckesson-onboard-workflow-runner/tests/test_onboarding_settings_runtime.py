@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
+import pytest
 from shared_api.onboarding_settings import (
     DEFAULTS,
     CurrentSettings,
@@ -34,6 +35,7 @@ from app.adapters.lookups import HibccLookup, LexisNexisLookup
 from app.clients import OnboardingSettingsClient, ServiceClients, StaticOnboardingSettings
 from app.config import Settings
 from app.executor.base import SendContext
+from app.executor.senders import notice as notice_module
 from app.executor.senders.adapter import CallAdapterPayload, CallAdapterSender
 from app.executor.senders.notice import SendNoticePayload, SendNoticeSender
 from app.executor.services import ExecutorServices
@@ -462,33 +464,39 @@ async def test_a_setting_longer_than_the_send_budget_is_cut_down_and_says_so() -
 
 # ------------------------------------------------------------------------------ the notice mapping
 class Templates:
-    """A session whose ``config.notification_template`` holds the given keys."""
+    """The catalogue (the configurator-service's) holding the given notification template keys."""
 
     def __init__(self, *keys: str) -> None:
         self.keys = set(keys)
 
-    async def execute(self, statement: Any, params: dict[str, Any]) -> Any:
-        found = params["k"] in self.keys
-        return SimpleNamespace(first=lambda: (1,) if found else None)
+    async def notification_template_uid(self, key: str) -> uuid.UUID | None:
+        return uuid.uuid4() if key in self.keys else None
 
 
-def notice_ctx(settings: OnboardingSettings | None, *templates: str) -> SendContext:
+@pytest.fixture
+def catalog(monkeypatch: pytest.MonkeyPatch) -> Any:
+    def install(*keys: str) -> None:
+        monkeypatch.setattr(notice_module, "current_catalog", lambda: Templates(*keys))
+
+    return install
+
+
+def notice_ctx(settings: OnboardingSettings | None) -> SendContext:
     services = ExecutorServices(
         settings_source=StaticOnboardingSettings(settings) if settings else None
     )
     item = SimpleNamespace(onboarding_case_uid=uuid.uuid4(), tenant_uid=uuid.uuid4())
-    return cast(
-        SendContext, SimpleNamespace(item=item, services=services, session=Templates(*templates))
-    )
+    return cast(SendContext, SimpleNamespace(item=item, services=services, session=None))
 
 
 def notice() -> SendNoticeSender:
     return SendNoticeSender(SendNoticePayload(template="welcome", audience="customer"))
 
 
-async def test_a_notice_goes_with_the_mapped_template() -> None:
+async def test_a_notice_goes_with_the_mapped_template(catalog: Any) -> None:
+    catalog("welcome_v2")
     mapped = settings_with(notification_mappings={"welcome": "welcome_v2"})
-    assert await notice()._template(notice_ctx(mapped, "welcome_v2")) == "welcome_v2"
+    assert await notice()._template(notice_ctx(mapped)) == "welcome_v2"
 
 
 async def test_with_no_mapping_or_no_settings_the_key_is_the_workflows() -> None:
@@ -496,7 +504,8 @@ async def test_with_no_mapping_or_no_settings_the_key_is_the_workflows() -> None
     assert await notice()._template(notice_ctx(None)) == "welcome"
 
 
-async def test_a_mapping_to_a_template_that_is_gone_falls_back_and_warns() -> None:
+async def test_a_mapping_to_a_template_that_is_gone_falls_back_and_warns(catalog: Any) -> None:
+    catalog()
     mapped = settings_with(notification_mappings={"welcome": "welcome_v2"})
     with capture_logs() as logs:
         assert await notice()._template(notice_ctx(mapped)) == "welcome"

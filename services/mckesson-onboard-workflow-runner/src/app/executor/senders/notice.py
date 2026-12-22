@@ -19,8 +19,8 @@ from typing import Any
 from mckesson_db.workflow_constants import ActionType
 from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import text
 
+from app.config_client import current as current_catalog
 from app.executor.base import ActionSender, SendContext
 
 log = get_logger(__name__)
@@ -44,21 +44,15 @@ class SendNoticeSender(ActionSender):
 
     async def _template(self, ctx: SendContext) -> str:
         """The template to send: the key the workflow names, or the one the onboarding settings map
-        it
-        to (MPL-1081/1082). A mapping to a template that no longer exists is ignored."""
+        it to (MPL-1081/1082). A mapping to a template that no longer exists is ignored."""
         key = self.payload.template
         if ctx.services.settings_source is None:
             return key
         mapped = (await ctx.services.settings_source.current()).notification_mappings.get(key)
         if mapped is None or mapped == key:
             return key
-        found = (
-            await ctx.session.execute(
-                text("SELECT 1 FROM config.notification_template WHERE template_key = :k LIMIT 1"),
-                {"k": mapped},
-            )
-        ).first()
-        if found is None:
+        # the catalogue is the configurator-service's: the runner never reads the config schema
+        if await current_catalog().notification_template_uid(mapped) is None:
             log.warning(
                 "notice_mapping_ignored",
                 template=key,
