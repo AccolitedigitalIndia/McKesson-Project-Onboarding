@@ -70,8 +70,10 @@ class ServiceTokenResolver:
             if presented is not None and hmac.compare_digest(presented.encode(), key.encode()):
                 caller = name
         if caller is None:
-            log.warning(
+            log.info(
                 "auth_refused",
+                category="security",
+                outcome="denied",
                 reason="service_token_missing" if presented is None else "service_token_rejected",
                 route=route,
                 method=request.method,

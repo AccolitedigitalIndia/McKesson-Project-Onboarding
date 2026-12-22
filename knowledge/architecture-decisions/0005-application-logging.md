@@ -87,7 +87,7 @@ Use **open standards in application code** and **export to the customer's platfo
 ### Field schema (every log event)
 
 `timestamp` (UTC ISO-8601), `level`, `service`, `env`, `version`, `logger`, `event`,
-`trace_id`, `span_id`, `request_id`, `idp_user_id` (the immutable IdP user id: Okta `uid`, else `sub`; the value `iam.user.idp_user_id` stores), `user_id` (internal `iam.user.user_id` uuid, only once the user is resolved from the database; not yet bound), `tenant_id` (the tenant the work is for, where relevant; a `customer_id` passed by a call site is written as `tenant_id`; `tenant_code` for external users is planned once the customer-to-tenant mapping exists),
+`trace_id`, `span_id`, `request_id`, `idp_user_id` (the immutable IdP user id: Okta `uid`, else `sub`; the value `iam.user.idp_user_id` stores), `user_id` (internal `iam.user.user_id` uuid, only once the user is resolved from the database; not yet bound), `tenant_id` (the tenant the work is for, where relevant; always a tenant uid, never a customer slug: a `customer_id` stays a plain field under `attributes`; `tenant_code` for external users is planned once the customer-to-tenant mapping exists),
 `duration_ms` (where relevant), plus caller-supplied fields.
 
 ### Log contract (MPL-1183)
@@ -130,18 +130,18 @@ top level stays the same for the SIEM and the dashboards.
   go under `attributes.http` (a caller's own non-dict `http` stays as it is and these go under
   `attributes.http_request`). A key used by several services or needed for an alert is promoted into the envelope
   and `log_schema_version` goes up.
-- **Aliases:** `onboarding_case_uid` is written as `onboarding_id`, and `tenant_uid` and `customer_id` as `tenant_id`
-  (a customer is a tenant, ADR-0008), so one thing has one name in every service. An alias passed on the call is as
+- **Aliases:** `onboarding_case_uid` is written as `onboarding_id`, and `tenant_uid` as `tenant_id`,
+  so one thing has one name in every service (`customer_id` is not an alias: the BFF's value is a client-supplied
+  slug, not a tenant uid, and is written under `attributes.customer_id`). An alias passed on the call is as
   strong as the canonical kwarg and beats a value bound with `log_context`; if the call passes both, the canonical
-  field wins; an alias that arrives from the bound context is resolved afterwards, canonical first. With several
-  aliases the order is `tenant_uid`, then `customer_id`. An alias value that is not used is kept under
+  field wins; an alias that arrives from the bound context is resolved afterwards, canonical first. An alias value that is not used is kept under
   `attributes.<alias name>` when it differs from the canonical value, and dropped when it is the same value.
-- **Open point:** in bff-customer the value bound as `tenant_id` is the route's `customer_id` path parameter (a
-  customer slug supplied by the client), not a tenant uid. It is bound in `app/auth.py` (the Bearer and the
-  cookie path) and `app/authz_wiring.py` from the path parameter, and in `routes/onboarding.py` (a
-  `bound_contextvars`) from the request body; an envelope string is not length-capped. A request for another customer's id is therefore logged
-  under that id, and a join on `tenant_id` with the runner's lines (a uid) matches nothing. It becomes a real tenant
-  uid when the BFF binds the resolved tenant (the customer-to-tenant mapping is planned).
+- **Open point:** in bff-customer the value bound is the route's `customer_id` path parameter (a customer slug
+  supplied by the client), not a tenant uid. It is bound in `app/auth.py` (the Bearer and the cookie path) and
+  `app/authz_wiring.py` from the path parameter, and in `routes/onboarding.py` (a `bound_contextvars`) from the
+  request body. It is logged as `attributes.customer_id`, never as `tenant_id`, so a join on `tenant_id` with the
+  runner's lines (a uid) never matches a slug by accident. The BFF binds a real `tenant_id` when the resolved tenant
+  is available (the customer-to-tenant mapping is planned).
 - **Reserved fields:** `service`, `env`, `filename`, `lineno` and `func_name` passed as keyword arguments would
   overwrite what describes the emitting service and call site, so `reserve_identity_fields` (first in the processor
   chain) writes them under `attributes` with the same name: an MCP outbound-call line passing
@@ -153,7 +153,10 @@ top level stays the same for the SIEM and the dashboards.
 target_system=..., retry_count=..., will_retry=...)` writes one outbound-call line with outcome, `duration_ms`
   and `retry_count` at the right level and re-raises; its own keys override the caller's, a cancelled call
   logs a `warning` with `outcome=failure`, and a failure of the logger itself never replaces the caller's
-  exception: it is reported once per process on stderr (the exception type name only) and then ignored. No call site uses it yet: the runner's outbound lines set the same fields by hand.
+  exception: it is reported once per process on stderr (the exception type name only) and then ignored. **Deferred:** no call site uses it yet (the runner's outbound lines set the same fields by hand, and the
+  Okta, email and Claude calls keep their own timing). It was added with its tests so the shape is fixed; each
+  outbound call moves to it when that code is next changed, not in this change, to keep the change to
+  existing call sites small. A new outbound call uses it from the start.
 - **Not in this contract:** the audit trail (a separate task), the AI-call record (a separate ADR), and the SIEM
   feed (AC6 of MPL-1183: deferred until the log format is agreed).
 - **Known follow-up:** about 33 older call sites (21 in the bff-customer sign-in and Okta code, about 8 in the
@@ -234,7 +237,11 @@ The test between `WARNING` and `ERROR` is one question: **can processing carry o
 
 - `DEBUG`: disabled in deployed environments.
 - `INFO`: normal operation: lifecycle and business events, state transitions, completed calls, and
-  refused requests (`access_denied`: the system working as designed).
+  refused requests (`access_denied`, and `auth_refused` for a 401: the system working as designed; both are
+  `category=security`, `outcome=denied`). **Change for operators:** `access_denied` was `WARNING` before
+  MPL-1183 and is now `INFO`, and `auth_refused` 401 lines moved from `WARNING` to `INFO` too: an alert or
+  dashboard that filters on `level=warning` for refusals no longer sees them. Filter on `event` or on
+  `outcome=denied` instead, and update the runbooks.
 - `WARNING`: something failed or is degraded, but processing continues: a call failed and will be
   retried, a fallback was used, an input was rejected.
 - `ERROR`: an operation failed and cannot go further; needs attention; always with exception info or an

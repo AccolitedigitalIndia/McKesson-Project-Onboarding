@@ -202,6 +202,10 @@ async def test_unknown_session_is_401(rig: Rig) -> None:
         del rig.lookup.sessions[SESSION]  # signed out: the row is gone
         assert await rig.status(rig.token()) == 401
     assert denials(logs) == ["unknown_session", "unknown_session"]
+    # a refusal is a denial of the log contract: INFO, category security, outcome denied
+    for line in (e for e in logs if e["event"] == "auth_refused"):
+        assert line["log_level"] == "info"
+        assert line["category"] == "security" and line["outcome"] == "denied"
 
 
 async def test_token_user_mismatch_is_401(rig: Rig) -> None:

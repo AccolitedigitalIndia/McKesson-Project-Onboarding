@@ -32,50 +32,40 @@ def _shape(**event_dict: Any) -> dict[str, Any]:
 
 
 def test_an_alias_alone_is_written_under_the_standard_name() -> None:
-    out = _shape(customer_id="B", onboarding_case_uid="C")
+    out = _shape(tenant_uid="B", onboarding_case_uid="C")
     assert out["tenant_id"] == "B" and out["onboarding_id"] == "C"
     assert "attributes" not in out
 
 
 def test_the_canonical_field_wins_and_the_alias_is_kept_in_attributes() -> None:
-    out = _shape(tenant_id="A", customer_id="B")
-    assert out["tenant_id"] == "A"
-    assert out["attributes"] == {"customer_id": "B"}
     out = _shape(tenant_id="A", tenant_uid="B")
     assert out["tenant_id"] == "A" and out["attributes"] == {"tenant_uid": "B"}
     out = _shape(onboarding_id="A", onboarding_case_uid="B")
     assert out["onboarding_id"] == "A" and out["attributes"] == {"onboarding_case_uid": "B"}
 
 
-def test_two_aliases_pick_by_table_order_whatever_the_argument_order() -> None:
-    for kwargs in (
-        {"tenant_uid": "A", "customer_id": "B"},
-        {"customer_id": "B", "tenant_uid": "A"},
-    ):
-        out = _shape(**kwargs)
-        assert out["tenant_id"] == "A"
-        assert out["attributes"] == {"customer_id": "B"}
-
-
-def test_all_three_given_keep_the_canonical_and_both_aliases() -> None:
-    out = _shape(customer_id="C", tenant_uid="B", tenant_id="A")
-    assert out["tenant_id"] == "A"
-    assert out["attributes"] == {"customer_id": "C", "tenant_uid": "B"}
+def test_a_customer_id_is_not_a_tenant_id() -> None:
+    # the BFF's customer_id is a client-supplied slug, not a tenant uid: it must not be written
+    # under the tenant_id a join with the runner's lines uses
+    out = _shape(customer_id="cust-9")
+    assert "tenant_id" not in out and out["attributes"] == {"customer_id": "cust-9"}
+    out = _shape(tenant_uid="A", customer_id="cust-9")
+    assert out["tenant_id"] == "A" and out["attributes"] == {"customer_id": "cust-9"}
 
 
 def test_none_values_are_skipped() -> None:
-    out = _shape(tenant_uid=None, customer_id="B")
+    out = _shape(tenant_uid="B", onboarding_case_uid=None)
     assert out["tenant_id"] == "B" and "attributes" not in out
-    out = _shape(tenant_uid=None, customer_id=None)
+    out = _shape(tenant_uid=None, onboarding_case_uid=None)
     assert "tenant_id" not in out and "attributes" not in out
-    out = _shape(tenant_id=None, customer_id="B")  # an empty canonical does not block an alias
+    out = _shape(tenant_id=None, tenant_uid="B")  # an empty canonical does not block an alias
     assert out["tenant_id"] == "B"
 
 
 def test_an_explicit_alias_beats_a_bound_canonical_field(log_output: io.StringIO) -> None:
     with log_context(tenant_id="A"):
         get_logger("t").info("thing_done", tenant_uid="B")
-        get_logger("t").info("other_done", customer_id="B")
+        get_logger("t").info("other_done", tenant_uid="B")
     for event in ("thing_done", "other_done"):
         line = _last(log_output, event)
         assert line["tenant_id"] == "B" and "attributes" not in line
@@ -93,10 +83,10 @@ def test_an_explicit_canonical_beats_an_explicit_alias_and_the_context(
 def test_an_alias_bound_in_the_context_still_becomes_the_standard_name(
     log_output: io.StringIO,
 ) -> None:
-    with log_context(customer_id="B"):
+    with log_context(tenant_uid="B"):
         get_logger("t").info("thing_done")
     line = _last(log_output, "thing_done")
-    assert line["tenant_id"] == "B" and "customer_id" not in line and "attributes" not in line
+    assert line["tenant_id"] == "B" and "tenant_uid" not in line and "attributes" not in line
 
 
 def test_resolve_explicit_aliases_leaves_other_keys_alone() -> None:
@@ -117,7 +107,7 @@ def test_a_stdlib_line_is_not_changed_by_the_alias_step(log_output: io.StringIO)
 def test_an_alias_with_the_value_of_the_canonical_field_is_dropped() -> None:
     out = _shape(onboarding_id="C1", onboarding_case_uid="C1")
     assert out["onboarding_id"] == "C1" and "attributes" not in out
-    out = _shape(tenant_id="7", customer_id=7)  # compared as text
+    out = _shape(tenant_id="7", tenant_uid=7)  # compared as text
     assert "attributes" not in out
     out = _shape(onboarding_id="C1", onboarding_case_uid="C2")
     assert out["attributes"] == {"onboarding_case_uid": "C2"}
@@ -298,13 +288,6 @@ def test_an_enum_field_whose_value_attribute_raises_does_not_raise() -> None:
 def test_a_set_is_written_in_a_stable_order() -> None:
     assert limit_attributes({"s": {"b", "c", "a"}}) == {"s": ["a", "b", "c"]}
     assert limit_attributes({"s": {3, 1, "a"}}) == {"s": [1, 3, "a"]}  # mixed types: no TypeError
-
-
-def test_the_first_alias_in_table_order_is_used(log_output: io.StringIO) -> None:
-    get_logger("t").info("thing_done", customer_id="B", tenant_uid="A")
-    line = _last(log_output, "thing_done")
-    assert line["tenant_id"] == "A"  # tenant_uid comes before customer_id in the table
-    assert line["attributes"] == {"customer_id": "B"}
 
 
 def test_a_failing_log_call_in_timed_call_is_reported_once_on_stderr(
@@ -507,5 +490,5 @@ def test_a_raw_object_in_an_envelope_field_is_written_as_text(log_output: io.Str
 
 
 def test_a_raw_object_passed_as_an_alias_is_written_as_text(log_output: io.StringIO) -> None:
-    get_logger("t").info("x", customer_id=_RaisingStr())
+    get_logger("t").info("x", tenant_uid=_RaisingStr())
     assert json_lines(log_output)[-1]["tenant_id"] == "<_RaisingStr>"

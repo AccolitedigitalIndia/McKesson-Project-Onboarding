@@ -137,7 +137,8 @@ def test_user_context_reaches_middleware_log_lines_across_child_tasks(
     events = {e["event"]: e for e in json_lines(log_output)}
     for name in ("unhandled_exception", "request_completed"):
         assert events[name]["idp_user_id"] == "00u-abc"
-        assert events[name]["tenant_id"] == "cust-9"
+        assert events[name]["attributes"]["customer_id"] == "cust-9"
+        assert "tenant_id" not in events[name]  # a client-supplied slug is not a tenant uid
 
 
 def test_empty_user_context_values_are_not_bound(log_output: io.StringIO, make_app) -> None:  # type: ignore[no-untyped-def]
@@ -150,4 +151,4 @@ def test_empty_user_context_values_are_not_bound(log_output: io.StringIO, make_a
 
     TestClient(app).get("/x")
     done = next(e for e in json_lines(log_output) if e.get("event") == "request_completed")
-    assert done["idp_user_id"] == "00u-1" and "tenant_id" not in done
+    assert done["idp_user_id"] == "00u-1" and "customer_id" not in done.get("attributes", {})

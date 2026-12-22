@@ -123,11 +123,12 @@ ENVELOPE_FIELDS = frozenset(
 )
 
 # A legacy name for an envelope field is written under the standard name, so one thing has one name
-# in every service (the runner logs its column names; a customer is a tenant, ADR-0008).
+# in every service (the runner logs its column names). ``customer_id`` is not one of them: the
+# BFF's value is a customer slug the client supplies, not a tenant uid, so it stays a plain field
+# (``attributes.customer_id``) until the BFF can bind the resolved tenant uid as ``tenant_id``.
 _ALIASES = {
     "onboarding_case_uid": "onboarding_id",
     "tenant_uid": "tenant_id",
-    "customer_id": "tenant_id",  # a customer is a tenant (ADR-0008)
 }
 
 # Request fields stay out of the envelope (a job line has no HTTP request) and go under ``http``.
@@ -294,7 +295,7 @@ def resolve_explicit_aliases(
     """structlog processor, first in the chain: an alias the call passed counts as the field.
 
     It runs before the context is merged, so it sees only what the call itself passed. An explicit
-    ``tenant_uid=`` / ``customer_id=`` / ``onboarding_case_uid=`` is renamed to its standard name
+    ``tenant_uid=`` / ``onboarding_case_uid=`` is renamed to its standard name
     (so it beats a value bound by ``log_context``, like an explicit ``tenant_id=`` does: it
     replaces the bound canonical value, and that context value is not kept anywhere) unless the
     call also passed the standard name: then ``shape_contract`` keeps the standard name and moves

@@ -166,12 +166,26 @@ class ServiceTokenResolver:
         # Authenticate first: an anonymous caller must learn nothing about the store's health.
         token = _bearer(request)
         if token is None:
-            log.warning("auth_refused", reason="service_token_missing", route=path, method=method)
+            log.info(
+                "auth_refused",
+                category="security",
+                outcome="denied",
+                reason="service_token_missing",
+                route=path,
+                method=method,
+            )
             raise _unauthorized()
         try:
             claims = self._verifier.verify(token)
         except InvalidServiceToken:  # the verifier has logged the error type
-            log.warning("auth_refused", reason="invalid_service_token", route=path, method=method)
+            log.info(
+                "auth_refused",
+                category="security",
+                outcome="denied",
+                reason="invalid_service_token",
+                route=path,
+                method=method,
+            )
             raise _unauthorized() from None
 
         started = time.monotonic()
@@ -201,8 +215,10 @@ class ServiceTokenResolver:
             raise _unavailable() from exc
 
         if problem is not None or view is None:
-            log.warning(
+            log.info(
                 "auth_refused",
+                category="security",
+                outcome="denied",
                 reason=problem,
                 token_user_id=str(claims.user_uid),
                 session_id=str(claims.session_uid),

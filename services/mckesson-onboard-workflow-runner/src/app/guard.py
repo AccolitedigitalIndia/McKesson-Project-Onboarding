@@ -62,7 +62,13 @@ class ServiceTokenResolver:
         if oidc is not None and authorization[:7].lower() == "bearer ":
             if await is_event_source_token(oidc, authorization[7:].strip()):
                 return replace(TRUSTED_CALLER, service_name=EVENT_SOURCE)
-            log.warning("auth_refused", reason="access_token_rejected", route=route)
+            log.info(
+                "auth_refused",
+                category="security",
+                outcome="denied",
+                reason="access_token_rejected",
+                route=route,
+            )
             raise ApiError(401, "unauthorized", "A valid service token is required")
         expected: dict[str, str] = request.app.state.service_tokens
         if not expected:
@@ -81,8 +87,10 @@ class ServiceTokenResolver:
             if presented is not None and hmac.compare_digest(presented.encode(), key.encode()):
                 caller = name
         if caller is None:
-            log.warning(
+            log.info(
                 "auth_refused",
+                category="security",
+                outcome="denied",
                 reason="service_token_missing" if presented is None else "service_token_rejected",
                 route=route,
                 method=request.method,

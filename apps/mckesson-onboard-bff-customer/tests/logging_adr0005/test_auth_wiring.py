@@ -26,7 +26,7 @@ def test_authenticated_request_logs_idp_user_id_and_never_the_email(
     assert response.headers["x-request-id"] == done["request_id"]
 
 
-def test_customer_route_logs_the_tenant_id_from_the_path(
+def test_customer_route_logs_the_customer_id_from_the_path_not_as_a_tenant_id(
     log_output: io.StringIO, mock_jwt_headers: dict[str, str]
 ) -> None:
     _app_client().get("/customer/cust-patel-ophthalmology", headers=mock_jwt_headers)
@@ -35,7 +35,9 @@ def test_customer_route_logs_the_tenant_id_from_the_path(
         for e in json_lines(log_output)
         if e.get("event") == "request_completed" and "customer" in str(field(e, "path"))
     )
-    assert done["tenant_id"] == "cust-patel-ophthalmology" and done["idp_user_id"]
+    # the path value is a client-supplied customer slug, not a tenant uid: it is not a tenant_id
+    assert done["attributes"]["customer_id"] == "cust-patel-ophthalmology"
+    assert "tenant_id" not in done and done["idp_user_id"]
 
 
 def test_unauthenticated_request_is_not_tagged_with_an_identity(log_output: io.StringIO) -> None:
