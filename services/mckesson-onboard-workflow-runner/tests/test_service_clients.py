@@ -94,13 +94,29 @@ async def test_an_envelope_shaped_refusal_is_read_too() -> None:
     assert (caught.value.status_code, caught.value.code) == (422, "invalid_values")
 
 
-@pytest.mark.parametrize("status", [401, 403, 429])
+@pytest.mark.parametrize("status", [401, 403, 425, 429])
 async def test_a_refusal_about_our_own_setup_is_an_outage_not_the_senders_error(
     status: int,
 ) -> None:
     client = make(
         CaseServiceClient, lambda r: httpx.Response(status, json={"code": "unauthorized"})
     )
+    with pytest.raises(ServiceUnavailable):
+        await client.init_workflow(CASE)
+
+
+async def test_a_service_that_never_finishes_is_cut_off_by_the_total_timeout() -> None:
+    """A deadline for the whole call, not per phase: a service that drips bytes cannot hold the
+    intake slot, the connection and the lock for ever."""
+    import asyncio
+
+    class Slow(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(5)
+            return httpx.Response(200, json={})
+
+    client = CaseServiceClient("http://svc:8000", TOKEN, httpx.AsyncClient(transport=Slow()))
+    client.total_timeout = 0.05
     with pytest.raises(ServiceUnavailable):
         await client.init_workflow(CASE)
 

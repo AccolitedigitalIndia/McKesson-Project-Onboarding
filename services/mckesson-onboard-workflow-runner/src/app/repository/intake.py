@@ -29,8 +29,6 @@ from app.identity import current as current_identity
 
 log = get_logger(__name__)
 
-log = get_logger(__name__)
-
 SYSTEM = str(SYSTEM_USER_UID)
 # How long a second start event for the same opportunity waits for the first (see lock_opportunity)
 OPPORTUNITY_LOCK_WAIT_MS = 10_000

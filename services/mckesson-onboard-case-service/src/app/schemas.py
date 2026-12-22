@@ -98,6 +98,9 @@ class AccountsPut(BaseModel):
         keys = [a.key for a in self.accounts]
         if len(set(keys)) != len(keys):
             raise ValueError("account keys must be different")
+        ids = [a.salesforce_id for a in self.accounts if a.salesforce_id]
+        if len(set(ids)) != len(ids):
+            raise ValueError("two accounts cannot have the same salesforce_id")
         parents = [a for a in self.accounts if a.parent is None]
         if len(parents) != 1:
             raise ValueError("the accounts have exactly one parent account (no parent key)")

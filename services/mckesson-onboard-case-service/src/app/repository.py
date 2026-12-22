@@ -365,6 +365,33 @@ class CaseRepository:
             )
         ).scalar_one_or_none()
 
+    async def external_ref_account(self, system: str, external_id: str) -> uuid.UUID | None:
+        """The account that holds this id of that system (None: held by the onboarding only)."""
+        return (
+            await self.session.execute(
+                text(
+                    "SELECT onboarding_case_account_uid FROM runtime.external_ref "
+                    "WHERE system = :s AND external_id = :e"
+                ),
+                {"s": system, "e": external_id},
+            )
+        ).scalar_one_or_none()
+
+    async def parent_salesforce_id(self, case_uid: uuid.UUID) -> str | None:
+        """The Salesforce id held by the parent account of the onboarding, if it has one."""
+        return (
+            await self.session.execute(
+                text(
+                    "SELECT r.external_id FROM runtime.onboarding_case_account a "
+                    "JOIN runtime.external_ref r ON r.onboarding_case_account_uid = a.uid "
+                    "AND r.system = 'salesforce' "
+                    "WHERE a.onboarding_case_uid = :c AND a.parent_account_uid IS NULL "
+                    "ORDER BY r.created_at LIMIT 1"
+                ),
+                {"c": case_uid},
+            )
+        ).scalar_one_or_none()
+
     async def create_account(
         self,
         case: CaseRef,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -15,7 +16,7 @@ SYSTEM_ACTOR = "ffffffff-ffff-ffff-ffff-ffffffffffff"  # who the runner acts as 
 
 
 # a service answering these says something about the runner's own setup, not about the event
-_OUR_FAULT = frozenset({401, 403, 408, 429})
+_OUR_FAULT = frozenset({401, 403, 408, 425, 429})
 
 
 def _error_code(response: httpx.Response) -> str | None:
@@ -38,6 +39,8 @@ class ServiceClient:
         self._base_url = base_url.rstrip("/")
         self._token = token
         self._http = http or httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0))
+        # the whole call, not each phase: a service that drips bytes is cut off too
+        self.total_timeout = 10.0
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -70,9 +73,13 @@ class ServiceClient:
         }
         started = time.perf_counter()
         try:
-            response = await self._http.request(
-                method, f"{self._base_url}{path}", json=json, headers=headers
-            )
+            async with asyncio.timeout(self.total_timeout):
+                response = await self._http.request(
+                    method, f"{self._base_url}{path}", json=json, headers=headers
+                )
+        except TimeoutError:
+            self._log(name, "unavailable", None, started)
+            raise ServiceUnavailable(self.service, "timeout") from None
         except httpx.HTTPError as exc:
             self._log(name, "unavailable", None, started)
             raise ServiceUnavailable(self.service, type(exc).__name__) from None

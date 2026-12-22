@@ -45,7 +45,7 @@ from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-from app.adapters.base import AdapterContext, AdapterError, AdapterOperation, AdapterResult
+from app.adapters.base import AdapterContext, AdapterOperation, AdapterResult
 from app.clients import ServiceClients, ServiceUnavailable
 from app.errors import ApiError
 from app.executor.base import PermanentFailure, ValidationFailed
@@ -100,13 +100,14 @@ async def load_start_event(ctx: AdapterContext, event_type: str) -> tuple[EventI
 
 async def guarded(key: str, call: Awaitable[T]) -> T:
     """Await a service call and say what its failure means to the executor: a refusal of the
-    service is final (``PermanentFailure``, the code only), an outage is tried again."""
+    service is final (``PermanentFailure``, the code only); an outage is a 503
+    ``service_unavailable`` that the executor defers without counting an attempt."""
     try:
         return await call
     except ApiError as exc:
         raise PermanentFailure(f"{key} was refused: {exc.code}") from None
     except ServiceUnavailable as exc:
-        raise AdapterError(str(exc)) from None
+        raise exc.to_api_error() from None
 
 
 class EntityOperation(AdapterOperation):

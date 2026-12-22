@@ -126,7 +126,7 @@ controller sets. They never arrive here.
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
 
 ```bash
-DATABASE_URL=... WORKFLOW_RUNNER_TOKENS=... USER_SERVICE_URL=... USER_SERVICE_TOKEN=... poetry run uvicorn app.main:create_app --factory --port 8004
+DATABASE_URL=... WORKFLOW_RUNNER_TOKENS=... USER_SERVICE_URL=... USER_SERVICE_TOKEN=... CASE_SERVICE_URL=... CASE_SERVICE_TOKEN=... poetry run uvicorn app.main:create_app --factory --port 8004
 ```
 
 ### What happens first is configuration: `config.event_prerequisite_action`

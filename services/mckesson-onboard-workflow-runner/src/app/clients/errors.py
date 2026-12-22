@@ -11,7 +11,7 @@ class ServiceUnavailable(Exception):
     """The service did not answer usefully: a 5xx, a timeout, no connection. Retry later.
 
     At intake it becomes a 503 (the sender and the Kafka ingest retry); in an S01 operation it is
-    a failed attempt the outbox tries again.
+    a 503 ``service_unavailable`` outage: the outbox defers the row without counting an attempt.
     """
 
     def __init__(self, service: str, reason: str) -> None:

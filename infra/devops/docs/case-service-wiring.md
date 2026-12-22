@@ -10,7 +10,13 @@ Names are for dev; in QA use `qa-` and `kv-mckesson-onboard-qa`. Values are made
 
 ## 1. The identity (Terraform)
 
-`case-service` has an entry in `infra/terraform/envs/<env>/workloads.tfvars`. Apply the layer and read the client ID:
+`case-service` has an entry in `infra/terraform/envs/<env>/workloads.tfvars`.
+
+**Dev has no Terraform state yet** (`envs/dev/workloads.tfvars`: "Dev import, then dev cluster rebuild" is not run), so
+a plan there would try to create every identity, not only this one. In dev, do by hand what the module would do:
+create `id-case-service-dev`, its federated credential (named `aks-dev`, like the configurator's) and its
+"Key Vault Secrets User" role on `kv-mckesson-dev01`, then mirror all three in the tfvars so the later import finds
+them. Where Terraform state exists (QA), apply the layer and read the client ID:
 
 ```powershell
 bash infra/terraform/scripts/run-layer.sh dev 30-cluster plan     # only id-case-service-dev, its federated credential and its vault role should be new
@@ -39,8 +45,13 @@ az keyvault secret set --vault-name $kv -n dev-case-service-tokens --file $f -o 
 Remove-Variable caseKey
 ```
 
-user-service already has `dev-user-service-tokens` (`bff-customer`, `invitation-service`). Add the new entry to it,
-keeping the two that exist, and restart user-service afterwards (it reads the JSON at start):
+user-service already has `dev-user-service-tokens` (`bff-customer`, `invitation-service`). The runner's entry in it
+must be added **only after the new user-service image is deployed**: the image running in dev today refuses unknown
+caller names, so a restart with the new entry would crash-loop it and take bff-customer and invitation-service with it
+(`workflow-runner-dev.md` records the 2026-12-20 removal). Dev already needed `USER_SERVICE_URL`/`USER_SERVICE_TOKEN`;
+only `CASE_SERVICE_*` is new, so until the new user-service image is out create **only the case-service key and
+`dev-case-service-tokens`** above. Then add the entry, keeping the two that exist, and restart user-service (it reads
+the JSON at start):
 
 ```powershell
 $cur = az keyvault secret show --vault-name $kv -n dev-user-service-tokens --query value -o tsv | ConvertFrom-Json
@@ -67,7 +78,8 @@ Rotation today needs both sides restarted together (one key per caller); a two-k
 az keyvault secret list --vault-name $kv --query "[?starts_with(name,'dev-workflow-runner-') || name=='dev-case-service-tokens'].name" -o tsv
 ```
 
-All four names must be listed (`dev-workflow-runner-tokens`, the two `-token` secrets and `dev-case-service-tokens`).
+All four names must be listed: `dev-workflow-runner-tokens`, `dev-workflow-runner-user-service-token`,
+`dev-workflow-runner-case-service-token` and `dev-case-service-tokens`.
 
 ## 4. Switch case-service on (values) and deploy
 
@@ -81,8 +93,11 @@ database) and the runner Running. A runner pod stuck in `ContainerCreating` with
 
 ## QA
 
-QA has no runner release yet (`workflow-runner-environments.md`, "Doing it in QA"), so only steps 1, 2 (case-service and
-the user-service `workflow-runner` entry) and 4 apply until it does. The runner's two secrets are created then.
+QA **has** a runner release (`qa.conf`, turned on in #136), and `values-workflow-qa.yaml` mounts
+`qa-workflow-runner-case-service-token`. So every step applies before the next QA deploy: create the case-service
+secrets (`qa-workflow-runner-case-service-token`, `qa-case-service-tokens`), apply the Terraform identity
+(`envs/qa/workloads.tfvars`), paste the client ID in `values-customer-okta-qa.yaml` and set `case-service.enabled:
+true`. Until then the runner pod waits in `ContainerCreating` on the missing secret and a QA deploy fails.
 
 ## Not done here
 

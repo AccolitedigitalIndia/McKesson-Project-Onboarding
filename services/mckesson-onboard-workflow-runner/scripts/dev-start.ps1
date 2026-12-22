@@ -55,6 +55,8 @@ if (-not $env:ENVIRONMENT) { $env:ENVIRONMENT = 'local' }  # the Runner is refus
 # configurator-service (8010) running, with these keys in their token lists (local dev keys only).
 if (-not $env:USER_SERVICE_URL) { $env:USER_SERVICE_URL = 'http://localhost:8003' }
 if (-not $env:USER_SERVICE_TOKEN) { $env:USER_SERVICE_TOKEN = 'dev-runner-user-service-0123456789' }
+if (-not $env:CASE_SERVICE_URL) { $env:CASE_SERVICE_URL = 'http://localhost:8006' }
+if (-not $env:CASE_SERVICE_TOKEN) { $env:CASE_SERVICE_TOKEN = 'dev-runner-case-service-0123456789' }
 if (-not $env:CONFIGURATOR_SERVICE_URL) { $env:CONFIGURATOR_SERVICE_URL = 'http://localhost:8010' }
 if (-not $env:CONFIGURATOR_SERVICE_TOKEN) { $env:CONFIGURATOR_SERVICE_TOKEN = 'dev-runner-configurator-0123456789' }
 if ($NoTemporal) {

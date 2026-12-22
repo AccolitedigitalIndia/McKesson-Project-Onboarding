@@ -52,6 +52,21 @@ async def test_the_same_opportunity_again_gives_the_same_case(
     assert again.json() == {**first, "created": False}
 
 
+async def test_a_resent_event_finds_its_case_even_when_the_workflow_check_would_now_fail(
+    client: httpx.AsyncClient, tenant: uuid.UUID
+) -> None:
+    """The repeat must be answered ``created: false`` and not turned into an error by a setting
+    that changed since (a workflow unpublished, a type renamed): the case is looked up first."""
+    opp = opportunity()
+    first = await make_case(client, tenant, opp)
+    again = await client.post(
+        "/cases",
+        json={"tenant_uid": str(tenant), "opportunity_id": opp, "customer_type": "zzz"},
+    )
+    assert again.status_code == 200
+    assert again.json() == {**first, "created": False}
+
+
 async def test_an_unknown_customer_type_is_422(
     client: httpx.AsyncClient, tenant: uuid.UUID
 ) -> None:

@@ -9,7 +9,7 @@ import httpx
 from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 
 from itests.test_create_get import external
-from itests.test_roles_and_permissions import new_group, new_staff
+from itests.test_roles_and_permissions import new_staff, new_usable_group
 
 NewTenant = Callable[..., Awaitable[str]]
 INTERNAL = str(PROVIDER_SOLUTIONS_TENANT_UID)
@@ -22,7 +22,7 @@ async def ask(client: httpx.AsyncClient, tenant: str, user: str) -> httpx.Respon
 async def test_a_staff_member_with_a_role_is_active_internal_a_member_and_names_the_role(
     client: httpx.AsyncClient,
 ) -> None:
-    user, group = await new_staff(client), await new_group(client)
+    user, group = await new_staff(client), await new_usable_group(client)
     assert (
         await client.post("/user-groups", json={"user_uid": user, "group_uid": group["uid"]})
     ).status_code == 201
@@ -78,7 +78,7 @@ async def test_a_role_held_in_one_tenant_is_not_listed_for_another(
 ) -> None:
     """A role is held in one tenant (``user_group.tenant_uid``): the one held at Provider Solutions
     does not show for any other tenant."""
-    user, group = await new_staff(client), await new_group(client)
+    user, group = await new_staff(client), await new_usable_group(client)
     assert (
         await client.post("/user-groups", json={"user_uid": user, "group_uid": group["uid"]})
     ).status_code == 201

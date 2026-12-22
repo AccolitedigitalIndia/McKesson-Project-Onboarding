@@ -122,3 +122,45 @@ async def test_a_bad_account_list_is_422(client: httpx.AsyncClient, tenant: uuid
     assert (await client.put(f"/cases/{case}/accounts", json={"accounts": []})).status_code == 422
     two_parents = {"accounts": [parent(), {**parent(), "key": "other"}]}
     assert (await client.put(f"/cases/{case}/accounts", json=two_parents)).status_code == 422
+
+
+async def test_the_parent_with_another_salesforce_id_is_409_not_a_second_ref(
+    client: httpx.AsyncClient, tenant: uuid.UUID, seeded_database: str
+) -> None:
+    case = (await make_case(client, tenant))["case_uid"]
+    first = sf_id()
+    assert (
+        await client.put(f"/cases/{case}/accounts", json={"accounts": [parent(first)]})
+    ).status_code == 200
+    response = await client.put(f"/cases/{case}/accounts", json={"accounts": [parent(sf_id())]})
+    assert response.status_code == 409
+    assert response.json()["code"] == "parent_account_conflict"
+    refs = await rows(
+        seeded_database,
+        "SELECT external_id FROM runtime.external_ref WHERE onboarding_case_uid = :c "
+        "AND system = 'salesforce'",
+        c=case,
+    )
+    assert refs == [(first,)]
+
+
+async def test_a_site_id_held_by_another_account_of_the_case_is_409_not_skipped(
+    client: httpx.AsyncClient, tenant: uuid.UUID
+) -> None:
+    case = (await make_case(client, tenant))["case_uid"]
+    taken, own = sf_id(), sf_id()
+    first = {"accounts": [parent(own), site("site_1", taken)]}
+    assert (await client.put(f"/cases/{case}/accounts", json=first)).status_code == 200
+    second = {"accounts": [parent(own), site("site_2", taken)]}
+    response = await client.put(f"/cases/{case}/accounts", json=second)
+    assert response.status_code == 409
+    assert response.json()["code"] == "salesforce_id_in_use"
+
+
+async def test_two_accounts_in_one_request_cannot_share_a_salesforce_id(
+    client: httpx.AsyncClient, tenant: uuid.UUID
+) -> None:
+    case = (await make_case(client, tenant))["case_uid"]
+    same = sf_id()
+    body = {"accounts": [parent(), site("site_1", same), site("site_2", same)]}
+    assert (await client.put(f"/cases/{case}/accounts", json=body)).status_code == 422
