@@ -147,6 +147,12 @@ async def _call_loader(load: Loader, kwargs: dict[str, Any], **extra: Any) -> ob
     return await found if inspect.isawaitable(found) else found
 
 
+def _request_parameters(fn: Callable[..., Any]) -> list[str]:
+    """Names of the handler's own parameters typed ``Request`` (usually ``request``)."""
+    hints = typing.get_type_hints(fn, include_extras=True)
+    return [name for name in inspect.signature(fn).parameters if hints.get(name) is Request]
+
+
 def _signature_with_extras(
     fn: Callable[..., Any], session: Callable[..., Any] | None
 ) -> inspect.Signature:
@@ -155,8 +161,13 @@ def _signature_with_extras(
     parameters the decorator needs: the request, and the route's session dependency."""
     hints = typing.get_type_hints(fn, include_extras=True)
     sig = inspect.signature(fn)
+    # FastAPI injects one ``Request`` per route (the last parameter of that type wins), so the
+    # handler's own ``request`` is left out here and handed over by the wrapper instead.
+    own_requests = _request_parameters(fn)
     params = [
-        p.replace(annotation=hints.get(p.name, p.annotation)) for p in sig.parameters.values()
+        p.replace(annotation=hints.get(p.name, p.annotation))
+        for p in sig.parameters.values()
+        if p.name not in own_requests
     ]
     extras = [
         inspect.Parameter(REQUEST_PARAMETER, inspect.Parameter.KEYWORD_ONLY, annotation=Request)
@@ -229,6 +240,8 @@ def audited(
         if not inspect.iscoroutinefunction(fn):
             raise TypeError("@audited needs an async route handler")
 
+        own_requests = _request_parameters(fn)
+
         @functools.wraps(fn)
         async def wrapper(*args: Any, **kwargs: Any) -> Any:
             request: Request = kwargs.pop(REQUEST_PARAMETER)
@@ -250,7 +263,7 @@ def audited(
             if action == "override":
                 _require_reason(reason, AuditContext(kwargs, before, None), actor)
 
-            result = await fn(*args, **kwargs)
+            result = await fn(*args, **kwargs, **dict.fromkeys(own_requests, request))
 
             try:
                 record = await _record_of(spec, request, actor, kwargs, before, result)
