@@ -50,13 +50,15 @@ async def list_visible_cases(
     person: Annotated[Actor | None, Depends(needs_any(*VIEW))],
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
     offset: Annotated[int, Query(ge=0)] = 0,
+    case_id: uuid.UUID | None = None,
 ) -> list[VisibleCaseOut]:
-    """The cases the caller may open, newest first, one page (`limit` from `offset`). Only cases
-    of the caller's tenants (``X-Tenant-Scope``, ADR-0008; no scope, none), narrowed by their
-    roles (``app.visibility``). A caller that is not a person sees none."""
+    """The cases the caller may open, newest first, one page (`limit` from `offset`), or just
+    `case_id` when given. Only cases of the caller's tenants (``X-Tenant-Scope``, ADR-0008; no
+    scope, none), narrowed by their roles (``app.visibility``). A caller that is not a person
+    sees none."""
     started = time.perf_counter()
     viewer = await build_viewer(session, person, scope)
-    cases = await visible_cases(session, viewer, limit, offset)
+    cases = await visible_cases(session, viewer, limit, offset, case_id)
     log.info(
         "visible_cases_listed",
         count=len(cases),

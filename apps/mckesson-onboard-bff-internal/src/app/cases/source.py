@@ -109,11 +109,12 @@ class CaseSource(Protocol):
         beyond the role's own tabs. A source with no tasks returns none."""
         ...
 
-    async def visible_case_ids(self) -> Collection[str] | None:
+    async def visible_case_ids(self, case_id: str | None = None) -> Collection[str] | None:
         """The ids of the cases the signed-in person may see under the task rules (the runner's
         `app/visibility.py`: a full-view role, the owner, a task for them, now or once). `None`: the
         source has no task rules (the mock), so the queue keeps every case of the caller's tenants.
-        An empty collection means no case, never "no filter"."""
+        An empty collection means no case, never "no filter". `case_id` asks about that one case
+        (a by-id path needs no more)."""
         ...
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:

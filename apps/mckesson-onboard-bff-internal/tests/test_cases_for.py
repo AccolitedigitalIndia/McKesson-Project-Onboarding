@@ -24,9 +24,11 @@ class _VisibleSource(MockCaseSource):
         super().__init__(today=TODAY)
         self._visible = visible
         self.asked = 0
+        self.asked_about: list[str | None] = []
 
-    async def visible_case_ids(self) -> Collection[str] | None:
+    async def visible_case_ids(self, case_id: str | None = None) -> Collection[str] | None:
         self.asked += 1
+        self.asked_about.append(case_id)
         return self._visible
 
 
@@ -89,3 +91,10 @@ async def test_the_runner_is_asked_once_for_several_roles() -> None:
     source = _VisibleSource(frozenset())
     await cases_for(_staff(), source, [StaffRole.credit_specialist, StaffRole.gpo_specialist])
     assert source.asked == 1
+
+
+@pytest.mark.asyncio
+async def test_a_by_id_path_asks_the_runner_about_that_one_case() -> None:
+    source = _VisibleSource(frozenset())
+    await cases_for(_staff(), source, [StaffRole.credit_specialist], only="c01")
+    assert source.asked_about == ["c01"]

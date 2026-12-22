@@ -607,11 +607,11 @@ class DbCaseSource:
             if t.role == role.value and t.user_type == "internal"
         )
 
-    async def visible_case_ids(self) -> Collection[str] | None:
+    async def visible_case_ids(self, case_id: str | None = None) -> Collection[str] | None:
         who = acting()
         if who is None:
             return frozenset()  # nobody signed in: no case, never "no filter"
-        return frozenset(await self._runner.visible_cases(who))
+        return frozenset(await self._runner.visible_cases(who, case_id))
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
         await self._case(case_id)  # an unknown case has no Tasks page, not an empty one

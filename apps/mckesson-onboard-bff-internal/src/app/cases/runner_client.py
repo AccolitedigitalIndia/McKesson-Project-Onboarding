@@ -176,7 +176,9 @@ class RunnerTasks:
             return self._no_tasks("tasks.list", response)
         return [to_task_record(t) for t in response.json()]
 
-    async def visible_cases(self, who: Acting) -> dict[str, tuple[str, ...]]:
+    async def visible_cases(
+        self, who: Acting, case_id: str | None = None
+    ) -> dict[str, tuple[str, ...]]:
         """The cases the person may see, with why (`full_view`, `owner`, `open_task`,
         `task_history`): the runner's rule (`GET /cases/visible`), the one the task list and the
         case page use, read page by page until the runner has no more (no case is cut off). A
@@ -184,7 +186,13 @@ class RunnerTasks:
         a 200 or the person's own refusal (a 404 from an older runner, a 401 for a wrong or rotated
         service key, a 4xx it did not mean): an empty queue must never stand for "the runner
         failed". Only a 403 (the person may not read cases there) is no cases. This decides who
-        sees a case, so it never falls back to "every case"."""
+        sees a case, so it never falls back to "every case". With `case_id` only that case is asked
+        about (one row at most; an id that is not a uuid is no case)."""
+        if case_id is not None:
+            try:
+                uuid.UUID(case_id)
+            except ValueError:
+                return {}
         visible: dict[str, tuple[str, ...]] = {}
         for page in range(VISIBLE_MAX_PAGES):
             response = await self._send(
@@ -192,7 +200,11 @@ class RunnerTasks:
                 "GET",
                 "/cases/visible",
                 route="cases.visible",
-                params={"limit": str(VISIBLE_PAGE_SIZE), "offset": str(page * VISIBLE_PAGE_SIZE)},
+                params={
+                    "limit": str(VISIBLE_PAGE_SIZE),
+                    "offset": str(page * VISIBLE_PAGE_SIZE),
+                    **({"case_id": case_id} if case_id else {}),
+                },
             )
             if response.status_code == 403:
                 log.warning(

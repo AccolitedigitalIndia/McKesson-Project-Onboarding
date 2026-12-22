@@ -173,12 +173,16 @@ class VisibleCase:
 
 
 async def visible_cases(
-    session: AsyncSession, viewer: Viewer, limit: int = 500, offset: int = 0
+    session: AsyncSession,
+    viewer: Viewer,
+    limit: int = 500,
+    offset: int = 0,
+    case_uid: uuid.UUID | None = None,
 ) -> list[VisibleCase]:
     """The cases the viewer may open, newest first (a page: ``limit`` from ``offset``; the order
-    is stable): the tenant scope first, then ``case_condition``. A case in the trash is not
-    listed. ``open_task`` is decided by ``task_condition``, the same rule the task list applies,
-    so the two cannot disagree."""
+    is stable; ``case_uid`` asks about that one case): the tenant scope first, then
+    ``case_condition``. A case in the trash is not listed. ``open_task`` is decided by
+    ``task_condition``, the same rule the task list applies, so the two cannot disagree."""
     scope_sql, scope_params = scope_condition(viewer)
     case_sql, case_params = case_condition(viewer)
     task_sql, task_params = task_condition(viewer)
@@ -190,12 +194,14 @@ async def visible_cases(
             f"AND t.status IN ('open', 'in_progress') AND {task_sql}) AS has_open_task "
             "FROM runtime.onboarding_case c "
             f"WHERE c.trashed_at IS NULL AND {scope_sql} AND {case_sql} "
+            "AND (CAST(:only AS uuid) IS NULL OR c.uid = CAST(:only AS uuid)) "
             "ORDER BY c.started_at DESC, c.uid LIMIT :n OFFSET :off"
         ),
         {
             "viewer": viewer.uid,
             "n": limit,
             "off": offset,
+            "only": case_uid,
             **scope_params,
             **case_params,
             **task_params,

@@ -163,6 +163,29 @@ async def test_visible_cases_are_read_page_by_page_until_the_runner_has_no_more(
 
 
 @pytest.mark.asyncio
+async def test_one_case_is_asked_about_with_its_id_and_one_request() -> None:
+    seen: list[dict[str, str]] = []
+    case = str(uuid.uuid4())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json=[{"case_id": case, "reasons": ["owner"]}])
+
+    visible = await _client(httpx.MockTransport(handler)).visible_cases(WHO, case)
+
+    assert visible == {case: ("owner",)}
+    assert [p["case_id"] for p in seen] == [case]
+
+
+@pytest.mark.asyncio
+async def test_an_id_that_is_not_a_uuid_is_no_case_and_no_request() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        raise AssertionError("the runner must not be asked")
+
+    assert await _client(httpx.MockTransport(handler)).visible_cases(WHO, "not-a-uuid") == {}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 404, 400, 422])
 async def test_an_unexpected_visible_cases_answer_is_a_502_not_an_empty_queue(status: int) -> None:
     def handler(_: httpx.Request) -> httpx.Response:

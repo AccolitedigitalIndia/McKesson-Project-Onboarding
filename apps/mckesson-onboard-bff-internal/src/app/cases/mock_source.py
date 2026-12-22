@@ -541,7 +541,7 @@ class MockCaseSource:
             if not is_closed(c) and any(t.role == role.value for t in self._open_tasks(c))
         )
 
-    async def visible_case_ids(self) -> Collection[str] | None:
+    async def visible_case_ids(self, case_id: str | None = None) -> Collection[str] | None:
         return None  # the mock has no task rules: every case of the caller's tenants stays
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:

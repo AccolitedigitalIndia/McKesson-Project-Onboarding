@@ -44,7 +44,7 @@ it belongs to (`tenant_uid`). The routes keep only the records the caller's tena
 (`in_scope` in `routes/queue.py`, the shared `tenant_scope` rule) before any role rule or action
 sees them, so a case in another tenant does not exist for the caller (404) whatever their role.
 A member of the super tenant sees every tenant's; someone with no tenant sees nothing. A case
-can only be assigned to a specialist in the tenant that owns it.
+can only be assigned to a specialist in the tenant that owns it (a McKesson Team Lead may also pick one of the McKesson tenant: `owner_pool_tenants`).
 
 In the mock everything belongs to Provider Solutions, which owns the cases of phase 1 (a
 fixture record may say `"tenant": "SES"`), and the mock sign-in staff work in Provider
@@ -80,7 +80,7 @@ What the workflow design (WF v2.1, `WF_V2_Flow 10.html`) settles, and these rule
 - **A staff member who loses access gives their open cases back** (AC8). In the real workflow
   runner (not this mock), the inbox bridge (at start and then every 30 s) clears the owner of
   every open case whose owner is disabled, has no active role, or is no longer a member of the
-  case's tenant (the user-service's staff check, the rule the assign task applies too)
+  case's tenant or, for a McKesson-tenant owner, of the McKesson tenant (the user-service's staff check, the rule the assign task applies too)
   (`services/mckesson-onboard-workflow-runner/src/app/runtime/owner_release.py`). An unowned case
   is the Team Lead's, as above. The mock's `reassigned` flag and its notification are still mock:
   nothing in the runner records "reassigned because the owner left" yet.
@@ -177,7 +177,7 @@ adds `not_live`, a 409, when the case closed in the meantime):
 | S02  | 48 hours, no sign-in                   | Specialist | contacted (no event)                                                                       |
 | S02  | The invitation call failed             | Specialist | retry (`invitation.resend_requested`), terminate (note, ends the case)                     |
 | S02  | 72 hours: invitation locked out        | Specialist | resend (`invitation.resend_requested`), terminate (note, ends the case)                    |
-| S02  | Assign the case                        | Team Lead  | assign (`case.assigned`, an Onboarding Specialist of the case's tenant)                    |
+| S02  | Assign the case                        | Team Lead  | assign (`case.assigned`, an Onboarding Specialist of the case's tenant, or of the McKesson tenant for a McKesson lead)                    |
 | S02  | Create the shell account in SAP        | MDM        | created (`shell_account.created`)                                                          |
 
 Not mocked:
@@ -230,7 +230,8 @@ Answering needs one of the codes the runner's proxy asks for on an approve
   has, or once had, a task for them (a failed lookup), and a function role one that has, or
   once had, a task for it (MDM's shell account), as the workflow runner's visibility has it
   (`_through_a_task` in `routes/cases.py`). The dashboard lists such a case while its task is
-  open: on the Team Lead's Team Overview and on MDM's queue (`TASK_TAB` in `rules.py`, from
+  open: on the Team Lead's Team Overview and on the queues of the department roles in `TASK_TAB` in
+  `rules.py` (MDM, Credit, GPO; from
   `CaseSource.task_cases`), with "Respond to a task" as the next action. Once the task is
   answered the case leaves the dashboard and still opens by its address. The runner also shows a
   department specialist only the tasks assigned to them by the department's team lead; the
