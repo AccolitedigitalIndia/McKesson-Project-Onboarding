@@ -1,4 +1,4 @@
--- The data dictionary: the 92 fields the rules and facts read and write. Safe to run again (an existing field is updated).
+-- The data dictionary: the 93 fields the rules and facts read and write. Safe to run again (an existing field is updated).
 --   * 54 are named by the stage-catalog facts and by the 11 HTML sample rules (inputs, and outcomes written by the rule engine).
 --   * 38 come from the data catalog of the Rules Editor POC branch (catalog/facts.yaml: 27, outcomes.yaml: 11).
 --     A field in both is defined by the catalog (existing_customer).
@@ -20,6 +20,7 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'npi_failed', 'NPI lookup failed unexpectedly', 'boolean', 'integration', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'sap_account_number', 'SAP account number', 'identifier', 'integration', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'primary_contact_email', 'Primary contact email', 'text', 'customer', 'confidential', true),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'contact_email_check', 'Result of the contact email check (status and reason)', 'json', 'integration', 'internal', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'intake_classification', 'The intake answers sorted by data group', 'json', 'integration', 'confidential', false),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'team_lic_member', 'Member of Licensing and compliance who answers the intake', 'text', 'customer', 'confidential', true),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'team_ap_member', 'Member of Accounts payable who answers the intake', 'text', 'customer', 'confidential', true),

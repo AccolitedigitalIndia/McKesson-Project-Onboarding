@@ -15,6 +15,7 @@ import pytest
 
 from app.adapters.factory import default_adapters
 from app.callers import BFF_INTERNAL
+from app.clients import ServiceClients
 from app.config import Settings
 from app.db import get_session
 from app.executor.factory import default_factory
@@ -26,6 +27,7 @@ from itests.helpers import ALL_PERMISSIONS, TEST_ACTOR, TEST_TOKEN
 from itests.test_adapters import events
 from itests.test_executor import queue_row, row
 from itests.test_value_check import put_value, status_of
+from testing.support import SERVICES
 
 pytestmark = pytest.mark.usefixtures("clean")
 
@@ -38,6 +40,7 @@ def client_of(world: World) -> httpx.AsyncClient:
         Settings(
             database_url="postgresql://unused@localhost/none",
             service_tokens={BFF_INTERNAL: TEST_TOKEN},
+            **SERVICES,
         )
     )
 
@@ -63,7 +66,9 @@ def client_of(world: World) -> httpx.AsyncClient:
 
 async def run(world: World, mode: str = "manual") -> Any:
     return await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters(mode))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters(mode, ServiceClients.unconnected())),
     )
 
 

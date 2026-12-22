@@ -37,6 +37,7 @@ CASE = uuid.uuid4()
 class _Operation:
     key = "hibcc.lookup"
     response_event = None
+    timed = False  # a lookup that is retried in place keeps its own tests (test_lookup_flow)
 
     def __init__(self, call: Any) -> None:
         self._call = call

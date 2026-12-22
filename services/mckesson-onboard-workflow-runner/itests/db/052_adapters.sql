@@ -13,7 +13,8 @@ VALUES
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'value_sources', 'Value source checks', 'OnBoard'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'document_ai', 'Document AI', 'OnBoard'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'docusign', 'DocuSign', 'DocuSign'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'intake', 'Intake form data classifier', 'OnBoard')
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'intake', 'Intake form data classifier', 'OnBoard'),
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'contact_email', 'Contact email check', 'OnBoard')
 ON CONFLICT (adapter_key) DO UPDATE SET
   name = EXCLUDED.name,
   owner_system = EXCLUDED.owner_system,
@@ -36,7 +37,8 @@ FROM (VALUES
   ('docusign', 'send_prefilled_form', '{"type": "object", "properties": {}, "additionalProperties": false}', false, '60 seconds'),
   ('docusign', 'check_signature', '{"type": "object", "properties": {"document_type": {"type": "string"}}, "additionalProperties": false, "required": ["document_type"]}', true, '60 seconds'),
   ('docusign', 'send_declarations', '{"type": "object", "properties": {"declaration": {"type": "string"}}, "additionalProperties": false}', false, '60 seconds'),
-  ('intake', 'classify', '{"type": "object", "properties": {"document_set": {"type": "string"}}, "additionalProperties": false, "required": ["document_set"]}', true, '30 seconds')
+  ('intake', 'classify', '{"type": "object", "properties": {"document_set": {"type": "string"}}, "additionalProperties": false, "required": ["document_set"]}', true, '30 seconds'),
+  ('contact_email', 'check', '{"type": "object", "properties": {"email": {"type": "string"}}, "additionalProperties": false, "required": ["email"]}', true, '30 seconds')
 ) AS o(adapter_key, operation_key, param_schema, idempotent, default_timeout)
 JOIN config.adapter a ON a.adapter_key = o.adapter_key
 ON CONFLICT (adapter_uid, operation_key) DO UPDATE SET

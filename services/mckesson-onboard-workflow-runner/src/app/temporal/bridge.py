@@ -29,6 +29,7 @@ from app.runtime.owner_release import release_cases_of_lost_owners
 from app.runtime.scheduled import (
     DEFAULT_ALERT_EVERY_SECONDS,
     DEFAULT_OVERDUE_GRACE_SECONDS,
+    alert_orphan_cases,
     alert_overdue,
 )
 from app.temporal.client import load_labels, wake_case
@@ -130,6 +131,9 @@ async def run_bridge(
             # time means its timer did not fire; a failed one is waiting for a person.
             if last_alert is None or began - last_alert >= alert_every_seconds:
                 await alert_overdue(sessions, overdue_grace_seconds)
+                # a case whose start event never committed (case-service made it, the inbox row
+                # did not follow): nothing else finds it
+                await alert_orphan_cases(sessions, settings.orphan_case_age_seconds)
                 last_alert = began
         except Exception:
             log.exception("inbox_bridge_failed")  # the database is away: the next pass retries

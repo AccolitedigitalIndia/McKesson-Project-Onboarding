@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.base import ADAPTER_ROLE, AdapterContext
 from app.adapters.factory import default_adapters
 from app.callers import BFF_INTERNAL
+from app.clients import ServiceClients, ServiceUnavailable
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
@@ -214,7 +215,7 @@ async def _options(session: AsyncSession, t: TaskRow) -> list[dict[str, Any]]:
 
 
 # The operations by key, for ``human_task`` only: no client is called to build an answer list.
-_OPERATIONS = default_adapters("simulated")
+_OPERATIONS = default_adapters("simulated", ServiceClients.unconnected())
 
 
 def _out(
@@ -376,14 +377,25 @@ async def approve_task(
         if chosen.get("ask_owner") and body.owner_user_uid is None:
             raise ApiError(422, "owner_required", "This answer needs the user who owns the case")
         if chosen.get("ask_owner") and chosen.get("owner_role"):
-            # the owner works the case, so belongs to the case's own tenant (not just any tenant)
-            case_scope = TenantScope(
-                everything=False, tenant_uids=frozenset({task.owning_tenant_uid})
-            )
-            # fresh: the right to act is decided on the current roles, not a list kept for seconds
-            if not await StaffRepository().holds(
-                body.owner_user_uid, chosen["owner_role"], case_scope, fresh=True
-            ):
+            # the owner works the case, so belongs to the case's own tenant (not just any tenant);
+            # user-service answers, the same as when the assignment itself runs
+            clients: ServiceClients = request.app.state.service_clients
+            owner_uid = body.owner_user_uid
+            try:
+                staff = (
+                    await clients.users.staff_in_tenant(task.owning_tenant_uid, owner_uid)
+                    if owner_uid is not None
+                    else None
+                )
+            except ServiceUnavailable as exc:  # the user-service is away: 503, the person retries
+                raise exc.to_api_error() from None
+            if staff is None or not staff.may_own(str(chosen["owner_role"])):
+                log.warning(
+                    "owner_refused",
+                    task_id=str(task_id),
+                    owner_user_uid=str(owner_uid),
+                    reason="role_not_held",
+                )
                 raise ApiError(
                     422, "owner_not_allowed", f"The owner must hold the role {chosen['owner_role']}"
                 )

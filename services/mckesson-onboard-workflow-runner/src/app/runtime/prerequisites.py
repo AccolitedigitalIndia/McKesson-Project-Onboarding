@@ -68,7 +68,13 @@ async def run_prerequisites(
         )
         for row in rows
     ]
-    ctx = Context(repo=repo, event=event, definition=definition, caller_kind=caller_kind)
+    ctx = Context(
+        repo=repo,
+        event=event,
+        definition=definition,
+        clients=factory.clients,
+        caller_kind=caller_kind,
+    )
     existing = await _existing_onboarding(repo, event)
     if existing is not None:
         ctx.case_uid, ctx.tenant_uid = existing.uid, existing.tenant_uid
@@ -81,4 +87,6 @@ async def run_prerequisites(
             onboarding_case_uid=str(ctx.case_uid) if ctx.case_uid else None,
             tenant_uid=str(ctx.tenant_uid) if ctx.tenant_uid else None,
         )
+        if ctx.ignored_reason is not None:
+            break  # the event is ignored: nothing after the gate may create anything
     return ctx

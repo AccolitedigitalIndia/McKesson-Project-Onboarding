@@ -34,10 +34,12 @@ from app.adapters.base import (
     ADAPTER_ROLE,
     ADAPTER_USER_TYPE,
     AdapterContext,
+    AdapterError,
     AdapterOperation,
+    AdapterResult,
     HumanTask,
 )
-from app.adapters.catalog import load_policy
+from app.adapters.catalog import OperationPolicy, load_policy
 from app.adapters.failures import timeout_error, to_executor_error
 from app.errors import ApiError, is_outage
 from app.executor.base import ActionSender, PermanentFailure, SendContext
@@ -49,6 +51,8 @@ from app.schemas import EventIn, Subject
 
 log = get_logger(__name__)
 
+
+LOOKUP_TRIES = 2  # the call, and one retry
 
 _SYSTEMS = {
     "lexisnexis": "LexisNexis",
@@ -66,6 +70,7 @@ _OUTCOMES = {
     "passed": "passed",
     "failed": "failed",
     "created": "done",
+    "ignored": "not enriched",
 }
 
 
@@ -121,34 +126,21 @@ class CallAdapterSender(ActionSender):
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
         )
 
-    async def send(self, ctx: SendContext) -> None:
-        operation = ctx.services.adapters.create(self.payload.operation, self.payload.inputs)
-        tenants = await current_identity().tenants([ctx.item.tenant_uid])
-        if ctx.item.tenant_uid not in tenants:
-            raise PermanentFailure("the tenant of the onboarding does not exist")
-        tenant_code = tenants[ctx.item.tenant_uid].code
-        # what the catalog says: whether the call may be repeated and how long it may take
-        policy = await load_policy(operation.key)
-        adapter_ctx = AdapterContext(
-            ctx.item.tenant_uid,
-            tenant_code,
-            ctx.item.onboarding_case_uid,
-            ctx.session,
-            ctx.item.idempotency_key,
-            policy.idempotent,
-        )
-        manual = ctx.services.adapters.manual and not ctx.services.adapters.is_live(operation.key)
-        if manual and operation.response_event is not None:
-            human = operation.human_task(adapter_ctx)
-            if human is not None:
-                await self._raise_human_task(ctx, operation, human)
-                return
-        began = time.monotonic()
+    async def _call_once(
+        self,
+        ctx: SendContext,
+        operation: AdapterOperation,
+        adapter_ctx: AdapterContext,
+        policy: OperationPolicy,
+        began: float,
+    ) -> AdapterResult:
+        """One call, cut off at the catalog timeout. A framework error or a timeout is raised as the
+        executor's own error (retried with a back-off only when the call is idempotent)."""
         try:
             # None (no catalog timeout): the caller's send timeout still ends the call, because
             # outbox.send_one wraps every send in asyncio.timeout(send_timeout_seconds)
             async with asyncio.timeout(policy.timeout_seconds):
-                result = await operation.call(adapter_ctx)
+                return await operation.call(adapter_ctx)
         except IntegrationError as exc:
             err = to_executor_error(exc, idempotent=policy.idempotent)
             # a PermanentFailure (VendorFailure) is dead-lettered at once: cannot go further
@@ -185,6 +177,72 @@ class CallAdapterSender(ActionSender):
                 duration_ms=round((time.monotonic() - began) * 1000, 2),
             )
             raise err from None
+
+    async def _call_timed(
+        self,
+        ctx: SendContext,
+        operation: AdapterOperation,
+        adapter_ctx: AdapterContext,
+        policy: OperationPolicy,
+        began: float,
+    ) -> AdapterResult:
+        """A lookup, simulated or real (the flow's "timeout 60 s, one retry, no dead end").
+
+        Each try is cut off at the operation's catalog timeout, else ``lookup_timeout_seconds``. A
+        try that times out, or fails (the adapter could not answer, or the integration framework
+        gave up its own retries), counts as failed; it is tried twice, and a system that still
+        does not answer is not an error to retry for hours and not a dead letter: the answer is
+        the not-enriched marker and the case goes on to the Sales review. Both tries ask with the
+        same idempotency key. An operation that is not timed (it creates something) keeps
+        ``_call_once``: its failure is the executor's to retry."""
+        limit = policy.timeout_seconds or ctx.services.adapters.lookup_timeout_seconds
+        for attempt in range(1, LOOKUP_TRIES + 1):
+            try:
+                async with asyncio.timeout(limit):
+                    return await operation.call(adapter_ctx)
+            except (TimeoutError, AdapterError, IntegrationError) as exc:
+                log.warning(
+                    "lookup_try_failed",
+                    operation=operation.key,
+                    attempt=attempt,
+                    error_type=type(exc).__name__,
+                    onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+                    duration_ms=round((time.monotonic() - began) * 1000, 2),
+                )
+        log.warning(
+            "lookup_not_enriched",
+            operation=operation.key,
+            onboarding_case_uid=str(ctx.item.onboarding_case_uid),
+        )
+        return operation.not_enriched()
+
+    async def send(self, ctx: SendContext) -> None:
+        operation = ctx.services.adapters.create(self.payload.operation, self.payload.inputs)
+        tenants = await current_identity().tenants([ctx.item.tenant_uid])
+        if ctx.item.tenant_uid not in tenants:
+            raise PermanentFailure("the tenant of the onboarding does not exist")
+        tenant_code = tenants[ctx.item.tenant_uid].code
+        # what the catalog says: whether the call may be repeated and how long it may take
+        policy = await load_policy(operation.key)
+        adapter_ctx = AdapterContext(
+            ctx.item.tenant_uid,
+            tenant_code,
+            ctx.item.onboarding_case_uid,
+            ctx.session,
+            ctx.item.idempotency_key,
+            policy.idempotent,
+        )
+        manual = ctx.services.adapters.manual and not ctx.services.adapters.is_live(operation.key)
+        if manual and operation.response_event is not None:
+            human = operation.human_task(adapter_ctx)
+            if human is not None:
+                await self._raise_human_task(ctx, operation, human)
+                return
+        began = time.monotonic()
+        if operation.timed:
+            result = await self._call_timed(ctx, operation, adapter_ctx, policy, began)
+        else:
+            result = await self._call_once(ctx, operation, adapter_ctx, policy, began)
         # the call got an answer. An "error" answer (the system could not look the subject up)
         # becomes an event with status=error and the flow carries on: a degraded success, at
         # WARNING (``answer`` says why). ``failure`` would mean it cannot go further.

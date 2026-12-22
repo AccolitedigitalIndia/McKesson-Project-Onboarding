@@ -13,6 +13,7 @@ import pytest
 
 from app.adapters.factory import AdapterFactory, default_adapters
 from app.adapters.values import CheckValue
+from app.clients import ServiceClients
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -66,7 +67,9 @@ async def test_a_pending_value_passes_its_simulated_check_and_is_marked_passed(
     assert await status_of(world, case, "dea_number") == "pending"
     uid = await check_row(world, case, "dea_number")
     result = await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters("simulated"))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected())),
     )
     assert result.sent == 1 and result.uids == [uid]
     assert (await row(world, uid))["status"] == "done"
@@ -91,7 +94,9 @@ async def test_only_the_checked_field_changes(world: World) -> None:
     await put_value(world, case, "license_type", "MD")
     await check_row(world, case, "dea_number")
     await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters("simulated"))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected())),
     )
     assert await status_of(world, case, "dea_number") == "passed"
     assert await status_of(world, case, "license_type") == "pending"
@@ -103,7 +108,9 @@ async def test_a_check_for_a_field_the_onboarding_has_no_value_for_is_refused(
     case = await world.case()
     uid = await check_row(world, case, "dea_number")
     result = await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters("simulated"))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected())),
     )
     assert result.dead == 1
     assert (await row(world, uid))["last_error"] == "PermanentFailure"
