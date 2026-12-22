@@ -93,7 +93,7 @@ Three services own three schemas: **workflow-runner** `runtime`, **user-service*
 
 | Piece | Dev | QA | Where it is defined |
 | --- | --- | --- | --- |
-| Identities (one per app) | `id-bff-internal-dev` (by hand, earlier); `id-workflow-runner-dev`, `id-onboard-rules-dev`, `id-onboard-mcp-dev` (by hand, 2026-12-13); `id-configurator-service-dev` (by hand, 2026-12-20, credential `aks-dev`, role `Key Vault Secrets User`) | **built by Terraform** | `infra/terraform/envs/<env>/workloads.tfvars`: one entry per app gives the identity, its federated credential and Key Vault read access |
+| Identities (one per app) | `id-bff-internal-dev` (by hand, earlier); `id-workflow-runner-dev`, `id-onboard-rules-dev`, `id-onboard-mcp-dev` (by hand, 2026-12-13); `id-configurator-service-dev` (by hand, 2026-12-20, credential `aks-dev`, role `Key Vault Secrets User`); `id-case-service-dev` (by hand, 2026-12-22, credential `aks-dev`, role `Key Vault Secrets User`) | **built by Terraform** | `infra/terraform/envs/<env>/workloads.tfvars`: one entry per app gives the identity, its federated credential and Key Vault read access |
 | Console APIs allowed | `ENVIRONMENT=dev` | `ENVIRONMENT=qa` | worker `RUNNER_ENVIRONMENTS` in `app/config.py` (`local`, `dev`, `qa`; anything else refuses to start with `WORKER_CONSOLE_API=true`) |
 | Worker switches | `values-workflow-dev.yaml` | `values-workflow-qa.yaml` (release `onboarding-workflow`, in `qa.conf`) | `WORKER_CONSOLE_API` true; `WORKER_ENGINE=temporal` (overlay `values-workflow-temporal-dev.yaml`); `WORKER_ADAPTERS=manual`; `WORKER_RULES=mock` |
 | Staff API switches | `values-staff-dev.yaml` | `values-staff-qa.yaml` exists (release `onboarding-staff`, already in `EXTRA_RELEASES` of `qa.conf`) but sets none of `WF_RUNNER_UI`, `WORKFLOW_RUNNER_URL/TOKEN`, `CONFIGURATOR_SERVICE_URL/TOKEN` | `WF_RUNNER_UI=true`, `WORKFLOW_RUNNER_URL`, `WORKFLOW_RUNNER_TOKEN`, `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` |
@@ -152,6 +152,9 @@ Changes made by hand in Azure for this work, and their Terraform:
 | Key Vault secrets `dev-workflow-runner-tokens`, `dev-staff-workflow-runner-token` (copied from the `-worker-` ones) | none by rule; listed above |
 | identity `id-configurator-service-dev` and its federated credential `aks-dev` (2026-12-20) | `workloads` entry `configurator-service` (dev and QA); the hand-made credential is named `aks-dev`, the module names it `<namespace>-<service_account>`, so the first plan replaces it |
 | role `Key Vault Secrets User` for `id-configurator-service-dev` on `kv-mckesson-dev01` (granted with a temporary Owner activation) | the same `workloads` entry (`key_vault = "secrets_user"`) |
+| identity `id-case-service-dev` and its federated credential `aks-dev` (2026-12-22, MPL-1280) | `workloads` entry `case-service` (dev and QA, added by PR 89); the hand-made credential is named `aks-dev`, the module names it `<namespace>-<service_account>`, so the first plan replaces it |
+| role `Key Vault Secrets User` for `id-case-service-dev` on `kv-mckesson-dev01` | the same `workloads` entry (`key_vault = "secrets_user"`) |
+| Key Vault secrets `dev-case-service-tokens`, `dev-workflow-runner-case-service-token` (2026-12-22) | none by rule; see `case-service-wiring.md` (PR 89) |
 | a temporary Key Vault firewall rule for one IP | none: removed again, the allowlist is as before |
 
 ## The configurator-service, the renames and the database roles
