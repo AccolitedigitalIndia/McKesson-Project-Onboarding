@@ -20,8 +20,9 @@ A caller with no roles, no tenants or no owned case sees nothing. The local Runn
 (``Actor.dev``) and sees everything its tenant scope allows. The rules live here only. The task
 routes (list, read, approve, assign), the outbox retry, ``GET /cases/{id}/view`` and the
 handoff-readiness route ask this module (a case or task the caller may not see is a 404, the same
-as one that does not exist). The events routes and the document upload still check only the tenant
-scope and the permission of the route: a role-level rule on them is not built yet.
+as one that does not exist). The document upload applies ``case_visible`` after its tenant scope
+(a department specialist with no task on the case gets the same 404). The events routes still check
+only the tenant scope and the permission of the route: a role-level rule on them is not built yet.
 
 A person's roles are added together over every internal tenant they belong to (ADR-0008), so a
 lead of a department in one tenant is a lead of it in every tenant of their scope. That is

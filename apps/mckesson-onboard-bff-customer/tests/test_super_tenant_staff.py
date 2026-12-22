@@ -9,9 +9,11 @@ from typing import Any
 
 import pytest
 from app import access
+from fastapi import HTTPException
 from mckesson_db import SUPER_TENANT_UID
 from mckesson_db.access import TenantInfo
 from mckesson_logging import AccessDenied
+from sqlalchemy.exc import SQLAlchemyError
 
 USER_UID = uuid.uuid4()
 PS_TENANT = uuid.UUID("00000000-0000-0000-0000-000000020000")
@@ -75,3 +77,17 @@ async def test_a_customer_is_refused_before_any_lookup(monkeypatch: pytest.Monke
 async def test_without_a_database_nothing_is_checked(monkeypatch: pytest.MonkeyPatch) -> None:
     _wire(monkeypatch, [], db=False)
     await access.require_super_tenant_staff(SimpleNamespace(), _staff(monkeypatch))
+
+
+@pytest.mark.asyncio
+async def test_a_store_error_is_a_503_never_an_allow(monkeypatch: pytest.MonkeyPatch) -> None:
+    _wire(monkeypatch, [SUPER_TENANT_UID])
+
+    async def broken(session: Any, user_uid: uuid.UUID) -> tuple[TenantInfo, ...]:
+        raise SQLAlchemyError("boom")
+
+    monkeypatch.setattr(access, "load_staff_tenants", broken)
+    with pytest.raises(HTTPException) as raised:
+        await access.require_super_tenant_staff(SimpleNamespace(), _staff(monkeypatch))
+    assert raised.value.status_code == 503
+    assert "boom" not in str(raised.value.detail)

@@ -410,6 +410,9 @@ owner of a case) is kept 15 seconds for each (role, tenants) and shared by calle
 a role an administrator removes may still count for up to 15 seconds when an owner is assigned by an action. The
 approval of a task (`POST /tasks/{id}/approve`) always reads it fresh. `GET /staff` for a role of customer
 contacts needs `tenant_uid` for a caller who may see every tenant (422 `tenant_required_for_external_role`).
+`GET /staff?role=` lists only roles in `LISTABLE_ROLES` (`app/roles.py`: the onboarding, department, sales and customer roles); any other role (for
+example `portal.admin` or a `system.*` role) is 422 `role_not_listable`, logged as `staff_role_not_listable`. A task created for a role
+not in `KNOWN_TASK_ROLES` is still created, with a `task_role_unknown` warning.
 
 **An outage is not an attempt.** A 503 `config_unavailable` or `identity_unavailable` says nothing about
 the event or the action: the inbox event stays `new` and the outbox row waits (30 seconds, doubling), and neither
@@ -870,7 +873,7 @@ controller queued it.
 
 | API | What it does |
 | --- | --- |
-| `GET /tasks?onboarding_id=&status=` | tasks, highest priority first; `status` is `open` (open or in progress, the default), `in_progress`, `done` or `cancelled` |
+| `GET /tasks?onboarding_id=&status=&limit=&offset=` | tasks, highest priority first, one page: `limit` 1 to 500 (default 100), `offset` from 0; a full page means there may be more (log `task_list_page_full`); `status` is `open` (open or in progress, the default), `in_progress`, `done` or `cancelled` |
 | `POST /tasks/{task_id}/approve` | body `{"actor": "...", "note": "..."}` (note optional). Completes the task with the outcome `approved`; if the task names a completion event, raises it through the same door as every event (`accept_event`): that event type, `status = approved`, the onboarding as subject, the person as `actor`, `dedupe_key = task:{id}:approved`. The task and the event are saved together or not at all |
 
 Errors: **404** `task_not_found`; **409** `task_not_open` (it is already done or cancelled, so a second approval raises

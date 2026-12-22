@@ -164,7 +164,9 @@ class OnboardingWorkflow:
         except ActivityError:
             # delivery gave up (the activity itself sets a bad event aside): look at the case again
             workflow.logger.warning("timer_delivery_failed", extra={"scheduled_event_id": spec.id})
-            await workflow.sleep(DELIVER_FAILURE_PAUSE)
+            # patched: a running case has no timer here in its history, so replay must not start one
+            if workflow.patched("deliver-failure-pause"):
+                await workflow.sleep(DELIVER_FAILURE_PAUSE)
             self._wake = True
         finally:
             self._timers.pop(key, None)
