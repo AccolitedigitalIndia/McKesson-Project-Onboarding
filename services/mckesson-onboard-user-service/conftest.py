@@ -140,3 +140,43 @@ def logs() -> Iterator[list[dict[str, Any]]]:
     """The structured log entries emitted while a test runs (``structlog.testing``)."""
     with capture_logs() as captured:
         yield captured
+
+
+@pytest.fixture(autouse=True)
+def audit_records(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The audit records the audited routes wrote (MPL-1184). A unit test (tests/) has no database,
+    so the writer is replaced by a list; an integration test (itests/) writes the real table."""
+    from audit_core import decorator
+
+    records: list[Any] = []
+    if "itests" not in request.node.nodeid.replace("\\", "/"):
+
+        async def record(factory: object, audit_record: Any) -> None:
+            records.append(audit_record)
+
+        monkeypatch.setattr(decorator, "write_record", record)
+        # the audited routes ask for the request's session (a dependency): there is no database,
+        # so every app built in a unit test gets a factory of stand-in sessions
+        from fastapi import FastAPI
+
+        real_init = FastAPI.__init__
+
+        def init_with_stand_in(self: FastAPI, *args: Any, **kwargs: Any) -> None:
+            real_init(self, *args, **kwargs)
+            self.state.session_factory = StandInSession
+
+        monkeypatch.setattr(FastAPI, "__init__", init_with_stand_in)
+    return records
+
+
+class StandInSession:
+    """What ``get_session`` opens in a unit test: nothing, there is no database."""
+
+    async def __aenter__(self) -> StandInSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None

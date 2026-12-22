@@ -23,7 +23,14 @@ class NoCallers:
 
     @staticmethod
     def _refuse(reason: str, route: str, method: str) -> NoReturn:
-        log.warning("access_denied", reason=reason, route=route, method=method)
+        log.info(
+            "access_denied",
+            category="security",
+            outcome="denied",
+            reason=reason,
+            route=route,
+            method=method,
+        )
         raise HTTPException(status_code=401, detail="Not available")
 
 

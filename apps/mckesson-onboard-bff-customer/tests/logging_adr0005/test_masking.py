@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from mckesson_logging import configure_logging, get_logger, scrub
 from mckesson_logging.masking import REDACTED, mask_text
 
-from .conftest import json_lines
+from .conftest import field, json_lines
 
 
 def test_sensitive_keys_are_redacted() -> None:
@@ -253,7 +253,7 @@ def test_a_broker_lookup_writes_no_log_line_with_the_raw_value(
 
     assert value not in log_output.getvalue()
     lines = json_lines(log_output)
-    paths = {str(line.get("path")) for line in lines if line.get("event") == "request_completed"}
+    paths = {str(field(line, "path")) for line in lines if line.get("event") == "request_completed"}
     assert f"/brokers/{kind}/{REDACTED}" in paths
     assert "/customer/cust-patel-ophthalmology" in paths  # an ordinary path is not mangled
 
@@ -299,5 +299,5 @@ async def test_the_access_denied_line_of_a_refused_lookup_carries_no_raw_value(
     client = TestClient(app, raise_server_exceptions=False)
     assert client.get(f"/brokers/{kind}/{value}").status_code == 403
     denied = [x for x in json_lines(log_output) if x.get("event") == "access_denied"]
-    assert len(denied) == 1 and denied[0]["reason"] == "missing_permission"
+    assert len(denied) == 1 and field(denied[0], "reason") == "missing_permission"
     assert value not in log_output.getvalue()

@@ -86,7 +86,12 @@ async def upload(
     if case is None or owner is None or not scope.allows(owner):
         # the same answer for a case that is not there and one the caller's tenants may not see
         if case is not None:
-            log.warning("access_denied", reason="upload_case_out_of_scope")
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="upload_case_out_of_scope",
+            )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     if await DocumentRepository(session).type_uid(body.document_type) is None:
         raise ApiError(422, "unknown_document_type", "No document type has this key")

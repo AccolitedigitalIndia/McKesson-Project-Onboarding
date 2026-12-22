@@ -57,7 +57,7 @@ def needs_person(actor: Actor | None) -> Actor:
     """The person behind an approval or a publish: the system (dev) actor is refused always, so the
     two-person rule cannot be bypassed by leaving ``X-Actor-Uid`` out."""
     if actor is None or actor.uid is None:
-        log.warning("access_denied", reason="person_required")
+        log.info("access_denied", category="security", outcome="denied", reason="person_required")
         raise ApiError(403, "person_required", "This needs a signed-in person, not the system user")
     return actor
 
@@ -101,8 +101,10 @@ def needs_any(*codes: str) -> Callable[..., Awaitable[Actor | None]]:
             )
             raise ApiError(503, "permission_lookup_failed", "Service unavailable") from exc
         if not granted.intersection(codes):
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason="missing_permission",
                 needs="any",
                 required=sorted(codes),

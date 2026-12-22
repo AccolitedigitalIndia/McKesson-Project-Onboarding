@@ -176,8 +176,10 @@ class StaffCallerResolver:
         elif row[1] != UserStatus.ACTIVE:
             reason = "user_disabled"
         if reason is not None:
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason=reason,
                 user_id=str(caller.user_uid),
                 route=path,

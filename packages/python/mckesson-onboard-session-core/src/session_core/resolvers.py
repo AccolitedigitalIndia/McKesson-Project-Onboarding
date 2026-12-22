@@ -166,12 +166,26 @@ class ServiceTokenResolver:
         # Authenticate first: an anonymous caller must learn nothing about the store's health.
         token = _bearer(request)
         if token is None:
-            log.warning("auth_refused", reason="service_token_missing", route=path, method=method)
+            log.info(
+                "auth_refused",
+                category="security",
+                outcome="denied",
+                reason="service_token_missing",
+                route=path,
+                method=method,
+            )
             raise _unauthorized()
         try:
             claims = self._verifier.verify(token)
         except InvalidServiceToken:  # the verifier has logged the error type
-            log.warning("auth_refused", reason="invalid_service_token", route=path, method=method)
+            log.info(
+                "auth_refused",
+                category="security",
+                outcome="denied",
+                reason="invalid_service_token",
+                route=path,
+                method=method,
+            )
             raise _unauthorized() from None
 
         started = time.monotonic()
@@ -201,8 +215,10 @@ class ServiceTokenResolver:
             raise _unavailable() from exc
 
         if problem is not None or view is None:
-            log.warning(
+            log.info(
                 "auth_refused",
+                category="security",
+                outcome="denied",
                 reason=problem,
                 token_user_id=str(claims.user_uid),
                 session_id=str(claims.session_uid),
@@ -212,8 +228,10 @@ class ServiceTokenResolver:
             raise _unauthorized()
 
         if view.user_type != UserType.INTERNAL and not tenants:
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason="no_tenant",
                 user_id=str(view.user_uid),
                 session_id=str(view.uid),
@@ -235,7 +253,12 @@ class ServiceTokenResolver:
         check = self._trusted_check
         if check is None:
             log.error(
-                "access_denied", reason="trusted_service_unconfigured", route=path, method=method
+                "access_denied",
+                category="security",
+                outcome="failure",
+                reason="trusted_service_unconfigured",
+                route=path,
+                method=method,
             )
             raise _forbidden()
         try:
@@ -248,6 +271,8 @@ class ServiceTokenResolver:
         except _AsyncTrustedCheckError:
             log.error(
                 "access_denied",
+                category="security",
+                outcome="failure",
                 reason="trusted_check_failed",
                 error="AsyncTrustedCheck",
                 route=path,
@@ -255,15 +280,29 @@ class ServiceTokenResolver:
             )
             raise _forbidden() from None
         except Exception as exc:  # a refusal (HTTPException) or a crash: neither is an allow
-            # The one line of this refusal: a check's exception may carry its own ``reason``.
+            # A refusal is a decision (INFO, denied); a check that crashed is a failure (ERROR).
             reason = getattr(exc, "reason", None)
-            log.warning(
-                "access_denied",
-                reason=reason if isinstance(reason, str) and reason else "trusted_check_failed",
-                error=type(exc).__name__,
-                route=path,
-                method=method,
-            )
+            if isinstance(exc, HTTPException) or (isinstance(reason, str) and reason):
+                log.info(
+                    "access_denied",
+                    category="security",
+                    outcome="denied",
+                    reason=reason if isinstance(reason, str) and reason else "trusted_check_failed",
+                    error=type(exc).__name__,
+                    route=path,
+                    method=method,
+                )
+            else:
+                log.error(
+                    "access_denied",
+                    category="security",
+                    outcome="failure",
+                    reason="trusted_check_failed",
+                    error=type(exc).__name__,
+                    route=path,
+                    method=method,
+                    exc_info=True,
+                )
             raise
         if isinstance(returned, str) and returned:
             return replace(TRUSTED_CALLER, service_name=returned)

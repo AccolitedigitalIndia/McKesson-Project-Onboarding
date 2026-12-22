@@ -29,6 +29,9 @@ class FakeRepo:
     async def lock_case(self, case_uid: uuid.UUID) -> None:
         return None
 
+    async def case_by_opportunity(self, opportunity_id: str) -> None:
+        return None  # a new opportunity: the checks after it are what these tests exercise
+
     staff: bool = True
     owner: uuid.UUID | None = None
 
@@ -69,6 +72,12 @@ class FakeRepo:
 
     owner_calls: int = 0
     owner_after_check: uuid.UUID | None = None  # who holds the id once the first check is past
+
+    async def parent_salesforce_id(self, case_uid: uuid.UUID) -> str | None:
+        return None  # no parent account yet
+
+    async def external_ref_account(self, system: str, ext: str) -> uuid.UUID | None:
+        return None  # held by the onboarding only
 
     async def external_ref_owner(self, system: str, ext: str) -> uuid.UUID | None:
         self.owner_calls += 1

@@ -451,6 +451,13 @@ jobs:
         if: steps.current.outputs.deploy == 'true'
         run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" refresh-synced-secrets
 
+      # Helm applies the SecretProviderClasses after the Deployments, so a new pod can mount against the old secret list and
+      # never get a newly added secret (the runner stuck in CreateContainerConfigError, run 50980777169). Update the existing
+      # SecretProviderClasses first.
+      - name: Secret providers up to date
+        if: steps.current.outputs.deploy == 'true'
+        run: bash infra/devops/scripts/releases.sh "$ENVIRONMENT" apply-secret-providers
+
       # No --atomic: with one replica the old pod keeps serving until the new one is ready, and a failed release
       # stays in place to be inspected (the failure step below prints its state). Roll back with helm rollback.
       - name: Helm release

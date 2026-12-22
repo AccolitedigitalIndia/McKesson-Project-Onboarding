@@ -12,6 +12,10 @@
 #                                      create them again from Key Vault's current keys AND values (REFRESH_DRY_RUN=true only
 #                                      prints). Run BEFORE the helm upgrades. Needs NAMESPACE, a kubeconfig, yq and jq.
 #                                      Why: see the mode below
+#   releases.sh <env> apply-secret-providers
+#                                      kubectl apply the SecretProviderClasses (that already exist in the cluster) of every
+#                                      release, rendered at the deploy's tag, BEFORE the helm upgrades. Needs NAMESPACE, REGISTRY,
+#                                      TAG, a kubeconfig, helm, yq and jq. Why: see the mode below
 #   releases.sh <env> repair-synced-secrets
 #                                      a synced env secret that still lacks a key after the releases rolled out (the CSI driver
 #                                      re-creates a deleted secret for a pod that is still running, from what that pod mounted):
@@ -155,6 +159,27 @@ case "$mode" in
 
   deploy-extra)
     : "${REGISTRY:?}" "${TAG:?}" "${NAMESPACE:?}"
+    # A pod that mounted its Key Vault secrets before the release's SecretProviderClass was updated (Helm applies the
+    # Deployment first) lacks the new files: the synced secret is never created and the container stays in
+    # CreateContainerConfigError, which nothing retries, so `helm --wait` runs out its 10 minutes. While the upgrades run,
+    # recycle such a pod once; the replacement mounts against the current SecretProviderClass.
+    recycle_stuck_pods() {
+      local seen=" " pod
+      while true; do
+        sleep 30
+        while read -r pod; do
+          [ -n "$pod" ] || continue
+          case "$seen" in *" $pod "*) continue ;; esac
+          seen="$seen$pod "
+          echo "::notice::pod $pod has been in CreateContainerConfigError: deleting it so the replacement mounts the current secrets"
+          kubectl -n "$NAMESPACE" delete pod "$pod" --wait=false || true
+        done < <(kubectl -n "$NAMESPACE" get pods -o json 2>/dev/null | jq -r --argjson now "$(date +%s)" '
+          .items[] | select(.metadata.deletionTimestamp == null)
+          | select(($now - (.metadata.creationTimestamp | fromdateiso8601)) > 60)
+          | select([.status.containerStatuses[]?.state.waiting.reason] | index("CreateContainerConfigError"))
+          | .metadata.name' || true)
+      done
+    }
     # The extra releases are independent (own Helm release, own deployments), so they roll out together: the step
     # takes as long as the slowest, not the sum. Each writes to its own log, printed in its own group afterwards so
     # the output stays readable; the step fails if any of them failed, after all have finished.
@@ -171,6 +196,8 @@ case "$mode" in
         --wait --timeout 10m </dev/null >"$logdir/$name.log" 2>&1 &
       pids[$name]=$!
     done < <(releases)
+    recycle_stuck_pods &
+    recycler=$!
     failed=0
     for name in "${!pids[@]}"; do
       if wait "${pids[$name]}"; then status=ok; else status=FAILED; failed=1; fi
@@ -179,6 +206,7 @@ case "$mode" in
       echo "::endgroup::"
       if [ "$status" = FAILED ]; then echo "::error::release $name failed"; fi
     done
+    kill "$recycler" 2>/dev/null || true
     exit "$failed"
     ;;
 
@@ -215,6 +243,39 @@ case "$mode" in
         kubectl -n "$NAMESPACE" delete secret "$secret" --wait=true || status=1
       fi
     done
+    exit $status
+    ;;
+
+  apply-secret-providers)
+    # Helm applies a custom resource (the SecretProviderClass) after the Deployments, so a pod of this deploy can be created
+    # and mount its Key Vault secrets against the OLD secret list: the file of a newly added secret is missing, the synced
+    # secret is never created and the container stays in CreateContainerConfigError (dev run 50980777169: the workflow runner
+    # after INVITATION_SERVICE_API_KEY was added). So update the SecretProviderClasses first. Only those that exist: on a first
+    # install Helm must create (and own) them, and a class made here would make Helm refuse to adopt it. Helm's later upgrade
+    # finds the object already as it renders it.
+    : "${NAMESPACE:?}" "${REGISTRY:?}" "${TAG:?}"
+    status=0
+    while read -r name files; do
+      # shellcheck disable=SC2086
+      mapfile -t flags < <(file_flags $files)
+      if ! docs=$(helm template "$name" "$chart" -n "$NAMESPACE" "${flags[@]}" \
+        --set global.registry="$REGISTRY" --set-string global.imageTag="$TAG" </dev/null |
+        yq -o=json -I=0 'select(.kind == "SecretProviderClass")'); then
+        echo "::error::release $name: the SecretProviderClasses could not be rendered"
+        status=1
+        continue
+      fi
+      while IFS= read -r doc; do
+        [ -n "$doc" ] || continue
+        spc=$(jq -r '.metadata.name' <<<"$doc")
+        if ! kubectl -n "$NAMESPACE" get secretproviderclass "$spc" >/dev/null 2>&1; then
+          echo "ok: SecretProviderClass $spc does not exist yet (the release creates it)"
+          continue
+        fi
+        echo "::notice::updating SecretProviderClass $spc before the release rolls its pods"
+        kubectl -n "$NAMESPACE" apply -f - <<<"$doc" || status=1
+      done <<<"$docs"
+    done < <(releases)
     exit $status
     ;;
 
