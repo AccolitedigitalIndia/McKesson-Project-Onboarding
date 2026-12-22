@@ -1,13 +1,15 @@
-"""Business logic of the Step 1 settings (MPL-1081 / MPL-1082), between the routes and
-``Step1SettingsRepository``.
+"""Business logic of the onboarding settings (MPL-1081 / MPL-1082), between the routes and
+``OnboardingSettingsRepository``.
 
 What lives here, and why in the case service: the settings are the requirements of an onboarding
-case (which opportunity fields it needs, how Step 1 looks the customer up, which notices go out), so
+case (which opportunity fields it needs, how the start checks look the customer up, which notices go
+out), so
 the service that owns the case owns them. The workflow runner is a client of ``current()``.
 
-* **Versioned document** (``config.step1_settings``): a save adds the next version; it never edits
+* **Versioned document** (``config.onboarding_settings``): a save adds the next version; it never
+edits
   one. The newest applied version is ``current``; earlier ones are ``superseded``.
-* **Freeze**: on and after ``step1_settings_freeze_from`` (UTC) a save is stored ``held`` and
+* **Freeze**: on and after ``onboarding_settings_freeze_from`` (UTC) a save is stored ``held`` and
   changes nothing until a DIFFERENT person releases it (or someone rejects it). The freeze applies
   to the versioned document as a HOLD; the rejection reasons and the core data fields are not
   versioned, so after the freeze those writes are refused (409 ``frozen``) instead.
@@ -26,7 +28,7 @@ from datetime import UTC, date, datetime
 
 from mckesson_logging import get_logger
 from pydantic import ValidationError
-from shared_api.step1_settings import (
+from shared_api.onboarding_settings import (
     DEFAULTS,
     OPPORTUNITY_FIELDS,
     UNKNOWN_TEMPLATE,
@@ -37,13 +39,13 @@ from shared_api.step1_settings import (
     HeldOut,
     HistoryEntry,
     HistoryOut,
+    OnboardingSettings,
+    OnboardingSettingsOverview,
+    OnboardingSettingsPatch,
     Refusal,
     RejectionReason,
     RejectionReasonNew,
     SaveResult,
-    Step1Settings,
-    Step1SettingsOverview,
-    Step1SettingsPatch,
     VersionOut,
     WorkflowVersionOut,
     changed_sections,
@@ -55,7 +57,12 @@ from shared_api.step1_settings import (
 
 from app.audit import Stopwatch
 from app.errors import ApiError
-from app.step1_settings_repository import FieldRow, ReasonRow, Step1SettingsRepository, VersionRow
+from app.onboarding_settings_repository import (
+    FieldRow,
+    OnboardingSettingsRepository,
+    ReasonRow,
+    VersionRow,
+)
 
 log = get_logger(__name__)
 
@@ -71,10 +78,10 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-class Step1SettingsService:
+class OnboardingSettingsService:
     def __init__(
         self,
-        repo: Step1SettingsRepository,
+        repo: OnboardingSettingsRepository,
         *,
         max_lookup_budget_seconds: int,
         now: Callable[[], datetime] = utc_now,
@@ -84,13 +91,13 @@ class Step1SettingsService:
         self._now = now
 
     # ------------------------------------------------------------------ reading
-    def _document(self, row: VersionRow) -> Step1Settings:
+    def _document(self, row: VersionRow) -> OnboardingSettings:
         """The document of a stored version. One that no longer parses (a manual edit of the
         table) is not served and not allowed to stop a case: the defaults stand in, loudly."""
         try:
-            return Step1Settings.model_validate(row.settings)
+            return OnboardingSettings.model_validate(row.settings)
         except ValidationError:
-            log.error("step1_settings_unreadable", version_no=row.version_no)
+            log.error("onboarding_settings_unreadable", version_no=row.version_no)
             return defaults()
 
     async def current(self) -> CurrentSettings:
@@ -99,7 +106,7 @@ class Step1SettingsService:
         watch = Stopwatch()
         row = await self._repo.current()
         if row is None:
-            log.warning("step1_settings_defaults_served", duration_ms=watch.ms)
+            log.warning("onboarding_settings_defaults_served", duration_ms=watch.ms)
             return CurrentSettings(version_no=0, settings=defaults())
         return CurrentSettings(version_no=row.version_no, settings=self._document(row))
 
@@ -110,16 +117,16 @@ class Step1SettingsService:
         if stored is None:
             # the migration seeds the parameter: a missing row is a deleted one, and a deleted
             # setting must not lift the freeze. The date written in the Jira ticket stands in.
-            log.error("step1_settings_freeze_date_missing", used_default=DEFAULT_FREEZE_FROM)
+            log.error("onboarding_settings_freeze_date_missing", used_default=DEFAULT_FREEZE_FROM)
             stored = DEFAULT_FREEZE_FROM
         try:
             start = date.fromisoformat(stored.strip())
         except ValueError:
-            log.error("step1_settings_freeze_date_invalid")
+            log.error("onboarding_settings_freeze_date_invalid")
             return stored, True
         return stored, self._now().astimezone(UTC).date() >= start
 
-    async def overview(self) -> Step1SettingsOverview:
+    async def overview(self) -> OnboardingSettingsOverview:
         watch = Stopwatch()
         current = await self.current()
         stored, frozen = await self._freeze()
@@ -134,7 +141,7 @@ class Step1SettingsService:
             for row in await self._repo.held()
         ]
         fields = await self._repo.fields(list(OPPORTUNITY_FIELDS))
-        overview = Step1SettingsOverview(
+        overview = OnboardingSettingsOverview(
             version_no=current.version_no,
             settings=current.settings,
             freeze_from=stored,
@@ -145,7 +152,7 @@ class Step1SettingsService:
             workflow_versions=await self.workflow_versions(),
         )
         log.info(
-            "step1_settings_read",
+            "onboarding_settings_read",
             version_no=current.version_no,
             held=len(held),
             duration_ms=watch.ms,
@@ -197,7 +204,7 @@ class Step1SettingsService:
             if include_log
             else None
         )
-        log.info("step1_settings_history_read", count=len(versions), duration_ms=watch.ms)
+        log.info("onboarding_settings_history_read", count=len(versions), duration_ms=watch.ms)
         return HistoryOut(versions=versions, limit=limit, offset=offset, log=entries)
 
     async def workflow_versions(self) -> list[WorkflowVersionOut]:
@@ -207,7 +214,7 @@ class Step1SettingsService:
         ]
 
     # ------------------------------------------------------------------ validating
-    async def _refuse_if_invalid(self, settings: Step1Settings, *, actor: uuid.UUID) -> None:
+    async def _refuse_if_invalid(self, settings: OnboardingSettings, *, actor: uuid.UUID) -> None:
         """422 with the code of the first refusal. The ones that need no database first."""
         problems = refusals(settings, max_lookup_budget_seconds=self._budget)
         if not problems:
@@ -222,7 +229,7 @@ class Step1SettingsService:
         if problems:
             first = problems[0]
             log.warning(
-                "step1_settings_refused",
+                "onboarding_settings_refused",
                 code=first.code,
                 names=first.names,
                 user_id=str(actor),
@@ -231,7 +238,7 @@ class Step1SettingsService:
 
     # ------------------------------------------------------------------ saving
     async def save(
-        self, actor: uuid.UUID, settings: Step1Settings, *, base_version_no: int | None = None
+        self, actor: uuid.UUID, settings: OnboardingSettings, *, base_version_no: int | None = None
     ) -> SaveResult:
         """PUT: ``settings`` replaces the document. A new current version, a held one after the
         freeze, or nothing when the document is the current one."""
@@ -241,7 +248,7 @@ class Step1SettingsService:
         current = await self.current()
         if base_version_no is not None and base_version_no != current.version_no:
             log.warning(
-                "step1_settings_conflict",
+                "onboarding_settings_conflict",
                 base_version_no=base_version_no,
                 version_no=current.version_no,
                 user_id=str(actor),
@@ -255,7 +262,7 @@ class Step1SettingsService:
         if not sections:
             await self._repo.commit()  # nothing written: ends the read transaction
             log.info(
-                "step1_settings_unchanged", version_no=current.version_no, duration_ms=watch.ms
+                "onboarding_settings_unchanged", version_no=current.version_no, duration_ms=watch.ms
             )
             return SaveResult(state="unchanged", version_no=current.version_no, unchanged=True)
         _, frozen = await self._freeze()
@@ -266,7 +273,7 @@ class Step1SettingsService:
                 version_no, document, status="held", hold_reason=AFTER_FREEZE, actor=actor
             )
             await self._repo.log_change(
-                "step1_settings",
+                "onboarding_settings",
                 row.uid,
                 "insert",
                 None,
@@ -276,7 +283,7 @@ class Step1SettingsService:
             )
             await self._repo.commit()
             log.info(
-                "step1_settings_held",
+                "onboarding_settings_held",
                 version_no=version_no,
                 changed_sections=sections,
                 reason=AFTER_FREEZE,
@@ -293,7 +300,7 @@ class Step1SettingsService:
         if previous is not None:
             await self._repo.supersede(previous.uid, actor)
             await self._repo.log_change(
-                "step1_settings",
+                "onboarding_settings",
                 previous.uid,
                 "update",
                 {"status": "current"},
@@ -304,7 +311,7 @@ class Step1SettingsService:
             version_no, document, status="current", hold_reason=None, actor=actor
         )
         await self._repo.log_change(
-            "step1_settings",
+            "onboarding_settings",
             row.uid,
             "insert",
             None,
@@ -313,7 +320,7 @@ class Step1SettingsService:
         )
         await self._repo.commit()
         log.info(
-            "step1_settings_applied",
+            "onboarding_settings_applied",
             version_no=version_no,
             changed_sections=sections,
             user_id=str(actor),
@@ -322,7 +329,11 @@ class Step1SettingsService:
         return SaveResult(state="applied", version_no=version_no, changed_sections=sections)
 
     async def patch(
-        self, actor: uuid.UUID, patch: Step1SettingsPatch, *, base_version_no: int | None = None
+        self,
+        actor: uuid.UUID,
+        patch: OnboardingSettingsPatch,
+        *,
+        base_version_no: int | None = None,
     ) -> SaveResult:
         """PATCH: the sections named replace those of the CURRENT document (see ``merge``).
 
@@ -356,7 +367,7 @@ class Step1SettingsService:
         row = await self._held(version_no)
         if row.created_by == actor:
             log.warning(
-                "step1_settings_release_refused",
+                "onboarding_settings_release_refused",
                 version_no=version_no,
                 reason="same_person",
                 user_id=str(actor),
@@ -367,11 +378,11 @@ class Step1SettingsService:
                 "A held version is released by a different person than its author",
             )
         try:
-            document = Step1Settings.model_validate(row.settings)
+            document = OnboardingSettings.model_validate(row.settings)
         except ValidationError:
             # never stand the defaults in for a held document: releasing would publish them under
             # this version number
-            log.error("step1_settings_unreadable", version_no=version_no)
+            log.error("onboarding_settings_unreadable", version_no=version_no)
             raise ApiError(
                 422, "held_version_unreadable", "That held version is no longer a valid document"
             ) from None
@@ -381,7 +392,7 @@ class Step1SettingsService:
         if current is not None:
             await self._repo.supersede(current.uid, actor)
             await self._repo.log_change(
-                "step1_settings",
+                "onboarding_settings",
                 current.uid,
                 "update",
                 {"status": "current"},
@@ -390,7 +401,7 @@ class Step1SettingsService:
             )
         await self._repo.make_current(row.uid, actor)
         await self._repo.log_change(
-            "step1_settings",
+            "onboarding_settings",
             row.uid,
             "approve",
             {"status": "held"},
@@ -402,7 +413,7 @@ class Step1SettingsService:
         for stale in older:
             await self._repo.reject(stale.uid, actor, SUPERSEDED)
             await self._repo.log_change(
-                "step1_settings",
+                "onboarding_settings",
                 stale.uid,
                 "update",
                 {"status": "held"},
@@ -412,7 +423,7 @@ class Step1SettingsService:
             )
         await self._repo.commit()
         log.info(
-            "step1_settings_released",
+            "onboarding_settings_released",
             version_no=version_no,
             rejected_older=len(older),
             changed_sections=sections,
@@ -427,7 +438,7 @@ class Step1SettingsService:
         row = await self._held(version_no)
         await self._repo.reject(row.uid, actor, reason)
         await self._repo.log_change(
-            "step1_settings",
+            "onboarding_settings",
             row.uid,
             "update",
             {"status": "held"},
@@ -437,7 +448,7 @@ class Step1SettingsService:
         )
         await self._repo.commit()
         log.info(
-            "step1_settings_rejected",
+            "onboarding_settings_rejected",
             version_no=version_no,
             user_id=str(actor),
             duration_ms=watch.ms,
@@ -449,10 +460,10 @@ class Step1SettingsService:
         _, frozen = await self._freeze()
         if frozen:
             log.warning(
-                "step1_settings_write_refused", what=what, reason="frozen", user_id=str(actor)
+                "onboarding_settings_write_refused", what=what, reason="frozen", user_id=str(actor)
             )
             raise ApiError(
-                409, "frozen", "Step 1 settings are frozen: this change cannot be made now"
+                409, "frozen", "Onboarding settings are frozen: this change cannot be made now"
             )
 
     async def reasons(self) -> list[RejectionReason]:
@@ -562,4 +573,4 @@ def _field_out(row: FieldRow) -> CoreDataField:
     )
 
 
-__all__ = ["Step1SettingsService", "utc_now"]
+__all__ = ["OnboardingSettingsService", "utc_now"]

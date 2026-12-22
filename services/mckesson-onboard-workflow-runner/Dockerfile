@@ -61,12 +61,12 @@ RUN poetry install --only main --no-root --no-ansi
 COPY packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 # Fail the build, not the container start, if an editable install of a shared package drifts.
 COPY packages/python/mckesson-onboard-shared-api/src /srv/packages/python/mckesson-onboard-shared-api/src
-RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/packages/python/mckesson-onboard-shared-api/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, audit_core, onboard_jobs.registry, integration_core, integration_storage, mckesson_kafka, mckesson_logging, shared_api.step1_settings"
+RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/packages/python/mckesson-onboard-shared-api/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, audit_core, onboard_jobs.registry, integration_core, integration_storage, mckesson_kafka, mckesson_logging, shared_api.onboarding_settings"
 
 
 FROM python:3.11-slim AS runtime
 
-# mckesson_logging (packages/python/mckesson-onboard-logging) and shared_api (packages/python/mckesson-onboard-shared-api, the Step 1
+# mckesson_logging (packages/python/mckesson-onboard-logging) and shared_api (packages/python/mckesson-onboard-shared-api, the onboarding
 # settings models shared with case-service) are not installed as packages; they are put on the path.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

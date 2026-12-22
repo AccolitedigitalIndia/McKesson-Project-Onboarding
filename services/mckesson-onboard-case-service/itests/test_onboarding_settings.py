@@ -1,4 +1,4 @@
-"""The Step 1 settings API on a real PostgreSQL (MPL-1081 / MPL-1082): read, write, history, the
+"""The onboarding settings API on a real PostgreSQL (MPL-1081 / MPL-1082): read, write, history, the
 freeze hold, the refusals, the unversioned settings, and who may call."""
 
 from __future__ import annotations
@@ -14,14 +14,14 @@ import httpx
 import pytest
 import pytest_asyncio
 from mckesson_db import normalize_url
-from shared_api.step1_settings import defaults
+from shared_api.onboarding_settings import defaults
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.main import create_app
 from testing.helpers import SERVICE_HEADERS, TEST_SERVICE_TOKENS, AsTheRouteCaller, make_settings
 
-BASE = "/step1-settings"
+BASE = "/onboarding-settings"
 # Seeded users (the runner's insert scripts): the portal admin holds configurator.access, the
 # onboarding specialist does not; the dev approver is a second person.
 ADMIN = "00000000-0000-0000-0002-000000000109"
@@ -78,10 +78,10 @@ async def clean_settings(engine: Any) -> AsyncIterator[None]:
 
 async def _reset(engine: Any) -> None:
     async with engine.begin() as conn:
-        await conn.execute(text("DELETE FROM config.step1_settings WHERE version_no > 1"))
+        await conn.execute(text("DELETE FROM config.onboarding_settings WHERE version_no > 1"))
         await conn.execute(
             text(
-                "UPDATE config.step1_settings SET status = 'current', is_current = true, "
+                "UPDATE config.onboarding_settings SET status = 'current', is_current = true, "
                 "decided_by = NULL, decided_at = NULL, hold_reason = NULL, decision_reason = NULL, "
                 "settings = CAST(:d AS jsonb) WHERE version_no = 1"
             ),
@@ -90,7 +90,7 @@ async def _reset(engine: Any) -> None:
         await conn.execute(
             text(
                 "UPDATE config.config_parameter SET value_text = '2027-02-03' "
-                "WHERE param_key = 'step1_settings_freeze_from'"
+                "WHERE param_key = 'onboarding_settings_freeze_from'"
             )
         )
         await conn.execute(text("DELETE FROM config.reason_code WHERE code_key LIKE 'itest_%'"))
@@ -106,7 +106,7 @@ async def _reset(engine: Any) -> None:
         await conn.execute(
             text(
                 "DELETE FROM config.config_change_log WHERE table_name IN "
-                "('step1_settings', 'reason_code', 'data_field')"
+                "('onboarding_settings', 'reason_code', 'data_field')"
             )
         )
 
@@ -187,7 +187,10 @@ async def test_a_put_makes_the_next_version_live_and_the_history_shows_it(api: A
     assert history["versions"][0]["changed_sections"] == ["required_fields"]
     assert history["versions"][0]["created_by"] == ADMIN
     actions = [(e["table_name"], e["action"]) for e in history["log"]]
-    assert ("step1_settings", "insert") in actions and ("step1_settings", "update") in actions
+    assert ("onboarding_settings", "insert") in actions and (
+        "onboarding_settings",
+        "update",
+    ) in actions
     one = (await api.call("GET", "/versions/1")).json()
     assert one["status"] == "superseded" and one["settings"] == defaults().model_dump(mode="json")
     assert (await api.call("GET", "/versions/99")).status_code == 404
@@ -261,7 +264,7 @@ async def test_writes_are_attributed_to_the_person_acting(api: Api, engine: Any)
     assert (
         str(
             await scalar(
-                engine, "SELECT created_by FROM config.step1_settings WHERE version_no = 2"
+                engine, "SELECT created_by FROM config.onboarding_settings WHERE version_no = 2"
             )
         )
         == SECOND
@@ -271,7 +274,7 @@ async def test_writes_are_attributed_to_the_person_acting(api: Api, engine: Any)
             await scalar(
                 engine,
                 "SELECT created_by FROM config.config_change_log "
-                "WHERE table_name = 'step1_settings' AND action = 'insert' "
+                "WHERE table_name = 'onboarding_settings' AND action = 'insert' "
                 "ORDER BY created_at DESC LIMIT 1",
             )
         )
@@ -457,7 +460,7 @@ async def test_an_unreadable_freeze_date_holds_the_save(api: Api, engine: Any) -
         await conn.execute(
             text(
                 "UPDATE config.config_parameter SET value_text = 'soon' "
-                "WHERE param_key = 'step1_settings_freeze_from'"
+                "WHERE param_key = 'onboarding_settings_freeze_from'"
             )
         )
     r = await api.put(doc(required_fields=["legal_name"]))
@@ -493,7 +496,7 @@ async def test_a_deleted_freeze_parameter_does_not_lift_the_freeze(api: Api, eng
             await conn.execute(
                 text(
                     "DELETE FROM config.config_parameter "
-                    "WHERE param_key = 'step1_settings_freeze_from' RETURNING value_text, unit"
+                    "WHERE param_key = 'onboarding_settings_freeze_from' RETURNING value_text, unit"
                 )
             )
         ).one()
@@ -508,7 +511,7 @@ async def test_a_deleted_freeze_parameter_does_not_lift_the_freeze(api: Api, eng
                     "INSERT INTO config.config_parameter (created_by, updated_by, param_key, "
                     "config_scope, value_text, unit) VALUES "
                     "('ffffffff-ffff-ffff-ffff-ffffffffffff', "
-                    "'ffffffff-ffff-ffff-ffff-ffffffffffff', 'step1_settings_freeze_from', "
+                    "'ffffffff-ffff-ffff-ffff-ffffffffffff', 'onboarding_settings_freeze_from', "
                     "'foundation', :v, :u)"
                 ),
                 {"v": saved[0], "u": saved[1]},
@@ -522,7 +525,10 @@ async def test_a_held_version_that_no_longer_parses_is_not_released_as_the_defau
     await api.patch({"required_fields": ["legal_name"]})
     async with engine.begin() as conn:
         await conn.execute(
-            text("UPDATE config.step1_settings SET settings = '{\"bad\": 1}' WHERE version_no = 2")
+            text(
+                "UPDATE config.onboarding_settings SET settings = '{\"bad\": 1}' WHERE version_no "
+                "= 2"
+            )
         )
     r = await api.call("POST", "/held/2/release", who=SECOND)
     assert (r.status_code, r.json()["code"]) == (422, "held_version_unreadable")
@@ -545,22 +551,24 @@ async def test_the_database_refuses_the_author_releasing_their_own_version(engin
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "INSERT INTO config.step1_settings (created_by, updated_by, version_no, settings, "
+                "INSERT INTO config.onboarding_settings (created_by, updated_by, version_no, "
+                "settings, "
                 "status, is_current, hold_reason) VALUES (:a, :a, 9, '{}', 'held', false, 'x')"
             ),
             {"a": ADMIN},
         )
-    with pytest.raises(Exception, match="step1_settings_decided_by_ck"):
+    with pytest.raises(Exception, match="onboarding_settings_decided_by_ck"):
         async with engine.begin() as conn:
             await conn.execute(
                 text(
-                    "UPDATE config.step1_settings SET status = 'superseded', is_current = false "
+                    "UPDATE config.onboarding_settings SET status = 'superseded', is_current = "
+                    "false "
                     "WHERE version_no = 1"
                 )
             )
             await conn.execute(
                 text(
-                    "UPDATE config.step1_settings SET status = 'current', is_current = true, "
+                    "UPDATE config.onboarding_settings SET status = 'current', is_current = true, "
                     "decided_by = :a WHERE version_no = 9"
                 ),
                 {"a": ADMIN},
@@ -835,10 +843,12 @@ async def test_the_events_log_ids_and_names_but_no_values(
     await api.put(doc(required_fields=["legal_name"]))
     await api.call("POST", "/held/3/release", who=SECOND)
     events = {e["event"]: e for e in logs}
-    assert {"step1_settings_applied", "step1_settings_held", "step1_settings_released"} <= set(
-        events
-    )
-    applied = events["step1_settings_applied"]
+    assert {
+        "onboarding_settings_applied",
+        "onboarding_settings_held",
+        "onboarding_settings_released",
+    } <= set(events)
+    applied = events["onboarding_settings_applied"]
     assert applied["changed_sections"] == ["required_fields"] and applied["user_id"] == ADMIN
     assert isinstance(applied["duration_ms"], int | float)
     text_of_logs = json.dumps(logs, default=str)

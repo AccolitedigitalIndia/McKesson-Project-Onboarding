@@ -44,11 +44,11 @@ from app.adapters.failures import timeout_error, to_executor_error
 from app.errors import ApiError, is_outage
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.identity import current as current_identity
+from app.onboarding_settings_overlay import BUDGET_MARGIN_SECONDS, LookupPlan, lookup_plan
 from app.repository.intake import IntakeRepository
 from app.repository.tasks import TaskRepository
 from app.runtime.intake import accept_event
 from app.schemas import EventIn, Subject
-from app.step1_overlay import BUDGET_MARGIN_SECONDS, LookupPlan, lookup_plan
 
 log = get_logger(__name__)
 
@@ -130,13 +130,14 @@ class CallAdapterSender(ActionSender):
     async def _plan(
         self, ctx: SendContext, operation: AdapterOperation, policy: OperationPolicy
     ) -> LookupPlan | None:
-        """How to call this lookup: the source's Step 1 setting (tries, time per try, wait between
+        """How to call this lookup: the source's onboarding setting (tries, time per try, wait
+        between
         tries), cut down to the send budget. None: the source is switched off. A source with no
         setting (or no settings read at all) gets the catalog timeout (else the environment's) and two tries."""
         source = operation.key.partition(".")[0]
         setting = None
-        if ctx.services.step1 is not None:
-            lookups = (await ctx.services.step1.current()).lookups
+        if ctx.services.settings_source is not None:
+            lookups = (await ctx.services.settings_source.current()).lookups
             setting = next((v for k, v in lookups.items() if k == source), None)
         if setting is None:
             limit = policy.timeout_seconds or ctx.services.adapters.lookup_timeout_seconds
@@ -267,7 +268,8 @@ class CallAdapterSender(ActionSender):
                 return
         began = time.monotonic()
         if skipped:
-            # Step 1 settings: the source is off. Nothing is called; the case goes the not-enriched
+            # Onboarding settings: the source is off. Nothing is called; the case goes the
+            # not-enriched
             # way to the Sales review, exactly as a system that never answered would.
             log.info(
                 "lookup_source_skipped",

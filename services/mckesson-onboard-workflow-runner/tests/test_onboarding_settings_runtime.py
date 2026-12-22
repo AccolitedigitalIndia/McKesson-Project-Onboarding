@@ -1,7 +1,8 @@
-"""The Step 1 settings in the runner (MPL-1081 / MPL-1082): the client and its cache, the snapshot
+"""The onboarding settings in the runner (MPL-1081 / MPL-1082): the client and its cache, the
+snapshot
 overlay, the lookup plan and its send-budget clamp, the lookup sender (timeout, tries, wait,
 switched off), and the notification mapping. Fakes only: the real services are in
-itests/test_step1_settings.py.
+itests/test_onboarding_settings.py.
 """
 
 from __future__ import annotations
@@ -14,12 +15,12 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
-from shared_api.step1_settings import (
+from shared_api.onboarding_settings import (
     DEFAULTS,
     CurrentSettings,
     LookupSetting,
+    OnboardingSettings,
     ReleaseCheck,
-    Step1Settings,
     defaults,
 )
 from structlog.testing import capture_logs
@@ -30,16 +31,16 @@ from app.adapters.base import AdapterContext, AdapterError
 from app.adapters.catalog import OperationPolicy
 from app.adapters.factory import AdapterFactory
 from app.adapters.lookups import HibccLookup, LexisNexisLookup
-from app.clients import ServiceClients, StaticStep1Settings, Step1SettingsClient
+from app.clients import OnboardingSettingsClient, ServiceClients, StaticOnboardingSettings
 from app.config import Settings
 from app.executor.base import SendContext
 from app.executor.senders.adapter import CallAdapterPayload, CallAdapterSender
 from app.executor.senders.notice import SendNoticePayload, SendNoticeSender
 from app.executor.services import ExecutorServices
-from app.step1_overlay import (
+from app.onboarding_settings_overlay import (
     MANDATORY_FACT,
     LookupPlan,
-    apply_step1_settings,
+    apply_onboarding_settings,
     lookup_plan,
 )
 
@@ -95,7 +96,7 @@ def snapshot() -> Snapshot:
     )
 
 
-def settings_with(**changes: Any) -> Step1Settings:
+def settings_with(**changes: Any) -> OnboardingSettings:
     return defaults().model_copy(update=changes)
 
 
@@ -105,13 +106,13 @@ def mandatory(snap: Snapshot) -> list[str]:
 
 def test_the_default_list_gives_the_same_snapshot_object() -> None:
     snap = snapshot()
-    assert apply_step1_settings(snap, defaults()) is snap
+    assert apply_onboarding_settings(snap, defaults()) is snap
 
 
 def test_a_changed_list_replaces_the_fact_and_the_review_lists() -> None:
     snap = snapshot()
     new = ["legal_name", "address", "npi"]
-    changed = apply_step1_settings(snap, settings_with(required_fields=new))
+    changed = apply_onboarding_settings(snap, settings_with(required_fields=new))
     assert mandatory(changed) == new
     params = changed.step("S01").actions[0].params
     assert params["context"]["Missing fields"] == {"missing": new}
@@ -125,23 +126,23 @@ def test_a_changed_list_replaces_the_fact_and_the_review_lists() -> None:
 def test_the_cached_snapshot_is_never_changed() -> None:
     snap = snapshot()
     before = snap.model_dump()
-    apply_step1_settings(snap, settings_with(required_fields=["legal_name"]))
+    apply_onboarding_settings(snap, settings_with(required_fields=["legal_name"]))
     assert snap.model_dump() == before
     assert mandatory(snap) == DEFAULT_LIST
 
 
 def test_the_same_list_makes_one_copy() -> None:
     snap = snapshot()
-    one = apply_step1_settings(snap, settings_with(required_fields=["legal_name"]))
-    two = apply_step1_settings(snap, settings_with(required_fields=["legal_name"]))
+    one = apply_onboarding_settings(snap, settings_with(required_fields=["legal_name"]))
+    two = apply_onboarding_settings(snap, settings_with(required_fields=["legal_name"]))
     assert one is two
-    other = apply_step1_settings(snap, settings_with(required_fields=["address"]))
+    other = apply_onboarding_settings(snap, settings_with(required_fields=["address"]))
     assert other is not one and mandatory(other) == ["address"]
 
 
 def test_a_workflow_without_the_fact_is_served_as_it_is() -> None:
     snap = snapshot().model_copy(update={"facts": []})
-    assert apply_step1_settings(snap, settings_with(required_fields=["npi"])) is snap
+    assert apply_onboarding_settings(snap, settings_with(required_fields=["npi"])) is snap
 
 
 def test_a_fact_of_another_shape_is_logged_and_the_snapshot_served_unchanged() -> None:
@@ -154,8 +155,8 @@ def test_a_fact_of_another_shape_is_logged_and_the_snapshot_served_unchanged() -
         }
     )
     with capture_logs() as logs:
-        assert apply_step1_settings(bad, settings_with(required_fields=["npi"])) is bad
-    assert [e["event"] for e in logs] == ["step1_settings_overlay_failed"]
+        assert apply_onboarding_settings(bad, settings_with(required_fields=["npi"])) is bad
+    assert [e["event"] for e in logs] == ["onboarding_settings_overlay_failed"]
     assert logs[0]["log_level"] == "error"
 
 
@@ -163,7 +164,7 @@ def test_a_release_check_turned_off_by_hand_is_reported_and_changes_nothing() ->
     snap = snapshot()
     off = settings_with(release_check=ReleaseCheck(contact_email_check=False))
     with capture_logs() as logs:
-        assert apply_step1_settings(snap, off) is snap
+        assert apply_onboarding_settings(snap, off) is snap
     assert [e["event"] for e in logs] == ["release_check_setting_ignored"]
     assert logs[0]["log_level"] == "error"
 
@@ -199,9 +200,9 @@ def test_one_try_longer_than_the_budget_is_shortened() -> None:
 
 
 # ------------------------------------------------------------------------------ the client
-def client_for(handler: Any, *, now: list[float], ttl: float = 10.0) -> Step1SettingsClient:
+def client_for(handler: Any, *, now: list[float], ttl: float = 10.0) -> OnboardingSettingsClient:
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return Step1SettingsClient(
+    return OnboardingSettingsClient(
         "http://case:8006", TOKEN, http, cache_seconds=ttl, clock=lambda: now[0]
     )
 
@@ -224,7 +225,7 @@ async def test_the_settings_are_read_once_per_ttl_with_the_key() -> None:
     assert (await client.current()).required_fields == ["npi"]
     assert (await client.current()).required_fields == ["npi"]
     assert len(calls) == 1
-    assert (calls[0].method, calls[0].url.path) == ("GET", "/step1-settings/current")
+    assert (calls[0].method, calls[0].url.path) == ("GET", "/onboarding-settings/current")
     assert calls[0].headers["x-service-token"] == TOKEN
     now[0] = 11.0
     await client.current()
@@ -280,7 +281,7 @@ async def test_a_failure_serves_the_last_good_copy_and_says_so() -> None:
     now[0] = 20.0
     with capture_logs() as logs:
         assert (await client.current()).required_fields == ["npi"]
-    assert "step1_settings_stale" in [e["event"] for e in logs]
+    assert "onboarding_settings_stale" in [e["event"] for e in logs]
 
 
 async def test_with_no_good_copy_ever_the_defaults_are_served_and_it_never_raises() -> None:
@@ -290,7 +291,7 @@ async def test_with_no_good_copy_ever_the_defaults_are_served_and_it_never_raise
     client = client_for(handler, now=[0.0])
     with capture_logs() as logs:
         assert await client.current() == DEFAULTS
-    assert "step1_settings_unavailable" in [e["event"] for e in logs]
+    assert "onboarding_settings_unavailable" in [e["event"] for e in logs]
 
 
 async def test_an_answer_that_is_not_the_document_counts_as_a_failure() -> None:
@@ -306,11 +307,11 @@ async def test_the_defaults_source_makes_no_call() -> None:
             case_service_token=TOKEN,
             user_service_url="http://user:1",
             user_service_token=TOKEN,
-            step1_settings_source="defaults",
+            onboarding_settings_source="defaults",
         )
     )
-    assert isinstance(clients.step1, StaticStep1Settings)
-    assert await clients.step1.current() == DEFAULTS
+    assert isinstance(clients.settings_source, StaticOnboardingSettings)
+    assert await clients.settings_source.current() == DEFAULTS
     live = ServiceClients.from_settings(
         Settings(
             database_url="postgresql://x/y",
@@ -320,7 +321,7 @@ async def test_the_defaults_source_makes_no_call() -> None:
             user_service_token=TOKEN,
         )
     )
-    assert isinstance(live.step1, Step1SettingsClient)
+    assert isinstance(live.settings_source, OnboardingSettingsClient)
     await live.aclose()
 
 
@@ -346,7 +347,11 @@ class Script:
 
 
 def lookup_services(
-    settings: Step1Settings | None, client: Script, *, waits: list[float], env_timeout: float = 0.05
+    settings: OnboardingSettings | None,
+    client: Script,
+    *,
+    waits: list[float],
+    env_timeout: float = 0.05,
 ) -> ExecutorServices:
     adapters = AdapterFactory()
     adapters.lookup_timeout_seconds = env_timeout
@@ -358,7 +363,7 @@ def lookup_services(
 
     return ExecutorServices(
         adapters=adapters,
-        step1=StaticStep1Settings(settings) if settings else None,
+        settings_source=StaticOnboardingSettings(settings) if settings else None,
         sleep=sleep,
     )
 
@@ -384,7 +389,7 @@ async def run_lookup(
     return False, await sender._call_timed(ctx, operation, adapter_ctx, plan, time.monotonic())
 
 
-def lookups(**by_source: LookupSetting) -> Step1Settings:
+def lookups(**by_source: LookupSetting) -> OnboardingSettings:
     base = defaults()
     return base.model_copy(update={"lookups": {**base.lookups, **by_source}})
 
@@ -467,8 +472,10 @@ class Templates:
         return SimpleNamespace(first=lambda: (1,) if found else None)
 
 
-def notice_ctx(settings: Step1Settings | None, *templates: str) -> SendContext:
-    services = ExecutorServices(step1=StaticStep1Settings(settings) if settings else None)
+def notice_ctx(settings: OnboardingSettings | None, *templates: str) -> SendContext:
+    services = ExecutorServices(
+        settings_source=StaticOnboardingSettings(settings) if settings else None
+    )
     item = SimpleNamespace(onboarding_case_uid=uuid.uuid4(), tenant_uid=uuid.uuid4())
     return cast(
         SendContext, SimpleNamespace(item=item, services=services, session=Templates(*templates))

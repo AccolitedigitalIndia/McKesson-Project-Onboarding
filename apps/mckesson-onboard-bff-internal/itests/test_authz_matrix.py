@@ -120,20 +120,20 @@ def test_every_staff_route_is_declared() -> None:
         expected[("/workflow/configurator/{path:path}", method)] = ("all", ("configurator.access",))
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
         expected[("/api/admin/access/{path:path}", method)] = admin
-    # The Step 1 settings (case-service): every route is for a configurator, and nothing else.
+    # The onboarding settings (case-service): every route is for a configurator, and nothing else.
     configurator = ("all", ("configurator.access",))
     for template, methods in (
-        ("/api/step1-settings", ("GET", "PATCH", "PUT")),
-        ("/api/step1-settings/current", ("GET",)),
-        ("/api/step1-settings/history", ("GET",)),
-        ("/api/step1-settings/versions/{version_no}", ("GET",)),
-        ("/api/step1-settings/held/{version_no}/release", ("POST",)),
-        ("/api/step1-settings/held/{version_no}/reject", ("POST",)),
-        ("/api/step1-settings/rejection-reasons", ("GET", "POST")),
-        ("/api/step1-settings/rejection-reasons/{scope}/{code_key}", ("PATCH",)),
-        ("/api/step1-settings/core-data-fields", ("GET",)),
-        ("/api/step1-settings/core-data-fields/{field_key}", ("PATCH",)),
-        ("/api/step1-settings/workflow-versions", ("GET",)),
+        ("/api/onboarding-settings", ("GET", "PATCH", "PUT")),
+        ("/api/onboarding-settings/current", ("GET",)),
+        ("/api/onboarding-settings/history", ("GET",)),
+        ("/api/onboarding-settings/versions/{version_no}", ("GET",)),
+        ("/api/onboarding-settings/held/{version_no}/release", ("POST",)),
+        ("/api/onboarding-settings/held/{version_no}/reject", ("POST",)),
+        ("/api/onboarding-settings/rejection-reasons", ("GET", "POST")),
+        ("/api/onboarding-settings/rejection-reasons/{scope}/{code_key}", ("PATCH",)),
+        ("/api/onboarding-settings/core-data-fields", ("GET",)),
+        ("/api/onboarding-settings/core-data-fields/{field_key}", ("PATCH",)),
+        ("/api/onboarding-settings/workflow-versions", ("GET",)),
     ):
         for method in methods:
             expected[(template, method)] = configurator

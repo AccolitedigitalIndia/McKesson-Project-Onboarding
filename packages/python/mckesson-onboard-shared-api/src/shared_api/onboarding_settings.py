@@ -1,7 +1,7 @@
-"""The Step 1 settings (MPL-1081 / MPL-1082): the one document the case service stores and serves,
+"""The onboarding settings (MPL-1081 / MPL-1082): the one document the case service stores and serves,
 and that the workflow runner reads. One definition, so both sides parse the same classes.
 
-The document is versioned by the case service (``config.step1_settings``). ``DEFAULTS`` is what the
+The document is versioned by the case service (``config.onboarding_settings``). ``DEFAULTS`` is what the
 runner had in code before the settings existed: it is version 1 and what a reader uses when no
 version can be read.
 
@@ -20,8 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 SNAKE_CASE = r"^[a-z0-9_]+$"
 Key = Annotated[str, StringConstraints(pattern=SNAKE_CASE, max_length=60)]
 
-# The fields the start event (E01, Salesforce opportunity) carries. Only these may be required at
-# Step 1: anything else is collected later (intake, rules, integrations) and cannot be present when
+# The fields the start event (E01, Salesforce opportunity) carries. Only these may be required when a case
+# starts: anything else is collected later (intake, rules, integrations) and cannot be present when
 # a case starts. These are also exactly the fields Sales can correct when one is missing (the
 # ``record_values`` row of ``command_center.customer_data.corrected``). ``npi`` is not here: the
 # start event carries it as an identifier, which ``value_present`` does not see.
@@ -33,7 +33,7 @@ OPPORTUNITY_FIELDS: tuple[str, ...] = (
     "location_count",
 )
 
-# The lookup sources of Step 1 (S02). ``dnb`` is stored and shown only: no adapter exists yet.
+# The lookup sources of the start checks (S02). ``dnb`` is stored and shown only: no adapter exists yet.
 LOOKUP_SOURCES: tuple[str, ...] = ("lexisnexis", "hibcc", "npi", "dnb")
 LookupSource = Literal["lexisnexis", "hibcc", "npi", "dnb"]
 
@@ -73,7 +73,7 @@ class LookupSetting(BaseModel):
 
 
 class ReleaseCheck(BaseModel):
-    """The release check: the Sales release and the contact email check both gate Step 1. Neither
+    """The release check: the Sales release and the contact email check both gate the release. Neither
     can be turned off (``release_check_required``): the flags exist so the setting is visible."""
 
     model_config = ConfigDict(extra="forbid")
@@ -92,7 +92,7 @@ def _default_lookups() -> dict[LookupSource, LookupSetting]:
     }
 
 
-class Step1Settings(BaseModel):
+class OnboardingSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     required_fields: list[Key] = Field(
@@ -130,11 +130,11 @@ class Step1Settings(BaseModel):
         return value
 
 
-DEFAULTS = Step1Settings()
+DEFAULTS = OnboardingSettings()
 """Version 1 (the application's defaults). Do not mutate: use ``defaults()`` for a copy."""
 
 
-def defaults() -> Step1Settings:
+def defaults() -> OnboardingSettings:
     return DEFAULTS.model_copy(deep=True)
 
 
@@ -150,14 +150,14 @@ class Refusal(BaseModel):
         what = {
             RELEASE_CHECK_REQUIRED: "The release check cannot be removed",
             LOOKUP_EXCEEDS_SEND_BUDGET: "A lookup can take longer than the send budget allows",
-            INTAKE_ONLY_FIELD: "Fields collected only at intake cannot be required at Step 1",
+            INTAKE_ONLY_FIELD: "Fields collected only at intake cannot be required at case start",
             UNKNOWN_FIELD: "These fields are not known",
             UNKNOWN_TEMPLATE: "These notification templates do not exist",
         }.get(self.code, self.code)
         return f"{what}: {', '.join(self.names)}" if self.names else what
 
 
-def refusals(settings: Step1Settings, *, max_lookup_budget_seconds: float) -> list[Refusal]:
+def refusals(settings: OnboardingSettings, *, max_lookup_budget_seconds: float) -> list[Refusal]:
     """The refusals that need no database: the release check stays on, and no enabled source can
     take longer than the budget (``max_attempts`` tries of ``timeout_seconds`` plus the waits).
 
@@ -202,7 +202,7 @@ def classify_required_fields(required: Iterable[str], known_fields: Iterable[str
     return out
 
 
-def merge(base: Step1Settings, patch: Step1SettingsPatch) -> Step1Settings:
+def merge(base: OnboardingSettings, patch: OnboardingSettingsPatch) -> OnboardingSettings:
     """``base`` with the sections the patch names replaced. ``lookups`` merges by source and by
     field (a source the patch names changes only the fields it sends, the rest keep their stored
     values); every other section replaces the whole section, so a key is removed by sending the
@@ -220,20 +220,20 @@ def merge(base: Step1Settings, patch: Step1SettingsPatch) -> Step1Settings:
             }
         else:
             data[section] = value
-    return Step1Settings.model_validate(data)
+    return OnboardingSettings.model_validate(data)
 
 
 def changed_sections(
-    old: Step1Settings | dict[str, Any], new: Step1Settings | dict[str, Any]
+    old: OnboardingSettings | dict[str, Any], new: OnboardingSettings | dict[str, Any]
 ) -> list[str]:
     """The names of the sections that differ (never the values)."""
-    a = old.model_dump() if isinstance(old, Step1Settings) else old
-    b = new.model_dump() if isinstance(new, Step1Settings) else new
+    a = old.model_dump() if isinstance(old, OnboardingSettings) else old
+    b = new.model_dump() if isinstance(new, OnboardingSettings) else new
     return [s for s in SECTIONS if a.get(s) != b.get(s)]
 
 
 # ------------------------------------------------------------------ requests and responses
-class Step1SettingsPatch(BaseModel):
+class OnboardingSettingsPatch(BaseModel):
     """PATCH body: the sections to change (see ``merge``). Nothing named means nothing changes."""
 
     model_config = ConfigDict(extra="forbid")
@@ -248,7 +248,7 @@ class CurrentSettings(BaseModel):
     """What the runner reads: the current version and its document."""
 
     version_no: int
-    settings: Step1Settings
+    settings: OnboardingSettings
 
 
 class SaveResult(BaseModel):
@@ -266,7 +266,7 @@ class SaveResult(BaseModel):
 class VersionOut(BaseModel):
     version_no: int
     status: Literal["current", "superseded", "held", "rejected"]
-    settings: Step1Settings
+    settings: OnboardingSettings
     created_by: str
     created_at: datetime
     decided_by: str | None = None
@@ -369,12 +369,12 @@ class RejectBody(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-class Step1SettingsOverview(BaseModel):
-    """Everything Step 1 can change, in one read."""
+class OnboardingSettingsOverview(BaseModel):
+    """Everything the onboarding settings can change, in one read."""
 
     version_no: int
     state: Literal["current"] = "current"
-    settings: Step1Settings
+    settings: OnboardingSettings
     freeze_from: str | None = None
     frozen: bool
     held: list[HeldOut]

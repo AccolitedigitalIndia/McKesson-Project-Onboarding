@@ -1,7 +1,9 @@
-"""All database access of the Step 1 settings (``config.step1_settings`` and the config tables the
+"""All database access of the onboarding settings (``config.onboarding_settings`` and the config
+tables the
 settings screens edit). Routes and the service never touch SQL.
 
-Nothing here commits: ``Step1SettingsService`` commits once, at the end of a save. No function logs
+Nothing here commits: ``OnboardingSettingsService`` commits once, at the end of a save. No function
+logs
 a value, and none writes ``created_by`` as anyone but the person acting.
 """
 
@@ -21,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 _LOCK_KEY = 7_168_240_139_100_081
 
 # The tables whose changes the history can show (their names in ``config.config_change_log``).
-LOGGED_TABLES = ("step1_settings", "reason_code", "data_field")
+LOGGED_TABLES = ("onboarding_settings", "reason_code", "data_field")
 
 
 def _loads(value: Any) -> Any:
@@ -83,7 +85,7 @@ class FieldRow:
     inherit: bool
 
 
-class Step1SettingsRepository:
+class OnboardingSettingsRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
@@ -98,7 +100,7 @@ class Step1SettingsRepository:
     async def current(self) -> VersionRow | None:
         row = (
             await self.session.execute(
-                text(f"SELECT {_VERSION_COLUMNS} FROM config.step1_settings WHERE is_current")
+                text(f"SELECT {_VERSION_COLUMNS} FROM config.onboarding_settings WHERE is_current")
             )
         ).first()
         return _version(row) if row else None
@@ -106,7 +108,10 @@ class Step1SettingsRepository:
     async def version(self, version_no: int) -> VersionRow | None:
         row = (
             await self.session.execute(
-                text(f"SELECT {_VERSION_COLUMNS} FROM config.step1_settings WHERE version_no = :n"),
+                text(
+                    f"SELECT {_VERSION_COLUMNS} FROM config.onboarding_settings WHERE version_no = "
+                    f":n"
+                ),
                 {"n": version_no},
             )
         ).first()
@@ -116,7 +121,7 @@ class Step1SettingsRepository:
         return int(
             (
                 await self.session.execute(
-                    text("SELECT coalesce(max(version_no), 0) + 1 FROM config.step1_settings")
+                    text("SELECT coalesce(max(version_no), 0) + 1 FROM config.onboarding_settings")
                 )
             ).scalar_one()
         )
@@ -133,7 +138,7 @@ class Step1SettingsRepository:
         row = (
             await self.session.execute(
                 text(
-                    "INSERT INTO config.step1_settings (created_by, updated_by, version_no, "
+                    "INSERT INTO config.onboarding_settings (created_by, updated_by, version_no, "
                     "settings, status, is_current, hold_reason) "
                     "VALUES (:a, :a, :n, CAST(:s AS jsonb), :st, :cur, :h) "
                     f"RETURNING {_VERSION_COLUMNS}"
@@ -153,7 +158,7 @@ class Step1SettingsRepository:
     async def supersede(self, uid: uuid.UUID, actor: uuid.UUID) -> None:
         await self.session.execute(
             text(
-                "UPDATE config.step1_settings SET status = 'superseded', is_current = false, "
+                "UPDATE config.onboarding_settings SET status = 'superseded', is_current = false, "
                 "updated_by = :a WHERE uid = :u"
             ),
             {"u": uid, "a": actor},
@@ -163,7 +168,7 @@ class Step1SettingsRepository:
         """A held version released by ``actor`` (the table refuses the author)."""
         await self.session.execute(
             text(
-                "UPDATE config.step1_settings SET status = 'current', is_current = true, "
+                "UPDATE config.onboarding_settings SET status = 'current', is_current = true, "
                 "decided_by = :a, decided_at = now(), updated_by = :a WHERE uid = :u"
             ),
             {"u": uid, "a": actor},
@@ -172,7 +177,7 @@ class Step1SettingsRepository:
     async def reject(self, uid: uuid.UUID, actor: uuid.UUID, reason: str) -> None:
         await self.session.execute(
             text(
-                "UPDATE config.step1_settings SET status = 'rejected', is_current = false, "
+                "UPDATE config.onboarding_settings SET status = 'rejected', is_current = false, "
                 "decided_by = :a, decided_at = now(), decision_reason = :r, updated_by = :a "
                 "WHERE uid = :u"
             ),
@@ -182,7 +187,7 @@ class Step1SettingsRepository:
     async def held(self, *, older_than: int | None = None) -> list[VersionRow]:
         rows = await self.session.execute(
             text(
-                f"SELECT {_VERSION_COLUMNS} FROM config.step1_settings WHERE status = 'held' "
+                f"SELECT {_VERSION_COLUMNS} FROM config.onboarding_settings WHERE status = 'held' "
                 "AND (CAST(:n AS integer) IS NULL OR version_no < :n) ORDER BY version_no"
             ),
             {"n": older_than},
@@ -192,7 +197,7 @@ class Step1SettingsRepository:
     async def history(self, limit: int, offset: int) -> list[VersionRow]:
         rows = await self.session.execute(
             text(
-                f"SELECT {_VERSION_COLUMNS} FROM config.step1_settings "
+                f"SELECT {_VERSION_COLUMNS} FROM config.onboarding_settings "
                 "ORDER BY version_no DESC LIMIT :l OFFSET :o"
             ),
             {"l": limit, "o": offset},
@@ -204,7 +209,8 @@ class Step1SettingsRepository:
             return {}
         rows = await self.session.execute(
             text(
-                "SELECT version_no, settings FROM config.step1_settings WHERE version_no = ANY(:n)"
+                "SELECT version_no, settings FROM config.onboarding_settings WHERE version_no = "
+                "ANY(:n)"
             ),
             {"n": version_nos},
         )
@@ -269,7 +275,8 @@ class Step1SettingsRepository:
             await self.session.execute(
                 text(
                     "SELECT value_text FROM config.config_parameter "
-                    "WHERE param_key = 'step1_settings_freeze_from' AND config_scope = 'foundation'"
+                    "WHERE param_key = 'onboarding_settings_freeze_from' AND config_scope = "
+                    "'foundation'"
                 )
             )
         ).scalar_one_or_none()

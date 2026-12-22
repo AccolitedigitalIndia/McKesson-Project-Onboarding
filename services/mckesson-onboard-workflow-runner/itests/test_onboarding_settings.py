@@ -1,9 +1,10 @@
-"""MPL-1081 / MPL-1082 end to end: a saved Step 1 setting applies to the next case, with no restart.
+"""MPL-1081 / MPL-1082 end to end: a saved onboarding setting applies to the next case, with no
+restart.
 
 Real case-service (it holds and serves the settings), user-service and database, through the real
 event door (``POST /events``), the controller and the executor. A setting is saved the way the
 settings screen does: with the staff BFF's key and a person who holds ``configurator.access``, and
-the runner reads it back from case-service (``Step1SettingsClient``, no cache here).
+the runner reads it back from case-service (``OnboardingSettingsClient``, no cache here).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from typing import Any
 import httpx
 import pytest
 import pytest_asyncio
-from shared_api.step1_settings import defaults
+from shared_api.onboarding_settings import defaults
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from itests.helpers import (  # noqa: F401  (fixtures)
@@ -60,7 +61,7 @@ async def settings_api(
         freeze = (
             await conn.exec_driver_sql(
                 "UPDATE config.config_parameter SET value_text = '2099-01-01' "
-                "WHERE param_key = 'step1_settings_freeze_from' RETURNING 1"
+                "WHERE param_key = 'onboarding_settings_freeze_from' RETURNING 1"
             )
         ).first()
         mapped = (
@@ -80,14 +81,14 @@ async def settings_api(
             },
         ) as api:
             yield api
-            reset = await api.put("/step1-settings", json=defaults().model_dump(mode="json"))
+            reset = await api.put("/onboarding-settings", json=defaults().model_dump(mode="json"))
             assert reset.status_code in (200, 201), reset.text
     finally:
         async with published.begin() as conn:
             if freeze is not None:  # the seeded date of the migration
                 await conn.exec_driver_sql(
                     "UPDATE config.config_parameter SET value_text = '2027-02-03' "
-                    "WHERE param_key = 'step1_settings_freeze_from'"
+                    "WHERE param_key = 'onboarding_settings_freeze_from'"
                 )
             if mapped is not None:
                 await conn.exec_driver_sql(
@@ -97,7 +98,7 @@ async def settings_api(
 
 async def save(api: httpx.AsyncClient, **sections: Any) -> int:
     """Change sections of the settings; returns the version now live."""
-    response = await api.patch("/step1-settings", json=sections)
+    response = await api.patch("/onboarding-settings", json=sections)
     assert response.status_code == 201, response.text
     return int(response.json()["version_no"])
 
@@ -128,7 +129,7 @@ async def test_a_the_default_list_asks_sales_for_a_missing_specialty(
     db: AsyncConnection,  # noqa: F811
     settings_api: httpx.AsyncClient,
 ) -> None:
-    case = await begin(client, "s1set-a", without=("specialty",))
+    case = await begin(client, "oset-a", without=("specialty",))
     await settle(db, case)
     assert titled(await open_tasks(db, case), MANDATORY)
     assert await asked_for(client, case) == DEFAULT_LIST
@@ -141,14 +142,14 @@ async def test_b_a_list_without_specialty_lets_the_next_case_through(
     db: AsyncConnection,  # noqa: F811
     settings_api: httpx.AsyncClient,
 ) -> None:
-    before = await begin(client, "s1set-b0", without=("specialty",))
+    before = await begin(client, "oset-b0", without=("specialty",))
     await settle(db, before)
     assert titled(await open_tasks(db, before), MANDATORY), "under the default list it asks"
 
     without_specialty = [f for f in DEFAULT_LIST if f != "specialty"]
     await save(settings_api, required_fields=without_specialty)  # no restart, no release
 
-    case = await begin(client, "s1set-b1", without=("specialty",))
+    case = await begin(client, "oset-b1", without=("specialty",))
     await settle(db, case)
     tasks = await open_tasks(db, case)
     assert not titled(tasks, MANDATORY), "S01 does not ask"
@@ -164,12 +165,12 @@ async def test_c_putting_a_dropped_field_back_makes_the_next_case_ask_again(
 ) -> None:
     without_specialty = [f for f in DEFAULT_LIST if f != "specialty"]
     await save(settings_api, required_fields=without_specialty)
-    through = await begin(client, "s1set-c0", without=("specialty",))
+    through = await begin(client, "oset-c0", without=("specialty",))
     await settle(db, through)
     assert not titled(await open_tasks(db, through), MANDATORY), "dropped: not asked"
 
     await save(settings_api, required_fields=DEFAULT_LIST)
-    case = await begin(client, "s1set-c1", without=("specialty",))
+    case = await begin(client, "oset-c1", without=("specialty",))
     await settle(db, case)
     assert titled(await open_tasks(db, case), MANDATORY), "put back: asked again"
     assert await asked_for(client, case) == DEFAULT_LIST
@@ -179,7 +180,7 @@ async def test_c_putting_a_dropped_field_back_makes_the_next_case_ask_again(
 # c2) npi is an identifier of the start event, not a value: it cannot be a required field
 async def test_c2_npi_cannot_be_required(settings_api: httpx.AsyncClient) -> None:
     response = await settings_api.patch(
-        "/step1-settings", json={"required_fields": [*DEFAULT_LIST, "npi"]}
+        "/onboarding-settings", json={"required_fields": [*DEFAULT_LIST, "npi"]}
     )
     assert response.status_code == 422, response.text
 
@@ -193,7 +194,7 @@ async def test_d_a_disabled_hibcc_is_skipped_and_the_review_says_not_enriched(
     hibcc = defaults().lookups["hibcc"].model_copy(update={"enabled": False})
     await save(settings_api, lookups={"hibcc": hibcc.model_dump()})
 
-    case = await begin(client, "s1set-d")
+    case = await begin(client, "oset-d")
     await settle(db, case)
     assert await result_of(db, case, "hibcc_result") == {"not_enriched": True}
     assert (await result_of(db, case, "lexisnexis_result")).get("not_enriched") is None
@@ -213,10 +214,10 @@ async def test_e_the_release_still_needs_a_valid_contact_email_when_the_list_cha
         settings_api, required_fields=[f for f in DEFAULT_LIST if f != "primary_contact_email"]
     )
     # ... the release still refuses a free email provider (the settings cannot turn it off)
-    case = await release(client, db, "s1set-e", "jane.s1set-e@gmail.com")
+    case = await release(client, db, "oset-e", "jane.oset-e@gmail.com")
     assert (await check_result(db, case))["status"] == "free_domain"
     assert titled(await open_tasks(db, case), STOPPED)
     refused = await settings_api.patch(
-        "/step1-settings", json={"release_check": {"contact_email_check": False}}
+        "/onboarding-settings", json={"release_check": {"contact_email_check": False}}
     )
     assert refused.status_code == 422 and refused.json()["code"] == "release_check_required"

@@ -15,10 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.errors import ApiError
+from app.onboarding_settings_repository import OnboardingSettingsRepository
+from app.onboarding_settings_service import OnboardingSettingsService
 from app.repository import CaseRepository
 from app.service import CaseService
-from app.step1_settings_repository import Step1SettingsRepository
-from app.step1_settings_service import Step1SettingsService
 
 log = get_logger(__name__)
 
@@ -58,11 +58,11 @@ def require_service_token(
     return caller
 
 
-def get_step1_settings_service(
+def get_onboarding_settings_service(
     request: Request, session: Annotated[AsyncSession, Depends(get_session)]
-) -> Step1SettingsService:
-    return Step1SettingsService(
-        Step1SettingsRepository(session),
+) -> OnboardingSettingsService:
+    return OnboardingSettingsService(
+        OnboardingSettingsRepository(session),
         max_lookup_budget_seconds=request.app.state.max_lookup_budget_seconds,
         now=request.app.state.clock,
     )

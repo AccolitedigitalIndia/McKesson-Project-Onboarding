@@ -13,7 +13,7 @@ structlog = ">=24.0"
 PyJWT = {version = ">=2.8", extras = ["crypto"]}  # the event door checks the ingest's access token
 httpx = ">=0.28"  # the ingest process calls the runner over HTTP (was a dev-only dependency)
 asyncpg = ">=0.30"  # the dedicated LISTEN connection (runtime/inbox_signal.py)
-# mckesson_logging (packages/python/mckesson-onboard-logging) and shared_api (packages/python/mckesson-onboard-shared-api, the Step 1
+# mckesson_logging (packages/python/mckesson-onboard-logging) and shared_api (packages/python/mckesson-onboard-shared-api, the onboarding
 # settings models shared with case-service) are put on sys.path by app/__init__.py, not installed;
 # these are the third-party packages it and init_telemetry() need (same set as apps/mckesson-onboard-bff-internal).
 opentelemetry-sdk = ">=1.27"

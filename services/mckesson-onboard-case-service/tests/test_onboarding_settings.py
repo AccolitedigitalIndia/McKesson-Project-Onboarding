@@ -1,4 +1,5 @@
-"""The Step 1 settings without a database: the document and its refusals (``shared_api``), and the
+"""The onboarding settings without a database: the document and its refusals (``shared_api``), and
+the
 service's rules (freeze, hold, release, merge) with the repository replaced by a fake."""
 
 from __future__ import annotations
@@ -10,16 +11,16 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
-from shared_api.step1_settings import (
+from shared_api.onboarding_settings import (
     DEFAULTS,
     LOOKUP_SOURCES,
     OPPORTUNITY_FIELDS,
     CoreDataFieldPatch,
     LookupSetting,
+    OnboardingSettings,
+    OnboardingSettingsPatch,
     RejectionReasonNew,
     ReleaseCheck,
-    Step1Settings,
-    Step1SettingsPatch,
     changed_sections,
     classify_required_fields,
     defaults,
@@ -28,8 +29,8 @@ from shared_api.step1_settings import (
 )
 
 from app.errors import ApiError
-from app.step1_settings_repository import FieldRow, ReasonRow, VersionRow
-from app.step1_settings_service import Step1SettingsService
+from app.onboarding_settings_repository import FieldRow, ReasonRow, VersionRow
+from app.onboarding_settings_service import OnboardingSettingsService
 
 BUDGET = 135
 AUTHOR = uuid.uuid4()
@@ -67,7 +68,7 @@ def test_the_document_is_checked_for_shape() -> None:
     ]
     for payload in bad:
         with pytest.raises(ValidationError):
-            Step1Settings.model_validate(payload)
+            OnboardingSettings.model_validate(payload)
 
 
 @pytest.mark.parametrize(
@@ -88,13 +89,13 @@ def test_a_lookup_setting_has_ranges(value: dict[str, Any]) -> None:
 
 
 def test_removing_the_release_check_is_refused_naming_the_flag() -> None:
-    both = Step1Settings(
+    both = OnboardingSettings(
         release_check=ReleaseCheck(sales_release_required=False, contact_email_check=False)
     )
     [refused] = refusals(both, max_lookup_budget_seconds=BUDGET)
     assert refused.code == "release_check_required"
     assert refused.names == ["sales_release_required", "contact_email_check"]
-    one = Step1Settings(release_check=ReleaseCheck(contact_email_check=False))
+    one = OnboardingSettings(release_check=ReleaseCheck(contact_email_check=False))
     [refused] = refusals(one, max_lookup_budget_seconds=BUDGET)
     assert refused.names == ["contact_email_check"]
 
@@ -102,11 +103,11 @@ def test_removing_the_release_check_is_refused_naming_the_flag() -> None:
 def test_a_lookup_that_can_outlast_the_send_budget_is_refused_by_source() -> None:
     slow = LookupSetting(timeout_seconds=100, max_attempts=2, backoff_seconds=0)  # 200 s
     exact = LookupSetting(timeout_seconds=65, max_attempts=2, backoff_seconds=5)  # 135 s
-    settings = Step1Settings(lookups={**defaults().lookups, "hibcc": slow, "npi": exact})
+    settings = OnboardingSettings(lookups={**defaults().lookups, "hibcc": slow, "npi": exact})
     [refused] = refusals(settings, max_lookup_budget_seconds=BUDGET)
     assert (refused.code, refused.names) == ("lookup_exceeds_send_budget", ["hibcc"])
     # a disabled source is never called, so its numbers do not count
-    off = Step1Settings(
+    off = OnboardingSettings(
         lookups={**defaults().lookups, "dnb": slow.model_copy(update={"enabled": False})}
     )
     assert not refusals(off, max_lookup_budget_seconds=BUDGET)
@@ -132,13 +133,13 @@ def test_intake_only_and_unknown_fields_are_told_apart() -> None:
 def test_the_message_names_fields_and_never_values() -> None:
     [refused] = classify_required_fields(["dea_number"], {"dea_number"})
     assert refused.message == (
-        "Fields collected only at intake cannot be required at Step 1: dea_number"
+        "Fields collected only at intake cannot be required at case start: dea_number"
     )
 
 
 def test_a_patch_replaces_the_sections_it_names_and_merges_lookups_by_source() -> None:
     base = defaults()
-    patch = Step1SettingsPatch(
+    patch = OnboardingSettingsPatch(
         required_fields=["legal_name"],
         lookups={"dnb": LookupSetting(enabled=True)},
     )
@@ -150,14 +151,17 @@ def test_a_patch_replaces_the_sections_it_names_and_merges_lookups_by_source() -
     assert changed_sections(base, merged) == ["required_fields", "lookups"]
     assert base.required_fields != ["legal_name"]  # the base is not changed
     # a mapping is removed by sending the section without it
-    with_map = merge(base, Step1SettingsPatch(notification_mappings={"a": "b"}))
-    assert merge(with_map, Step1SettingsPatch(notification_mappings={})).notification_mappings == {}
+    with_map = merge(base, OnboardingSettingsPatch(notification_mappings={"a": "b"}))
+    assert (
+        merge(with_map, OnboardingSettingsPatch(notification_mappings={})).notification_mappings
+        == {}
+    )
     # nothing named, nothing changed
-    assert changed_sections(base, merge(base, Step1SettingsPatch())) == []
+    assert changed_sections(base, merge(base, OnboardingSettingsPatch())) == []
     with pytest.raises(ValidationError):
-        Step1SettingsPatch.model_validate({"surprise": 1})
+        OnboardingSettingsPatch.model_validate({"surprise": 1})
     with pytest.raises(ValidationError):  # the merged document must be valid too
-        merge(base, Step1SettingsPatch(required_fields=["a", "a"]))
+        merge(base, OnboardingSettingsPatch(required_fields=["a", "a"]))
 
 
 def test_the_editable_parts_of_a_core_field_are_three() -> None:
@@ -276,8 +280,8 @@ class FakeRepo:
         return [f for f in self.fields_ if f.field_key in keys]
 
 
-def service(repo: FakeRepo, *, now: datetime) -> Step1SettingsService:
-    return Step1SettingsService(repo, max_lookup_budget_seconds=BUDGET, now=lambda: now)  # type: ignore[arg-type]
+def service(repo: FakeRepo, *, now: datetime) -> OnboardingSettingsService:
+    return OnboardingSettingsService(repo, max_lookup_budget_seconds=BUDGET, now=lambda: now)  # type: ignore[arg-type]
 
 
 BEFORE = datetime(2027, 2, 2, 23, 59, 59, tzinfo=UTC)
@@ -342,7 +346,7 @@ async def test_a_conditional_save_refuses_when_the_version_moved() -> None:
 async def test_refusals_are_422_with_their_code_and_nothing_is_written() -> None:
     repo = FakeRepo()
     svc = service(repo, now=BEFORE)
-    cases: list[tuple[Step1Settings, str]] = [
+    cases: list[tuple[OnboardingSettings, str]] = [
         (replace_required(defaults(), ["legal_name", "dea_number"]), "intake_only_field"),
         (replace_required(defaults(), ["legal_name", "ghost"]), "unknown_field"),
         (
@@ -464,5 +468,5 @@ async def test_after_the_freeze_the_unversioned_settings_are_refused_as_frozen()
     assert (other.value.status_code, other.value.code) == (404, "field_not_found")
 
 
-def replace_required(settings: Step1Settings, required: list[str]) -> Step1Settings:
+def replace_required(settings: OnboardingSettings, required: list[str]) -> OnboardingSettings:
     return settings.model_copy(update={"required_fields": required})

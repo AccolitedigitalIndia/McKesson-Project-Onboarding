@@ -92,7 +92,7 @@ services:
       # writes to (dev-database-url). Unset, ENVIRONMENT=dev falls back to the made-up mock cases
       # (app/cases/__init__.py, DEFAULT_LOCAL), so runner-created cases never reach the Team Lead's queue.
       CASE_SOURCE: db
-      # The case service owns the Step 1 settings (/api/step1-settings, for configurator.access). Its `bff-internal` key
+      # The case service owns the onboarding settings (/api/onboarding-settings, for configurator.access). Its `bff-internal` key
       # must exist BEFORE this is deployed: infra/devops/docs/case-service-wiring.md, "The staff API's key".
       CASE_SERVICE_URL: http://case-service:8006
     # SESSION_BACKEND unset = db. Secret names follow dev-<purpose>; the values are put in kv-mckesson-dev01 by

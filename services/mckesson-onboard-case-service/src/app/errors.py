@@ -22,11 +22,20 @@ class ApiError(Exception):
 _BY_CONSTRAINT: dict[str, tuple[int, str, str]] = {
     "onboarding_case_tenant_uid_fk": (422, "tenant_not_found", "The tenant does not exist"),
     "onboarding_case_primary_user_uid_fkey": (422, "user_not_found", "The user does not exist"),
-    # Two writers reached the same Step 1 version (the save is serialised, so this is the last line
+    # Two writers reached the same settings version (the save is serialised, so this is the last
+    # line
     # of defence), or a held version was released by its author (the table refuses it).
-    "step1_settings_version_no_uk": (409, "conflict", "The settings changed: read them and retry"),
-    "step1_settings_one_current_uk": (409, "conflict", "The settings changed: read them and retry"),
-    "step1_settings_decided_by_ck": (
+    "onboarding_settings_version_no_uk": (
+        409,
+        "conflict",
+        "The settings changed: read them and retry",
+    ),
+    "onboarding_settings_one_current_uk": (
+        409,
+        "conflict",
+        "The settings changed: read them and retry",
+    ),
+    "onboarding_settings_decided_by_ck": (
         409,
         "same_person",
         "A held version is released by a different person than its author",

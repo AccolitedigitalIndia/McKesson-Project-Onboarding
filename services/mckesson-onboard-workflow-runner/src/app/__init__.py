@@ -32,7 +32,7 @@ def _in_workflow_sandbox() -> bool:
 if not _in_workflow_sandbox():
     _here = Path(__file__).resolve()
     # packages that are put on the path, not installed: the logging module, and the models shared
-    # with case-service (the Step 1 settings)
+    # with case-service (the onboarding settings)
     _pending = {
         Path("packages") / "python" / "mckesson-onboard-logging" / "src",
         Path("packages") / "python" / "mckesson-onboard-shared-api" / "src",

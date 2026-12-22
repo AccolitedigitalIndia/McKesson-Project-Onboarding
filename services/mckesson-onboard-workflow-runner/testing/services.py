@@ -26,7 +26,7 @@ REPO = Path(__file__).resolve().parents[3]
 LOGGING_SRC = REPO / "packages" / "python" / "mckesson-onboard-logging" / "src"
 SHARED_API_SRC = REPO / "packages" / "python" / "mckesson-onboard-shared-api" / "src"
 CALLER = "workflow-runner"
-# The staff BFF's own key of case-service: the Step 1 settings are saved through it (the itests
+# The staff BFF's own key of case-service: the onboarding settings are saved through it (the itests
 # save a setting the way the settings screen does).
 STAFF_CALLER = "bff-internal"
 

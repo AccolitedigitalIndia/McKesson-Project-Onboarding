@@ -95,10 +95,10 @@ refuses the all-zero placeholder once enabled, so a missing ID fails the render,
 After the deploy, `kubectl -n bounteous-mack-onboard-dev get pods` shows `case-service` Ready (`/ready` checks the
 database) and the runner Running. A runner pod stuck in `ContainerCreating` with `SecretNotFound` means step 2 is incomplete.
 
-## The staff API's key (Step 1 settings, MPL-1081 / MPL-1082)
+## The staff API's key (onboarding settings, MPL-1081 / MPL-1082)
 
-The Step 1 settings API lives in case-service, and the staff API (`bff-internal`) calls it for the settings screen
-(`/api/step1-settings`, `configurator.access`). That is a second caller, with its own key. `bff-internal` calls
+The onboarding settings API lives in case-service, and the staff API (`bff-internal`) calls it for the settings screen
+(`/api/onboarding-settings`, `configurator.access`). That is a second caller, with its own key. `bff-internal` calls
 case-service only when `CASE_SERVICE_URL` and `CASE_SERVICE_TOKEN` are set (unset: 503 on those routes only, the rest of
 the staff API is unaffected), and case-service refuses an unknown caller name at start-up, so the order matters:
 
@@ -128,9 +128,9 @@ kubectl -n bounteous-mack-onboard-dev rollout restart deployment/case-service   
 | --- | --- | --- |
 | `dev-staff-case-service-token` | bff-internal (`CASE_SERVICE_TOKEN`; `CASE_SERVICE_URL` is in `values-staff-dev.yaml`) | the `bff-internal` key of `dev-case-service-tokens` |
 
-`STEP1_MAX_LOOKUP_BUDGET_SECONDS` (case-service, default 135) is the longest a Step 1 lookup source may be set to take
+`ONBOARDING_MAX_LOOKUP_BUDGET_SECONDS` (case-service, default 135) is the longest a lookup source may be set to take
 (tries x timeout + waits). Keep it 15 seconds below the runner's `EXECUTOR_SEND_TIMEOUT_SECONDS` (default 150). The
-freeze date is the database parameter `step1_settings_freeze_from` (seeded 2027-02-03 by the migration), not a value here.
+freeze date is the database parameter `onboarding_settings_freeze_from` (seeded 2027-02-03 by the migration), not a value here.
 
 ## QA
 

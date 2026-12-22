@@ -75,10 +75,10 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
         await conn.execute(text("DELETE FROM onboard.auth_permission WHERE code LIKE 't.%'"))
         # Profiles first: one a user made for another can name the system user as its author.
         await conn.execute(text("DELETE FROM onboard.user_addon_info"))
-        await conn.execute(text("DELETE FROM config.step1_settings"))  # seeded by S1SET_0001
+        await conn.execute(text("DELETE FROM config.onboarding_settings"))  # seeded by OSET_0001
         await conn.execute(
             text(
-                "DELETE FROM config.config_parameter WHERE param_key = 'step1_settings_freeze_from'"
+                "DELETE FROM config.config_parameter WHERE param_key = 'onboarding_settings_freeze_from'"
             )
         )
         await conn.execute(text('DELETE FROM onboard."user"'))
@@ -135,10 +135,10 @@ async def new_tenant(database_url: str) -> AsyncIterator[Callable[..., Awaitable
         await conn.execute(text("DELETE FROM onboard.user_tenant"))
         # Profiles first: one a user made for another can name the system user as its author.
         await conn.execute(text("DELETE FROM onboard.user_addon_info"))
-        await conn.execute(text("DELETE FROM config.step1_settings"))  # seeded by S1SET_0001
+        await conn.execute(text("DELETE FROM config.onboarding_settings"))  # seeded by OSET_0001
         await conn.execute(
             text(
-                "DELETE FROM config.config_parameter WHERE param_key = 'step1_settings_freeze_from'"
+                "DELETE FROM config.config_parameter WHERE param_key = 'onboarding_settings_freeze_from'"
             )
         )
         await conn.execute(text('DELETE FROM onboard."user"'))

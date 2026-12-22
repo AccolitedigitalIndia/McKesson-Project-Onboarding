@@ -43,12 +43,13 @@ class SendNoticeSender(ActionSender):
     payload: SendNoticePayload
 
     async def _template(self, ctx: SendContext) -> str:
-        """The template to send: the key the workflow names, or the one the Step 1 settings map it
+        """The template to send: the key the workflow names, or the one the onboarding settings map
+        it
         to (MPL-1081/1082). A mapping to a template that no longer exists is ignored."""
         key = self.payload.template
-        if ctx.services.step1 is None:
+        if ctx.services.settings_source is None:
             return key
-        mapped = (await ctx.services.step1.current()).notification_mappings.get(key)
+        mapped = (await ctx.services.settings_source.current()).notification_mappings.get(key)
         if mapped is None or mapped == key:
             return key
         found = (

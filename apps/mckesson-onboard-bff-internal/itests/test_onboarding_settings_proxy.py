@@ -1,4 +1,5 @@
-"""The Step 1 settings through the staff API: permission, actor and what reaches the case service.
+"""The onboarding settings through the staff API: permission, actor and what reaches the case
+service.
 
 The case service is a fake (an httpx mock transport) that records what the API sends. Needs the test
 database (see conftest.py), like the other staff tests.
@@ -13,7 +14,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from app.main import app
-from app.routes.step1_settings import get_case_service_client
+from app.routes.onboarding_settings import get_case_service_client
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testing.support import ORIGIN
@@ -22,7 +23,7 @@ from itests.test_staff_roles import EMAIL, provision
 from itests.test_workflow_proxy import _grant, sign_in  # noqa: F401  (a fixture)
 
 TOKEN = "c" * 24
-BASE = "/api/step1-settings"
+BASE = "/api/onboarding-settings"
 
 # (method, path, needs a body): every route the API offers
 ROUTES = [
@@ -121,7 +122,7 @@ async def test_the_case_service_gets_its_own_key_and_the_signed_in_person_not_th
     assert r.status_code == 202  # the case service's status and body pass through
     assert r.json() == {"ok": True}
     sent = case_service[0]
-    assert (sent.method, sent.url.path) == ("PUT", "/step1-settings")
+    assert (sent.method, sent.url.path) == ("PUT", "/onboarding-settings")
     assert sent.url.params["base_version_no"] == "4"
     assert sent.headers["x-service-token"] == TOKEN
     assert sent.headers["x-actor-uid"] == uid

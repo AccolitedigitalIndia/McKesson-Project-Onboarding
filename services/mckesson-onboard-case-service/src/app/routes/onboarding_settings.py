@@ -1,24 +1,26 @@
-"""The Step 1 settings (MPL-1081 / MPL-1082): read, add and change what Step 1 of an onboarding
-needs, without a release.
+"""The onboarding settings (MPL-1081 / MPL-1082): read, add and change what an onboarding case needs
+to start, without a release.
 
-Two kinds of caller. The workflow runner reads ``GET /step1-settings/current`` for every case it
+Two kinds of caller. The workflow runner reads ``GET /onboarding-settings/current`` for every case
+it
 evaluates. The staff BFF (``bff-internal``) serves the settings screen: it has checked
 ``configurator.access`` and sends the person in ``X-Actor-Uid``; this service reads that person's
 permission from the database again and attributes every write to them (400 ``actor_required``, 403
 without the permission). The settings are global configuration: no route here touches a case or a
 tenant's data.
 
-``GET  /step1-settings/current``                       ``{version_no, settings}`` (runner, BFF)
-``GET  /step1-settings``                               everything Step 1 can change, in one read
-``GET  /step1-settings/history``                       versions, newest first (``?include=log``)
-``GET  /step1-settings/versions/{n}``                  one version with its document
-``PUT  /step1-settings``                               replace the document: a new version
-``PATCH /step1-settings``                              change sections: a new version
-``POST /step1-settings/held/{n}/release``              a held version goes live (another person)
-``POST /step1-settings/held/{n}/reject``               a held version is refused, with a reason
-``GET|POST /step1-settings/rejection-reasons``, ``PATCH .../rejection-reasons/{scope}/{code_key}``
-``GET /step1-settings/core-data-fields``, ``PATCH .../core-data-fields/{field_key}``
-``GET /step1-settings/workflow-versions``              read only (changes by publishing a workflow)
+``GET  /onboarding-settings/current``                       ``{version_no, settings}`` (runner, BFF)
+``GET  /onboarding-settings``             everything the onboarding settings can change, in one read
+``GET  /onboarding-settings/history``                      versions, newest first (``?include=log``)
+``GET  /onboarding-settings/versions/{n}``                  one version with its document
+``PUT  /onboarding-settings``                               replace the document: a new version
+``PATCH /onboarding-settings``                              change sections: a new version
+``POST /onboarding-settings/held/{n}/release``             a held version goes live (another person)
+``POST /onboarding-settings/held/{n}/reject``               a held version is refused, with a reason
+``GET|POST /onboarding-settings/rejection-reasons``, ``PATCH
+.../rejection-reasons/{scope}/{code_key}``
+``GET /onboarding-settings/core-data-fields``, ``PATCH .../core-data-fields/{field_key}``
+``GET /onboarding-settings/workflow-versions``          read only (changes by publishing a workflow)
 
 A save answers 201 ``applied`` (a new current version), 202 ``held`` (made after the freeze date:
 stored, not live), or 200 ``unchanged`` (identical to the current document: no version made).
@@ -34,33 +36,33 @@ from typing import Annotated, Literal
 
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
-from shared_api.step1_settings import (
+from shared_api.onboarding_settings import (
     SECTIONS,
     CoreDataField,
     CoreDataFieldPatch,
     CurrentSettings,
     HistoryOut,
+    OnboardingSettings,
+    OnboardingSettingsOverview,
+    OnboardingSettingsPatch,
     RejectBody,
     RejectionReason,
     RejectionReasonNew,
     RejectionReasonPatch,
     SaveResult,
-    Step1Settings,
-    Step1SettingsOverview,
-    Step1SettingsPatch,
     VersionOut,
     WorkflowVersionOut,
 )
 
 from app.callers import BFF_INTERNAL, WORKFLOW_RUNNER
-from app.deps import get_step1_settings_service, needs_any
+from app.deps import get_onboarding_settings_service, needs_any
 from app.errors import ApiError
+from app.onboarding_settings_service import OnboardingSettingsService
 from app.permissions import CONFIGURATOR
-from app.step1_settings_service import Step1SettingsService
 
-router = APIRouter(prefix="/step1-settings", tags=["step1-settings"])
+router = APIRouter(prefix="/onboarding-settings", tags=["onboarding-settings"])
 
-Service = Annotated[Step1SettingsService, Depends(get_step1_settings_service)]
+Service = Annotated[OnboardingSettingsService, Depends(get_onboarding_settings_service)]
 # Who is acting, checked against the database on every call (configurator.access).
 Actor = Annotated[uuid.UUID, Depends(needs_any(*CONFIGURATOR))]
 BaseVersion = Annotated[int | None, Query(ge=0)]
@@ -80,9 +82,9 @@ async def current_settings(service: Service) -> CurrentSettings:
     return await service.current()
 
 
-@router.get("", response_model=Step1SettingsOverview)
+@router.get("", response_model=OnboardingSettingsOverview)
 @trusted_service_for(BFF_INTERNAL)
-async def overview(service: Service, actor: Actor) -> Step1SettingsOverview:
+async def overview(service: Service, actor: Actor) -> OnboardingSettingsOverview:
     return await service.overview()
 
 
@@ -107,7 +109,7 @@ async def get_version(version_no: int, service: Service, actor: Actor) -> Versio
 @router.put("", response_model=SaveResult)
 @trusted_service_for(BFF_INTERNAL)
 async def put_settings(
-    body: Step1Settings,
+    body: OnboardingSettings,
     service: Service,
     actor: Actor,
     response: Response,
@@ -129,7 +131,7 @@ async def put_settings(
 @router.patch("", response_model=SaveResult)
 @trusted_service_for(BFF_INTERNAL)
 async def patch_settings(
-    body: Step1SettingsPatch,
+    body: OnboardingSettingsPatch,
     service: Service,
     actor: Actor,
     response: Response,

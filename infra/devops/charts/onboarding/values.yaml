@@ -173,7 +173,7 @@ services:
       LOG_FORMAT: json
       SERVICE_NAME: case-service
     # - { objectName: dev-database-url, envName: DATABASE_URL }
-    # - { objectName: dev-case-service-tokens, envName: CASE_SERVICE_TOKENS } # JSON: {"workflow-runner": <key>, "bff-internal": <key>}, 24+ characters (bff-internal: the Step 1 settings routes)
+    # - { objectName: dev-case-service-tokens, envName: CASE_SERVICE_TOKENS } # JSON: {"workflow-runner": <key>, "bff-internal": <key>}, 24+ characters (bff-internal: the onboarding settings routes)
     # Enabling this needs, in the same change: the runner's CASE_SERVICE_URL/TOKEN and USER_SERVICE_URL/TOKEN
     # (values-workflow-dev.yaml) and a `workflow-runner` key in user-service's USER_SERVICE_TOKENS, or every runner call is a 403.
   # The configurator-service owns the `config` schema (the workflow definition and its catalogues). Internal-only;

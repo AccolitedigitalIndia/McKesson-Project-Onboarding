@@ -1,4 +1,4 @@
-"""Migration S1SET_0001: the versioned Step 1 settings table, its seed and its rules."""
+"""Migration OSET_0001: the versioned onboarding settings table, its seed and its rules."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from testing.helpers import SYSTEM_USER, alembic, must_fail, revision_before, scalar
 
 _INSERT = (
-    "INSERT INTO config.step1_settings "
+    "INSERT INTO config.onboarding_settings "
     "(version_no, settings, status, is_current, created_by, updated_by, decided_by) "
     "VALUES (:v, CAST(:s AS jsonb), :st, :cur, :by, :by, :decided)"
 )
@@ -17,9 +17,14 @@ _INSERT = (
 async def test_version_1_is_the_current_default_and_the_freeze_date_is_set(
     conn: AsyncConnection,
 ) -> None:
-    assert await scalar(conn, "SELECT count(*) FROM config.step1_settings") == 1
-    assert await scalar(conn, "SELECT version_no FROM config.step1_settings WHERE is_current") == 1
-    settings = await scalar(conn, "SELECT settings FROM config.step1_settings WHERE is_current")
+    assert await scalar(conn, "SELECT count(*) FROM config.onboarding_settings") == 1
+    assert (
+        await scalar(conn, "SELECT version_no FROM config.onboarding_settings WHERE is_current")
+        == 1
+    )
+    settings = await scalar(
+        conn, "SELECT settings FROM config.onboarding_settings WHERE is_current"
+    )
     settings = json.loads(settings) if isinstance(settings, str) else settings
     assert settings["required_fields"] == [
         "legal_name",
@@ -37,7 +42,7 @@ async def test_version_1_is_the_current_default_and_the_freeze_date_is_set(
         await scalar(
             conn,
             "SELECT value_text FROM config.config_parameter "
-            "WHERE param_key = 'step1_settings_freeze_from' AND config_scope = 'foundation'",
+            "WHERE param_key = 'onboarding_settings_freeze_from' AND config_scope = 'foundation'",
         )
         == "2027-02-03"
     )
@@ -112,7 +117,7 @@ async def test_a_version_is_not_made_current_by_the_person_who_wrote_it(
     conn: AsyncConnection,
 ) -> None:
     await conn.exec_driver_sql(
-        "UPDATE config.step1_settings SET status = 'superseded', is_current = false"
+        "UPDATE config.onboarding_settings SET status = 'superseded', is_current = false"
     )
     await must_fail(
         conn,
@@ -131,27 +136,27 @@ async def test_the_downgrade_drops_it_and_running_it_twice_changes_nothing(
     engine: AsyncEngine,
 ) -> None:
     try:
-        alembic("downgrade", revision_before("S1SET_0001"))
+        alembic("downgrade", revision_before("OSET_0001"))
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT to_regclass('config.step1_settings')") is None
+            assert await scalar(c, "SELECT to_regclass('config.onboarding_settings')") is None
             assert (
                 await scalar(
                     c,
                     "SELECT count(*) FROM config.config_parameter "
-                    "WHERE param_key = 'step1_settings_freeze_from'",
+                    "WHERE param_key = 'onboarding_settings_freeze_from'",
                 )
                 == 0
             )
         alembic("upgrade", "head")
-        alembic("stamp", revision_before("S1SET_0001"))  # as the release retry Job does
+        alembic("stamp", revision_before("OSET_0001"))  # as the release retry Job does
         alembic("upgrade", "head")
         async with engine.connect() as c:
-            assert await scalar(c, "SELECT count(*) FROM config.step1_settings") == 1
+            assert await scalar(c, "SELECT count(*) FROM config.onboarding_settings") == 1
             assert (
                 await scalar(
                     c,
                     "SELECT count(*) FROM config.config_parameter "
-                    "WHERE param_key = 'step1_settings_freeze_from'",
+                    "WHERE param_key = 'onboarding_settings_freeze_from'",
                 )
                 == 1
             )

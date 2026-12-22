@@ -37,9 +37,9 @@ from the browser is never forwarded); `actor` on an approval is the signed-in pe
 mock document upload and event door are not exposed (the console is reached through `/wfr`). Permission pairings are proposed,
 pending product confirmation.
 
-## Step 1 settings (`/api/step1-settings`)
+## Onboarding settings (`/api/onboarding-settings`)
 
-A gated pass-through to the Step 1 settings API of `services/mckesson-onboard-case-service` (MPL-1081 /
+A gated pass-through to the onboarding settings API of `services/mckesson-onboard-case-service` (MPL-1081 /
 MPL-1082): read, replace (`PUT`) and change (`PATCH`) the settings document, its history, release or reject a
 held version, the rejection reasons, the core data fields, and the read-only workflow versions. Every route
 needs `configurator.access` (read from the database on every call); there is no catch-all, each route has

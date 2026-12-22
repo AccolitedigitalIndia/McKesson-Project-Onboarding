@@ -13,10 +13,10 @@ import httpx
 
 from app.clients.case_service import CaseServiceClient
 from app.clients.errors import ServiceUnavailable
-from app.clients.step1_settings import (
-    StaticStep1Settings,
-    Step1SettingsClient,
-    Step1SettingsSource,
+from app.clients.onboarding_settings import (
+    OnboardingSettingsClient,
+    OnboardingSettingsSource,
+    StaticOnboardingSettings,
 )
 from app.clients.user_service import UserServiceClient
 
@@ -27,9 +27,9 @@ __all__ = [
     "CaseServiceClient",
     "ServiceClients",
     "ServiceUnavailable",
-    "StaticStep1Settings",
-    "Step1SettingsClient",
-    "Step1SettingsSource",
+    "StaticOnboardingSettings",
+    "OnboardingSettingsClient",
+    "OnboardingSettingsSource",
     "UserServiceClient",
 ]
 
@@ -47,8 +47,8 @@ class ServiceClients:
 
     case: CaseServiceClient
     users: UserServiceClient
-    # where the Step 1 settings are read (case-service, cached; or the defaults)
-    step1: Step1SettingsSource = field(default_factory=StaticStep1Settings)
+    # where the onboarding settings are read (case-service, cached; or the defaults)
+    settings_source: OnboardingSettingsSource = field(default_factory=StaticOnboardingSettings)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ServiceClients:
@@ -57,15 +57,15 @@ class ServiceClients:
             return httpx.AsyncClient(timeout=httpx.Timeout(limit, connect=min(2.0, limit)))
 
         case_url = _required(settings.case_service_url, "CASE_SERVICE_URL")
-        step1: Step1SettingsSource
-        if settings.step1_settings_source == "defaults":
-            step1 = StaticStep1Settings()
+        settings_source: OnboardingSettingsSource
+        if settings.onboarding_settings_source == "defaults":
+            settings_source = StaticOnboardingSettings()
         else:
-            step1 = Step1SettingsClient(
+            settings_source = OnboardingSettingsClient(
                 case_url,
                 settings.case_service_token,
                 http(),
-                cache_seconds=settings.step1_settings_cache_seconds,
+                cache_seconds=settings.onboarding_settings_cache_seconds,
             )
         case = CaseServiceClient(
             case_url,
@@ -78,7 +78,7 @@ class ServiceClients:
             http(),
         )
         case.total_timeout = users.total_timeout = settings.service_timeout_seconds
-        return cls(case, users, step1)
+        return cls(case, users, settings_source)
 
     @classmethod
     def unconnected(cls) -> ServiceClients:
@@ -91,5 +91,5 @@ class ServiceClients:
     async def aclose(self) -> None:
         await self.case.aclose()
         await self.users.aclose()
-        if isinstance(self.step1, Step1SettingsClient):
-            await self.step1.aclose()
+        if isinstance(self.settings_source, OnboardingSettingsClient):
+            await self.settings_source.aclose()

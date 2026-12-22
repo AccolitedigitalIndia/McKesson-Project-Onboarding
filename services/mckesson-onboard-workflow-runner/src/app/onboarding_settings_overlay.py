@@ -1,15 +1,16 @@
-"""What the saved Step 1 settings change in a case (MPL-1081 / MPL-1082).
+"""What the saved onboarding settings change in a case (MPL-1081 / MPL-1082).
 
 Two pure pieces, no I/O:
 
-* ``apply_step1_settings``: the published snapshot with the current required opportunity fields.
+* ``apply_onboarding_settings``: the published snapshot with the current required opportunity
+fields.
   The snapshot is cached and shared (one per published version): it is never changed, a changed
   copy is made. The default list gives the same object back.
 * ``lookup_plan``: how one lookup source is called (tries, time per try, wait between tries), cut
   down so it can never outlast the executor's send budget.
 
 The release check (the Sales release and the contact email check) is not read by any code path to
-skip a check: the workflow's facts always require both. ``apply_step1_settings`` only reports a
+skip a check: the workflow's facts always require both. ``apply_onboarding_settings`` only reports a
 setting that says otherwise, and behaves as if it said true.
 
 ``dnb`` (D&B) is stored and shown in the settings only: there is no adapter for it yet, so nothing
@@ -23,7 +24,7 @@ from typing import Any
 
 from mckesson_logging import get_logger
 from pydantic import ValidationError
-from shared_api.step1_settings import DEFAULTS, LookupSetting, Step1Settings
+from shared_api.onboarding_settings import DEFAULTS, LookupSetting, OnboardingSettings
 from workflow_engine.snapshot import Snapshot
 from workflow_engine.snapshot.models import Action, Fact, Step
 
@@ -100,7 +101,7 @@ def _has_lists(value: Any) -> bool:
     return False
 
 
-def apply_step1_settings(snapshot: Snapshot, settings: Step1Settings) -> Snapshot:
+def apply_onboarding_settings(snapshot: Snapshot, settings: OnboardingSettings) -> Snapshot:
     """The snapshot as the current settings make it. Never raises: a settings problem must not stop
     cases, so a copy that cannot be made is logged and the snapshot is served as it is."""
     check = settings.release_check
@@ -121,7 +122,7 @@ def apply_step1_settings(snapshot: Snapshot, settings: Step1Settings) -> Snapsho
         changed = _changed_copy(snapshot, required)
     except (ValueError, KeyError, TypeError, ValidationError) as exc:
         log.error(
-            "step1_settings_overlay_failed",
+            "onboarding_settings_overlay_failed",
             workflow_key=snapshot.workflow_key,
             version_no=snapshot.version_no,
             error_type=type(exc).__name__,

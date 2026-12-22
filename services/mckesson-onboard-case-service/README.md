@@ -2,7 +2,7 @@
 
 Internal-only service (port 8006) that owns the onboarding **case**: the case row, its customer
 sites, the start values and identifiers recorded on it, the workflow init/start and the record
-check, and the **Step 1 settings** (the requirements of an onboarding case, below). Two callers, each
+check, and the **onboarding settings** (the requirements of an onboarding case, below). Two callers, each
 with its own key: the workflow runner (the case routes, and the read of the current settings) and the
 staff API `bff-internal` (the settings admin routes); a route admits only the callers it names
 (`@trusted_service_for`). It never reads the runner's inbox and never writes `onboard.user*` (that is
@@ -13,7 +13,7 @@ Same layering as user-service: `routes/` -> `service.py` (logic and logging) -> 
 Every route is idempotent. Errors are `{"code", "message"}`.
 
 Settings: `DATABASE_URL`, `CASE_SERVICE_TOKENS` (JSON `{"workflow-runner": "<24+ chars>", "bff-internal": "<24+ chars>"}`),
-`ENABLE_DOCS`, `DB_POOL_SIZE`, `STEP1_MAX_LOOKUP_BUDGET_SECONDS` (default 135: see below).
+`ENABLE_DOCS`, `DB_POOL_SIZE`, `ONBOARDING_MAX_LOOKUP_BUDGET_SECONDS` (default 135: see below).
 It runs no migrations (the db-migrate image owns the schema).
 
 ## Routes
@@ -44,7 +44,7 @@ characters as JSON (422 `validation_error`).
 
 ## Tenant scoping (ADR-0008): the runner is trusted
 
-The Step 1 settings routes hold no tenant data and never touch a case, so there is nothing to scope.
+The onboarding settings routes hold no tenant data and never touch a case, so there is nothing to scope.
 Every case route takes a bare `case_uid` or opportunity id and does not check that the caller may act for
 the case's tenant. This is a decision, not an omission: the workflow runner is the only caller, it
 holds the case it is processing, and the service has no user identity to scope by. A second caller,
@@ -53,17 +53,17 @@ corrupt data (an opportunity already held by another tenant, a primary user who 
 primary member of the case's tenant). Unhandled errors return the shared envelope
 `{"error": {"code", "message", "reference"}}` (not `{"code", "message"}`).
 
-## Step 1 settings (MPL-1081 / MPL-1082)
+## Onboarding settings (MPL-1081 / MPL-1082)
 
-The settings that shape Step 1 of an onboarding change here, without a release. They are the case's
+The settings that shape how an onboarding case starts change here, without a release. They are the case's
 requirements, so this service owns them; the workflow runner is only a client of
-`GET /step1-settings/current`. Code: `routes/step1_settings.py` -> `step1_settings_service.py` ->
-`step1_settings_repository.py`; the document and its refusals are shared with the runner in
-`packages/python/mckesson-onboard-shared-api/src/shared_api/step1_settings.py`; the table is
-`config.step1_settings` (migration `S1SET_0001`).
+`GET /onboarding-settings/current`. Code: `routes/onboarding_settings.py` -> `onboarding_settings_service.py` ->
+`onboarding_settings_repository.py`; the document and its refusals are shared with the runner in
+`packages/python/mckesson-onboard-shared-api/src/shared_api/onboarding_settings.py`; the table is
+`config.onboarding_settings` (migration `OSET_0001`).
 
-**The document** (`Step1Settings`, versioned: a save adds the next version, never edits one):
-`required_fields` (the opportunity fields a case cannot start Step 1 without), `lookups` (per source
+**The document** (`OnboardingSettings`, versioned: a save adds the next version, never edits one):
+`required_fields` (the opportunity fields a case cannot start without), `lookups` (per source
 `lexisnexis`, `hibcc`, `npi`, `dnb`: `enabled`, `timeout_seconds` 1-120, `max_attempts` 1-5,
 `backoff_seconds` 0-300; D&B is off for Release 1 and has no adapter yet), `release_check`
 (`sales_release_required`, `contact_email_check`: both must stay true) and `notification_mappings`
@@ -77,17 +77,17 @@ read from the database for that person on every call (400 `actor_required` / `ac
 
 | Route | Result |
 |---|---|
-| `GET /step1-settings/current` (runner or BFF, no actor) | `{"version_no", "settings"}`; the defaults as version 0 when there is no row |
-| `GET /step1-settings` | everything in one read: `version_no`, `settings`, `freeze_from`, `frozen`, `held`, `rejection_reasons`, `core_data_fields`, `workflow_versions` |
-| `PUT /step1-settings` (a `Step1Settings` body) | replaces the document; every section must be sent (a missing one is a 422, it would silently reset to its default). `201 {"state": "applied", "version_no", "changed_sections"}`, or `202 {"state": "held", "hold_reason": "after_freeze"}`, or `200 {"state": "unchanged", "unchanged": true}` (identical to the current one: no version) |
-| `PATCH /step1-settings` | the sections named replace those of the current document (`lookups` merge by source **and by field**: a source named with only `timeout_seconds` keeps its other stored values); same results as PUT. Two patches at once are applied one after the other |
-| `GET /step1-settings/history?limit&offset&include=log` | versions newest first with `status`, author, decider, `hold_reason`, `decision_reason` and `changed_sections` (names only); `include=log` adds the `config_change_log` rows of the Step 1 tables (old/new values) |
-| `GET /step1-settings/versions/{n}` | one version with its document (404 `version_not_found`) |
-| `POST /step1-settings/held/{n}/release` | a held version becomes current, by a person other than its author (409 `same_person`, 409 `not_held`); it is validated again, and the older held versions are rejected (`superseded`) |
-| `POST /step1-settings/held/{n}/reject` `{"reason"}` | a held version is refused |
-| `GET`, `POST /step1-settings/rejection-reasons`, `PATCH .../{scope}/{code_key}` | `config.reason_code` (`scope` `cancel` or `hold`): add (409 `already_exists`) and rename; no delete, cases refer to them |
-| `GET /step1-settings/core-data-fields`, `PATCH .../{field_key}` | the label, `lockable` and `inherit` of the fields the start event carries; key, type, writer and sensitivity are not editable (404 `field_not_found`) |
-| `GET /step1-settings/workflow-versions` | each customer type and the published workflow version a new case starts on. Read only: it changes by publishing a workflow in the Configurator |
+| `GET /onboarding-settings/current` (runner or BFF, no actor) | `{"version_no", "settings"}`; the defaults as version 0 when there is no row |
+| `GET /onboarding-settings` | everything in one read: `version_no`, `settings`, `freeze_from`, `frozen`, `held`, `rejection_reasons`, `core_data_fields`, `workflow_versions` |
+| `PUT /onboarding-settings` (a `OnboardingSettings` body) | replaces the document; every section must be sent (a missing one is a 422, it would silently reset to its default). `201 {"state": "applied", "version_no", "changed_sections"}`, or `202 {"state": "held", "hold_reason": "after_freeze"}`, or `200 {"state": "unchanged", "unchanged": true}` (identical to the current one: no version) |
+| `PATCH /onboarding-settings` | the sections named replace those of the current document (`lookups` merge by source **and by field**: a source named with only `timeout_seconds` keeps its other stored values); same results as PUT. Two patches at once are applied one after the other |
+| `GET /onboarding-settings/history?limit&offset&include=log` | versions newest first with `status`, author, decider, `hold_reason`, `decision_reason` and `changed_sections` (names only); `include=log` adds the `config_change_log` rows of the settings tables (old/new values) |
+| `GET /onboarding-settings/versions/{n}` | one version with its document (404 `version_not_found`) |
+| `POST /onboarding-settings/held/{n}/release` | a held version becomes current, by a person other than its author (409 `same_person`, 409 `not_held`); it is validated again, and the older held versions are rejected (`superseded`) |
+| `POST /onboarding-settings/held/{n}/reject` `{"reason"}` | a held version is refused |
+| `GET`, `POST /onboarding-settings/rejection-reasons`, `PATCH .../{scope}/{code_key}` | `config.reason_code` (`scope` `cancel` or `hold`): add (409 `already_exists`) and rename; no delete, cases refer to them |
+| `GET /onboarding-settings/core-data-fields`, `PATCH .../{field_key}` | the label, `lockable` and `inherit` of the fields the start event carries; key, type, writer and sensitivity are not editable (404 `field_not_found`) |
+| `GET /onboarding-settings/workflow-versions` | each customer type and the published workflow version a new case starts on. Read only: it changes by publishing a workflow in the Configurator |
 
 `?base_version_no=N` on PUT / PATCH makes a save conditional (409 `conflict` when the current version
 is no longer N); saves are serialised in the database either way.
@@ -96,9 +96,9 @@ is no longer N); saves are serialised in the database either way.
 values: `release_check_required` (either flag false), `intake_only_field` (a `config.data_field` the start
 event does not carry, collected later: it would hold every case), `unknown_field`, `unknown_template`,
 `lookup_exceeds_send_budget` (an enabled source whose `max_attempts` x `timeout_seconds` plus the waits
-exceeds `STEP1_MAX_LOOKUP_BUDGET_SECONDS`: the runner's send budget less 5 s), and `validation_error`.
+exceeds `ONBOARDING_MAX_LOOKUP_BUDGET_SECONDS`: the runner's send budget less 5 s), and `validation_error`.
 
-**The freeze.** The parameter `step1_settings_freeze_from` (foundation, ISO date, seeded `2027-02-03`)
+**The freeze.** The parameter `onboarding_settings_freeze_from` (foundation, ISO date, seeded `2027-02-03`)
 starts at 00:00 UTC on that day. From then a PUT / PATCH is stored `held` and changes nothing until
 another person releases it. The rejection reasons and the core data fields are not versioned, so
 after the freeze those writes are refused with 409 `frozen` instead. An unreadable date counts as

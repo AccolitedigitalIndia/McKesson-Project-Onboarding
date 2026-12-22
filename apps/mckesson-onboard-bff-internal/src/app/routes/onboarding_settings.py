@@ -1,4 +1,5 @@
-"""The Step 1 settings for staff (MPL-1081 / MPL-1082): a gated pass-through to the case service,
+"""The onboarding settings for staff (MPL-1081 / MPL-1082): a gated pass-through to the case
+service,
 which owns the settings (the requirements of an onboarding case).
 
 Only a configurator (``configurator.access``, read from the database on every call by the shared
@@ -41,7 +42,7 @@ _FORWARDED_RESPONSE_HEADERS = ("content-type",)
 _KEY = r"^[a-z0-9_]{1,60}$"
 
 # Under /api so the staff ingress and the Vite dev proxy carry it.
-router = APIRouter(prefix="/api/step1-settings", tags=["step1-settings"])
+router = APIRouter(prefix="/api/onboarding-settings", tags=["onboarding-settings"])
 
 
 def case_service_url() -> str | None:
@@ -100,7 +101,7 @@ async def _call(
     try:
         upstream = await client.request(
             request.method,
-            f"{base}/step1-settings{path}",
+            f"{base}/onboarding-settings{path}",
             params=dict(request.query_params),  # only the names in _QUERY, one value each
             content=content,
             headers=headers,
@@ -147,27 +148,27 @@ async def _call(
 @router.get("")
 @requires(PERMISSION)
 async def overview(request: Request, staff: Staff, client: Client) -> Response:
-    """Everything Step 1 can change, in one read."""
-    return await _call(client, staff, request, "", route="step1_settings.overview")
+    """Everything the onboarding settings can change, in one read."""
+    return await _call(client, staff, request, "", route="onboarding_settings.overview")
 
 
 @router.get("/current")
 @requires(PERMISSION)
 async def current(request: Request, staff: Staff, client: Client) -> Response:
-    return await _call(client, staff, request, "/current", route="step1_settings.current")
+    return await _call(client, staff, request, "/current", route="onboarding_settings.current")
 
 
 @router.get("/history")
 @requires(PERMISSION)
 async def history(request: Request, staff: Staff, client: Client) -> Response:
-    return await _call(client, staff, request, "/history", route="step1_settings.history")
+    return await _call(client, staff, request, "/history", route="onboarding_settings.history")
 
 
 @router.get("/versions/{version_no}")
 @requires(PERMISSION)
 async def version(version_no: int, request: Request, staff: Staff, client: Client) -> Response:
     return await _call(
-        client, staff, request, f"/versions/{version_no}", route="step1_settings.version"
+        client, staff, request, f"/versions/{version_no}", route="onboarding_settings.version"
     )
 
 
@@ -175,13 +176,13 @@ async def version(version_no: int, request: Request, staff: Staff, client: Clien
 @requires(PERMISSION)
 async def replace(request: Request, staff: Staff, client: Client) -> Response:
     """Replace the document: a new version, or a held one after the freeze date (202)."""
-    return await _call(client, staff, request, "", route="step1_settings.replace", body=True)
+    return await _call(client, staff, request, "", route="onboarding_settings.replace", body=True)
 
 
 @router.patch("")
 @requires(PERMISSION)
 async def change(request: Request, staff: Staff, client: Client) -> Response:
-    return await _call(client, staff, request, "", route="step1_settings.change", body=True)
+    return await _call(client, staff, request, "", route="onboarding_settings.change", body=True)
 
 
 @router.post("/held/{version_no}/release")
@@ -189,7 +190,7 @@ async def change(request: Request, staff: Staff, client: Client) -> Response:
 async def release(version_no: int, request: Request, staff: Staff, client: Client) -> Response:
     """Make a held version current (a different person than its author: 409 otherwise)."""
     return await _call(
-        client, staff, request, f"/held/{version_no}/release", route="step1_settings.release"
+        client, staff, request, f"/held/{version_no}/release", route="onboarding_settings.release"
     )
 
 
@@ -201,7 +202,7 @@ async def reject(version_no: int, request: Request, staff: Staff, client: Client
         staff,
         request,
         f"/held/{version_no}/reject",
-        route="step1_settings.reject",
+        route="onboarding_settings.reject",
         body=True,
     )
 
@@ -209,14 +210,21 @@ async def reject(version_no: int, request: Request, staff: Staff, client: Client
 @router.get("/rejection-reasons")
 @requires(PERMISSION)
 async def reasons(request: Request, staff: Staff, client: Client) -> Response:
-    return await _call(client, staff, request, "/rejection-reasons", route="step1_settings.reasons")
+    return await _call(
+        client, staff, request, "/rejection-reasons", route="onboarding_settings.reasons"
+    )
 
 
 @router.post("/rejection-reasons")
 @requires(PERMISSION)
 async def add_reason(request: Request, staff: Staff, client: Client) -> Response:
     return await _call(
-        client, staff, request, "/rejection-reasons", route="step1_settings.add_reason", body=True
+        client,
+        staff,
+        request,
+        "/rejection-reasons",
+        route="onboarding_settings.add_reason",
+        body=True,
     )
 
 
@@ -234,7 +242,7 @@ async def rename_reason(
         staff,
         request,
         f"/rejection-reasons/{scope}/{code_key}",
-        route="step1_settings.rename_reason",
+        route="onboarding_settings.rename_reason",
         body=True,
     )
 
@@ -243,7 +251,7 @@ async def rename_reason(
 @requires(PERMISSION)
 async def core_fields(request: Request, staff: Staff, client: Client) -> Response:
     return await _call(
-        client, staff, request, "/core-data-fields", route="step1_settings.core_fields"
+        client, staff, request, "/core-data-fields", route="onboarding_settings.core_fields"
     )
 
 
@@ -260,7 +268,7 @@ async def patch_core_field(
         staff,
         request,
         f"/core-data-fields/{field_key}",
-        route="step1_settings.patch_core_field",
+        route="onboarding_settings.patch_core_field",
         body=True,
     )
 
@@ -270,5 +278,5 @@ async def patch_core_field(
 async def workflow_versions(request: Request, staff: Staff, client: Client) -> Response:
     """Read only: a customer type's published workflow changes by publishing in the Configurator."""
     return await _call(
-        client, staff, request, "/workflow-versions", route="step1_settings.workflow_versions"
+        client, staff, request, "/workflow-versions", route="onboarding_settings.workflow_versions"
     )
