@@ -42,11 +42,11 @@ The diff alone is not enough: read whole files, callers and sibling routes, not 
 
 Things a script can decide are not left to a round's memory. For a PR number run
 `python3 -I .claude/skills/review_sree/pr_facts.py <n>` (read-only; needs `pr-<n>` and `origin/dev` from step 0). It prints:
-the Alembic heads of `origin/dev` and of the PR (exactly one is required), the revisions the PR adds, **every other open PR that
-adds a revision on the same parent** (the second to merge breaks "Migrate the database"), markdown files outside the diff that
+the Alembic heads of `origin/dev` and of the PR, the revisions the PR adds, **the heads dev would have after the merge**
+(exactly one is required) and whether the PR's first revision revises dev's current head, markdown files outside the diff that
 name a changed file, and changed markdown files whose first lines still read "draft", "design only" or "no code changed".
 Put its output **verbatim** in every round's prompt as "Facts" (it is data, not an opinion about the change). A head count other
-than one, or an open PR on the same parent, is a Critical finding (check O) without further proof; each listed markdown file is
+than one after the merge, or a first revision that does not revise dev's head, is a Critical finding (check O) without further proof; each listed markdown file is
 read by a round for check B. If the script fails, say so and compute the same facts by hand.
 
 ## 1. Get the change
@@ -292,8 +292,9 @@ Applies to the same changes, and to any change of `apps/mckesson-onboard-bff-int
 ### O. Will it break the dev or QA deployment?
 Walk the pipeline in order (`infra/devops/`, `.github/workflows/`, `releases.sh <env> ...`) for the change, for dev and for QA:
 - **Migration step**: `alembic upgrade head` needs exactly one head. Compute the heads of the base and of the PR
-  (parse `revision`/`down_revision` of every file; do not trust a grep), and list **every other open PR or branch** that adds a
-  revision on the same `down_revision`: whichever merges second leaves two heads and fails "Migrate the database". A migration
+  (parse `revision`/`down_revision` of every file; do not trust a grep): after merging the PR into the code on **dev** there must be
+  one head, and the PR's first revision must revise dev's current head. Only dev counts: other open PRs that revise the same
+  parent are not this PR's problem (whichever merges second rebases) and are not reported. A migration
   that raises when a role, permission or table is missing (`_require`) is checked against what dev and QA actually hold (the
   `db-schema-snapshot.md`/`access-matrix.md` and earlier revisions), including data an earlier hand change or a test seed
   may have altered. Re-run safety, lock time, and whether the previous release's pods still work on the new schema.

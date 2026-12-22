@@ -3,15 +3,15 @@
 
 Usage: python3 -I .claude/skills/review_sree/pr_facts.py <pr-number>
 
-Needs the PR fetched as `pr-<n>` and `origin/dev` fetched (step 0). Read-only: git and `gh` reads only.
-Prints markdown: Alembic heads of the base and of the PR, the revisions the PR adds, every other open
-PR that adds a revision on the same parent, and markdown files outside the diff that name a changed file.
+Needs the PR fetched as `pr-<n>` and `origin/dev` fetched (step 0). Read-only: git reads only.
+Prints markdown: Alembic heads of the base and of the PR, the revisions the PR adds, the heads dev
+would have after the merge (only the code on dev counts, not other open PRs), whether the PR's first
+revision revises dev's head, and markdown files outside the diff that name a changed file.
 No PR text is printed beyond file paths, revision ids and PR numbers.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 import sys
@@ -68,19 +68,19 @@ def main() -> int:
     print(f"- Alembic heads on pr-{n}: {heads(pr)}  (must be exactly one)")
     mine = added_revisions(run("git", "diff", f"origin/dev...pr-{n}", "--", VERSIONS))
     print(f"- Revisions the PR adds (revision <- down_revision): {mine or 'none'}")
-    parents = {d for _, d in mine}
-    if parents:
-        print("\n## Other open PRs adding a revision on the same parent (second to merge breaks the head)")
-        listing = json.loads(run("gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number"))
-        clash = False
-        for other in (str(p["number"]) for p in listing if str(p["number"]) != n):
-            theirs = added_revisions(run("gh", "pr", "diff", other))
-            same = [(r, d) for r, d in theirs if d in parents]
-            if same:
-                clash = True
-                print(f"- PR {other}: {same}")
-        if not clash:
-            print("- none")
+    # What dev would hold after the merge: dev's revisions plus the ones this PR adds. Only the
+    # code on dev counts; what other open PRs add is theirs to settle when they merge.
+    merged = {**base, **{r: [d] for r, d in mine}}
+    after = heads(merged)
+    print(f"- Alembic heads on origin/dev after merging this PR: {after}  (must be exactly one)")
+    dev_head = set(heads(base))
+    roots = [(r, d) for r, d in mine if d not in {x for x, _ in mine}]
+    for rev, parent in roots:
+        if parent not in dev_head:
+            print(
+                f"- {rev} revises {parent}, which is not dev's head {sorted(dev_head)}: "
+                "the PR is behind dev or forks the chain (Critical, check O)"
+            )
     changed = [f for f in run("git", "diff", "--name-only", f"origin/dev...pr-{n}").split() if f]
     code = [f for f in changed if not f.endswith(".md") and "/tests/" not in f and "/itests/" not in f]
     docs = [f for f in run("git", "ls-tree", "-r", "--name-only", "origin/dev").split() if f.endswith(".md")]
