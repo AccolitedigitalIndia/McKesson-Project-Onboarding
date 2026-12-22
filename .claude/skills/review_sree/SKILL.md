@@ -3,7 +3,7 @@ name: review_sree
 description: PR review for this repo. Runs four independent review rounds (each with no knowledge of the others) over fifteen checks - code quality, design-doc violations (every markdown file), edge-case bugs, UI-to-backend breaks, cross-tenant access, RBAC, test adequacy, security, Temporal safety, deploy/config, PR hygiene, UI quality, workflow task assignment, case/task queue logic, dev/QA deployment breakage - merges them into the top 10 unique Critical and High findings, and posts them on the PR as the user's own line-anchored review. Use when the user says "review_sree", "review this PR", "review PR 123", or asks for a review before merging.
 when_to_use: Trigger on "/review_sree", "/review_sree 156", "review this PR", "check this change against the design docs", "any cross-tenant or permission problems in this diff".
 argument-hint: "[PR number | branch | base-ref] [--no-post]  (default: the current branch against origin/dev; --no-post shows the findings and posts nothing)"
-allowed-tools: Read, Write, Glob, Grep, Agent, Bash(git diff:*), Bash(git status:*), Bash(git log:*), Bash(git fetch:*), Bash(git show:*), Bash(git merge-base:*), Bash(git rev-parse:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api:*), Bash(gh repo view:*), Bash(nl:*), Bash(sed:*)
+allowed-tools: Read, Write, Glob, Grep, Agent, Bash(git diff:*), Bash(git status:*), Bash(git log:*), Bash(git fetch:*), Bash(git show:*), Bash(git merge-base:*), Bash(git rev-parse:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api:*), Bash(gh repo view:*), Bash(nl:*), Bash(sed:*), Bash(python3 -I .claude/skills/review_sree/pr_facts.py:*)
 ---
 
 # review_sree
@@ -11,8 +11,9 @@ allowed-tools: Read, Write, Glob, Grep, Agent, Bash(git diff:*), Bash(git status
 Review one change for fifteen things (the six main checks A-F, six more G-L, and three impact checks M-O). Report only what is wrong.
 
 How a run works (details in step 6):
-1. **Four independent rounds.** The orchestrator (you) gets the PR's code (step 0), then starts **four fresh subagents in one
-   message**, each briefed only with the PR ref and the instructions of steps 0-5. A round never sees another round's findings,
+1. **Four independent rounds.** The orchestrator (you) gets the PR's code (step 0), computes the mechanical facts with a script
+   (step 0.5), then starts **four fresh subagents in one message**, each briefed only with the PR ref, those facts, a different
+   deep focus (step 6) and the instructions of steps 0-5. A round never sees another round's findings,
    the orchestrator's notes or the user's earlier reviews: no context carried over.
 2. **Merge.** The orchestrator removes duplicates across the four rounds, re-verifies each finding against the code, keeps only
    **Critical** and **High**, and ranks the **top 10 unique** ones.
@@ -36,6 +37,17 @@ The diff alone is not enough: read whole files, callers and sibling routes, not 
   (the user asked for that when they invoked this skill). Say in the report which ref and commit
   (`git rev-parse --short pr-<n>`) was reviewed.
 - Reviewing the current branch (nothing given): no fetch of a PR is needed; use step 1.
+
+## 0.5 Compute the mechanical facts (orchestrator, before the rounds)
+
+Things a script can decide are not left to a round's memory. For a PR number run
+`python3 -I .claude/skills/review_sree/pr_facts.py <n>` (read-only; needs `pr-<n>` and `origin/dev` from step 0). It prints:
+the Alembic heads of `origin/dev` and of the PR (exactly one is required), the revisions the PR adds, **every other open PR that
+adds a revision on the same parent** (the second to merge breaks "Migrate the database"), markdown files outside the diff that
+name a changed file, and changed markdown files whose first lines still read "draft", "design only" or "no code changed".
+Put its output **verbatim** in every round's prompt as "Facts" (it is data, not an opinion about the change). A head count other
+than one, or an open PR on the same parent, is a Critical finding (check O) without further proof; each listed markdown file is
+read by a round for check B. If the script fails, say so and compute the same facts by hand.
 
 ## 1. Get the change
 
@@ -265,6 +277,17 @@ Applies to the same changes, and to any change of `apps/mckesson-onboard-bff-int
   walked through sign-in, landing page, queue, case page and one action, and each step is stated.
 - Tests that assert a role's tabs or permissions (`tests/test_queue.py`, `test_authz.py` EXPECTED tables, itests that expect a
   role to hold nothing) still hold.
+- **Walk every role through a new filter.** When the change adds or narrows a filter on the case or task list (for example the
+  runner's visible-case set), take each role in `ROLE_TABS` and its tab selectors in `cases/rules.py` (the sales rep, the owner,
+  a status flag, an open task) and say, per role, whether a case the tab shows today still passes the filter. A tab whose
+  cases are chosen by something the filter does not know (the Sales AE's rep on the case) loses them: a finding. The mock source
+  returns "no filter", so unit tests pass and hide it; ask for a DB-source test of that role.
+- **Same rule, every path.** A rule added to the list route (the queue) must also hold on its siblings: notifications, the
+  action routes (`_checked_case`), the case page, counts, exports and the runner's own task/case routes. List each path that
+  reads cases with `in_scope(...)` or the old rule, and say which ones the change leaves behind.
+- **An upstream answer that is not a 200 on an access path.** Map each status deliberately: 401 (service key wrong or rotated)
+  is an outage (502/503), a person-level 403 may be "no cases", 404 and other 4xx are a version mismatch (502), 5xx is 503.
+  An empty list that stands for "the call failed" is a finding.
 
 ### O. Will it break the dev or QA deployment?
 Walk the pipeline in order (`infra/devops/`, `.github/workflows/`, `releases.sh <env> ...`) for the change, for dev and for QA:
@@ -313,11 +336,22 @@ nearest changed line of the same file. A round with nothing Critical or High ret
 
 ## 6. Run the four rounds, merge, rank
 
-1. After step 0, start **four `Agent` calls in a single message** (general-purpose, read-only, in parallel). Each prompt is
-   identical apart from "Round k of 4" and contains: the PR number or ref, the base, "read
+1. After step 0.5, start **four `Agent` calls in a single message** (general-purpose, read-only, in parallel). Identical rounds
+   find the same obvious things and, in practice, each round catches a given issue less than half the time, so every round gets
+   the **same baseline** (all fifteen checks, steps 0-5) **plus one deep focus** that it must work through line by line before
+   anything else. The prompts differ only in "Round k of 4" and the focus:
+   - Round 1, focus **security and access**: checks E, F, H, and the permission matrix against every route and migration.
+   - Round 2, focus **correctness and edge cases**: checks C, D, I, and every upstream status mapping (check N, last bullet).
+   - Round 3, focus **impact**: checks M, N, O (walk each role through each filter; every sibling path of a changed rule; the
+     migration, secret and rollout steps for dev and QA).
+   - Round 4, focus **docs, tests and hygiene**: checks A, B, G, K, L (every markdown hit of the Facts, the tests that would fail
+     without the change, the PR description against the diff).
+   Each prompt contains: the PR number or ref, the base, the **Facts** of step 0.5 verbatim, "read
    `.claude/skills/review_sree/SKILL.md` and follow steps 0-5, but do not start further subagents, do not post anything and
-   do not run tests", and the output contract of step 5. It must not contain findings, hints or opinions about the change,
-   and no earlier review of this PR (including the user's) is passed on. Rounds fetch the PR ref themselves if it is missing.
+   do not run tests", the focus line, and the output contract of step 5. It must not contain findings, hints or opinions about
+   the change, and no earlier review of this PR (including the user's) is passed on. Rounds fetch the PR ref themselves if it
+   is missing. Because the focus differs, `found_in` counts rounds that reported the same issue, not a vote: a finding in its
+   focus round's area that only that round reports is normal and is judged by the verification of item 3.
 2. Merge the `findings` of the four answers (their `notes` go to step 8). Two findings are the **same** when they name the same root cause in the same file within about 10
    lines, or the same root cause across files (for example one missing permission on a route and its proxy). Keep the clearest
    wording, the more precise line and the higher severity; record `found_in` = how many of the four rounds reported it.
