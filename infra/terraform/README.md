@@ -151,8 +151,11 @@ in `infra/devops/environments/<env>.conf`; while it is empty the step is skipped
 
 `id-secrets-writer-qa` was applied (targeted, 3 resources) on 2026-12-22. `id-secrets-writer-dev` was made by hand the same day (identity, credential
 `bounteous-mack-onboard-dev-secrets-writer`, `Key Vault Secrets Officer` on `kv-mckesson-dev01`) because dev has no state: import it with the rest.
-A full QA `30-cluster` plan also still wants to create `case-service` and `configurator-service` (both exist in Azure: import them) and two
-unrelated pending items (`github_deploy` credential `refs/heads/qa-release`, the `workflow-runner` storage role).
+QA state, 2026-12-22: `case-service` and `configurator-service` (identity, credential, Key Vault role) and the `github_deploy` credential
+`refs/heads/qa-release` existed in Azure and were imported into `tfstate-qa` (`terraform import`, state only). The next plan then wanted
+to replace `id-case-service-qa` (made with `az`, which defaulted to `centralindia`; the layer uses `southindia`, and a location cannot
+change) and to create the `workflow-runner` storage role on `3-party-api-logs` (it did not exist). Make hand-made identities with
+`--location southindia` (dev's `id-secrets-writer-dev` was made without it: it will show the same replace at the dev import).
 
 Import commands for `id-configurator-service-dev`, run in `layers/30-cluster` after `init` with dev's backend (not run yet;
 Terraform is not installed on the author's machine; replace `<sub>` with the subscription id and `<guid>` with the id of the
