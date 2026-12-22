@@ -35,6 +35,13 @@ from workflow_engine.rules import NoRules
 from workflow_engine.snapshot import SnapshotError, parse_snapshot
 from workflow_engine.steps import derive_steps
 
+from app.case_boundaries import (
+    ClockDetail,
+    Handoff,
+    StatusStep,
+    ValueChange,
+    build_boundaries,
+)
 from app.errors import ApiError
 from app.repository.identifiers import IdentifierRow, TenantIdRepository
 from app.repository.view import ViewRepository
@@ -87,6 +94,11 @@ class CaseDetail(BaseModel):
     hin: str | None = None
     lookups: list[LookupSummary] = []
     notes: list[OverrideNote] = []
+    # the edge of Step 1 (MPL-1067): see app/case_boundaries.py
+    changes: list[ValueChange] = []
+    status_history: list[StatusStep] = []
+    clock: ClockDetail = ClockDetail()
+    handoff: Handoff | None = None
 
 
 # ---------------------------------------------------------------- pure rules
@@ -311,18 +323,24 @@ async def build_case_detail(
     results = [values.get(f"{s}_result") for s in SOURCES]
     reason, note = await _status_reason(session, case_uid, status)
     notes = await _notes(session, case_uid, viewer)
+    released = bool(facts.get("released"))
+    edge = await build_boundaries(session, case_uid, tenant_uid, released=released)
     detail = CaseDetail(
         status=status,
         status_reason=reason,
         status_note=note,
         owner_user_uid=owner,
-        released=bool(facts.get("released")),
+        released=released,
         readiness=readiness(facts),
         missing_fields=missing_fields(mandatory, values, context),
         conflicting_fields=conflicting_fields(results),
         hin=pick_hin(await TenantIdRepository(session).for_tenant(tenant_uid)),
         lookups=[lookup_summary(s, r) for s, r in zip(SOURCES, results, strict=True)],
         notes=notes,
+        changes=edge.changes,
+        status_history=edge.status_history,
+        clock=edge.clock,
+        handoff=edge.handoff,
     )
     log.info(
         "case_detail_read",
@@ -332,6 +350,8 @@ async def build_case_detail(
         missing_count=len(detail.missing_fields),
         conflicting_count=len(detail.conflicting_fields),
         note_count=len(notes),
+        change_count=len(detail.changes),
+        clock_state=detail.clock.state,
         duration_ms=round((time.perf_counter() - started) * 1000),
     )
     return detail

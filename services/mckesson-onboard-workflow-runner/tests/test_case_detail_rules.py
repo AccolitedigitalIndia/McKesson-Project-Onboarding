@@ -161,6 +161,11 @@ def test_the_detail_has_the_fields_of_the_interface() -> None:
         "hin",
         "lookups",
         "notes",
+        # the edge of Step 1 (MPL-1067)
+        "changes",
+        "status_history",
+        "clock",
+        "handoff",
     }
 
 
