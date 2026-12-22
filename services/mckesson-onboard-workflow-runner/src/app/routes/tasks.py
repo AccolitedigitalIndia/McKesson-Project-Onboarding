@@ -278,14 +278,23 @@ async def list_tasks(
     onboarding_id: Annotated[uuid.UUID | None, Query()] = None,
     status: Annotated[str | None, Query(pattern="^(open|in_progress|done|cancelled)$")] = "open",
     assigned_to: Annotated[uuid.UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[TaskOut]:
-    """Tasks, highest priority first. ``status`` is ``open`` (open or in progress) by default.
+    """Tasks, highest priority first, one page of ``limit`` (default 100, at most 500) from
+    ``offset``: a full page means there may be more, so ask for the next one. ``status`` is
+    ``open`` (open or in progress) by default.
     ``assigned_to`` keeps only the tasks given to that person (round robin, or the department's
     team lead, gives a task to one person: ``TaskOut.assigned_to``). Only the tasks of cases the
     caller's tenants own (``X-Tenant-Scope``, ADR-0008; no scope, none), narrowed by the caller's
     roles: see ``app.visibility`` (a department specialist sees only the tasks given to them, the
     department's team lead all of the department's tasks)."""
     viewer = await build_viewer(session, person, scope)
+    found = await TaskRepository(session).find(
+        onboarding_id, status, viewer, limit=limit, assigned_to=assigned_to, offset=offset
+    )
+    if len(found) == limit:
+        log.info("task_list_page_full", limit=limit, offset=offset)
     return [
         _out(
             t,
@@ -293,9 +302,7 @@ async def list_tasks(
             await _asks_values(session, t.completion_event_type),
             await _options(session, t),
         )
-        for t in await TaskRepository(session).find(
-            onboarding_id, status, viewer, assigned_to=assigned_to
-        )
+        for t in found
     ]
 
 

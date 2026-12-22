@@ -22,6 +22,7 @@ from typing import Annotated
 
 import httpx
 from app.deps import Staff
+from app.env_guard import switch_is_on
 from app.routes.wf_runner import RUNNER_PERMISSIONS
 from authz_core import requires_any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -38,7 +39,7 @@ _RESPONSE_HEADERS = ("content-type", "cache-control", "etag", "last-modified")
 
 
 def enabled() -> bool:
-    return (os.getenv("TEMPORAL_UI_PROXY") or "").strip().lower() == "true"
+    return switch_is_on("TEMPORAL_UI_PROXY")  # refuses to boot outside local, dev and qa
 
 
 def ui_url() -> str | None:
