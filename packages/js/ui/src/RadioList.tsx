@@ -2,7 +2,10 @@
 //
 // RadioList: a titled group of plain radio buttons with an optional count on the right (the
 // queue filter drawer: "Owner · All owners 12 · Avery Chen 3"). Native radios, so arrow keys and
-// screen readers work as usual. Uses the --radio-* tokens of the design system's radio.
+// screen readers work as usual. The design system's Radio Button (7628:59): 20px, a 0.5px Gray · 60
+// ring; selected, a filled Link Blue circle with a 10px white centre; a 24px Blue · 10 square behind
+// it on hover; a 1px Navy focus ring 2px out. Labels M Regular 14/24 Navy · 100, 12px from the
+// radio.
 
 import type { ReactNode } from "react";
 import { cx } from "./cx";
@@ -41,26 +44,29 @@ export function RadioList<T extends string>({
         className,
       )}
     >
-      <legend className="mb-1 p-0 text-sm font-semibold leading-[21px]">{legend}</legend>
-      <div className="mt-2 flex flex-col gap-2.5">
+      <legend className="type-body-m mb-1 p-0 font-semibold">{legend}</legend>
+      <div className="mt-2 flex flex-col gap-2">
         {options.map((o) => (
           <label
             key={o.value}
-            className="flex cursor-pointer items-center gap-2.5 text-sm leading-[21px]"
+            className="type-body-m text-(--radio-label) group flex cursor-pointer items-center gap-3"
           >
-            <input
-              type="radio"
-              name={name}
-              value={o.value}
-              checked={o.value === value}
-              onChange={() => onChange(o.value)}
-              className={cx(
-                "border-(--radio-border) m-0 grid size-6 shrink-0 cursor-pointer appearance-none place-items-center rounded-full border",
-                "checked:border-(--color-mck-mckesson-blue-100) checked:border-[1.5px]",
-                "checked:after:bg-(--color-mck-mckesson-blue-100) checked:after:size-3 checked:after:rounded-full checked:after:content-['']",
-                "focus-visible:outline-(--link-focus-ring) focus-visible:outline-2 focus-visible:outline-offset-2",
-              )}
-            />
+            {/* The 24px hover square around the 20px radio. */}
+            <span className="rounded-(--checkbox-radius) group-hover:bg-(--control-hover-bg-strong) -m-0.5 grid size-6 shrink-0 place-items-center">
+              <input
+                type="radio"
+                name={name}
+                value={o.value}
+                checked={o.value === value}
+                onChange={() => onChange(o.value)}
+                className={cx(
+                  "border-(--radio-border) size-(--radio-list-size) m-0 grid shrink-0 cursor-pointer appearance-none place-items-center rounded-full border-[0.5px] bg-white",
+                  "checked:border-(--radio-selected) checked:bg-(--radio-selected)",
+                  "checked:after:size-2.5 checked:after:rounded-full checked:after:bg-white checked:after:content-['']",
+                  "focus-visible:outline-(--control-focus-ring) focus-visible:outline-1 focus-visible:outline-offset-2",
+                )}
+              />
+            </span>
             <span className="flex-1">{o.label}</span>
             {o.count !== undefined && (
               <span className="text-(--cc-muted-fg) min-w-5 text-right text-xs leading-4">

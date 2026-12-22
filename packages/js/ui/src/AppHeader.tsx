@@ -32,7 +32,7 @@ export interface HeaderNotifications {
   /** The button's name for screen readers, e.g. "Notifications, 3 unread". */
   label: string;
   onClick?: () => void;
-  /** Unread count: a red badge on the bell when above 0. */
+  /** Unread count: a dot on the bell when above 0 (say the number in `label`). */
   unread?: number;
   /** The panel the bell opens is showing (sets aria-expanded). */
   expanded?: boolean;
@@ -58,6 +58,8 @@ export interface AppHeaderProps {
   /** "white" (sign-in pages, default) or "tinted": Blue · 10, the staff dashboards
    * (Figma UI – Dashboard Nav, 2326:59112). */
   tone?: "white" | "tinted";
+  /** A 0.5px rule under the header: the white header over a page with a rail. */
+  divider?: boolean;
 }
 
 const FOCUS_RING =
@@ -65,7 +67,7 @@ const FOCUS_RING =
 
 /**
  * 72px, white, the 160px logo 80px from the left on desktop, and on the right
- * the notifications button (a 44px light-blue circle with a Link Blue bell)
+ * the notifications button (a 44px Link Blue bell, Blue · 5 behind it on hover)
  * and the account (avatar, name and detail; only the avatar shows on small
  * screens, the words stay for screen readers), 12px apart.
  */
@@ -76,10 +78,11 @@ export function AppHeader({
   accountMenu,
   accountLabel = "Signed in as",
   tone = "white",
+  divider = false,
 }: AppHeaderProps) {
   return (
     <header
-      className={`${tone === "tinted" ? "bg-(--app-header-tinted-bg)" : "bg-(--app-header-bg)"} relative z-10 flex h-[72px] shrink-0 items-center justify-between gap-4 px-6 lg:px-20`}
+      className={`${tone === "tinted" ? "bg-(--app-header-tinted-bg)" : "bg-(--app-header-bg)"} ${divider ? "border-(--app-header-divider) border-b-[0.5px]" : ""} relative z-10 flex h-[72px] shrink-0 items-center justify-between gap-4 px-6 lg:px-20`}
     >
       <img src={logo.src} alt={logo.alt} width={160} height={22} className="h-[22px] w-[160px]" />
       <div className="flex min-w-0 items-center gap-3">
@@ -96,20 +99,21 @@ export function AppHeader({
               aria-expanded={notifications.panel ? !!notifications.expanded : undefined}
               aria-haspopup={notifications.panel ? "dialog" : undefined}
               onClick={notifications.onClick}
-              className={`bg-(--app-header-bell-bg) text-(--app-header-bell-fg) relative flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}
+              className={`bg-(--app-header-bell-bg) hover:bg-(--app-header-bell-hover-bg) text-(--app-header-bell-fg) relative flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}
             >
               <NotificationsIcon />
+              {/* DS Navigation "New" (7540:5689): a Navy · 80 dot with a white edge at the bell's
+                  top right. The count is in the button's name. */}
               {!!notifications.unread && (
                 <span
                   aria-hidden="true"
-                  className="bg-(--notice-badge-bg) text-(--notice-badge-fg) absolute -right-0.5 -top-0.5 min-w-5 rounded-full px-1 text-center text-[11px] font-semibold leading-5"
-                >
-                  {notifications.unread}
-                </span>
+                  data-unread-dot
+                  className="bg-(--notice-dot-bg) absolute left-[24.25px] top-[13.25px] size-[5.5px] rounded-full border-[0.75px] border-white"
+                />
               )}
             </button>
             {notifications.expanded && notifications.panel && (
-              <div className="absolute right-4 top-[calc(100%+8px)] z-50 lg:right-0">
+              <div className="absolute right-4 top-[calc(100%+var(--notice-panel-gap))] z-50 lg:right-0 lg:top-[calc(100%+var(--notice-panel-gap-from-bell))]">
                 {notifications.panel}
               </div>
             )}
@@ -139,7 +143,7 @@ function AccountContent({
     <>
       <span
         aria-hidden="true"
-        className="bg-(--avatar-bg) text-(--avatar-fg) flex size-11 shrink-0 items-center justify-center rounded-full text-base/[21px] font-semibold"
+        className="bg-(--avatar-bg) text-(--avatar-fg) type-body-l flex size-11 shrink-0 items-center justify-center rounded-full font-semibold"
       >
         {account.initials}
       </span>
@@ -262,10 +266,27 @@ function AccountMenu({
 }
 
 /** The page of a signed-in app: the header at the top and the content filling the rest, on the
- * app's white (--cc-page-bg). */
-export function AppPage({ children, className }: { children: ReactNode; className?: string }) {
+ * app's white (--cc-page-bg). `fill`: from `lg` the page is exactly the window's height, so what
+ * is under the header (a `DetailLayout`) scrolls inside it and the header stays in view. */
+export function AppPage({
+  children,
+  fill = false,
+  className,
+}: {
+  children: ReactNode;
+  fill?: boolean;
+  className?: string;
+}) {
   return (
-    <div className={cx("bg-(--cc-page-bg) flex min-h-screen flex-col", className)}>{children}</div>
+    <div
+      className={cx(
+        "bg-(--cc-page-bg) flex min-h-screen flex-col",
+        fill && "lg:h-dvh lg:overflow-hidden",
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 }
 

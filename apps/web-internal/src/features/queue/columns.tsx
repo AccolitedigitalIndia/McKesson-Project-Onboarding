@@ -48,6 +48,9 @@ export interface ColumnContext {
 /** Status (On Track / At Risk / Overdue), the outcome of an archived case, or "SLA paused" when
  * the clock is stopped for the viewer's role (for example Credit waiting on Onboarding). */
 export function HealthBadge({ c }: { c: QueueCase }) {
+  // A cancelled onboarding did not reach its goal: neutral, not the teal of a completed one.
+  if (c.outcome === "cancelled")
+    return <StatusBadge tone="info">{CASE_OUTCOME_LABELS[c.outcome]}</StatusBadge>;
   if (c.outcome && c.status !== "declined")
     return <StatusBadge tone="on_track">{CASE_OUTCOME_LABELS[c.outcome]}</StatusBadge>;
   if (c.slaPaused) return <StatusBadge tone="info">{COLUMNS.slaPaused}</StatusBadge>;
@@ -89,7 +92,7 @@ function BlockerCell({ c }: { c: QueueCase }) {
       <span>{text}</span>
       {more.length > 0 && (
         <Toggletip text={more.join("\n")} label={COLUMNS.moreIssues(more.length)}>
-          <CountTag active>+{more.length}</CountTag>
+          <CountTag>+{more.length}</CountTag>
         </Toggletip>
       )}
     </CellText>
@@ -200,7 +203,7 @@ function PacketsCell({ c }: { c: QueueCase }) {
               text={`${PACKET_STATUS_LABELS[status]}: ${names.join(", ")}`}
               label={`${names.length - 1} more ${PACKET_STATUS_LABELS[status].toLowerCase()}`}
             >
-              <CountTag active>+{names.length - 1}</CountTag>
+              <CountTag>+{names.length - 1}</CountTag>
             </Toggletip>
           )}
         </span>

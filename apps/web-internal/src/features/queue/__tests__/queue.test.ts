@@ -331,3 +331,23 @@ describe("applyTarget", () => {
     );
   });
 });
+
+describe("the Team Lead's attention count", () => {
+  it("counts a case that is both reassigned and blocked once", () => {
+    const both = qc("x", { owner: null, reassigned: true, stalled: true });
+    const blocked = qc("y", { stalled: true });
+    const fine = qc("z");
+    const data = queueData({
+      ...response("onboarding.team_lead"),
+      tabs: [
+        { id: "team_overview", caseIds: ["x", "y", "z"] },
+        { id: "incoming", caseIds: [] },
+      ],
+      cases: [both, blocked, fine],
+    });
+    const hero = ROLE_CONFIG["onboarding.team_lead"].hero(data);
+    expect(hero.sub).toContain("2 require immediate attention.");
+    const assignment = hero.cards.find((c) => c.title === "Case Assignment")!;
+    expect(assignment.footer).toBe("2 cases need attention");
+  });
+});
