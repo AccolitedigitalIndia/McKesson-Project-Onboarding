@@ -21,10 +21,11 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime
 
-from mckesson_logging import get_logger
+from mckesson_logging import get_logger, log_context
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,7 +40,7 @@ from app.schemas import EventIn, Subject
 log = get_logger(__name__)
 
 _DUE = """
-    SELECT uid, onboarding_case_uid, event_type, dedupe_key
+    SELECT uid, onboarding_case_uid, event_type, dedupe_key, tenant_uid
     FROM runtime.scheduled_event
     WHERE status = 'scheduled' AND due_at <= COALESCE(:now, now())
       AND uid <> ALL(:skip)
@@ -62,13 +63,14 @@ async def deliver_due(
     delivered = 0
     skip: list[uuid.UUID] = []  # failed in this call: not picked again, whatever marking them did
     while True:
-        async with sessions() as session:
+        async with sessions() as session, AsyncExitStack() as scope:
             row = (
                 await session.execute(text(_DUE), {"now": now, "case": case_uid, "skip": skip})
             ).first()
             if row is None:
                 return delivered
-            uid, case, event_type, dedupe_key = row
+            uid, case, event_type, dedupe_key, tenant = row
+            scope.enter_context(log_context(onboarding_id=str(case), tenant_id=str(tenant)))
             try:
                 await _raise(session, factory, case, event_type, dedupe_key)
                 await session.execute(
@@ -93,6 +95,8 @@ async def deliver_due(
                 skip.append(uid)
                 log.error(
                     "scheduled_event_failed",
+                    category="job",
+                    outcome="failure",
                     scheduled_event_uid=str(uid),
                     event_type=event_type,
                     onboarding_case_uid=str(case),
@@ -101,19 +105,25 @@ async def deliver_due(
                 )
                 await _set_aside(sessions, uid, type(exc).__name__)
                 continue
-        delivered += 1
-        log.info("scheduled_event_delivered", event_type=event_type, onboarding_case_uid=str(case))
+            delivered += 1
+            log.info(
+                "scheduled_event_delivered",
+                category="domain_event",
+                outcome="success",
+                event_type=event_type,
+                onboarding_case_uid=str(case),
+            )
 
 
 async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID) -> float:
     """Raise one scheduled event if it is due (for a timer that Temporal kept). Returns the seconds
     still to wait: 0 when it was delivered now, or is gone (delivered, cancelled, failed)."""
-    async with sessions() as session:
+    async with sessions() as session, AsyncExitStack() as scope:
         row = (
             await session.execute(
                 text(
                     "SELECT onboarding_case_uid, event_type, dedupe_key, "
-                    "extract(epoch FROM due_at - now()) FROM runtime.scheduled_event "
+                    "extract(epoch FROM due_at - now()), tenant_uid FROM runtime.scheduled_event "
                     "WHERE uid = :u AND status = 'scheduled' FOR UPDATE SKIP LOCKED"
                 ),
                 {"u": uid},
@@ -121,7 +131,8 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
         ).first()
         if row is None:
             return 0.0
-        case, event_type, dedupe_key, left = row
+        case, event_type, dedupe_key, left, tenant = row
+        scope.enter_context(log_context(onboarding_id=str(case), tenant_id=str(tenant)))
         if left is not None and float(left) > 0:
             return float(left)  # moved later (a hold) or the clocks differ a little: wait again
         try:
@@ -145,6 +156,8 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
             await session.rollback()
             log.error(
                 "scheduled_event_failed",
+                category="job",
+                outcome="failure",
                 scheduled_event_uid=str(uid),
                 event_type=event_type,
                 onboarding_case_uid=str(case),
@@ -153,8 +166,14 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
             )
             await _set_aside(sessions, uid, type(exc).__name__)
             return 0.0
-    log.info("scheduled_event_delivered", event_type=event_type, onboarding_case_uid=str(case))
-    return 0.0
+        log.info(
+            "scheduled_event_delivered",
+            category="domain_event",
+            outcome="success",
+            event_type=event_type,
+            onboarding_case_uid=str(case),
+        )
+        return 0.0
 
 
 # How long a timer waits before it asks again when a service was away (a short outage)

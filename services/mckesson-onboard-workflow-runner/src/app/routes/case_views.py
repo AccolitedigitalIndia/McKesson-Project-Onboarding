@@ -62,7 +62,13 @@ async def case_view(
     started = time.perf_counter()
     viewer = await build_viewer(session, person, scope)
     if not await case_visible(session, case_id, viewer):
-        log.warning("access_denied", reason="case_not_visible", case_id=str(case_id))
+        log.info(
+            "access_denied",
+            category="security",
+            outcome="denied",
+            reason="case_not_visible",
+            case_id=str(case_id),
+        )
         raise ApiError(404, "case_not_found", "No such case")
     repo = CaseViewRepository(session)
     owner = (

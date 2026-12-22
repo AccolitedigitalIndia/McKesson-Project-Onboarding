@@ -81,12 +81,24 @@ async def accept_event(
     began = time.monotonic()
     definition = await repo.definition(event.event_type)
     if definition is None:
-        log.warning("event_rejected", reason="unknown_event_type", event_type=event.event_type)
+        log.warning(
+            "event_rejected",
+            category="domain_event",
+            outcome="rejected",
+            reason="unknown_event_type",
+            event_type=event.event_type,
+        )
         raise ApiError(422, "unknown_event_type", "No event definition has this event type")
     try:
         _check_status(definition, event.status)
     except ApiError as exc:
-        log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
+        log.warning(
+            "event_rejected",
+            category="domain_event",
+            outcome="rejected",
+            reason=exc.code,
+            event_type=event.event_type,
+        )
         raise
 
     # A timer always names its onboarding. An event that does not (an outside system's, by its
@@ -109,6 +121,8 @@ async def accept_event(
         existing, known_case, known_tenant = await repo.existing_inbox(event.dedupe_key)
         log.info(
             "event_duplicate_ignored",
+            category="domain_event",
+            outcome="skipped",
             event_type=event.event_type,
             inbox_uid=str(existing),
             onboarding_case_uid=str(known_case) if known_case else None,
@@ -118,7 +132,13 @@ async def accept_event(
     try:
         ctx = await run_prerequisites(repo, definition, event, factory, caller_kind=caller_kind)
     except ApiError as exc:
-        log.warning("event_rejected", reason=exc.code, event_type=event.event_type)
+        log.warning(
+            "event_rejected",
+            category="domain_event",
+            outcome="rejected",
+            reason=exc.code,
+            event_type=event.event_type,
+        )
         raise
     except ServiceUnavailable as exc:
         # a service the event needs did not answer: nothing is kept (the caller rolls back the
@@ -159,6 +179,8 @@ async def accept_event(
         # event whose earlier try failed after those calls reports False: they were made by then.
         log.info(
             "onboarding_started",
+            category="business",
+            outcome="success",
             onboarding_case_uid=str(ctx.case_uid),
             tenant_uid=str(ctx.tenant_uid),
             event_type=event.event_type,
@@ -168,6 +190,8 @@ async def accept_event(
         )
     log.info(
         "event_accepted",
+        category="domain_event",
+        outcome="success",
         event_type=event.event_type,
         inbox_uid=str(inbox_uid),
         onboarding_case_uid=str(ctx.case_uid) if ctx.case_uid else None,

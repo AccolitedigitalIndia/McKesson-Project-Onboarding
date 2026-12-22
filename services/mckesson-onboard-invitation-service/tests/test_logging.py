@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import logging
 import uuid
 from collections.abc import Iterator
@@ -14,7 +13,7 @@ import pytest
 from app.main import create_app
 from fastapi.testclient import TestClient
 from mckesson_logging import clear_request_context
-from testing.helpers import SettingsFactory
+from testing.helpers import SettingsFactory, flatten_log_line, parse_log_lines
 
 EMAIL = "dr.patel@example.com"
 TENANT = "00000000-0000-0000-0000-000000000002"
@@ -62,7 +61,7 @@ def _clean_context() -> Iterator[None]:
 
 
 def _lines(buffer: io.StringIO) -> list[dict[str, Any]]:
-    return [json.loads(x) for x in buffer.getvalue().splitlines() if x.startswith("{")]
+    return parse_log_lines(buffer)
 
 
 def _invite(
@@ -168,3 +167,14 @@ def test_a_rejected_tenant_is_logged_as_a_warning(make_settings: SettingsFactory
     assert event["reason"] == "invalid_tenant"
     assert event["level"] == "warning"
     assert EMAIL not in raw
+
+
+def test_the_flattened_line_does_not_promote_a_misplaced_envelope_field() -> None:
+    line = flatten_log_line(
+        {
+            "event": "x",
+            "attributes": {"category": "request", "queue": "a", "http": {"method": "GET"}},
+        }
+    )
+    assert line["queue"] == "a" and line["method"] == "GET"
+    assert "category" not in line  # an envelope field is read from the top level only

@@ -723,7 +723,7 @@ set with an exponential backoff: `outbox_retry_base_seconds` (30), doubling each
 queue that does not exist), the row is `dead_letter` and an **`executor.call.failed`** event is put in the inbox
 (and signalled), so the controller sees it. Both numbers are in `config.config_parameter`, read when a row fails.
 
-Logged (ADR-0005): `action_sent`, `action_send_failed` (with the outcome), `outbox_scanned`; ids, counts and the
+Logged (ADR-0005): `action_sent`, `action_send_failed` (`outcome` is `retry` or `failure`; the row's result is `row_status`), `outbox_scanned`; ids, counts and the
 exception type only.
 
 **Not yet:** a real `send_notice` (it is a mock), `flag_change`, and a `failed` event that does more than

@@ -46,7 +46,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from mckesson_logging import get_logger
+from mckesson_logging import get_logger, log_context
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -657,10 +657,25 @@ async def _raise_event(
         # link and the source label (the executor's own)
         log.warning(
             "event_definition_unavailable",
+            category="domain_event",
+            outcome="success",  # the event is still written: a degraded success
             event_type=event_type,
             outbox_action_uid=str(item.uid),
         )
         definition = None
+    else:
+        if definition is None:
+            # the catalog answered and the type is not on the list (config.event_definition). The
+            # door (``accept_event``) answers 422 to callers; the executor's own event is still
+            # written (definition NULL, source "executor"): refusing it would leave the
+            # controller never told and the case waiting. Flagged, never lost.
+            log.warning(
+                "executor_event_not_listed",
+                category="domain_event",
+                outcome="success",  # the event is still written: a degraded success
+                event_type=event_type,
+                outbox_action_uid=str(item.uid),
+            )
     envelope = {
         "subject": {"onboarding_id": str(item.onboarding_case_uid)},
         "data": {"outbox_action_uid": str(item.uid), "action_type": item.action_type, **data},
@@ -729,6 +744,9 @@ async def execute_one(
                 count, delay = await _defer(sessions, item, error_type, note, count)
                 log.warning(
                     "action_send_deferred",
+                    category="job",
+                    outcome="retry",
+                    retry_count=item.retry_count,
                     outbox_action_uid=str(item.uid),
                     onboarding_case_uid=str(item.onboarding_case_uid),
                     action_type=item.action_type,
@@ -738,14 +756,6 @@ async def execute_one(
                     retry_in_seconds=delay,
                 )
                 return "failed"
-            if is_outage(exc):
-                log.error(
-                    "action_outage_gave_up",  # counted as an attempt from now on
-                    outbox_action_uid=str(item.uid),
-                    action_type=item.action_type,
-                    error_type=error_type,
-                    outage_age_seconds=round(outage_age),
-                )
             # a failure after the give-up time keeps the note (the time of the first outage), so
             # the next outage counts too; any other failure ends the run (plain error type)
             outcome = await _record_failure(
@@ -756,19 +766,42 @@ async def execute_one(
                 services,
                 vendor_failure=isinstance(exc, AdapterError | VendorFailure),
             )
-            (log.error if outcome == "dead_letter" else log.warning)(
+            dead = outcome == "dead_letter"
+            if is_outage(exc):
+                # gave up waiting out the outage: counted as an attempt from now on. ERROR only
+                # when that attempt was the last one (dead_letter), else the row is tried again
+                (log.error if dead else log.warning)(
+                    "action_outage_gave_up",
+                    category="job",
+                    outcome="failure" if dead else "retry",
+                    retry_count=item.retry_count,
+                    outbox_action_uid=str(item.uid),
+                    action_type=item.action_type,
+                    error_type=error_type,
+                    outage_age_seconds=round(outage_age),
+                )
+            # failed: it will be tried again (WARNING, processing carries on). dead_letter: no more
+            # tries, it cannot go further (ERROR).
+            (log.error if dead else log.warning)(
                 "action_send_failed",
+                category="job",
+                outcome="failure" if dead else "retry",
+                retry_count=item.retry_count,
                 outbox_action_uid=str(item.uid),
                 onboarding_case_uid=str(item.onboarding_case_uid),
                 action_type=item.action_type,
                 error_type=error_type,
                 attempts=item.retry_count + 1,
-                outcome=outcome,
+                row_status=outcome,
+                duration_ms=round((time.monotonic() - began) * 1000, 2),
                 exc_info=not permanent,
             )
             return outcome
     log.info(
         "action_sent",
+        category="job",
+        outcome="success",
+        retry_count=item.retry_count,
         outbox_action_uid=str(item.uid),
         onboarding_case_uid=str(item.onboarding_case_uid),
         action_type=item.action_type,
@@ -804,7 +837,10 @@ async def scan_outbox(
         if item is None:
             return result
         tried.append(item.uid)
-        outcome = await execute_one(sessions, item, factory, services, send_timeout_seconds)
+        with log_context(
+            onboarding_id=str(item.onboarding_case_uid), tenant_id=str(item.tenant_uid)
+        ):
+            outcome = await execute_one(sessions, item, factory, services, send_timeout_seconds)
         result.uids.append(item.uid)
         if outcome == "done":
             result.sent += 1

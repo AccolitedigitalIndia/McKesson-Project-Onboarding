@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import httpx
+from audit_core import assert_audited_routes_declared
 from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
 from mckesson_logging import (
@@ -354,4 +355,5 @@ def create_app(
         log.warning("console_api_enabled")  # development only: never where real customers are
     # Refuse to start with a route the interceptor cannot cover (undeclared, a mounted app...).
     assert_routes_declared(app, docs_ok=docs)
+    assert_audited_routes_declared(app)
     return app

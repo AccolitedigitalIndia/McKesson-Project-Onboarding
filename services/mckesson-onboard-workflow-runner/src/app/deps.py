@@ -168,8 +168,10 @@ def needs_any(*codes: str) -> Callable[..., Awaitable[Actor | None]]:
             )
             raise ApiError(503, "permission_lookup_failed", "Service unavailable") from exc
         if not granted.intersection(codes):
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason="missing_permission",
                 needs="any",
                 required=sorted(codes),
