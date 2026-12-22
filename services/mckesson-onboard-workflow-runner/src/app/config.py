@@ -12,11 +12,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from integration_core import AuditConfig, OAuthConfig, RetryPolicy, Timeouts, worst_case_seconds
+from mckesson_logging import get_logger
 
 from app.callers import KNOWN_CALLERS
 from app.event_source_oidc import EventSourceOidc
 from app.ingest.settings import runner_url
 from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
+
+log = get_logger(__name__)
 
 MIN_TOKEN_LENGTH = 24
 # Where the Workflow Test Console (the test page) may be switched on: where no real customer is.
@@ -168,6 +171,15 @@ class Settings:
     temporal_tls_cert_file: str = ""
     temporal_tls_key_file: str = ""
     temporal_api_key: str = field(default="", repr=False)
+    # Scheduled jobs (MPL-1172, packages/python/mckesson-onboard-jobs): a Temporal Schedule for each
+    # job, created when the worker starts. Off by default: a job writes to the database on a clock,
+    # so an environment opts in. The cron is in UTC; ``INACTIVE_USER_DAYS`` (the job's limit) is
+    # read from the environment by the job, not here.
+    scheduled_jobs_enabled: bool = False
+    inactive_users_cron: str = "0 2 * * *"
+    # Only an explicit ``SCHEDULED_JOBS_ENABLED=false`` deletes a Schedule that exists. With the
+    # flag unset (QA, stage, prod, a developer's runner) no Schedule is touched at all.
+    scheduled_jobs_remove_when_off: bool = False
     # How often the worker looks for department tasks that wait too long for an assignee, and for
     # assignees who left (seconds, more than 0; 0 here means off, which ``ASSIGNMENT_ALERTS=false``
     # sets). See ``app/task_types.py``.
@@ -519,6 +531,15 @@ def get_settings() -> Settings:
             "INVITATION_SERVICE_URL is required when the executor is on and WORKER_ADAPTERS is "
             "off, outside ENVIRONMENT=local: the invitation would otherwise be a mock"
         )
+    jobs_flag = os.environ.get("SCHEDULED_JOBS_ENABLED", "").strip().lower()
+    scheduled_jobs = jobs_flag == "true"
+    if jobs_flag not in ("", "true", "false"):
+        # "0", "no", "off" and typos are not "false": say so, or a Schedule would stay unexplained
+        log.warning("scheduled_jobs_flag_unrecognised", value=jobs_flag[:20], outcome="ignored")
+    jobs_cron = _text("INACTIVE_USERS_CRON", "0 2 * * *")
+    if scheduled_jobs and len(jobs_cron.split()) != 5:
+        # a cron the server would refuse is found at start, not as one log line at the first connect
+        raise RuntimeError("INACTIVE_USERS_CRON must be a cron of five fields, e.g. 0 2 * * *")
     auto_approve = _flag("INVITATION_AUTO_APPROVE")
     if auto_approve and adapters != "manual":
         raise RuntimeError(
@@ -588,4 +609,7 @@ def get_settings() -> Settings:
         temporal_tls_cert_file=os.environ.get("TEMPORAL_TLS_CERT_FILE", "").strip(),
         temporal_tls_key_file=os.environ.get("TEMPORAL_TLS_KEY_FILE", "").strip(),
         temporal_api_key=os.environ.get("TEMPORAL_API_KEY", "").strip(),
+        scheduled_jobs_enabled=scheduled_jobs,
+        scheduled_jobs_remove_when_off=jobs_flag == "false",
+        inactive_users_cron=jobs_cron,
     )

@@ -80,6 +80,8 @@ TABLES = [
     "user_session",
     "user_okta_status_event",
     "user_credential",
+    "job_run",
+    "inactive_user_report_item",
 ]
 
 

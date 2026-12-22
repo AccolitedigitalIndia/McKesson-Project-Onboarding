@@ -108,6 +108,7 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 | `mckesson-onboard-auth-core` | OIDC verification, routing, and the in-process `session_login` (memory backend, DPoP, cookies) |
 | `mckesson-onboard-workflow-engine` (`workflow_engine`) | The workflow controller as a pure library: a published snapshot and the state of one onboarding in, a `Decision` out. No database, HTTP or clock. Structure only so far. |
 | `mckesson-onboard-okta-client` | Okta Users API client with retry, redaction, exchange archive |
+| `mckesson-onboard-jobs` (`onboard_jobs`) | Scheduled jobs: `run_job` records every run in `onboard.job_run`; the first job lists users with no sign-in for N days (MPL-1172). Scheduled by a Temporal Schedule in the workflow runner |
 
 ## infra/ and scripts/
 

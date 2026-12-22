@@ -87,6 +87,14 @@ class UserStatus(StrEnum):
     DISABLED = "disabled"
 
 
+class JobStatus(StrEnum):
+    """Where one run of a scheduled job stands (``job_run.status``)."""
+
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
 class OktaStatusEventOutcome(StrEnum):
     """What one Okta lifecycle event did to the user (``user_okta_status_event.outcome``)."""
 

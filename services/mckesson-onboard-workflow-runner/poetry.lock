@@ -2363,6 +2363,30 @@ type = "directory"
 url = "../../packages/python/mckesson-onboard-db"
 
 [[package]]
+name = "mckesson-onboard-jobs"
+version = "0.1.0"
+description = "Scheduled jobs for the McKesson backends: a runner that records every run, and the jobs"
+optional = false
+python-versions = "^3.11"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+asyncpg = ">=0.30"
+fastapi = ">=0.115"
+mckesson-onboard-db = {path = "../mckesson-onboard-db", develop = true}
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+starlette = ">=0.40"
+structlog = ">=24.0"
+
+[package.source]
+type = "directory"
+url = "../../packages/python/mckesson-onboard-jobs"
+
+[[package]]
 name = "mckesson-onboard-kafka"
 version = "0.1.0"
 description = "Kafka for the McKesson backends: connection settings, a consuming source with commit, dead-letter and replay, an idempotent publisher"
@@ -4767,4 +4791,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "8e0fa4faf9e36f4312e4682161093ff8f854660f7ff8e79c00f5bfb14930ec5e"
+content-hash = "6b4b3a54a4459fa73e972cbe3c58a7cb1873043c223f1f74e06b26a7568cd7cf"

@@ -73,6 +73,7 @@ from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler
 from app.runtime.scheduled import republish_scheduled
 from app.task_types import run_assignment_alerts
+from app.temporal.job_activities import JobActivities
 from app.temporal.models import run_url
 from app.temporal.runner_activities import Activities
 from app.temporal.service import run_temporal
@@ -213,7 +214,10 @@ def create_app(
                     resolved,
                     stop,
                     sessions,
-                    activities.all(),
+                    [
+                        *activities.all(),
+                        *JobActivities(sessions, enabled=resolved.scheduled_jobs_enabled).all(),
+                    ],
                     on_client=lambda c: setattr(app.state, "temporal_client", c),
                     on_state=lambda up: setattr(app.state, "temporal_up", up),
                 ),
