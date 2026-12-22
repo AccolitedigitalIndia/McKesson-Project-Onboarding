@@ -40,10 +40,19 @@ test.describe("workflow runner: start an onboarding, assign it, the specialist g
     }
   });
 
-  test("admin starts an onboarding for a new customer name in the Workflow Test Console", async ({
+  test("[MPL1061-TC-01] admin starts an onboarding for a new customer name in the Workflow Test Console", async ({
     signIn,
     wfConsole,
   }) => {
+    test.info().annotations.push(
+      { type: "jira", description: "MPL-1061" },
+      {
+        type: "description",
+        description:
+          "TC-1061-001 (AC1), partly: the start event (E01) creates an onboarding case that the Workflows picker lists. " +
+          "That the customer and ONE primary user are linked to it is not checked here (see wf-runner-step1.spec.ts).",
+      },
+    );
     await signIn({ passwordUser: "admin" });
     await wfConsole.open();
 

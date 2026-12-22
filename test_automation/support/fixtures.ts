@@ -1,6 +1,7 @@
 import { ActivationPage } from "./pages/activation-page";
 import { RecoveryPage } from "./pages/recovery-page";
 import { LoginPage } from "./pages/login-page";
+import { SalesReviewPage } from "./pages/sales-review-page";
 import { StaffQueuePage } from "./pages/staff-queue-page";
 import { WfConsolePage } from "./pages/wf-console-page";
 import { signInAs, type SignInAs } from "./auth";
@@ -73,6 +74,7 @@ export const test = base.extend<{
   recovery: RecoveryPage;
   wfConsole: WfConsolePage;
   staffQueue: StaffQueuePage;
+  salesReview: SalesReviewPage;
   signIn: (who: SignInAs) => Promise<void>;
 }>({
   // The customer sign-in screens: `async ({ login }) => { await login.open(); ... }`.
@@ -99,6 +101,10 @@ export const test = base.extend<{
   // The staff app's case queues (/internal/dashboard/<role>).
   staffQueue: async ({ page }, use) => {
     await use(new StaffQueuePage(page));
+  },
+  // Sales' dashboard and "Review & release" (/internal/dashboard/bd-sales-ae, /internal/cases/<id>).
+  salesReview: async ({ page }, use) => {
+    await use(new SalesReviewPage(page));
   },
 
   // The header is added by interception, after the browser's CORS checks: a

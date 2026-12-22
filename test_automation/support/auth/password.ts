@@ -40,6 +40,11 @@ export function passwordUserEmail(role: PasswordUser): string {
   return email;
 }
 
+/** The shared password, except the Sales user's own when E2E_PW_STAFF_SALES_PASSWORD is set. */
+function passwordOf(role: PasswordUser): string {
+  return (role === "sales" && config.passwordLogin.salesPassword) || config.passwordLogin.password;
+}
+
 const SESSION_MAX_AGE_MS = 20 * 60_000;
 const sessionFile = (role: PasswordUser) =>
   `.auth/staff-${role}-${new URL(urls.staffWeb).hostname.replace(/[^a-z0-9.-]/gi, "_")}.json`;
@@ -99,7 +104,7 @@ async function signInOnPage(page: Page, role: PasswordUser): Promise<void> {
     const input = el as HTMLInputElement;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
-  }, config.passwordLogin.password);
+  }, passwordOf(role));
   await page.getByRole("button", { name: "Sign in" }).click();
   const error = page.locator("#ba-error");
   let landed = await landedSignedIn(page, 45_000);

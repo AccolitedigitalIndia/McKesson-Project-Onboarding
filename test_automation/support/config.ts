@@ -121,10 +121,14 @@ export const config = {
   passwordLogin: {
     enabled: flag("E2E_PASSWORD_LOGIN"),
     password: text("E2E_PW_STAFF_PASSWORD"),
+    /** Own password of the Sales user, when it is not the shared one above. */
+    salesPassword: text("E2E_PW_STAFF_SALES_PASSWORD"),
     staff: {
       specialist: text("E2E_PW_STAFF_SPECIALIST"),
       teamlead: text("E2E_PW_STAFF_TEAMLEAD"),
       admin: text("E2E_PW_STAFF_ADMIN"),
+      /** Sales (bd.sales_ae): releases the case after the lookups (MPL-1061 review task). */
+      sales: text("E2E_PW_STAFF_SALES"),
     },
   },
 
