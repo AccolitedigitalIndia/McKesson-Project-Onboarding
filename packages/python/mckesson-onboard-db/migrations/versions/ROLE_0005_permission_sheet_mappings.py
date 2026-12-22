@@ -9,11 +9,12 @@ and CCD_0002 gave some back; this adds the rest for the roles that exist:
   ``invitation.resend``.
 * ``onboarding.team_lead``: those four plus ``queue.view_team``, ``task.reassign``,
   ``envelope.void_approve``, ``validation.override``, ``case.view_cross_team``.
-* ``credit.specialist`` and ``gpo.specialist``: ``document.review``.
 * ``credit.team_lead``: ``validation.override`` and ``case.view_cross_team``.
-* ``bd.sales_ae``: ``queue.view_own``.
 
 Not here, on purpose:
+* ``document.review`` for ``credit.specialist`` and ``gpo.specialist``: the sheet says "not in dev
+  seed" and the product grid (``permission_matrix.GRID``) gives it to the onboarding roles only.
+* ``bd.sales_ae``: SALES_0001 already gives it ``queue.view_own``.
 * ``portal.admin``: PWLOGIN_0002 maps it in dev, QA and local only; production stays unmapped.
 * The Regulatory roles (SCS pilot only) do not exist in the database and are not created here.
 * The MDM and GPO team leads already hold what the sheet proposes (TASK_0001).
@@ -57,10 +58,7 @@ _MAPPING: dict[str, list[str]] = {
         "validation.override",
         "case.view_cross_team",
     ],
-    "credit.specialist": ["document.review"],
-    "gpo.specialist": ["document.review"],
     "credit.team_lead": ["validation.override", "case.view_cross_team"],
-    "bd.sales_ae": ["queue.view_own"],
 }
 
 _PAIRS = [(role, code) for role, codes in _MAPPING.items() for code in codes]
