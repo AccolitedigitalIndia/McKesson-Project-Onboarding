@@ -204,14 +204,17 @@ async def test_upgrading_in_dev_creates_nobody(engine: AsyncEngine) -> None:
     try:
         alembic("upgrade", "head", environment="dev", seed=True)
         async with engine.connect() as c:
-            # PWLOGIN_0004 (the role test users, mckesson_*@mck.com) runs after this revision and
-            # makes its own users: only PWLOGIN_0002's entries are counted here.
+            # PWLOGIN_0004 (the role test users, mckesson_*@mck.com) and ASSIGN_0001 (the PS and SES
+            # test users, ps_onb_* and ses_onb_*@mck.com) run after this revision and make their own
+            # users: only PWLOGIN_0002's entries are counted here.
             assert (
                 await scalar(
                     c,
                     "SELECT count(*) FROM onboard.user_credential c "
                     'JOIN onboard."user" u ON u.uid = c.user_uid '
-                    "WHERE u.email NOT LIKE 'mckesson\\_%@mck.com'",
+                    "WHERE u.email NOT LIKE 'mckesson\\_%@mck.com' "
+                    "AND u.email NOT LIKE 'ps\\_onb\\_%@mck.com' "
+                    "AND u.email NOT LIKE 'ses\\_onb\\_%@mck.com'",
                 )
                 == 0
             )
