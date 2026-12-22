@@ -91,7 +91,13 @@ class BearerAuthMiddleware:
             self._who(presented.strip().encode()) if scheme.lower() == "bearer" else (False, None)
         )
         if not ok:
-            log.warning("auth_refused", reason="client_token_invalid", path=scope["path"])
+            log.info(
+                "auth_refused",
+                category="security",
+                outcome="denied",
+                reason="client_token_invalid",
+                path=scope["path"],
+            )
             await _respond(send, 401, "unauthorized", "A valid bearer token is required.", www=True)
             return
         if bound is None:

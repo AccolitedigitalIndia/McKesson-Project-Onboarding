@@ -414,6 +414,24 @@ case "$mode" in
       fi
     done
 
+    # 4b. The runner's key at the case-service (and its URL): a wrong or missing key is a 401/403 there, which the runner
+    #     logs as service_call_misconfigured (never IdentityUnavailable). Same rule as above: only a line still being
+    #     logged a minute later counts.
+    if kubectl -n "$NAMESPACE" get deploy workflow-runner >/dev/null 2>&1; then
+      recent=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --tail=500 2>/dev/null || true)
+      if grep -q 'service_call_misconfigured' <<<"$recent"; then
+        sleep 60
+        recent=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --since=45s 2>/dev/null || true)
+        if grep -q 'service_call_misconfigured' <<<"$recent"; then
+          bad "workflow-runner still logs service_call_misconfigured: its key at the case-service or the user-service is missing or wrong (<env>-case-service-tokens, <env>-user-service-tokens), or CASE_SERVICE_URL points at nothing"
+        else
+          echo "ok: workflow-runner logged service_call_misconfigured at start-up only"
+        fi
+      else
+        echo "ok: workflow-runner logs no service_call_misconfigured"
+      fi
+    fi
+
     # 5. A workflow release that loaded nothing keeps the deploy green: say so (a warning, not a failure: it is a known state).
     if migrate_log=$(kubectl -n "$NAMESPACE" logs job/db-migrate --tail=2000 2>/dev/null); then
       if skipped=$(grep -o 'workflow_release_skipped[^"]*' <<<"$migrate_log" | head -n 3) && [ -n "$skipped" ]; then

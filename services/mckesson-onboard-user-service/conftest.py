@@ -15,6 +15,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from mckesson_db import normalize_url
+from mckesson_db.constants import SYSTEM_USER_UID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from structlog.testing import capture_logs
@@ -72,6 +73,8 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
         await conn.execute(text("DELETE FROM onboard.user_group"))
         await conn.execute(text("DELETE FROM onboard.auth_group WHERE group_name LIKE 't.%'"))
         await conn.execute(text("DELETE FROM onboard.auth_permission WHERE code LIKE 't.%'"))
+        # Profiles first: one a user made for another can name the system user as its author.
+        await conn.execute(text("DELETE FROM onboard.user_addon_info"))
         await conn.execute(text('DELETE FROM onboard."user"'))
     await engine.dispose()
 
@@ -82,6 +85,23 @@ async def client(database_url: str) -> AsyncIterator[httpx.AsyncClient]:
             transport=transport, base_url="http://test", auth=AsTheRouteCaller(app)
         ) as c:
             yield c
+
+
+@pytest_asyncio.fixture
+async def system_user(database_url: str, client: httpx.AsyncClient) -> None:
+    """Puts back the system user the service writes as (rows it makes for itself carry it in their
+    audit columns). `client` wipes all users, this one included, so a test that needs it asks."""
+    engine = create_async_engine(normalize_url(database_url))
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                'INSERT INTO onboard."user" (uid, user_type, email, display_name, status) '
+                "VALUES (:u, 'internal', 'workflow-engine@system.invalid', 'Workflow engine', "
+                "'disabled') ON CONFLICT DO NOTHING"
+            ),
+            {"u": SYSTEM_USER_UID},
+        )
+    await engine.dispose()
 
 
 @pytest_asyncio.fixture
@@ -107,6 +127,8 @@ async def new_tenant(database_url: str) -> AsyncIterator[Callable[..., Awaitable
     yield make
     async with engine.begin() as conn:
         await conn.execute(text("DELETE FROM onboard.user_tenant"))
+        # Profiles first: one a user made for another can name the system user as its author.
+        await conn.execute(text("DELETE FROM onboard.user_addon_info"))
         await conn.execute(text('DELETE FROM onboard."user"'))
         for uid in created:
             await conn.execute(text("DELETE FROM onboard.tenant WHERE uid = :u"), {"u": uid})
@@ -118,3 +140,43 @@ def logs() -> Iterator[list[dict[str, Any]]]:
     """The structured log entries emitted while a test runs (``structlog.testing``)."""
     with capture_logs() as captured:
         yield captured
+
+
+@pytest.fixture(autouse=True)
+def audit_records(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """The audit records the audited routes wrote (MPL-1184). A unit test (tests/) has no database,
+    so the writer is replaced by a list; an integration test (itests/) writes the real table."""
+    from audit_core import decorator
+
+    records: list[Any] = []
+    if "itests" not in request.node.nodeid.replace("\\", "/"):
+
+        async def record(factory: object, audit_record: Any) -> None:
+            records.append(audit_record)
+
+        monkeypatch.setattr(decorator, "write_record", record)
+        # the audited routes ask for the request's session (a dependency): there is no database,
+        # so every app built in a unit test gets a factory of stand-in sessions
+        from fastapi import FastAPI
+
+        real_init = FastAPI.__init__
+
+        def init_with_stand_in(self: FastAPI, *args: Any, **kwargs: Any) -> None:
+            real_init(self, *args, **kwargs)
+            self.state.session_factory = StandInSession
+
+        monkeypatch.setattr(FastAPI, "__init__", init_with_stand_in)
+    return records
+
+
+class StandInSession:
+    """What ``get_session`` opens in a unit test: nothing, there is no database."""
+
+    async def __aenter__(self) -> StandInSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None

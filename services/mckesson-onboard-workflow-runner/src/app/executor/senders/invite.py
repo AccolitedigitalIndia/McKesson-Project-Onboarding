@@ -48,7 +48,12 @@ from app.contact_names import person_names
 from app.errors import ApiError, is_outage
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.identity import current as current_identity
-from app.invitation_client import InvitationClient, InvitationServiceError, InviteResult
+from app.invitation_client import (
+    ALREADY_MEMBER,
+    InvitationClient,
+    InvitationServiceError,
+    InviteResult,
+)
 from app.repository.intake import IntakeRepository
 from app.repository.parameters import whole_number
 from app.repository.tasks import TaskRepository
@@ -62,9 +67,6 @@ INVITATION_SENT = "INVITATION_SENT"
 # invited by the invitation service when the first invitation goes out.
 PENDING_APPROVAL = "pending_approval"
 INVITED = "invited"
-# What the invitation service answers (409) to a first invitation for an address that is already a
-# member of the tenant and invited: here it means the earlier attempt's email went out.
-ALREADY_MEMBER = "already_member"
 # The event that says the invitation was sent: S21 waits for it. Raised by the invitation service
 # once it is connected (TODO(invitation)); until then by the task a person completes, or the mock.
 INVITATION_SENT_EVENT = "okta.invitation.sent"

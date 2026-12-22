@@ -45,10 +45,12 @@ class ApiError(Exception):
         self.message = message
 
 
-# The 503 codes of the two services the runner depends on (``identity.IdentityUnavailable``,
-# ``config_client.ConfigUnavailable``). A failure with one of them says nothing about the event or
-# the action: the dependency was down. It is retried, and is never counted as an attempt.
-OUTAGE_CODES = frozenset({"identity_unavailable", "config_unavailable"})
+# The 503 codes of the services the runner depends on (``identity.IdentityUnavailable``,
+# ``config_client.ConfigUnavailable``, and ``service_unavailable`` of the case-service and the
+# user-service, ``clients.errors.ServiceUnavailable``). A failure with one of them says nothing
+# about the event or the action: the dependency was down. It is retried, and is never counted as
+# an attempt.
+OUTAGE_CODES = frozenset({"identity_unavailable", "config_unavailable", "service_unavailable"})
 
 
 # The statuses of a service that is down, overloaded or slow (a request timeout, too many requests).

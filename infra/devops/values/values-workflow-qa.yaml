@@ -9,7 +9,7 @@
 # The console APIs are ON (allowed with ENVIRONMENT=qa): an Admin runs a workflow end to end from the Workflow Test Console in
 # the staff app. The adapters are "manual" and the rules are the built-in mocks, as in dev. The Kafka ingest is not deployed in QA.
 # Secrets needed in kv-mckesson-onboard-qa: qa-workflow-runner-tokens, qa-workflow-runner-user-service-token,
-# qa-workflow-runner-configurator-token (see values-configurator-qa.yaml and infra/devops/docs/workflow-runner-environments.md).
+# qa-workflow-runner-case-service-token, qa-workflow-runner-configurator-token (see values-configurator-qa.yaml and infra/devops/docs/workflow-runner-environments.md).
 
 global:
   environment: qa
@@ -52,6 +52,9 @@ services:
       WORKER_CONSOLE_API: "true"
       # The customer tenant and its contact are made through the user-service (the runner never writes onboard.*).
       # Same namespace, so the Service name resolves.
+      # The case-service (cases and their records): the runner refuses to start without it, so enable it in
+      # values-customer-okta-qa.yaml and create the secrets below first (infra/devops/docs/case-service-wiring.md).
+      CASE_SERVICE_URL: http://case-service:8006
       USER_SERVICE_URL: http://user-service:8003
       # The workflow definition and its catalogues (the `config` schema) are read through the configurator-service: the
       # runner touches the `runtime` schema only. Same namespace, so the Service name resolves.
@@ -77,6 +80,7 @@ services:
       # Its own key at the user-service (24+ characters): the same value as the "workflow-runner" entry of
       # qa-user-service-tokens (JSON). The runner refuses to start without it.
       - { objectName: qa-workflow-runner-user-service-token, envName: USER_SERVICE_TOKEN }
+      - { objectName: qa-workflow-runner-case-service-token, envName: CASE_SERVICE_TOKEN } # its key in qa-case-service-tokens
       # Its own key at the configurator-service (24+ characters): the same value as the "workflow-runner" entry of
       # qa-configurator-service-tokens (JSON). The runner refuses to start without it.
       - { objectName: qa-workflow-runner-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }

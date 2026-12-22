@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import logging
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -17,7 +16,7 @@ from authz_core.audit import _entries
 from fastapi.testclient import TestClient
 from mckesson_logging import clear_request_context
 from pydantic import ValidationError
-from testing.helpers import SettingsFactory
+from testing.helpers import SettingsFactory, parse_log_lines
 
 from tests.test_invitations import FakeUserService, okta_ok
 
@@ -62,7 +61,7 @@ def _logged(send: Callable[[], httpx.Response]) -> Logged:
         response = send()
     finally:
         root.removeHandler(handler)
-    lines = [json.loads(x) for x in buffer.getvalue().splitlines() if x.startswith("{")]
+    lines = parse_log_lines(buffer)
     return response, lines, buffer.getvalue()
 
 
@@ -106,6 +105,9 @@ def test_the_unconfigured_refusal_is_logged_as_an_error(make_settings: SettingsF
     denied = [x for x in lines if x["event"] == "access_denied"]
     assert [d["reason"] for d in denied] == ["api_key_unconfigured"]
     assert denied[0]["route"] == "/invitationService" and denied[0]["method"] == "POST"
+    # a misconfiguration, not a caller refused: error + failure
+    assert denied[0]["level"] == "error"
+    assert denied[0]["outcome"] == "failure" and denied[0]["category"] == "security"
 
 
 def test_wrong_key_401(make_settings: SettingsFactory) -> None:
@@ -156,6 +158,9 @@ def test_each_refusal_logs_one_access_denied_with_its_reason_and_never_the_key(
         )
     assert [x["reason"] for x in missing if x["event"] == "access_denied"] == ["missing_api_key"]
     assert [x["reason"] for x in wrong if x["event"] == "access_denied"] == ["invalid_api_key"]
+    for line in (*missing, *wrong):
+        if line["event"] == "access_denied":  # a known caller refused: info + denied
+            assert line["level"] == "info" and line["outcome"] == "denied"
     for raw in (raw1, raw2):
         assert KEY not in raw and sent not in raw
 

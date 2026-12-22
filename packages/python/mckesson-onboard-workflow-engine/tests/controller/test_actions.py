@@ -411,6 +411,59 @@ def test_an_identifier_source_must_name_a_type() -> None:
     assert any("identifier source names a type" in p for p in caught.value.problems)
 
 
+def test_a_missing_source_lists_the_fields_that_have_no_value_and_is_left_out_when_none() -> None:
+    params = {"context": {"Missing fields": {"missing": ["legal_name", "address", "email"]}}}
+    raw = snapshot_with(action("create_task", 1, params))
+    some = OnboardingState(values={"legal_name": "Patel"})
+    assert plan(raw, some)[0].payload["context"] == {"Missing fields": "address, email"}
+    nothing_missing = OnboardingState(
+        values={"legal_name": "P", "address": {"city": "A"}, "email": "a@b.test"}
+    )
+    (planned,) = plan(raw, nothing_missing)
+    assert planned.payload["context"] == {}
+    assert planned.missing == (), "nothing missing is not an input that is missing: it never holds"
+
+
+def test_a_missing_source_names_data_fields_that_exist() -> None:
+    bad = action("create_task", 1, {"context": {"Missing fields": {"missing": ["no_such"]}}})
+    with pytest.raises(SnapshotError) as caught:
+        parse_snapshot(snapshot_with(bad))
+    assert any("no data field 'no_such'" in p for p in caught.value.problems)
+
+
+def test_a_missing_source_is_a_list_of_field_keys() -> None:
+    for arg in ("legal_name", [], [1]):
+        bad = action("create_task", 1, {"context": {"Missing fields": {"missing": arg}}})
+        with pytest.raises(SnapshotError) as caught:
+            parse_snapshot(snapshot_with(bad))
+        assert any("missing source" in p for p in caught.value.problems), arg
+
+
+def test_an_optional_source_is_shown_when_it_has_a_value_and_never_holds_the_action() -> None:
+    params = {"context": {"Result": {"optional": "address"}, "Name": {"field": "legal_name"}}}
+    raw = snapshot_with(action("create_task", 1, params))
+    (with_value,) = plan(raw, OnboardingState(values={"legal_name": "P", "address": {"a": 1}}))
+    assert with_value.payload["context"] == {"Result": {"a": 1}, "Name": "P"}
+    (without,) = plan(raw, OnboardingState(values={"legal_name": "P"}))
+    assert without.payload["context"] == {"Name": "P"} and without.missing == ()
+
+
+def test_an_optional_source_names_a_data_field_that_exists() -> None:
+    bad = action("create_task", 1, {"context": {"Result": {"optional": "no_such"}}})
+    with pytest.raises(SnapshotError) as caught:
+        parse_snapshot(snapshot_with(bad))
+    assert any("no data field 'no_such'" in p for p in caught.value.problems)
+
+
+def test_optional_and_missing_sources_belong_to_what_a_task_shows_not_to_a_call() -> None:
+    """A call input silently dropped would fail only when the call runs: refused at parse."""
+    for src in ({"optional": "address"}, {"missing": ["address"]}):
+        bad = action("call_adapter", 1, {"inputs": {"address": src}})
+        with pytest.raises(SnapshotError) as caught:
+            parse_snapshot(snapshot_with(bad))
+        assert any("only for what a task or notice shows" in p for p in caught.value.problems), src
+
+
 def test_customer_type_in_decides_by_the_type_of_the_onboarding() -> None:
     notice = action(
         "send_notice",

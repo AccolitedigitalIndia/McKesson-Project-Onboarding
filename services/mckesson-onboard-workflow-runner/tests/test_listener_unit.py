@@ -17,6 +17,7 @@ from app.main import create_app
 from app.repository.intake import coerce
 from app.schemas import Contact, EventIn, Subject, TenantIn
 from app.tenant_code import tenant_code_for
+from testing.support import SERVICES
 
 
 @pytest.fixture(autouse=True)
@@ -147,6 +148,32 @@ def test_a_value_that_does_not_fit_its_type_is_not_accepted(data_type: str, valu
 
 
 # ---------------------------------------------------------------- settings
+SERVICE_ENV = {
+    "CASE_SERVICE_URL": "http://case-service:8006",
+    "CASE_SERVICE_TOKEN": "c" * 24,
+    "USER_SERVICE_URL": "http://user-service:8003",
+    "USER_SERVICE_TOKEN": "u" * 24,
+}
+
+
+@pytest.fixture(autouse=True)
+def _service_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner needs the two services it calls to start."""
+    for name, value in SERVICE_ENV.items():
+        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize("name", sorted(SERVICE_ENV))
+def test_the_runner_refuses_to_start_without_the_services_it_calls(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x@localhost/db")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKENS", TOKENS)
+    monkeypatch.delenv(name)
+    with pytest.raises(RuntimeError, match=name):
+        get_settings()
+
+
 @pytest.mark.parametrize("environment", [None, "", "prod", "production", "uat", "stage", "qa2"])
 def test_the_runner_is_refused_unless_the_environment_is_local_dev_or_qa(
     monkeypatch: pytest.MonkeyPatch, environment: str | None
@@ -267,7 +294,9 @@ def test_settings_need_a_database_and_a_token(monkeypatch: pytest.MonkeyPatch) -
 def client() -> Iterator[TestClient]:
     app = create_app(
         Settings(
-            database_url="postgresql://x@localhost:1/none", service_tokens={"event-source": TOKEN}
+            database_url="postgresql://x@localhost:1/none",
+            service_tokens={"event-source": TOKEN},
+            **SERVICES,
         )
     )
     with TestClient(app) as test_client:  # runs the lifespan: the engine is built, not connected
@@ -339,6 +368,7 @@ def test_an_event_over_the_limit_is_refused() -> None:
         database_url="postgresql://x@localhost:1/none",
         service_tokens={"event-source": TOKEN},
         max_payload_bytes=50,
+        **SERVICES,
     )
     with TestClient(create_app(settings)) as test_client:
         response = test_client.post(
@@ -355,6 +385,7 @@ def test_the_input_format_is_published_in_the_openapi_document() -> None:
         database_url="postgresql://x@localhost:1/none",
         service_tokens={"event-source": TOKEN},
         enable_docs=True,
+        **SERVICES,
     )
     client = TestClient(create_app(settings))
     schemas = client.get("/openapi.json").json()["components"]["schemas"]

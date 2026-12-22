@@ -32,6 +32,11 @@ WORKDIR /srv/packages/python/mckesson-onboard-authz-core
 COPY packages/python/mckesson-onboard-authz-core/pyproject.toml packages/python/mckesson-onboard-authz-core/README.md ./
 COPY packages/python/mckesson-onboard-authz-core/src ./src
 
+# audit-core (the @audited decorator, MPL-1184).
+WORKDIR /srv/packages/python/mckesson-onboard-audit-core
+COPY packages/python/mckesson-onboard-audit-core/pyproject.toml packages/python/mckesson-onboard-audit-core/README.md ./
+COPY packages/python/mckesson-onboard-audit-core/src ./src
+
 WORKDIR /srv/packages/python/mckesson-onboard-kafka
 COPY packages/python/mckesson-onboard-kafka/pyproject.toml packages/python/mckesson-onboard-kafka/README.md ./
 COPY packages/python/mckesson-onboard-kafka/src ./src
@@ -50,7 +55,7 @@ RUN poetry install --only main --no-root --no-ansi
 # check below can import it the same way the runtime does.
 COPY packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 # Fail the build, not the container start, if an editable install of a shared package drifts.
-RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, integration_core, integration_storage, mckesson_kafka, mckesson_logging"
+RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, audit_core, integration_core, integration_storage, mckesson_kafka, mckesson_logging"
 
 
 FROM python:3.11-slim AS runtime
@@ -70,6 +75,7 @@ COPY --from=builder --chown=onboard:onboard /srv/services/mckesson-onboard-workf
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-db/src /srv/packages/python/mckesson-onboard-db/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-workflow-engine/src /srv/packages/python/mckesson-onboard-workflow-engine/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-authz-core/src /srv/packages/python/mckesson-onboard-authz-core/src
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-audit-core/src /srv/packages/python/mckesson-onboard-audit-core/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-kafka/src /srv/packages/python/mckesson-onboard-kafka/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-3party-integration-core/src /srv/packages/python/mckesson-onboard-3party-integration-core/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/blob-storage/mckesson-onboard-3party-integration-storage/src /srv/packages/python/blob-storage/mckesson-onboard-3party-integration-storage/src

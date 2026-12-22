@@ -232,6 +232,8 @@ class EventAccepted(BaseModel):
     started: bool
     # The tenant of the onboarding (None while the event is not tied to one).
     tenant_uid: uuid.UUID | None = None
+    # Why an ignored event was ignored (``existing_customer``); None otherwise.
+    reason: str | None = None
 
 
 class TimerEventIn(BaseModel):

@@ -3,8 +3,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from structlog.testing import capture_logs
 
-from app.errors import ApiError, map_integrity_error, register_error_handlers
+from app.errors import (
+    ACTOR_FOREIGN_KEYS,
+    ApiError,
+    actor_not_found_error,
+    map_integrity_error,
+    register_error_handlers,
+)
 
 
 class _Orig(Exception):
@@ -35,6 +42,40 @@ def _err(constraint: str | None) -> IntegrityError:
 def test_map_integrity_error_known_constraints(constraint: str, status: int, code: str) -> None:
     mapped = map_integrity_error(_err(constraint))
     assert (mapped.status_code, mapped.code) == (status, code)
+
+
+@pytest.mark.parametrize("constraint", sorted(ACTOR_FOREIGN_KEYS))
+def test_an_audit_column_foreign_key_is_actor_not_found(constraint: str) -> None:
+    with capture_logs() as logs:
+        mapped = actor_not_found_error(_err(constraint))
+    assert mapped is not None
+    assert (mapped.status_code, mapped.code) == (422, "actor_not_found")
+    assert [(e["event"], e["log_level"], e["constraint"]) for e in logs] == [
+        ("actor_not_found", "warning", constraint)
+    ]
+
+
+@pytest.mark.parametrize("constraint", ["tenant_code_uk", "tenant_id_value_uk", "other", None])
+def test_any_other_violation_is_not_an_actor_error(constraint: str | None) -> None:
+    assert actor_not_found_error(_err(constraint)) is None
+
+
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        "tenant_created_by_fk",
+        "tenant_updated_by_fk",
+        "tenant_id_created_by_fk",
+        "tenant_id_updated_by_fk",
+        "user_addon_info_created_by_fk",
+        "user_addon_info_updated_by_fk",
+    ],
+)
+def test_map_integrity_error_maps_the_tenant_audit_keys_to_actor_not_found(
+    constraint: str,
+) -> None:
+    mapped = map_integrity_error(_err(constraint))
+    assert (mapped.status_code, mapped.code) == (422, "actor_not_found")
 
 
 def test_map_integrity_error_unknown_is_500_generic() -> None:
@@ -72,7 +113,7 @@ def test_api_error_handler_body() -> None:
     assert response.json() == {"code": "not_found", "message": "User not found"}
 
 
-def test_an_unhandled_error_keeps_the_services_500_body_and_carries_a_request_id() -> None:
+def test_an_unhandled_error_is_the_shared_envelope_with_a_reference_and_is_logged() -> None:
     from authz_core import public
 
     from app.config import Settings
@@ -90,13 +131,15 @@ def test_an_unhandled_error_keeps_the_services_500_body_and_carries_a_request_id
     async def boom() -> None:
         raise RuntimeError("secret detail")
 
-    response = TestClient(app, raise_server_exceptions=False).get("/boom")
+    with capture_logs() as logs:
+        response = TestClient(app, raise_server_exceptions=False).get("/boom")
     assert response.status_code == 500
-    assert response.json() == {
-        "code": "internal_error",
-        "message": "The request could not be completed",
-    }
-    assert response.headers["x-request-id"]
+    error = response.json()["error"]
+    assert error["code"] == "internal_error"
+    assert error["reference"] == response.headers["x-request-id"]
+    assert "secret detail" not in response.text
+    # the shared correlation middleware logs it; this service adds no catch-all of its own
+    assert [e["event"] for e in logs].count("unhandled_exception") == 1
 
 
 class _Aborted(Exception):
@@ -112,7 +155,10 @@ class _Aborted(Exception):
 def test_a_collision_the_database_aborted_is_a_409_retry_and_any_other_database_error_a_500(
     sqlstate: str, status: int, body_code: str
 ) -> None:
+    from mckesson_logging import CorrelationMiddleware
+
     app = FastAPI()
+    app.add_middleware(CorrelationMiddleware)
     register_error_handlers(app)
 
     @app.get("/boom")
@@ -122,5 +168,6 @@ def test_a_collision_the_database_aborted_is_a_409_retry_and_any_other_database_
     response = TestClient(app, raise_server_exceptions=False).get("/boom")
 
     assert response.status_code == status
-    assert response.json()["code"] == body_code
+    body = response.json()
+    assert (body["code"] if "code" in body else body["error"]["code"]) == body_code
     assert "p@x.com" not in response.text and "UPDATE" not in response.text
