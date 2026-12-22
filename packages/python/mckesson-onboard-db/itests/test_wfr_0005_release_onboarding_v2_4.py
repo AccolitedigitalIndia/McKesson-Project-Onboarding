@@ -27,7 +27,7 @@ from itests.test_wfr_0001_release_onboarding_v2_1 import (
 )
 
 
-async def test_the_head_publishes_version_4_and_retires_version_3(
+async def test_the_release_publishes_version_4_and_retires_version_3(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     try:
@@ -36,7 +36,7 @@ async def test_the_head_publishes_version_4_and_retires_version_3(
         alembic("downgrade", "PWLOGIN_0002")
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
         alembic("upgrade", RELEASE_1)
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         assert [(r[0], r[1]) for r in await _versions(engine)] == [
             (2, "retired"),
             (3, "retired"),
@@ -124,7 +124,7 @@ async def test_without_an_administrator_the_release_is_recorded_but_loads_nothin
         await _rebuild()
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
         alembic("downgrade", "PWLOGIN_0002")
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         assert await _versions(engine) == []
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
@@ -161,7 +161,7 @@ async def test_without_the_flag_the_revision_is_recorded_and_loads_nothing(
         await _make_admin(engine)
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         alembic("downgrade", _PREVIOUS)
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         assert await _versions(engine) == []
         async with engine.connect() as c:
             assert await scalar(c, "SELECT version_num FROM alembic_version") == "WFR_0005"
@@ -181,13 +181,13 @@ async def test_a_second_upgrade_after_a_downgrade_changes_nothing(
 ) -> None:
     try:
         await _chain_to_version_3(engine, monkeypatch)
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         first = await _versions(engine)
         assert [(r[0], r[1]) for r in first] == [(2, "retired"), (3, "retired"), (4, "published")]
         alembic(
             "downgrade", _PREVIOUS
         )  # does nothing to the data: a published version cannot be withdrawn
-        alembic("upgrade", "head")  # already_published: skipped
+        alembic("upgrade", "WFR_0005")  # already_published: skipped
         assert await _versions(engine) == first
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
@@ -203,11 +203,11 @@ async def test_the_retry_job_loads_version_4_once_an_administrator_exists(
         await _rebuild()
         alembic("downgrade", "PWLOGIN_0002")
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")  # no administrator: every release is recorded, none is loaded
+        alembic("upgrade", "WFR_0005")  # no administrator: every release is recorded, none is loaded
         assert await _versions(engine) == []
         await _make_admin(engine)
         alembic("stamp", _PREVIOUS)
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         assert [(r[0], r[1]) for r in await _versions(engine)] == [(4, "published")]
         async with engine.connect() as c:
             assert await scalar(c, CURRENT) == 4
@@ -232,7 +232,7 @@ async def test_a_case_pinned_to_version_3_keeps_it_when_version_3_is_retired(
                 {"s": _SYSTEM},
             )
             await c.execute(text("SET session_replication_role = origin"))
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         async with engine.connect() as c:
             row = (
                 await c.execute(
@@ -267,7 +267,7 @@ async def test_a_draft_made_by_a_person_with_the_same_number_is_never_loaded_int
                 {"a": ADMIN},
             )
         alembic(
-            "upgrade", "head"
+            "upgrade", "WFR_0005"
         )  # no error: the revision records itself (it logs reason=draft_not_ours)
         rows = await _versions(engine)
         assert [(r[0], r[1]) for r in rows] == [(2, "retired"), (3, "published"), (4, "draft")]
@@ -324,7 +324,7 @@ async def test_a_draft_the_system_made_earlier_is_loaded_and_published(
     try:
         await _chain_to_version_3(engine, monkeypatch)
         await _insert_version_4_draft(engine, _SYSTEM)
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         assert [(r[0], r[1]) for r in await _versions(engine)] == [
             (2, "retired"),
             (3, "retired"),
@@ -344,12 +344,12 @@ async def test_once_the_persons_draft_is_removed_the_retry_loads_version_4(
     try:
         await _chain_to_version_3(engine, monkeypatch)
         await _insert_version_4_draft(engine, ADMIN)
-        alembic("upgrade", "head")  # skipped: draft_not_ours
+        alembic("upgrade", "WFR_0005")  # skipped: draft_not_ours
         assert await _steps_of_version_4(engine) == 0
         async with engine.begin() as c:
             await c.execute(text("DELETE FROM config.workflow_version WHERE version_no = 4"))
         alembic("stamp", _PREVIOUS)
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         assert [(r[0], r[1]) for r in await _versions(engine)] == [
             (2, "retired"),
             (3, "retired"),
@@ -373,7 +373,7 @@ async def test_a_persons_draft_is_protected_before_the_approver_is_looked_up(
             await c.execute(
                 text("UPDATE onboard.\"user\" SET status = 'disabled' WHERE uid = :u"), {"u": ADMIN}
             )
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         assert [(r[0], r[1]) for r in await _versions(engine)] == [
             (2, "retired"),
             (3, "published"),
@@ -447,7 +447,7 @@ async def test_every_row_version_4_defines_is_in_a_database_that_had_the_earlier
     has (events of the steps version 4 dropped) stay: a release never deletes reference data."""
     try:
         await _chain_to_version_3(engine, monkeypatch)
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         upgraded = await _reference_rows(engine)
 
         await _rebuild()
@@ -456,7 +456,7 @@ async def test_every_row_version_4_defines_is_in_a_database_that_had_the_earlier
         alembic("downgrade", "PWLOGIN_0002")
         alembic("upgrade", _PREVIOUS)
         monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-        alembic("upgrade", "head")
+        alembic("upgrade", "WFR_0005")
         fresh = await _reference_rows(engine)
 
         for table, rows in fresh.items():

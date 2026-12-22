@@ -2296,6 +2296,30 @@ type = "directory"
 url = "../../packages/python/blob-storage/mckesson-onboard-3party-integration-storage"
 
 [[package]]
+name = "mckesson-onboard-audit-core"
+version = "0.1.0"
+description = "The audit store for the McKesson backends: the @audited route decorator, the append-only writer, the case export"
+optional = false
+python-versions = "^3.11"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+asyncpg = ">=0.30"
+fastapi = ">=0.115"
+mckesson-onboard-db = {path = "../mckesson-onboard-db", develop = true}
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+starlette = ">=0.40"
+structlog = ">=24.0"
+
+[package.source]
+type = "directory"
+url = "../../packages/python/mckesson-onboard-audit-core"
+
+[[package]]
 name = "mckesson-onboard-authz-core"
 version = "0.1.0"
 description = "Route authorization for the McKesson backends: declarations, one interceptor, start-up audit"
@@ -2337,6 +2361,30 @@ sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
 [package.source]
 type = "directory"
 url = "../../packages/python/mckesson-onboard-db"
+
+[[package]]
+name = "mckesson-onboard-jobs"
+version = "0.1.0"
+description = "Scheduled jobs for the McKesson backends: a runner that records every run, and the jobs"
+optional = false
+python-versions = "^3.11"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+asyncpg = ">=0.30"
+fastapi = ">=0.115"
+mckesson-onboard-db = {path = "../mckesson-onboard-db", develop = true}
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+starlette = ">=0.40"
+structlog = ">=24.0"
+
+[package.source]
+type = "directory"
+url = "../../packages/python/mckesson-onboard-jobs"
 
 [[package]]
 name = "mckesson-onboard-kafka"
@@ -4743,4 +4791,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "f896d4ebc599b2b6db6082b4dddd520076b261b7324836858d811d49a81c7e4c"
+content-hash = "6b4b3a54a4459fa73e972cbe3c58a7cb1873043c223f1f74e06b26a7568cd7cf"

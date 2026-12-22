@@ -56,6 +56,7 @@ variable "subnets" {
   type = map(object({
     address_prefixes = list(string)
     delegation = optional(object({
+      name    = optional(string, "delegation") # the delegation's own name (an existing subnet keeps its name)
       service = string
       actions = list(string)
     }))

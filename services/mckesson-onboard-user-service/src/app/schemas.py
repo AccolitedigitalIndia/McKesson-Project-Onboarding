@@ -357,3 +357,59 @@ class OktaStatusEventResult(BaseModel):
     # When this event's factor reset was done; None until bff-customer records it.
     factors_reset_at: AwareDatetime | None = None
     user: UserOut
+
+
+class CustomerTenantCreate(BaseModel):
+    """A customer tenant, found or made by its Salesforce Account (one tenant per customer)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_code: TenantCode
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    salesforce_account_id: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    ]
+
+
+class CustomerTenantOut(BaseModel):
+    tenant_uid: uuid.UUID
+    created: bool
+
+
+class PrimaryContact(BaseModel):
+    """The person who leads the customer's onboarding. `current_user_uid` is the user an earlier
+    call made for this onboarding: it lets a changed email correct that user instead of adding a
+    second person."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: Email
+    first_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = (
+        None
+    )
+    last_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = (
+        None
+    )
+    current_user_uid: uuid.UUID | None = None
+
+
+class PrimaryContactOut(BaseModel):
+    user_uid: uuid.UUID
+    outcome: Literal["created", "member_added", "corrected", "unchanged"]
+    is_primary: bool
+
+
+class PrimaryUsersOut(BaseModel):
+    user_uids: list[uuid.UUID]
+    member_count: int
+
+
+class StaffInTenantOut(BaseModel):
+    """Whether a user is an active staff member of a tenant, and the roles they hold (the runner's
+    check before a case is given to them). Ids and role names only."""
+
+    user_uid: uuid.UUID
+    tenant_uid: uuid.UUID
+    active_internal: bool
+    member: bool
+    roles: list[str]

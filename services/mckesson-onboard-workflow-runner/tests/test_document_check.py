@@ -9,6 +9,7 @@ import pytest
 from app.adapters.base import AdapterContext
 from app.adapters.documents import CHECK_EVENT, DocumentCheck, SimulatedDocumentClient
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 
 
 def _ctx() -> AdapterContext:
@@ -38,7 +39,7 @@ async def test_the_simulation_passes_a_normal_file_and_fails_a_bad_one(
 
 
 def test_the_factory_builds_it_from_the_inputs_the_controller_plans() -> None:
-    made = default_adapters("simulated").create(
+    made = default_adapters("simulated", ServiceClients.unconnected()).create(
         "document_ai.validate_document",
         {"document_type": "w_9", "version": 2, "file_name": "w9.pdf"},
     )

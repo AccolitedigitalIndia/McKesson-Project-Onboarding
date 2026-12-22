@@ -12,12 +12,22 @@ from dataclasses import dataclass, field
 EVALUATE_ACTIVITY = "evaluate_and_apply"
 EXECUTE_ACTIVITY = "execute_action"
 DELIVER_ACTIVITY = "deliver_scheduled_event"
+RUN_JOB_ACTIVITY = "run_scheduled_job"
 WAKE_SIGNAL = "wake"
+
+# A scheduled job: the activity gives the job JOB_BUDGET_SECONDS and cancels it after that (which
+# records the run as failed), and the workflow's own limit on the activity is JOB_TIMEOUT_SECONDS.
+# The budget must be the smaller: a Python activity without a heartbeat is NOT stopped when the
+# workflow's limit passes, so only the budget keeps a run from going on after the next tick starts.
+# The job runner's STALE_AFTER (1 hour) is longer, and the job's statement timeout (6 minutes per
+# statement, two statements: 12 minutes) fits inside the budget.
+JOB_TIMEOUT_SECONDS = 15 * 60
+JOB_BUDGET_SECONDS = 14 * 60
 
 # How long the workflow gives one send (the activity's start-to-close timeout). A row's claim lasts
 # twice the send timeout and a retry may start the moment a claim expires, so the claim must end
 # well before the activity does: CLAIM_MARGIN_SECONDS of room, send timeout at most half the rest.
-EXECUTE_TIMEOUT_SECONDS = 150
+EXECUTE_TIMEOUT_SECONDS = 330
 CLAIM_MARGIN_SECONDS = 30
 MAX_SEND_TIMEOUT_SECONDS = (EXECUTE_TIMEOUT_SECONDS - CLAIM_MARGIN_SECONDS) // 2
 

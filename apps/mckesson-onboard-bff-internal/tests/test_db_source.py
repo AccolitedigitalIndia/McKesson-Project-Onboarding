@@ -3,18 +3,23 @@ itests/test_db_case_source.py)."""
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from datetime import UTC, date, datetime
 
 import pytest
+from app.cases.acting import set_acting
 from app.cases.db_source import (
     ASSIGNABLE_GROUP,
+    RELEASE_EVENT,
     SALES_REP_GROUP,
     DbCaseSource,
+    _sales_review,
     _status,
     aggregate_staff,
     to_case_record,
 )
+from app.cases.records import TaskAnswerDef, TaskRecord
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SES_TENANT_UID
 from shared_api import CaseStatus, StaffRole
@@ -160,3 +165,100 @@ async def test_a_malformed_owner_or_actor_is_logged_and_refused(
         await DbCaseSource().assign_owner(case_id, owner, actor_id=actor)
     assert refused.value.reason == reason
     assert [e["reason"] for e in logs if e["event"] == "case_assign_refused"] == [reason]
+
+
+# ── the Sales review (Start Onboarding) ────────────────────────────────────────────────────────
+
+
+def test_a_live_case_with_an_open_sales_review_is_ready_for_review() -> None:
+    record = to_case_record(_case_row(awaiting_sales_review=True), TODAY)
+    assert record.status is CaseStatus.ready_for_review
+    assert record.awaiting_sales_review is True
+
+
+def test_a_case_with_no_open_sales_review_stays_in_progress() -> None:
+    record = to_case_record(_case_row(awaiting_sales_review=False), TODAY)
+    assert record.status is CaseStatus.in_progress
+    assert record.awaiting_sales_review is False
+
+
+@pytest.mark.parametrize("raw", ["on_hold", "postponed", "complete", "cancelled"])
+def test_only_an_active_case_can_wait_for_the_sales_review(raw: str) -> None:
+    record = to_case_record(_case_row(status=raw, awaiting_sales_review=True), TODAY)
+    assert record.status is not CaseStatus.ready_for_review
+    assert record.awaiting_sales_review is False
+
+
+def test_the_release_answer_is_found_on_the_sales_task_only() -> None:
+    now = datetime(2026, 12, 21, tzinfo=UTC)
+    release = TaskAnswerDef("release", "Release", event=RELEASE_EVENT)
+    sales = TaskRecord("t1", "c", "Review", SALES_REP_GROUP, "internal", "open", now, "S01", "S01")
+    sales = dataclasses.replace(sales, answers=(release,))
+    other = dataclasses.replace(sales, id="t2", role="onboarding.team_lead")
+    assert _sales_review([other, sales]) == (sales, release)
+    assert _sales_review([other]) is None
+    assert _sales_review([dataclasses.replace(sales, answers=())]) is None
+
+
+@pytest.mark.asyncio
+async def test_a_release_without_an_acting_person_is_refused() -> None:
+    with pytest.raises(CaseActionRefusedError) as raised:
+        await DbCaseSource().release(str(uuid.uuid4()), actor_id=str(ALICE))
+    assert raised.value.reason == "refused"
+
+
+@pytest.mark.asyncio
+async def test_a_task_answer_for_another_person_than_the_acting_one_is_refused() -> None:
+    set_acting(BOB, frozenset())
+    with pytest.raises(CaseActionRefusedError) as raised:
+        await DbCaseSource().answer_task(
+            str(uuid.uuid4()), str(uuid.uuid4()), answer="release", actor_id=str(ALICE)
+        )
+    assert raised.value.reason == "refused"
+
+
+def _value(source, label, **kw):
+    base = {
+        "field_key": label.lower().replace(" ", "_"),
+        "label": label,
+        "data_type": "text",
+        "source": source,
+        "source_system": None,
+        "value_text": None,
+        "value_numeric": None,
+        "value_boolean": None,
+        "value_json": None,
+    }
+    return {**base, **kw}
+
+
+def test_release_review_shows_salesforce_values_and_lookup_answers():
+    from app.cases.db_source import build_release_review
+
+    review = build_release_review(
+        [
+            _value("sales", "Legal name", value_text="Acme Pharmacy"),
+            _value("sales", "Estimated drug spend", value_numeric=1500000),
+            _value("sales", "Existing customer", value_boolean=False),
+            _value(
+                "lookup",
+                "Npi result",
+                field_key="npi_result",
+                value_json={"found": True, "system": "npi"},
+            ),
+            _value(
+                "lookup",
+                "Hibcc result",
+                field_key="hibcc_result",
+                value_json={"found": False, "system": "hibcc"},
+            ),
+        ]
+    )
+    shown = {f.label: (f.opportunity, f.external) for f in review.fields}
+    assert shown["Legal name"] == ("Acme Pharmacy", "Acme Pharmacy")
+    assert shown["Estimated drug spend"][0] == "1,500,000"
+    assert shown["Existing customer"][0] == "No"
+    assert shown["NPI registry"] == ("Submitted", "Submitted")
+    assert shown["HIBCC"][1] == "Not found"
+    assert [i.field for i in review.issues] == ["HIBCC"]
+    assert all(i.settled is None for i in review.issues)

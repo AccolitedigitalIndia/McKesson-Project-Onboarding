@@ -27,6 +27,7 @@ from app.adapters.live import LiveAdapters
 from app.adapters.npi.connector import NpiConnector, build_npi_connector
 from app.adapters.npi.operation import NpiRegistryLookup
 from app.adapters.npi.parsers import PARSERS, parse_v2_1
+from app.clients import ServiceClients
 from app.config import NpiSettings
 
 CTX = AdapterContext(uuid.uuid4(), "OPP_1", uuid.uuid4(), idempotent=True)
@@ -259,7 +260,9 @@ async def test_an_outage_is_retryable_after_the_short_retries() -> None:
 
 # ------------------------------------------------------------------------------ the operation
 def adapters_with(registry: Registry, mode: str = "simulated"):  # type: ignore[no-untyped-def]
-    return default_adapters(mode, LiveAdapters(npi=connector_for(registry)))
+    return default_adapters(
+        mode, ServiceClients.unconnected(), LiveAdapters(npi=connector_for(registry))
+    )
 
 
 async def test_a_found_number_is_recorded_and_the_npi_is_confirmed() -> None:
@@ -313,8 +316,8 @@ def test_live_replaces_the_simulated_lookup_in_every_mode(mode: str) -> None:
 def test_the_other_lookups_still_follow_the_mode() -> None:
     factory = adapters_with(Registry(json_answer(PERSON)))
     assert factory.is_mock("hibcc.lookup") is True and not factory.is_live("hibcc.lookup")
-    assert "npi.lookup" not in default_adapters("off").operations
-    assert default_adapters("simulated").is_mock("npi.lookup") is True
+    assert "npi.lookup" not in default_adapters("off", ServiceClients.unconnected()).operations
+    assert default_adapters("simulated", ServiceClients.unconnected()).is_mock("npi.lookup") is True
 
 
 def test_a_live_operation_is_never_answered_by_a_person() -> None:
@@ -335,7 +338,7 @@ def test_the_failure_answer_of_a_lookup_names_its_event_and_field() -> None:
 
 
 def test_an_operation_whose_failure_the_workflow_does_not_model_has_no_failure_answer() -> None:
-    factory = default_adapters("simulated")
+    factory = default_adapters("simulated", ServiceClients.unconnected())
     assert factory.failure_answer("hibcc.request_hin") is None  # no answer event of its own
     assert factory.failure_answer("onboard.create_user") is None
     assert factory.failure_answer("no.such_operation") is None

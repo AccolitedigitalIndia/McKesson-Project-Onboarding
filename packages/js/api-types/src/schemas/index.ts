@@ -199,6 +199,9 @@ export {
 
 export {
   AdminAccessErrorSchema,
+  AdminPermissionPageSchema,
+  AdminPermissionSchema,
+  AdminRolePermissionListSchema,
   AdminRoleAssignmentPageSchema,
   AdminRoleAssignmentSchema,
   AdminRolePageSchema,
@@ -206,6 +209,9 @@ export {
   AdminStaffPageSchema,
   AdminStaffUserSchema,
   type AdminAccessError,
+  type AdminPermission,
+  type AdminPermissionPage,
+  type AdminRolePermissionList,
   type AdminRole,
   type AdminRoleAssignment,
   type AdminRoleAssignmentPage,
@@ -244,6 +250,7 @@ export {
   type PasswordUserImportErrors,
   type PasswordUserImportResult,
 } from "./passwordLogin.js";
+export * from "./caseDetail.js";
 
 export {
   CfgActionSchema,

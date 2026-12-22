@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import os
-
+from mckesson_logging.client_ip import client_ip, trusted_proxy_count
 from slowapi import Limiter
 from starlette.requests import Request
 
@@ -38,26 +37,26 @@ from starlette.requests import Request
 # Counters reset when a revision is replaced, so a mid-attack redeploy
 # gives the attacker a fresh bucket. Acceptable for PoC.
 def _parse_trusted_proxy_count() -> int:
-    # Clamp to >= 1. TRUSTED_PROXY_COUNT=0 would make parts[-0] == parts[0]
-    # below — i.e. the leftmost, attacker-controlled XFF entry — silently
-    # bypassing the rate limit.
-    return max(1, int(os.getenv("TRUSTED_PROXY_COUNT", "1")))
+    # Clamped to >= 1 by the shared reader: TRUSTED_PROXY_COUNT=0 would make
+    # parts[-0] == parts[0] — the leftmost, attacker-controlled XFF entry —
+    # silently bypassing the rate limit.
+    return trusted_proxy_count()
 
 
 _proxy_count = _parse_trusted_proxy_count()
 
 
 def _client_ip(request: Request) -> str:
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        parts = [p.strip() for p in xff.split(",") if p.strip()]
-        # Take the Nth entry from the right, where N = TRUSTED_PROXY_COUNT.
-        # If the header is shorter than expected (misconfiguration or a
-        # direct-to-origin request bypassing the proxy chain), fall
-        # through to request.client.host rather than silently returning
-        # a spoofable leftmost entry.
-        if len(parts) >= _proxy_count:
-            return parts[-_proxy_count]
+    # One shared reader (mckesson_logging.client_ip) takes the Nth entry from the
+    # right over ALL X-Forwarded-For lines, where N = TRUSTED_PROXY_COUNT. If the
+    # header is shorter than expected (misconfiguration or a direct-to-origin
+    # request bypassing the proxy chain) or the entry is not an IP address, it
+    # falls through to the transport peer rather than returning a spoofable
+    # leftmost entry.
+    peer = (request.client.host, request.client.port) if request.client else None
+    found = client_ip(request.headers, peer, trusted_proxies=_proxy_count)
+    if found:
+        return found
     if request.client and request.client.host:
         return request.client.host
     return "127.0.0.1"

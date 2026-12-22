@@ -61,6 +61,7 @@ async def load_staff_access(
         .where(
             UserGroup.user_uid == user_uid,
             UserGroup.tenant_uid.in_(tenants),
+            UserGroup.is_active,
             AuthGroup.is_active,
         )
         .distinct()
@@ -74,6 +75,8 @@ async def load_staff_access(
         .where(
             UserGroup.user_uid == user_uid,
             UserGroup.tenant_uid.in_(tenants),
+            UserGroup.is_active,
+            AuthGroupPermission.is_active,
             AuthGroup.is_active,
             AuthPermission.is_active,
         )
@@ -137,6 +140,7 @@ async def _matrix_codes(session: AsyncSession, group_names: set[str]) -> frozens
         .join(AuthGroupPermission, AuthGroupPermission.permission_uid == AuthPermission.uid)
         .join(AuthGroup, AuthGroup.uid == AuthGroupPermission.group_uid)
         .where(
+            AuthGroupPermission.is_active,
             AuthGroup.is_active,
             AuthPermission.is_active,
             AuthGroup.group_name.in_(sorted(group_names)),

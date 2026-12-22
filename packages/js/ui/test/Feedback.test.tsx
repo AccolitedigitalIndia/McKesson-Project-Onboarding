@@ -16,7 +16,7 @@ describe("Alert", () => {
   it.each<[AlertType, "alert" | "status", string]>([
     ["info", "status", "Info"],
     ["warning", "alert", "Warning"],
-    ["success", "status", "Verified"],
+    ["success", "status", "CheckCircle"],
   ])("%s uses role=%s and the %s icon", (type, role, icon) => {
     render(<Alert type={type}>Text</Alert>);
     const alert = screen.getByRole(role);
@@ -25,5 +25,19 @@ describe("Alert", () => {
     expect(svg?.dataset.icon).toBe(icon);
     expect(svg?.getAttribute("aria-hidden")).toBe("true");
     expect(svg?.getAttribute("width")).toBe("16");
+  });
+});
+
+describe("Alert with actions", () => {
+  it("uses the large 16/24 size, a 20px icon and a row of actions", () => {
+    render(
+      <Alert type="info" title="Advisory" actions={<button type="button">Nudge</button>}>
+        Customer has not logged in for 6 days.
+      </Alert>,
+    );
+    const alert = screen.getByRole("status");
+    expect(alert.className).toContain("type-body-l");
+    expect(alert.querySelector("svg")?.getAttribute("width")).toBe("20");
+    expect(screen.getByRole("button", { name: "Nudge" })).toBeTruthy();
   });
 });

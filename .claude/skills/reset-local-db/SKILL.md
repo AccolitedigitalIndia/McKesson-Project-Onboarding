@@ -39,7 +39,7 @@ the password sign-in table and users (`PWLOGIN_0001` to `0004`: `sree_admin@mck.
 `portal.admin` mapped to its permissions) and the console role `system.wf_runner` (`WFRUNNER_0001`). Sign in at `/login/ba`.
 
 The last step gives each role that holds no permission its permissions from the *proposed* matrix (`mckesson_db.permission_matrix`, pending sign-off): without it the
-onboarding team lead and specialist (and any role with no mapping) get no session and see "Your role is being set up". Roles that already hold a mapping are
+onboarding team lead and specialist (and any role with no mapping) get no session (the sign-in is refused with a reference). Roles that already hold a mapping are
 left alone. `reset_local_db.py --matrix-only` applies just this step to the existing database.
 
 Still skipped locally: the workflow release revisions (`APPLY_WORKFLOW_RELEASES` is not true: the workflow comes from the seed instead) and the case-view

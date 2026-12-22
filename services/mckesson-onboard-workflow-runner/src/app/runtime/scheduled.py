@@ -21,13 +21,16 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from datetime import datetime
 
-from mckesson_logging import get_logger
+from mckesson_logging import get_logger, log_context
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.carriers import ScheduledTimer, TimerCarrier
+from app.errors import ApiError
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.inbox import Sessions
@@ -37,7 +40,7 @@ from app.schemas import EventIn, Subject
 log = get_logger(__name__)
 
 _DUE = """
-    SELECT uid, onboarding_case_uid, event_type, dedupe_key
+    SELECT uid, onboarding_case_uid, event_type, dedupe_key, tenant_uid
     FROM runtime.scheduled_event
     WHERE status = 'scheduled' AND due_at <= COALESCE(:now, now())
       AND uid <> ALL(:skip)
@@ -60,13 +63,14 @@ async def deliver_due(
     delivered = 0
     skip: list[uuid.UUID] = []  # failed in this call: not picked again, whatever marking them did
     while True:
-        async with sessions() as session:
+        async with sessions() as session, AsyncExitStack() as scope:
             row = (
                 await session.execute(text(_DUE), {"now": now, "case": case_uid, "skip": skip})
             ).first()
             if row is None:
                 return delivered
-            uid, case, event_type, dedupe_key = row
+            uid, case, event_type, dedupe_key, tenant = row
+            scope.enter_context(log_context(onboarding_id=str(case), tenant_id=str(tenant)))
             try:
                 await _raise(session, factory, case, event_type, dedupe_key)
                 await session.execute(
@@ -78,12 +82,21 @@ async def deliver_due(
                 )
                 await session.commit()
             except Exception as exc:
+                if _service_away(exc):
+                    # A service the event's actions call is away (case-service, user-service): the
+                    # row stays ``scheduled`` and is tried again on the next pass.
+                    await session.rollback()
+                    skip.append(uid)
+                    _log_deferred(uid, event_type, case)
+                    continue
                 # One event that cannot be raised must not stop the ones after it: set it aside as
                 # ``failed`` (with the error's type, never its message) and carry on.
                 await session.rollback()
                 skip.append(uid)
                 log.error(
                     "scheduled_event_failed",
+                    category="job",
+                    outcome="failure",
                     scheduled_event_uid=str(uid),
                     event_type=event_type,
                     onboarding_case_uid=str(case),
@@ -92,19 +105,25 @@ async def deliver_due(
                 )
                 await _set_aside(sessions, uid, type(exc).__name__)
                 continue
-        delivered += 1
-        log.info("scheduled_event_delivered", event_type=event_type, onboarding_case_uid=str(case))
+            delivered += 1
+            log.info(
+                "scheduled_event_delivered",
+                category="domain_event",
+                outcome="success",
+                event_type=event_type,
+                onboarding_case_uid=str(case),
+            )
 
 
 async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID) -> float:
     """Raise one scheduled event if it is due (for a timer that Temporal kept). Returns the seconds
     still to wait: 0 when it was delivered now, or is gone (delivered, cancelled, failed)."""
-    async with sessions() as session:
+    async with sessions() as session, AsyncExitStack() as scope:
         row = (
             await session.execute(
                 text(
                     "SELECT onboarding_case_uid, event_type, dedupe_key, "
-                    "extract(epoch FROM due_at - now()) FROM runtime.scheduled_event "
+                    "extract(epoch FROM due_at - now()), tenant_uid FROM runtime.scheduled_event "
                     "WHERE uid = :u AND status = 'scheduled' FOR UPDATE SKIP LOCKED"
                 ),
                 {"u": uid},
@@ -112,7 +131,8 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
         ).first()
         if row is None:
             return 0.0
-        case, event_type, dedupe_key, left = row
+        case, event_type, dedupe_key, left, tenant = row
+        scope.enter_context(log_context(onboarding_id=str(case), tenant_id=str(tenant)))
         if left is not None and float(left) > 0:
             return float(left)  # moved later (a hold) or the clocks differ a little: wait again
         try:
@@ -126,10 +146,18 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
             )
             await session.commit()
         except Exception as exc:
+            if _service_away(exc):
+                # the row stays ``scheduled`` and the timer asks again soon, so a reminder or
+                # expiry due during a short outage is not lost
+                await session.rollback()
+                _log_deferred(uid, event_type, case)
+                return DEFER_SECONDS
             # as ``deliver_due`` does: set the one event aside (an alert shows it), never retry it
             await session.rollback()
             log.error(
                 "scheduled_event_failed",
+                category="job",
+                outcome="failure",
                 scheduled_event_uid=str(uid),
                 event_type=event_type,
                 onboarding_case_uid=str(case),
@@ -138,8 +166,35 @@ async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID
             )
             await _set_aside(sessions, uid, type(exc).__name__)
             return 0.0
-    log.info("scheduled_event_delivered", event_type=event_type, onboarding_case_uid=str(case))
-    return 0.0
+        log.info(
+            "scheduled_event_delivered",
+            category="domain_event",
+            outcome="success",
+            event_type=event_type,
+            onboarding_case_uid=str(case),
+        )
+        return 0.0
+
+
+# How long a timer waits before it asks again when a service was away (a short outage)
+DEFER_SECONDS = 30.0
+
+
+def _service_away(exc: Exception) -> bool:
+    """A 503: ``accept_event`` turns a service that is unavailable into one. Only a refusal (4xx) or
+    a bug is set aside as ``failed``: an outage must not lose a reminder or an expiry."""
+    return isinstance(exc, ApiError) and exc.status_code == 503
+
+
+def _log_deferred(uid: uuid.UUID, event_type: str, case: uuid.UUID) -> None:
+    log.warning(
+        "scheduled_event_deferred",
+        scheduled_event_uid=str(uid),
+        event_type=event_type,
+        onboarding_case_uid=str(case),
+        reason="service_unavailable",
+        retry_in_seconds=DEFER_SECONDS,
+    )
 
 
 async def _set_aside(sessions: Sessions, uid: uuid.UUID, error_type: str) -> None:
@@ -291,3 +346,55 @@ async def alert_overdue(sessions: Sessions, grace_seconds: float) -> tuple[int, 
     if failed:
         log.warning("scheduled_events_failed_waiting", count=int(failed))
     return int(overdue), int(failed)
+
+
+# A case with no event attached is one whose start event never committed (the case is made by
+# case-service on its own; the inbox row follows). Old enough, it is not one still being started.
+_ORPHANS = """
+    SELECT c.uid, extract(epoch FROM now() - c.created_at) AS age_seconds,
+           count(*) OVER () AS total
+    FROM runtime.onboarding_case c
+    WHERE c.created_at < now() - make_interval(secs => :age)
+      AND NOT EXISTS (
+        SELECT 1 FROM runtime.event_inbox i
+        WHERE i.onboarding_case_uid = c.uid AND i.status <> 'ignored'
+      )
+    ORDER BY c.created_at, c.uid
+    LIMIT :sample
+"""
+
+ORPHAN_SAMPLE = 10
+
+
+@dataclass(frozen=True)
+class OrphanCases:
+    count: int
+    case_uids: list[uuid.UUID]  # the oldest ``sample`` of them
+    oldest_seconds: float
+
+
+async def alert_orphan_cases(
+    sessions: Sessions, age_seconds: float, *, sample: int = ORPHAN_SAMPLE
+) -> OrphanCases:
+    """Find the cases older than ``age_seconds`` that have no event in the inbox, and log a warning
+    with their number, the age of the oldest and a sample of ids (never a name or a value).
+
+    Nothing is deleted: the tenant may be shared, the case may still be wanted, and a corrected
+    re-send of the start event completes it. Whoever watches the warning
+    ``onboarding_cases_without_start_event`` decides (see the runner README)."""
+    async with sessions() as session:
+        rows = (await session.execute(text(_ORPHANS), {"age": age_seconds, "sample": sample})).all()
+    found = OrphanCases(
+        count=int(rows[0][2]) if rows else 0,
+        case_uids=[r[0] for r in rows],
+        oldest_seconds=float(rows[0][1]) if rows else 0.0,
+    )
+    if found.count:
+        log.warning(
+            "onboarding_cases_without_start_event",
+            count=found.count,
+            older_than_seconds=age_seconds,
+            oldest_seconds=round(found.oldest_seconds),
+            onboarding_case_uids=[str(u) for u in found.case_uids],
+        )
+    return found

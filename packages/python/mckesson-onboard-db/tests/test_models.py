@@ -20,6 +20,8 @@ EXPECTED_TABLES = {
     "auth_group",
     "auth_group_permission",
     "auth_permission",
+    "inactive_user_report_item",
+    "job_run",
     "tenant",
     "user",
     "user_addon_info",
