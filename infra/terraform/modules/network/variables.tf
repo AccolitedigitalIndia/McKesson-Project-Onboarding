@@ -37,7 +37,7 @@ variable "subnets" {
   description = <<-EOT
     Subnets by purpose (the purpose goes into the name: aks -> snet-aks-<env>).
       address_prefixes                 the subnet's ranges
-      delegation                       { service, actions } for a delegated subnet (e.g. PostgreSQL)
+      delegation                       { service, actions, name = "delegation" } for a delegated subnet (e.g. PostgreSQL)
       service_endpoints                e.g. ["Microsoft.KeyVault", "Microsoft.Storage"]
       default_outbound_access_enabled  Azure's default outbound access (true is Azure's default)
       network_security_group           create a network security group for this subnet
@@ -46,6 +46,7 @@ variable "subnets" {
   type = map(object({
     address_prefixes = list(string)
     delegation = optional(object({
+      name    = optional(string, "delegation") # the delegation's own name (an existing subnet keeps its name)
       service = string
       actions = list(string)
     }))
