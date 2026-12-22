@@ -155,6 +155,27 @@ case "$mode" in
 
   deploy-extra)
     : "${REGISTRY:?}" "${TAG:?}" "${NAMESPACE:?}"
+    # A pod that mounted its Key Vault secrets before the release's SecretProviderClass was updated (Helm applies the
+    # Deployment first) lacks the new files: the synced secret is never created and the container stays in
+    # CreateContainerConfigError, which nothing retries, so `helm --wait` runs out its 10 minutes. While the upgrades run,
+    # recycle such a pod once; the replacement mounts against the current SecretProviderClass.
+    recycle_stuck_pods() {
+      local seen=" " pod
+      while true; do
+        sleep 30
+        while read -r pod; do
+          [ -n "$pod" ] || continue
+          case "$seen" in *" $pod "*) continue ;; esac
+          seen="$seen$pod "
+          echo "::notice::pod $pod has been in CreateContainerConfigError: deleting it so the replacement mounts the current secrets"
+          kubectl -n "$NAMESPACE" delete pod "$pod" --wait=false || true
+        done < <(kubectl -n "$NAMESPACE" get pods -o json 2>/dev/null | jq -r --argjson now "$(date +%s)" '
+          .items[] | select(.metadata.deletionTimestamp == null)
+          | select(($now - (.metadata.creationTimestamp | fromdateiso8601)) > 60)
+          | select([.status.containerStatuses[]?.state.waiting.reason] | index("CreateContainerConfigError"))
+          | .metadata.name' || true)
+      done
+    }
     # The extra releases are independent (own Helm release, own deployments), so they roll out together: the step
     # takes as long as the slowest, not the sum. Each writes to its own log, printed in its own group afterwards so
     # the output stays readable; the step fails if any of them failed, after all have finished.
@@ -171,6 +192,8 @@ case "$mode" in
         --wait --timeout 10m </dev/null >"$logdir/$name.log" 2>&1 &
       pids[$name]=$!
     done < <(releases)
+    recycle_stuck_pods &
+    recycler=$!
     failed=0
     for name in "${!pids[@]}"; do
       if wait "${pids[$name]}"; then status=ok; else status=FAILED; failed=1; fi
@@ -179,6 +202,7 @@ case "$mode" in
       echo "::endgroup::"
       if [ "$status" = FAILED ]; then echo "::error::release $name failed"; fi
     done
+    kill "$recycler" 2>/dev/null || true
     exit "$failed"
     ;;
 
