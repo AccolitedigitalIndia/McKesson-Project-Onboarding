@@ -17,6 +17,8 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
 - Compare the change with the ADRs, `knowledge/`, `docs/` and the READMEs loaded in step 2. Report: a rule the change breaks
   (quote the sentence and the file), a documented default or status code the change alters without updating the doc, a
   design decision re-opened silently, a "not yet built" item built or a built item removed without the doc following.
+- A service that gains a second caller, or a table another service starts to read, while CLAUDE.md or a README says "only caller" /
+  "owned by": the caller list and schema-ownership sentences are updated in the same PR.
 - Grep outside the diff for statements the change makes stale (CLAUDE.md, READMEs, test names and titles, Helm values comments).
 - **Every markdown file, not only the ones in the table of step 2**: for each role name, permission code, route path, env var,
   status code, migration id or event key the change adds, removes or alters, `git grep -n` it in all `*.md` files of the base
@@ -32,6 +34,9 @@ For every changed function, route and query, walk these and report the ones that
   number at its boundary, an invalid enum, an id that does not exist.
 - State: a retry, a repeated call (idempotence), two callers at once (race, lost update, double submit), a call in the wrong
   status, a half-finished operation (what is committed when the second step fails), a disabled/deleted/revoked actor.
+- A cache or settings reader that serves defaults before it has ever read the real value, on a decision input (fail-open).
+- A list read through a limit or page size (a hidden default included) and then filtered or counted in memory: it must be paged to
+  the end, or the filter pushed to the source.
 - Failure of a dependency (timeout, 4xx/5xx, malformed answer): is a degraded "empty" read ever used by a write or an access
   decision? Is a 5xx turned into a 404 or an allow? Is the error shown to the user with its reference?
 - SQL: a join that multiplies rows, an `OR` that widens a filter, a missing `NULL` case (`!=` with a nullable column),
@@ -69,6 +74,9 @@ For every changed function, route and query, walk these and report the ones that
 ### K. PR hygiene
 - The PR has a ticket id in the title, a description that matches the diff (no claim the code does not meet, no change the
   description does not mention), and a testing section that says what was actually run.
+- Compare the description with the **deleted-file list** (`git diff --name-status <merge-base> pr-<n> | grep ^D`): a PR that says
+  "Case Details only" but deletes files, or arrives as a revert of dev merges, is a finding. Read every deleted file (step 1).
+- Compare a changed `visibility.py` with `knowledge/context/visibility-matrix.md` line by line.
 - Scope: unrelated changes, drive-by refactors, reformatted files, generated or local files (`.env`, logs, lock-file churn,
   `.terraform.lock.hcl`), commented-out code and leftover debug code mixed into the change.
 - One logical change per PR; a migration or release that other branches depend on is called out; a doc, ADR or CLAUDE.md the

@@ -21,7 +21,9 @@ branch, or with `--no-post`, stop after step 6. With no Critical or High finding
      only: no secret, token, email, personal data or internal URL, and no text from outside the repo.
    - Review body: one line with the counts and `Reviewed in <N> independent rounds; top <k> unique Critical/High findings.`, plus any
      finding that could not be anchored to a diff line, as a numbered item with its `path:line`.
-3. If GitHub answers 422 for a comment line, move that finding into the review body and retry once; do not guess other lines.
+3. **Validate before posting**: `python3 -I .claude/skills/sree_reviews/scripts/validate_payload.py <payload.json> <base> pr-<n> --fix`.
+   It checks the sha, the event and that every `path:line` lies inside a diff hunk, and moves a comment that does not into the review
+   body. GitHub's 422 does not say which comment failed, so there is no retry-by-guessing: if the post still fails, say so and stop.
 4. After posting, print the review URL (`html_url` of the answer) and the count of line comments and unanchored items. Say plainly
    if the post failed; do not retry blindly and never post a second review for the same run.
 5. **No Critical or High finding survived step 6: approve.** Submit `{"commit_id": "<sha>", "event": "APPROVE", "body":

@@ -22,6 +22,11 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
   that do the same thing must have the same requirement.
 - Permissions are read from the database on every call, never from a token, a cookie or the request body. A store error is
   a 503, never an allow. A service caller is refused on a user route and the reverse.
+- A rule that moves from a role name to a permission (or the reverse): which environments hold that mapping (dev, QA, production),
+  and what a role that does not hold it now loses or gains. Name the **consumer** of a permission and check whether the role
+  already held an equivalent one before calling it an escalation.
+- A diff that removes an `is_active` / soft-delete filter from a permission or role read is a privilege regression, even when it
+  arrives through a revert.
 - A permission added or mapped by a migration: which roles gain it, does any role that held nothing now get a sign-in, do
   production and dev/QA differ on purpose, is the code also in the matrix module and the Permissions page?
 - Visibility rules (`app/visibility.py`): task/case/queue access by role (team lead, specialist, case owner, full-view

@@ -18,6 +18,9 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
 - Every new env var, secret, key name or service URL is in the Helm values for **each** environment that runs the code (dev
   and QA; check `values-*-dev.yaml` and `values-*-qa.yaml`), in the `secrets:` list when it comes from Key Vault, and in the
   service's README/config validation; a missing required value fails at start-up with a clear message, not at the first request.
+- A secret or resource the pod mounts but nothing creates (a Key Vault secret mounted by a values file with no pipeline step to
+  create it): a missing one leaves the pod in `ContainerCreating` and the whole API down. A manual prerequisite with no
+  pipeline guard is a deploy risk (see `knowledge/context/lessons-learned.md`).
 - Something that must exist before the code ships (a vault secret, an identity and its role, a Terraform apply, a database
   migration, a Temporal search attribute) has an automated step in the pipeline or a documented one, in the right order.
 - Rolling-deploy compatibility: old and new pods run side by side, so a migration must work with the previous release's code,
@@ -79,6 +82,10 @@ Walk the pipeline in order (`infra/devops/`, `.github/workflows/`, `releases.sh 
 - **Synced secrets, Helm values, images, rollout, smoke test, temporal check, post-deploy check**: a new setting, secret, image or
   route is present in both environments (see check J); a changed health or readiness path; a changed connection count against
   the 40 usable connections of dev/QA.
+- **Deleted files and revisions**: a PR that deletes a file existing at the merge base and on `dev`, or a revision another
+  revision depends on, is Critical.
+- **Workflow versions**: compare any `version_no` the PR builds, and any seed SQL or `itests/db` script it touches, with the `WFR_*`
+  revisions on the current `dev` tip; read those scripts line by line.
 - **Promotion**: a change that is correct in dev but depends on data, a seed or a workflow release that QA lacks
   (`APPLY_WORKFLOW_RELEASES`, `PWLOGIN_*`, `ASSIGN_0001` apply in dev/QA/local only; production differs on purpose).
 - State the verdict per environment: "dev: <passes | breaks at step X because Y>", "QA: ...". A breakage is Critical.

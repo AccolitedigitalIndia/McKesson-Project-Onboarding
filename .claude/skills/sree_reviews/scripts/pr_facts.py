@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Mechanical facts about a PR, computed before the review rounds start (sree_reviews step 0.5).
 
-Usage: python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py <pr-number>          (facts for the rounds)
-       python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py <pr-number> --known  (ORCHESTRATOR ONLY)
+Usage: python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py <pr-number | ref> [--base <ref>]   (facts for the rounds)
+       python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py <pr-number> --known              (ORCHESTRATOR ONLY)
 
-Needs the PR fetched as `pr-<n>` and `origin/dev` fetched (step 0). Read-only: git reads only.
+Needs the PR fetched as `pr-<n>` (or the branch/ref given) and the base (default `origin/dev`) fetched (step 0);
+exits 3 with a message when either is missing. Read-only: git reads only.
 Prints markdown: Alembic heads of the base and of the PR, the revisions the PR adds, the heads dev
 would have after the merge (only the code on dev counts, not other open PRs), whether the PR's first
 revision revises dev's head, and markdown files outside the diff that name a changed file.
@@ -22,6 +23,8 @@ import re
 import subprocess
 import sys
 
+BASE = "origin/dev"  # --base changes it
+TARGET = "HEAD"  # pr-<n>, or the ref given
 VERSIONS = "packages/python/mckesson-onboard-db/migrations/versions/"
 REV = re.compile(r"^revision\s*(?::[^=]+)?=\s*[\"']([^\"']+)", re.M)
 DOWN = re.compile(r"^down_revision\s*(?::[^=]+)?=\s*(.+)$", re.M)
@@ -51,13 +54,14 @@ def heads(revs: dict[str, list[str]]) -> list[str]:
     return sorted(r for r in revs if r not in parents)
 
 
-def added_revisions(diff: str) -> list[tuple[str, str]]:
+def added_revisions(diff: str) -> list[tuple[str, list[str]]]:
+    """(revision, parents) of each revision the diff adds; a merge migration has several parents."""
     found, rev = [], None
     for line in diff.splitlines():
         if m := re.match(r"\+revision\s*(?::[^=]+)?=\s*[\"']([^\"']+)", line):
             rev = m.group(1)
         elif (m := re.match(r"\+down_revision\s*(?::[^=]+)?=\s*(.+)", line)) and rev:
-            found.append((rev, ",".join(re.findall(r"[\"']([^\"']+)[\"']", m.group(1)))))
+            found.append((rev, re.findall(r"[\"']([^\"']+)[\"']", m.group(1))))
             rev = None
     return found
 
@@ -81,10 +85,10 @@ TEST_PATHS = (
 )
 
 
-def changed_lines(n: str) -> tuple[list[str], list[str]]:
+def changed_lines(_n: str) -> tuple[list[str], list[str]]:
     """Added and removed lines of the non-markdown, non-test, non-generated source in the diff."""
     diff = run(
-        "git", "diff", f"origin/dev...pr-{n}", "-U0", "--", ".",
+        "git", "diff", f"{BASE}...{TARGET}", "-U0", "--", ".",
         ":(exclude)*.md", ":(exclude)**/tests/**", ":(exclude)**/itests/**",
     )  # fmt: skip
     plus = [x[1:] for x in diff.splitlines() if x.startswith("+") and not x.startswith("+++")]
@@ -128,7 +132,7 @@ def concept_hits(n: str, ids: set[str], changed: list[str], top: int = 30) -> No
         args = ["git", "grep", "-n", "-I", "-F"]
         for ident in chunk:
             args += ["-e", ident]
-        for line in run(*args, "origin/dev", "--", "*.md").splitlines():
+        for line in run(*args, BASE, "--", "*.md").splitlines():
             _, _, rest = line.partition(":")
             path, _, rest = rest.partition(":")
             num, _, text = rest.partition(":")
@@ -164,7 +168,7 @@ def untested(n: str, names: set[str]) -> None:
     mentioned: set[str] = set()
     ordered = sorted(names)
     for chunk in [ordered[i : i + 50] for i in range(0, len(ordered), 50)]:
-        out = run("git", "grep", "-h", "-o", "-w", "-I", "-E", "|".join(chunk), f"pr-{n}", "--", *TEST_PATHS)
+        out = run("git", "grep", "-h", "-o", "-w", "-I", "-E", "|".join(chunk), TARGET, "--", *TEST_PATHS)
         mentioned.update(out.split())
     missing = [x for x in ordered if x not in mentioned]
     print("- " + ", ".join(missing) if missing else "- none")
@@ -176,21 +180,34 @@ def earlier_reviews(n: str) -> None:
     repo = run("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
     owner, _, name = repo.partition("/")
     query = (
-        "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){"
-        "reviewThreads(first:100){nodes{isResolved path line comments(first:20){nodes{author{login} body}}}}}}}"
+        "query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,name:$r){pullRequest(number:$n){"
+        "reviewThreads(first:100,after:$c){pageInfo{hasNextPage endCursor} "
+        "nodes{isResolved path line comments(first:20){nodes{author{login} body}}}}}}}"
     )
-    raw = run("gh", "api", "graphql", "-f", f"query={query}", "-f", f"o={owner}", "-f", f"r={name}", "-F", f"n={n}")
-    try:
-        nodes = json.loads(raw)["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
-    except (ValueError, KeyError, TypeError):
-        print("- could not read the threads (say so; the merge step then has no known list)")
-        return
-    mine = [t for t in nodes if t["comments"]["nodes"] and t["comments"]["nodes"][0]["author"]["login"] == me]
+    nodes: list[dict] = []
+    cursor = ""
+    for _ in range(20):  # 2000 threads at most
+        extra = ["-f", f"c={cursor}"] if cursor else []
+        raw = run("gh", "api", "graphql", "-f", f"query={query}", "-f", f"o={owner}", "-f", f"r={name}", "-F", f"n={n}", *extra)
+        try:
+            page = json.loads(raw)["data"]["repository"]["pullRequest"]["reviewThreads"]
+            nodes += page["nodes"]
+        except (ValueError, KeyError, TypeError):
+            print("- could not read the threads (say so; the merge step then has no known list)")
+            return
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        cursor = page["pageInfo"]["endCursor"]
+
+    def login(c: dict) -> str:
+        return ((c.get("author") or {}).get("login")) or ""  # a deleted user has no author
+
+    mine = [t for t in nodes if t["comments"]["nodes"] and login(t["comments"]["nodes"][0]) == me]
     if not mine:
         print("- none")
     for t in mine:
         first = t["comments"]["nodes"][0]["body"].splitlines()[0][:150]
-        replies = [c["author"]["login"] for c in t["comments"]["nodes"][1:]]
+        replies = [login(c) for c in t["comments"]["nodes"][1:]]
         state = "resolved" if t["isResolved"] else "open"
         answered = "answered" if any(r == me for r in replies) else ("replied by others" if replies else "no reply")
         print(f"- {t['path']}:{t['line']} [{state}, {answered}] {first}")
@@ -225,44 +242,62 @@ def print_areas(changed: list[str]) -> None:
 
 
 def main() -> int:
-    args = [a for a in sys.argv[1:] if a != "--known"]
-    if len(args) != 1 or not args[0].isdigit():
+    global BASE, TARGET
+    argv = sys.argv[1:]
+    if "--base" in argv:
+        i = argv.index("--base")
+        if i + 1 >= len(argv):
+            print(__doc__)
+            return 2
+        BASE = argv[i + 1]
+        del argv[i : i + 2]
+    args = [a for a in argv if a != "--known"]
+    if len(args) != 1:
         print(__doc__)
         return 2
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     n = args[0]
-    if "--known" in sys.argv:
+    if "--known" in argv:
+        if not n.isdigit():
+            print("--known needs a PR number")
+            return 2
         earlier_reviews(n)
         return 0
-    base, pr = revisions("origin/dev"), revisions(f"pr-{n}")
+    TARGET = f"pr-{n}" if n.isdigit() else n
+    missing = [r for r in (BASE, TARGET) if not run("git", "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}").strip()]
+    if missing:
+        print(f"ERROR: not fetched: {', '.join(missing)} (step 0: git fetch origin dev and git fetch origin pull/<n>/head:pr-<n>)")
+        return 3
+    base, pr = revisions(BASE), revisions(TARGET)
     print(f"# PR {n}: mechanical facts\n")
-    print(f"- Alembic heads on origin/dev: {heads(base)}")
-    print(f"- Alembic heads on pr-{n}: {heads(pr)}  (must be exactly one)")
-    mine = added_revisions(run("git", "diff", f"origin/dev...pr-{n}", "--", VERSIONS))
+    print(f"- Alembic heads on {BASE}: {heads(base)}")
+    print(f"- Alembic heads on {TARGET}: {heads(pr)}  (must be exactly one)")
+    mine = added_revisions(run("git", "diff", f"{BASE}...{TARGET}", "--", VERSIONS))
     print(f"- Revisions the PR adds (revision <- down_revision): {mine or 'none'}")
     # What dev would hold after the merge: dev's revisions plus the ones this PR adds. Only the
     # code on dev counts; what other open PRs add is theirs to settle when they merge.
-    merged = {**base, **{r: [d] for r, d in mine}}
+    merged = {**base, **dict(mine)}
     after = heads(merged)
-    print(f"- Alembic heads on origin/dev after merging this PR: {after}  (must be exactly one)")
+    print(f"- Alembic heads on {BASE} after merging this PR: {after}  (must be exactly one)")
     dev_head = set(heads(base))
-    roots = [(r, d) for r, d in mine if d not in {x for x, _ in mine}]
+    added = {x for x, _ in mine}
+    roots = [(r, d) for r, ds in mine for d in ds if d not in added]
     for rev, parent in roots:
         if parent not in dev_head:
             print(
                 f"- {rev} revises {parent}, which is not dev's head {sorted(dev_head)}: "
                 "the PR is behind dev or forks the chain (Critical, check O)"
             )
-    changed = [f for f in run("git", "diff", "--name-only", f"origin/dev...pr-{n}").split() if f]
+    changed = [f for f in run("git", "diff", "--name-only", f"{BASE}...{TARGET}").split() if f]
     print_areas(changed)
     code = [f for f in changed if not f.endswith(".md") and "/tests/" not in f and "/itests/" not in f]
-    docs = [f for f in run("git", "ls-tree", "-r", "--name-only", "origin/dev").split() if f.endswith(".md")]
+    docs = [f for f in run("git", "ls-tree", "-r", "--name-only", BASE).split() if f.endswith(".md")]
     print("\n## Markdown files outside the diff that name a changed file (read each hit; does it still hold?)")
     hits = 0
     for doc in docs:
         if doc in changed:
             continue
-        text = run("git", "show", f"origin/dev:{doc}")
+        text = run("git", "show", f"{BASE}:{doc}")
         named = [f for f in code if f in text]
         if named:
             hits += 1
@@ -274,7 +309,7 @@ def main() -> int:
     untested(n, defined(plus) | defined(minus))
     print("\n## Markdown files in the diff whose status line may be stale")
     for doc in (f for f in changed if f.endswith(".md")):
-        head = run("git", "show", f"pr-{n}:{doc}").splitlines()[:8]
+        head = run("git", "show", f"{TARGET}:{doc}").splitlines()[:8]
         flagged = [h.strip() for h in head if re.search(r"no code (changed|written)|not implemented|draft|design only", h, re.I)]
         if flagged:
             print(f"- {doc}: {flagged[0][:120]}")
