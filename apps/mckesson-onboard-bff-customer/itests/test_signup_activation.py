@@ -53,7 +53,8 @@ async def pg(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
         await conn.execute(text("DELETE FROM config.onboarding_settings"))  # seeded by OSET_0001
         await conn.execute(
             text(
-                "DELETE FROM config.config_parameter WHERE param_key = 'onboarding_settings_freeze_from'"
+                "DELETE FROM config.config_parameter "
+                "WHERE param_key = 'onboarding_settings_freeze_from'"
             )
         )
         await conn.execute(text('DELETE FROM onboard."user"'))
@@ -62,7 +63,8 @@ async def pg(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
         await conn.execute(text("DELETE FROM config.onboarding_settings"))  # seeded by OSET_0001
         await conn.execute(
             text(
-                "DELETE FROM config.config_parameter WHERE param_key = 'onboarding_settings_freeze_from'"
+                "DELETE FROM config.config_parameter "
+                "WHERE param_key = 'onboarding_settings_freeze_from'"
             )
         )
         await conn.execute(text('DELETE FROM onboard."user"'))

@@ -1,7 +1,9 @@
-"""The onboarding settings (MPL-1081 / MPL-1082): the one document the case service stores and serves,
+"""The onboarding settings (MPL-1081 / MPL-1082): the one document the case service stores and
+serves,
 and that the workflow runner reads. One definition, so both sides parse the same classes.
 
-The document is versioned by the case service (``config.onboarding_settings``). ``DEFAULTS`` is what the
+The document is versioned by the case service (``config.onboarding_settings``). ``DEFAULTS`` is what
+the
 runner had in code before the settings existed: it is version 1 and what a reader uses when no
 version can be read.
 
@@ -20,7 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 SNAKE_CASE = r"^[a-z0-9_]+$"
 Key = Annotated[str, StringConstraints(pattern=SNAKE_CASE, max_length=60)]
 
-# The fields the start event (E01, Salesforce opportunity) carries. Only these may be required when a case
+# The fields the start event (E01, Salesforce opportunity) carries. Only these may be required when
+# a case
 # starts: anything else is collected later (intake, rules, integrations) and cannot be present when
 # a case starts. These are also exactly the fields Sales can correct when one is missing (the
 # ``record_values`` row of ``command_center.customer_data.corrected``). ``npi`` is not here: the
@@ -33,7 +36,8 @@ OPPORTUNITY_FIELDS: tuple[str, ...] = (
     "location_count",
 )
 
-# The lookup sources of the start checks (S02). ``dnb`` is stored and shown only: no adapter exists yet.
+# The lookup sources of the start checks (S02). ``dnb`` is stored and shown only: no adapter
+# exists yet.
 LOOKUP_SOURCES: tuple[str, ...] = ("lexisnexis", "hibcc", "npi", "dnb")
 LookupSource = Literal["lexisnexis", "hibcc", "npi", "dnb"]
 
@@ -73,8 +77,9 @@ class LookupSetting(BaseModel):
 
 
 class ReleaseCheck(BaseModel):
-    """The release check: the Sales release and the contact email check both gate the release. Neither
-    can be turned off (``release_check_required``): the flags exist so the setting is visible."""
+    """The release check: the Sales release and the contact email check both gate the release.
+    Neither can be turned off (``release_check_required``): the flags exist so the setting is
+    visible."""
 
     model_config = ConfigDict(extra="forbid")
 
