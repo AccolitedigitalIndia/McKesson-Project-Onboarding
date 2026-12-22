@@ -2,9 +2,13 @@
 
 The migrations (ROLE_0001 to ROLE_0005, CCD_0002, SALES_0001, TASK_0001, WFV22_0001, PWLOGIN_0002,
 WFRUNNER_0001) each add or take back a few mappings, and the other tests check one of them at a
-time. This one states the result for all 19 roles, so a mapping that changes (or a role that
-appears) without this list changing fails here. The test database is migrated as ``dev``:
-``portal.admin`` and ``system.wf_runner`` hold permissions only in dev, QA and local.
+time. This one states the result for all 18 roles of the test database, so a mapping that changes
+(or a role that appears) without this list changing fails here.
+
+The test database is migrated with ``PWLOGIN_SEED=off`` (the tests need empty tables), which skips
+what only dev, QA and local get: PWLOGIN_0002 gives ``portal.admin`` its nine permissions, and
+WFRUNNER_0001 creates ``system.wf_runner`` with ``wf_runner.access``. So here ``portal.admin`` holds
+nothing and ``system.wf_runner`` does not exist; ``test_wfrunner_0001.py`` covers that role.
 
 The list is built from the Release 1 permissions sheet and the migrations; the matrix is still
 pending sign-off by the function leads, so change it here when they decide.
@@ -46,22 +50,11 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "customer_success.specialist": _SPECIALIST,
     "customer_success.team_lead": _LEAD,
     "bd.sales_ae": {"queue.view_own", "signoff.business_unit", "case.release"},
-    "portal.admin": {
-        "queue.view_own",
-        "queue.view_team",
-        "task.reassign",
-        "envelope.void_approve",
-        "validation.override",
-        "configurator.access",
-        "roles.manage",
-        "case.view_cross_team",
-        "invitation.resend",
-    },
+    "portal.admin": set(),  # its dev, QA and local grant (PWLOGIN_0002) is off in this database
     "primary": {"access.send_invitation"},
     "secondary": {"access.send_invitation"},
     "external.licensing_compliance": set(),
     "external.accounts_payable": set(),
-    "system.wf_runner": {"wf_runner.access"},
 }
 
 _CODES_OF_ROLE = (
