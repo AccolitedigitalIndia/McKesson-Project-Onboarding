@@ -28,6 +28,10 @@ The client ID (output `workload_identity_client_ids`) goes into `services.case-s
 
 ## 2. The keys (Key Vault)
 
+**Automated:** the case-service secrets below (`<env>-workflow-runner-case-service-token`, `<env>-case-service-tokens`) are written by the
+deploy step "Case-service secrets" (`infra/devops/jobs/case-service-secrets.yaml`) when `SECRETS_WRITER_CLIENT_ID` is set in
+`environments/<env>.conf`; the commands here are the manual fallback (and the way to add the runner entry to the user-service JSON).
+
 One key per caller, 24+ characters. The runner's key is the value of the `workflow-runner` entry in each service's
 token JSON, and also its own secret, which the runner mounts. JSON goes through a file because `az` on Windows
 mangles quotes in `--value`.
