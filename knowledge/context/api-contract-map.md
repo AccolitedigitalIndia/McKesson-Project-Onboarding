@@ -304,8 +304,8 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | GET | `/staff` | `trusted_service_for(bff-internal)`<br>`dep:required_scope` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/staff.py:37` |
 | GET | `/start-options` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-workflow-runner/src/app/console/routes.py:159` |
 | GET | `/tasks` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*VIEW)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:274` |
-| POST | `/tasks/{task_id}/approve` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*ACT)` | yes | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:328` |
-| POST | `/tasks/{task_id}/assign` | `trusted_service_for(bff-internal)`<br>`dep:needs_any('task.reassign')` | yes | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:520` |
+| POST | `/tasks/{task_id}/approve` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*ACT)` | yes | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:342` |
+| POST | `/tasks/{task_id}/assign` | `trusted_service_for(bff-internal)`<br>`dep:needs_any('task.reassign')` | yes | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:532` |
 | GET | `/tenant-code` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-workflow-runner/src/app/console/routes.py:190` |
 | POST | `/timer-events` | `trusted_service_for(timer-listener)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/timer_events.py:45` |
 

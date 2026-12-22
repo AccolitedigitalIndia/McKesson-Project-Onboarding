@@ -30,7 +30,7 @@ from app.adapters.base import ADAPTER_ROLE, AdapterContext
 from app.adapters.factory import default_adapters
 from app.callers import BFF_INTERNAL
 from app.clients import ServiceClients, ServiceUnavailable
-from app.clients.user_service import staff_in_pool
+from app.clients.user_service import StaffInTenant, staff_in_pool
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
@@ -322,6 +322,20 @@ def _check_assignee(task: TaskRow, person: Actor | None) -> None:
     raise AccessDenied(reason="task_assigned_to_someone_else", logged=True)
 
 
+async def owner_in_pool(
+    users: Any,
+    case_tenant: uuid.UUID,
+    assigner: TenantScope,
+    owner: uuid.UUID,
+    role: str,
+) -> StaffInTenant | None:
+    """What user-service says about ``owner`` in the pool the assigner may pick from: the case's
+    own tenant first, then (a McKesson assigner only) the McKesson tenant. A Provider Solutions or
+    SES lead never reaches a McKesson-tenant specialist (``owner_pool_tenants``)."""
+    pool = sorted(owner_pool_tenants(case_tenant, assigner), key=lambda t: t != case_tenant)
+    return await staff_in_pool(users, pool, owner, role)
+
+
 @router.post("/tasks/{task_id}/approve", response_model=Approved)
 @trusted_service_for(BFF_INTERNAL)
 @audited_task("approve")
@@ -385,12 +399,10 @@ async def approve_task(
             owner_uid = body.owner_user_uid
             try:
                 staff = (
-                    await staff_in_pool(
+                    await owner_in_pool(
                         clients.users,
-                        sorted(
-                            owner_pool_tenants(task.owning_tenant_uid, scope),
-                            key=lambda t: t != task.owning_tenant_uid,
-                        ),
+                        task.owning_tenant_uid,
+                        scope,
                         owner_uid,
                         str(chosen["owner_role"]),
                     )

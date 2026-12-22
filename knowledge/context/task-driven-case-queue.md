@@ -47,7 +47,8 @@ Roles with no tab today (`<dept>.team_lead`, `<dept>.specialist` for the five de
 1. **Cases with no open task: exceptional cases** (declined, archived, Sales "Pending", read-only
    watching). Decided so far:
    1. An Onboarding Team Lead always sees every case within their tenant scope, with or without an
-      open task (the existing full-view rule: `FULL_VIEW_ROLES`, ADR-0008 scope applies first).
+      open task (the full-view rule: the permission `case.view_all_in_tenant`, held by the Team Lead and
+      `portal.admin` through `VIS_0001`; ADR-0008 scope applies first).
 
    2. The Onboarding Team Lead assigns a case to an Onboarding Specialist (`POST /api/cases/{id}/assign`,
       sets `runtime.onboarding_case.owner_user_uid`). From then on the Specialist sees the case in
