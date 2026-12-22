@@ -24,7 +24,17 @@ tests/itests (the PR build runs them).
 
 ## 2. Load the standards the change is judged against
 
-Always read `CLAUDE.md` (stack, auth, tenancy, staff tasks, logging, integrations, conventions). Then, by what the diff touches:
+Always read `CLAUDE.md` (stack, auth, tenancy, staff tasks, logging, integrations, conventions). Three generated context
+documents sit in `knowledge/context/`; read the ones that match the diff (each says when and how it was generated, and the
+branch under review may be ahead of it, so check its migrations and routes against it):
+
+- `access-matrix.md` - roles, permissions, who holds what, member counts, internal tenants, and the routes that require each
+  permission (checks E, F). A permission held by no role, or a route whose permission no role holds, is worth a look.
+- `api-contract-map.md` - every backend route with its declared authorization, who may call which service, outbound service
+  calls, and which UI files use which `API_PATHS` constant (checks D, E, F, J).
+- `db-schema-snapshot.md` - tables, columns, keys, constraints and indexes of the dev database (checks C, E).
+
+Then, by what the diff touches:
 
 | Diff touches | Read |
 |---|---|
