@@ -2,7 +2,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from structlog.testing import capture_logs
 
 from app.errors import (
@@ -140,3 +140,34 @@ def test_an_unhandled_error_is_the_shared_envelope_with_a_reference_and_is_logge
     assert "secret detail" not in response.text
     # the shared correlation middleware logs it; this service adds no catch-all of its own
     assert [e["event"] for e in logs].count("unhandled_exception") == 1
+
+
+class _Aborted(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__("the driver's own text, which can hold data")
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "status", "body_code"),
+    [("40P01", 409, "retry"), ("40001", 409, "retry"), ("23505", 500, "internal_error")],
+)
+def test_a_collision_the_database_aborted_is_a_409_retry_and_any_other_database_error_a_500(
+    sqlstate: str, status: int, body_code: str
+) -> None:
+    from mckesson_logging import CorrelationMiddleware
+
+    app = FastAPI()
+    app.add_middleware(CorrelationMiddleware)
+    register_error_handlers(app)
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise DBAPIError("UPDATE ...", {"email": "p@x.com"}, _Aborted(sqlstate))
+
+    response = TestClient(app, raise_server_exceptions=False).get("/boom")
+
+    assert response.status_code == status
+    body = response.json()
+    assert (body["code"] if "code" in body else body["error"]["code"]) == body_code
+    assert "p@x.com" not in response.text and "UPDATE" not in response.text

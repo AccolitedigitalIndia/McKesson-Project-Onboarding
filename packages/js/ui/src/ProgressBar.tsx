@@ -1,7 +1,8 @@
 // Author: Mehzabeen Malik
 //
-// ProgressBar: a 6px rounded bar (Command Center queue and progress by function). Teal by
-// default; amber when at risk, red when blocked. Values from the --progress-* tokens.
+// ProgressBar: the design system's Progress Bar (7548:6784), a 6px rounded bar. Teal by default;
+// amber when at risk, red when blocked, each on its own 10-step track. Values from the
+// --progress-* tokens.
 
 import { cx } from "./cx";
 

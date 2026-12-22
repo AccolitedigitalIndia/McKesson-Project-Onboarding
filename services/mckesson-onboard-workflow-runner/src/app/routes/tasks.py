@@ -57,6 +57,9 @@ class AnswerOption(BaseModel):
     ask_values: list[str] = Field(default_factory=list)  # data fields to type in for this answer
     ask_owner: bool = False  # the person names the user who owns the case
     owner_role: str | None = None  # the role that user must hold (the list to pick from)
+    # The event the workflow raises with this answer, when the workflow named it (the staff app
+    # needs it to ask for the permission an answer such as the release also takes).
+    event: str | None = None
 
 
 class TaskOut(BaseModel):
@@ -187,6 +190,7 @@ def _out(
             ask_values=[str(f) for f in o.get("ask_values") or []],
             ask_owner=bool(o.get("ask_owner")),
             owner_role=str(o["owner_role"]) if o.get("owner_role") else None,
+            event=str(o["event"]) if o.get("event") else None,
         )
         for o in options or []
     ]

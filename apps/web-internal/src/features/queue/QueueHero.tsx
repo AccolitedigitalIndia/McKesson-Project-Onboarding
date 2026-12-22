@@ -22,7 +22,9 @@ import type { FilterApply, HeroModel, QueueRole } from "./roles";
 
 interface QueueHeroProps {
   name: string;
-  role: StaffRole;
+  /** The role the page is for, shown as a tag. None: no tag (a person with no role this app
+   * knows). */
+  role?: StaffRole;
   /** The queue roles this user holds; the switch shows when there is more than one. */
   queueRoles: QueueRole[];
   onRoleChange: (role: QueueRole) => void;
@@ -50,7 +52,7 @@ export function QueueHero({
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <HeroTitle>{QUEUE.welcome(name)}</HeroTitle>
-            <Tag variant="onDark">{STAFF_ROLE_LABELS[role]}</Tag>
+            {role && <Tag variant="onDark">{STAFF_ROLE_LABELS[role]}</Tag>}
           </div>
           {hero && <HeroText tone="sub">{hero.sub}</HeroText>}
           {loading && <Skeleton tone="onDark" className="h-6 w-96 max-w-full" />}

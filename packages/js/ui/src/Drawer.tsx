@@ -1,6 +1,7 @@
 // Author: Mehzabeen Malik
 //
-// Drawer: a sheet from the right edge (Figma "UI – Dashboard" Filters, 2237:39891: 372px white,
+// Drawer: a sheet from the right edge (Figma "UI – Dashboard" Filters, 2237:39891: 372px white;
+// size="wide" is the 607px sheet of "UI – case details", 239:49897),
 // an H4 title with a round 32px close button, 24px padding, buttons pinned to the bottom). Built like Modal on the native
 // <dialog> with showModal(): the page behind is inert, focus stays inside and returns to where it
 // was. Escape, the close button or a click on the scrim ask the parent to close it (onClose);
@@ -21,8 +22,17 @@ export interface DrawerProps {
   /** Buttons pinned to the bottom. */
   footer?: ReactNode;
   closeLabel?: string;
+  /** "wide" is the 607px sheet of the case details page; the default is the 372px filter sheet. */
+  size?: DrawerSize;
   children?: ReactNode;
 }
+
+export type DrawerSize = "default" | "wide";
+
+const WIDTH: Record<DrawerSize, string> = {
+  default: "w-(--drawer-width)",
+  wide: "w-(--drawer-width-wide)",
+};
 
 export function Drawer({
   open,
@@ -31,6 +41,7 @@ export function Drawer({
   description,
   footer,
   closeLabel = "Close",
+  size = "default",
   children,
 }: DrawerProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -85,7 +96,8 @@ export function Drawer({
       onClick={onClick}
       className={cx(
         "bg-(--drawer-bg) shadow-(--drawer-shadow) backdrop:bg-(--drawer-scrim) text-(--table-fg)",
-        "w-(--drawer-width) rounded-l-(--drawer-radius) fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none max-w-full p-0",
+        WIDTH[size],
+        "rounded-l-(--drawer-radius) fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none max-w-full p-0",
       )}
     >
       {open && (

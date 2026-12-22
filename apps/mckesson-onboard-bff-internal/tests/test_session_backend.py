@@ -8,6 +8,8 @@ stops the boot with a message that names what is missing.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from app.db.engine import dispose_engine
 from app.main import create_app
@@ -82,12 +84,11 @@ def test_each_db_setting_is_required(monkeypatch: pytest.MonkeyPatch, missing: s
         create_app(settings=settings())
 
 
-async def test_db_mode_wires_the_staff_backend(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The real wiring of create_app in db mode: session-core's backend, internal users only."""
+def _wiring_env() -> dict[str, str]:
+    """A complete db-mode environment with real keys, so `create_app` builds the real backend."""
     from cryptography.fernet import Fernet
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
-    from session_login.backend import SessionCoreBackend
 
     pem = (
         ec.generate_private_key(ec.SECP256R1())
@@ -99,7 +100,7 @@ async def test_db_mode_wires_the_staff_backend(monkeypatch: pytest.MonkeyPatch) 
         .decode()
         .replace("\n", "\n")
     )
-    env = {
+    return {
         **DB_ENV,
         "SERVICE_TOKEN_PRIVATE_KEY_PEM": pem,
         "SESSION_REFRESH_TOKEN_KEYS": Fernet.generate_key().decode(),
@@ -107,8 +108,14 @@ async def test_db_mode_wires_the_staff_backend(monkeypatch: pytest.MonkeyPatch) 
         "OIDC_JWKS_URL": "https://idp.test/oauth2/default/v1/keys",
         "OIDC_AUDIENCE": "api://default",
     }
+
+
+async def test_db_mode_wires_the_staff_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real wiring of create_app in db mode: session-core's backend, internal users only."""
+    from session_login.backend import SessionCoreBackend
+
     monkeypatch.setenv("ENVIRONMENT", "production")
-    for name, value in env.items():
+    for name, value in _wiring_env().items():
         monkeypatch.setenv(name, value)
     try:
         app = create_app(settings=settings())
@@ -118,3 +125,24 @@ async def test_db_mode_wires_the_staff_backend(monkeypatch: pytest.MonkeyPatch) 
         assert backend._only_user_type == "internal"
     finally:
         await dispose_engine()  # the app built an engine from the fake URL
+
+
+async def test_with_no_timeout_settings_staff_idle_out_at_five_minutes_warned_at_sixty_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC3: nothing set means a 300 s idle limit and a warning when 60 s of it remain."""
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    for name, value in _wiring_env().items():
+        monkeypatch.setenv(name, value)
+    for name in (
+        "SESSION_WARNING_SECONDS",
+        "SESSION_IDLE_TIMEOUT_SECONDS",
+        "SESSION_MAX_LIFETIME_SECONDS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    try:
+        backend = create_app(settings=settings()).state.session_login.backend
+        assert backend._policy.idle_timeout == timedelta(seconds=300)
+        assert backend._warning_seconds == 60
+    finally:
+        await dispose_engine()

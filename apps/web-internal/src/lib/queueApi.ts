@@ -63,7 +63,7 @@ async function guarded<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-function getJson<T>(url: string, parse: (v: unknown) => T): Promise<T> {
+export function getJson<T>(url: string, parse: (v: unknown) => T): Promise<T> {
   return guarded(async () => {
     const res = await fetch(url, { credentials: "include" });
     if (!res.ok) throw await failure(res);
@@ -71,7 +71,7 @@ function getJson<T>(url: string, parse: (v: unknown) => T): Promise<T> {
   });
 }
 
-function postJson<T>(url: string, body: unknown, parse: (v: unknown) => T): Promise<T> {
+export function postJson<T>(url: string, body: unknown, parse: (v: unknown) => T): Promise<T> {
   return guarded(async () => {
     const res = await fetch(url, {
       method: "POST",
@@ -89,7 +89,8 @@ function needRole(role: StaffRole | null): StaffRole {
   return role;
 }
 
-const withRole = (path: string, role: StaffRole) => `${path}?${new URLSearchParams({ role })}`;
+export const withRole = (path: string, role: StaffRole) =>
+  `${path}?${new URLSearchParams({ role })}`;
 
 export const queueKeys = {
   all: ["staff", "queue"] as const,
@@ -168,26 +169,21 @@ export function useMarkNotificationsRead(role: StaffRole | null) {
   });
 }
 
-export type CaseActionInput =
-  | { kind: "assign"; caseId: string; ownerId: string }
-  | { kind: "release"; caseId: string };
-
-function actionRequest(input: CaseActionInput): Promise<CaseActionResult> {
-  const parse = (v: unknown) => CaseActionResultSchema.parse(v);
-  const params = { caseId: input.caseId };
-  switch (input.kind) {
-    case "assign":
-      return postJson(
-        buildPath(API_PATHS.staffCaseAssign, params),
-        { ownerId: input.ownerId },
-        parse,
-      );
-    case "release":
-      return postJson(buildPath(API_PATHS.staffCaseRelease, params), undefined, parse);
-  }
+export interface CaseActionInput {
+  kind: "assign";
+  caseId: string;
+  ownerId: string;
 }
 
-/** Assign or release a case; every queue and notification list is re-read after. */
+function actionRequest(input: CaseActionInput): Promise<CaseActionResult> {
+  return postJson(
+    buildPath(API_PATHS.staffCaseAssign, { caseId: input.caseId }),
+    { ownerId: input.ownerId },
+    (v) => CaseActionResultSchema.parse(v),
+  );
+}
+
+/** Assign a case (a release is made from the case page, `useStartOnboarding`); every queue and notification list is re-read after. */
 export function useCaseAction() {
   const client = useQueryClient();
   return useMutation<CaseActionResult, QueueApiError, CaseActionInput>({

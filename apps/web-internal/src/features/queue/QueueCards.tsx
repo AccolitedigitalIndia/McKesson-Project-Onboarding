@@ -10,12 +10,12 @@ import {
 } from "@mckesson/ui";
 import type { ReactNode } from "react";
 import { QUEUE } from "../../content/queueCopy";
-import { rowCallToAction, type CaseActionHandlers } from "./CaseActions";
+import { rowCallToAction } from "./CaseActions";
 
 // The Cards view of the queue (Figma "UI – Dashboard" cards, 2253:8869): one design-system
 // RecordCard per case. The heading is the practice and its specialty with the arrow to the
 // case; the fields are the role's own table columns, two to a row. A case with an action of
-// its own ("Start Onboarding", "Pick up") has it under the fields.
+// its own ("Review & Release") has it under the fields.
 
 /** Fields whose value is a pill, a badge or a bar: 8px under the label. */
 const ROOMY = new Set(["priority", "sla", "progress"]);
@@ -49,12 +49,10 @@ function fieldsOf<T>(
 export function QueueCards({
   cases,
   columns,
-  handlers,
   label,
 }: {
   cases: QueueCase[];
   columns: DataTableColumn<QueueCase>[];
-  handlers: CaseActionHandlers;
   label: string;
 }) {
   return (
@@ -73,7 +71,7 @@ export function QueueCards({
             />
           }
           fields={fieldsOf(columns, (col) => caseValue(col, c))}
-          footer={rowCallToAction(c, handlers)}
+          footer={rowCallToAction(c)}
         />
       ))}
     </RecordCardGrid>

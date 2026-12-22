@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from app.authz_wiring import LOOKUP_TIMEOUT_SECONDS, STAFF_ROW_STATE, StaffRow
+from app.cases.acting import set_acting
 from app.db.engine import get_sessionmaker, is_db_enabled
 from app.mock import users as mock_staff
 from authz_core import Caller, get_caller
@@ -136,6 +137,9 @@ async def current_staff(
         route=path,
         method=method,
     )
+    # Who is acting, for a case source that asks the workflow runner for this person (it reads tasks
+    # and answers them as them: app.cases.acting). Set in the request's own context.
+    set_acting(user_uid, frozenset(t.uid for t in tenants))
     return StaffContext(
         user_uid=caller.user_uid,
         email=row.email,

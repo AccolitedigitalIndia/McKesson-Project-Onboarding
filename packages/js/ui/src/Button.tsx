@@ -47,6 +47,9 @@ const PRIMARY_COLORS = cx(
   "bg-(--button-primary-bg) text-(--button-primary-fg)",
   "not-data-disabled:hover:bg-(--button-primary-bg-hover) not-data-disabled:hover:text-(--button-primary-fg-hover)",
   "not-data-disabled:active:bg-(--button-primary-bg-hover) not-data-disabled:active:text-(--button-primary-fg-hover)",
+  // Hover and active draw a 1px white line inside the navy fill on every type (DS 7277:9952).
+  "not-data-disabled:hover:inset-ring not-data-disabled:hover:inset-ring-(--button-hover-border)",
+  "not-data-disabled:active:inset-ring not-data-disabled:active:inset-ring-(--button-hover-border)",
   "data-disabled:bg-(--button-primary-bg-disabled) data-disabled:text-(--button-primary-fg-disabled)",
   "focus-visible:outline-(--button-primary-focus-ring)",
 );

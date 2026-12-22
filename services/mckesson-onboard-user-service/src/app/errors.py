@@ -6,13 +6,17 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from mckesson_logging import get_logger
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 log = get_logger(__name__)
 
 
 class LastTenantError(Exception):
     """A user must keep at least one tenant."""
+
+
+class RoleHasNoPermissionsError(Exception):
+    """A role is given to staff only if it carries at least one active permission (AC6)."""
 
 
 class InactiveDaysRequiredError(Exception):
@@ -165,10 +169,36 @@ def map_integrity_error(exc: IntegrityError) -> ApiError:
     return ApiError(500, "database_error", "The request could not be completed")
 
 
+_RETRYABLE_SQLSTATES = {"40P01", "40001"}  # deadlock detected, serialization failure
+_RETRY_BODY = {
+    "code": "retry",
+    "message": "The change collided with another one at the same moment; send it again",
+}
+
+
+def is_retryable(exc: DBAPIError) -> bool:
+    """True when Postgres aborted this transaction only because of a collision with another one."""
+    cause: BaseException | None = exc.orig
+    for _ in range(3):
+        code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+        if isinstance(code, str):
+            return code in _RETRYABLE_SQLSTATES
+        cause = getattr(cause, "__cause__", None)
+    return False
+
+
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse({"code": exc.code, "message": exc.message}, status_code=exc.status_code)
+
+    @app.exception_handler(DBAPIError)
+    async def _database_error(_: Request, exc: DBAPIError) -> JSONResponse:
+        if is_retryable(exc):
+            # The database rolled the transaction back: nothing was saved, so a repeat is safe.
+            log.warning("access_deadlock_retried")
+            return JSONResponse(_RETRY_BODY, status_code=409)
+        raise exc  # any other database error: the correlation middleware logs and answers it
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:

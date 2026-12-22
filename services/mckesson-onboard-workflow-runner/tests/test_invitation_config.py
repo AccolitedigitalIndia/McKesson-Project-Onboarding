@@ -26,6 +26,7 @@ def settings(monkeypatch: pytest.MonkeyPatch, **env: str):  # type: ignore[no-un
         "WORKER_ADAPTERS",
         "ENVIRONMENT",
         "WORKER_TEST_UI",
+        "INVITATION_AUTO_APPROVE",
     ):
         monkeypatch.delenv(name, raising=False)
     for name, value in {**BASE, **env}.items():
@@ -103,3 +104,48 @@ def test_the_bounce_reconciler_is_on_by_default_and_can_be_switched_off(
     assert settings(monkeypatch, BOUNCE_RECONCILE_SECONDS="0").bounce_reconcile_seconds == 0.0
     with pytest.raises(RuntimeError, match="BOUNCE_RECONCILE_SECONDS"):
         settings(monkeypatch, BOUNCE_RECONCILE_SECONDS="-5")
+
+
+def test_auto_approve_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert settings(monkeypatch).invitation_auto_approve is False
+
+
+@pytest.mark.parametrize("environment", ["local", "dev", "development", "qa"])
+def test_auto_approve_is_allowed_with_manual_adapters_in_development_and_qa(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    found = settings(
+        monkeypatch,
+        INVITATION_AUTO_APPROVE="true",
+        WORKER_ADAPTERS="manual",
+        ENVIRONMENT=environment,
+    )
+    assert found.invitation_auto_approve is True
+
+
+def test_auto_approve_is_refused_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(RuntimeError, match="INVITATION_AUTO_APPROVE"):
+        settings(
+            monkeypatch,
+            INVITATION_AUTO_APPROVE="true",
+            WORKER_ADAPTERS="manual",
+            ENVIRONMENT="production",
+        )
+
+
+def test_auto_approve_is_refused_when_the_environment_is_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unset ENVIRONMENT counts as production."""
+    with pytest.raises(RuntimeError, match="INVITATION_AUTO_APPROVE"):
+        settings(monkeypatch, INVITATION_AUTO_APPROVE="true", WORKER_ADAPTERS="manual")
+
+
+def test_auto_approve_needs_manual_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(RuntimeError, match="WORKER_ADAPTERS=manual"):
+        settings(
+            monkeypatch,
+            INVITATION_AUTO_APPROVE="true",
+            WORKER_ADAPTERS="simulated",
+            ENVIRONMENT="local",
+        )
