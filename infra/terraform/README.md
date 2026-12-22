@@ -149,6 +149,11 @@ account to write the case service's two keys from inside the cluster (the vault 
 runner). After the apply, put `terraform output workload_identity_client_ids` -> `secrets-writer` into `SECRETS_WRITER_CLIENT_ID`
 in `infra/devops/environments/<env>.conf`; while it is empty the step is skipped with a notice.
 
+`id-secrets-writer-qa` was applied (targeted, 3 resources) on 2026-12-22. `id-secrets-writer-dev` was made by hand the same day (identity, credential
+`bounteous-mack-onboard-dev-secrets-writer`, `Key Vault Secrets Officer` on `kv-mckesson-dev01`) because dev has no state: import it with the rest.
+A full QA `30-cluster` plan also still wants to create `case-service` and `configurator-service` (both exist in Azure: import them) and two
+unrelated pending items (`github_deploy` credential `refs/heads/qa-release`, the `workflow-runner` storage role).
+
 Import commands for `id-configurator-service-dev`, run in `layers/30-cluster` after `init` with dev's backend (not run yet;
 Terraform is not installed on the author's machine; replace `<sub>` with the subscription id and `<guid>` with the id of the
 existing role assignment, read from `az role assignment list --assignee <principalId> --scope <vault id>`):
