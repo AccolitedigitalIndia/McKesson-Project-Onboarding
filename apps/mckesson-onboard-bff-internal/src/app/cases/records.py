@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
 
+from mckesson_db.access import TenantScope, owner_pool_tenants
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID
 from shared_api import (
     CaseHealth,
@@ -89,9 +90,12 @@ class StaffRecord:
     # Every internal tenant the person belongs to (empty: `tenant_uid` alone).
     tenant_uids: frozenset[uuid.UUID] = frozenset()
 
-    def assignable_in(self, tenant_uid: uuid.UUID) -> bool:
-        """Whether a case owned by `tenant_uid` may be assigned to this person."""
-        return tenant_uid in (self.assignable_tenant_uids or {self.tenant_uid})
+    def assignable_in(self, tenant_uid: uuid.UUID, assigner: TenantScope | None = None) -> bool:
+        """Whether a case owned by `tenant_uid` may be assigned to this person by a Team Lead with
+        the scope `assigner`: they must hold the role in the case's tenant, or (for a McKesson Team
+        Lead) in the McKesson tenant (`mckesson_db.access.owner_pool_tenants`)."""
+        held = self.assignable_tenant_uids or {self.tenant_uid}
+        return not held.isdisjoint(owner_pool_tenants(tenant_uid, assigner))
 
     def member_tenant_uids(self) -> frozenset[uuid.UUID]:
         """Every tenant the person is in, for the queue's scope check."""

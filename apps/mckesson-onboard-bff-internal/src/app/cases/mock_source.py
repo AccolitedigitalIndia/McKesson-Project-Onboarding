@@ -445,13 +445,15 @@ class MockCaseSource:
                 return c
         raise CaseNotFoundError(case_id)
 
-    async def assign_owner(self, case_id: str, owner_id: str, *, actor_id: str) -> CaseRecord:
+    async def assign_owner(
+        self, case_id: str, owner_id: str, *, actor_id: str, assigner: TenantScope | None = None
+    ) -> CaseRecord:
         async with self._lock:
             case = self._find(case_id)
-            self._assign(case, owner_id)
+            self._assign(case, owner_id, assigner)
             return copy.deepcopy(case)
 
-    def _assign(self, case: CaseRecord, owner_id: str) -> None:
+    def _assign(self, case: CaseRecord, owner_id: str, assigner: TenantScope | None = None) -> None:
         """Set the owner, under the lock. Checked again here: the case may have closed since the
         route looked at it."""
         if not is_live(case):
@@ -461,7 +463,7 @@ class MockCaseSource:
             owner is None
             or StaffRole.onboarding_specialist not in owner.roles
             # A case is worked inside the tenant that owns it.
-            or not owner.assignable_in(case.tenant_uid)
+            or not owner.assignable_in(case.tenant_uid, assigner)
         ):
             raise CaseActionRefusedError("unknown_assignee")
         case.owner_id = owner.id
@@ -538,6 +540,9 @@ class MockCaseSource:
             for c in self._cases
             if not is_closed(c) and any(t.role == role.value for t in self._open_tasks(c))
         )
+
+    async def visible_case_ids(self, case_id: str | None = None) -> Collection[str] | None:
+        return None  # the mock has no task rules: every case of the caller's tenants stays
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
         return self._all_tasks(self._find(case_id))

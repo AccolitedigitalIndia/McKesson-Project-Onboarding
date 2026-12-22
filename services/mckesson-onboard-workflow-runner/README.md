@@ -1184,6 +1184,6 @@ A start event can carry the accounts of the onboarding, and name the customer's 
 - An `on_event` action keeps the payload it was first sent with: its idempotency key is its trigger (the `when` condition), not the payload, so a corrected input does not send it again.
 - A step whose action lacks an input waits in `needs_attention` (it does not finish). The case cannot complete, and the SLA clock keeps running, until the input arrives or a person overrides it.
 - `/events` for a person (BFF key): an empty scope is a 403; the case an event lands in (a start event, or the one a repeated `dedupe_key` names) must belong to a tenant the scope allows, or nothing is kept and the answer is 404.
-- The case owner must be an active internal user with a role who belongs to the tenant that works the case; approving a task checks the role inside that tenant.
+- The case owner must be an active internal user with a role who belongs to the tenant that works the case (a McKesson Team Lead may also pick a member of the McKesson tenant: `owner_pool_tenants`); approving a task checks the role inside that tenant.
 - WFE_0008's downgrade turns `failed` scheduled events back to `scheduled`: after a rollback they fire again (a customer reminder can be sent twice). Do not roll back with failed rows without looking at them.
 
