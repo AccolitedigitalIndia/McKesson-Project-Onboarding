@@ -36,9 +36,11 @@
     }
   },
   "dev": {
-    "_comment": "Dev environment (infra/devops/values/values-customer-okta-dev.yaml, #28): one host with a trusted Let's Encrypt certificate, the API under /api, real Okta sign-in (okta_js, org integrator-5878844, whose passkey authenticator uses this host as its relying party ID). No staff app. The invitation service is public under /invitationService with its own key (dev-invitation-api-key in kv-mckesson-dev01): set E2E_INVITATION_API_KEY to the dev key when E2E_ENV=dev. The tenant code assumes the same customer seed as QA.",
-    "web": "https://mck.dev-bounteous.com",
-    "api": "https://mck.dev-bounteous.com/api",
+    "_comment": "Dev environment (infra/devops/values/values-customer-okta-dev.yaml and values-staff-dev.yaml, infra/devops/docs/tls-certificate-dev.md), two hosts with trusted Let's Encrypt certificates, like QA: the customer app (web-customer, bff-customer; API under /api, real Okta sign-in, okta_js, org integrator-5878844, whose passkey authenticator uses this host as its relying party ID) is on mck-customer.dev-bounteous.com; the staff app (web-internal, bff-internal; email + password sign-in at /login/ba, ADR-0009) is on mck.dev-bounteous.com, which also keeps the invitation service, public under /invitationService with its own key (dev-invitation-api-key in kv-mckesson-dev01): set E2E_INVITATION_API_KEY to the dev key when E2E_ENV=dev. The tenant code assumes the same customer seed as QA.",
+    "web": "https://mck-customer.dev-bounteous.com",
+    "api": "https://mck-customer.dev-bounteous.com/api",
+    "staffWeb": "https://mck.dev-bounteous.com",
+    "staffApi": "https://mck.dev-bounteous.com/api",
     "invitation": "https://mck.dev-bounteous.com/invitationService",
     "inviteTenantCode": "PATEL_OPHTHALMOLOGY",
     "inviteEmailDomain": "example.com",
