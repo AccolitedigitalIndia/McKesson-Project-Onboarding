@@ -97,6 +97,18 @@ describe("okta_js password recovery transport", () => {
     });
   });
 
+  it("a_503_on_start_is_the_failed_step_never_not_found", async () => {
+    // The BFF answers 503 when it could not check the account (a database outage): the customer
+    // must see the try-again failure, not the "we couldn't find your account" screen.
+    fetchMock.mockResolvedValueOnce(json({ detail: "The account could not be checked" }, 503));
+
+    const result = await idxRecoveryStart(EMAIL);
+
+    expect(result).toEqual(expect.objectContaining({ step: "failed" }));
+    expect(result.step).not.toBe("not_found");
+    expect(client.idx.start).not.toHaveBeenCalled(); // no Okta attempt was opened
+  });
+
   it("a_422_after_the_start_is_failed_not_an_invalid_email", async () => {
     fetchMock.mockResolvedValueOnce(json({ step: "idx", state: STATE }));
     client.idx.start.mockRejectedValueOnce(new ApiError(422));

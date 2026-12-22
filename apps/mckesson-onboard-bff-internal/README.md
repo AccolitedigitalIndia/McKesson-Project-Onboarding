@@ -12,8 +12,9 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
   `OIDC_AUDIENCE` (the access token is verified at sign-in); the BFF refuses to start without them.
 - **Staff are pre-provisioned.** An administrator creates the person (an internal `onboard.user`
   row) and gives them a role; this BFF never creates one. A sign-in that matches no single existing
-  internal user is refused; one with no role yet gets no session and lands on
-  `STAFF_PENDING_URL` (default `<WEB_ORIGIN>/role-pending`).
+  internal user is refused; one with no role yet gets no session and is refused like any other
+  failure: they land on the failure page with a reference (`MCK-AUTH-R01-nnnnn`, the `R01` tag
+  marks a no-role refusal in the log). `STAFF_PENDING_URL` is no longer used for this.
 - **Every route declares what it needs** (`@public`, `@authenticated`, `@requires(...)` from
   `authz_core`); one shared interceptor reads the person's permissions from the database on every
   call, so a role an administrator removes stops working at once. The service does not start with
@@ -25,17 +26,23 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
 A gated pass-through to `services/mckesson-onboard-workflow-runner`: `GET /workflow/tasks`, `POST /workflow/tasks/{id}/approve`,
 `POST /workflow/outbox/{id}/retry` and `/workflow/configurator/**` (`configurator.access`). Set
 `WORKFLOW_RUNNER_URL` and `WORKFLOW_RUNNER_TOKEN` (the worker's own token); unset means 503. The
+configurator calls (`/workflow/configurator/**` and the console's `/wfr/configurator/**`) go to
+`services/mckesson-onboard-configurator-service` instead, which owns the `config` schema: set
+`CONFIGURATOR_SERVICE_URL` and `CONFIGURATOR_SERVICE_TOKEN` (this service's key, the
+`bff-internal` entry of its `CONFIGURATOR_SERVICE_TOKENS`); unset means 503. That service asks
+the user-service for `configurator.access` again on every call (`X-Actor-Uid` names the person).
+The
 person's tenants are read from the database on every call and sent as `X-Tenant-Scope` (a header
 from the browser is never forwarded); `actor` on an approval is the signed-in person. The worker's
-mock document upload, event door and test page are not exposed. Permission pairings are proposed,
+mock document upload and event door are not exposed (the console is reached through `/wfr`). Permission pairings are proposed,
 pending product confirmation.
 
-### The runner page (`/wf-runner`)
+### The Workflow Test Console proxy (`/wfr/**`)
 
-With `WF_RUNNER_UI=true` here and `WORKER_TEST_UI=true` on the worker, sign in as an administrator
-(`roles.manage`) and open `/wf-runner` on this service: it serves the worker's own runner page and
-carries its calls through `/wf-runner/api/**` (no token to paste; your tenants are added here). A
-dev and demo tool: off by default, the routes do not exist without the flag.
+With `WF_RUNNER_UI=true` here and `WORKER_CONSOLE_API=true` on the worker, an administrator (`roles.manage`)
+or a person with `wf_runner.access` uses the Workflow Test Console in `web-internal` (`/internal/admin/console`);
+its calls go through `/wfr/**` on this service (no token to paste; your tenants are added here). A
+dev and demo tool: off by default, the routes do not exist without the flag. This service serves no page.
 
 ## Local development
 
@@ -59,19 +66,28 @@ SELECT u.uid, g.uid, '00000000-0000-0000-0000-000000010000'
  WHERE u.email = 'admin@mckesson.example' AND g.group_name = 'portal.admin';
 ```
 
-A person with a row and no role sees the "role being set up" screen; one with no row is refused
-(403) and never created. The tests need no Okta: they create sessions directly (in memory, or in the
+A person with a row and no role gets no session and the plain failure page with a reference; one
+with no row is refused (403) and never created. The tests need no Okta: they create sessions directly (in memory, or in the
 database through a fake Okta), see `testing/support.py` and `testing/db_fixtures.py`.
 
 ### Command Center case data
 
-The My Queue dashboards read cases through one seam, `CaseSource`; today it is a mock
-(`CASE_SOURCE=mock`, local and dev only). What is real, what is mock and how to plug in the real
+The My Queue dashboards read cases through one seam, `CaseSource`; today it is either the
+mock (`CASE_SOURCE=mock`, local and dev only) or the database (`CASE_SOURCE=db`, which needs
+`DATABASE_URL`, checked at start-up). What is real, what is mock and how to plug in the real
 case system: [`src/app/cases/README.md`](src/app/cases/README.md). After sign-in each role lands
 on its own dashboard address (`/internal/dashboard/<role>`), decided in the staff app from
 `GET /api/access`.
 
-### Signing in as each role locally (mock sign-in)
+### Running locally: profiles `local` and `local_mock`
+
+`python .claude/skills/start-wfc/start_wfc.py [--profile local|local_mock] [--stop]` starts every service the
+Workflow Test Console needs (see the root README). Profile `local` (the default) is the same as dev and QA: the
+email + password sign-in at `/login/ba` (`PASSWORD_LOGIN=true`, `SESSION_BACKEND=db`) and the cases from the
+database (`CASE_SOURCE=db`; `SIGNIN_GATEWAY` is set empty, so a `mock` left in `.env` does not win); run the `reset-local-db` skill first (both profiles need it). Profile `local_mock` uses the mock sign-in
+below (`SIGNIN_GATEWAY=mock`, `SESSION_BACKEND=memory`, `CASE_SOURCE=mock`). Both set `ENVIRONMENT=local`.
+
+### Signing in as each role locally (mock sign-in, profile `local_mock`)
 
 With `SIGNIN_GATEWAY=mock` and `ENVIRONMENT=local` the real app signs in mock staff held in memory
 (`src/app/mock/users.py`): no Okta and no staff rows, and each person holds the permissions the
@@ -92,7 +108,7 @@ placeholder does for the client id and secret: the mock sign-in never calls Okta
 | `mdm.specialist`            | MDM Specialist                   | `/internal/dashboard/mdm-specialist`        |
 | `lead.and.specialist`       | Team Lead and Specialist         | first role, with the role switch            |
 | `admin`                     | Portal administrator             | `/internal/admin`                           |
-| `pending.role`              | no role yet                      | "Your role is being set up"                 |
+| `pending.role`              | no role                          | refused at sign-in (failure screen, `R01`)  |
 
 ## Tests
 

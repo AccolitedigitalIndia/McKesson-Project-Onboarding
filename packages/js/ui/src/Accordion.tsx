@@ -45,7 +45,7 @@ export function AccordionSection({
           <span className="flex items-center gap-2">
             {title}
             {count ? (
-              <CountTag active>
+              <CountTag>
                 {count}
                 <span className="sr-only"> selected</span>
               </CountTag>
@@ -111,6 +111,11 @@ export function CheckboxGroup<T extends string>({
   );
 }
 
+/**
+ * Checkbox (DS 461:48175): 20px, 4px corners, 0.5px Gray · 60; checked Link Blue with a white
+ * check; a 24px Blue · 10 square behind it on hover; a 1px Navy focus ring 2px out; disabled
+ * Navy · 20.
+ */
 export function Checkbox({
   label,
   checked,
@@ -140,8 +145,8 @@ export function Checkbox({
         <input
           type="checkbox"
           checked={checked}
-          onChange={onChange}
           disabled={disabled}
+          onChange={onChange}
           aria-invalid={error || undefined}
           className={cx(
             "size-(--checkbox-size) rounded-(--checkbox-radius) border-(--checkbox-border) peer m-0 cursor-pointer appearance-none border-[0.5px] bg-white transition-shadow",

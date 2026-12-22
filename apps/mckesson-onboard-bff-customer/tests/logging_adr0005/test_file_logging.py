@@ -41,7 +41,7 @@ def test_writes_masked_json_lines(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     finally:
         _stop(monkeypatch)
     entry = json.loads(text.strip().splitlines()[-1])
-    assert entry["event"] == "lookup_done" and entry["status"] == 200
+    assert entry["event"] == "lookup_done" and entry["attributes"]["status"] == 200
     assert "jane.doe@example.com" not in text and "j***@e***.com" in text
 
 

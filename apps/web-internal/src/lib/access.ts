@@ -1,10 +1,15 @@
-import { STAFF_ROLES, StaffAccessSchema, type StaffAccess } from "@mckesson/api-types";
+import {
+  STAFF_ROLES,
+  StaffAccessSchema,
+  canUseWfConsole,
+  type StaffAccess,
+} from "@mckesson/api-types";
 import { API_PATHS } from "@mckesson/api-types";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "./queryClient";
 
 export type { StaffAccess, StaffAccessStatus as AccessStatus } from "@mckesson/api-types";
-export { STAFF_ROLES };
+export { STAFF_ROLES, canUseWfConsole };
 
 export const ACCESS_QUERY_KEY = ["staff", "access"] as const;
 

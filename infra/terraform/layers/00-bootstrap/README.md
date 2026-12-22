@@ -74,5 +74,6 @@ take the state with it. Terraform never touches the state account: it is not in 
   az storage container create --account-name stmckonboardtfstate -n tfstate-dev --auth-mode login
   ```
 - For pull-request plans in CI: a read-only identity with GitHub OIDC trust
-  (`repo:AccolitedigitalIndia/McKesson-Project-Onboarding:pull_request`), Reader on the environment's resource
+  (`repo:AccolitedigitalIndia@135004120/McKesson-Project-Onboarding@1463765083:pull_request`: the repository uses
+  immutable subjects, see `modules/github-deploy-identity/README.md`), Reader on the environment's resource
   group and `Storage Blob Data Reader` on the state account. See the README, "CI".

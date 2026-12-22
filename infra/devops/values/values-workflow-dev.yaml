@@ -14,7 +14,7 @@
 # The dev pipeline deploys this release too (EXTRA_RELEASES in environments/dev.conf), at the same tag as the rest.
 # The two client IDs below are id-workflow-runner-dev's (created by hand, see the doc); they are not secret.
 #
-# Background work and the runner page are ON here (consumer, executor, manual adapters, mock rules, test UI): the dev
+# Background work and the console APIs are ON here (consumer, executor, manual adapters, mock rules, console API): the dev
 # outcome is an Admin running a workflow end to end from the staff app. They need the workflow definitions loaded
 # first (jobs/workflow-seed.yaml); with none loaded the worker idles.
 
@@ -44,22 +44,98 @@ services:
     config:
       LOG_FORMAT: json
       SERVICE_NAME: workflow-runner
-      # An Admin runs a workflow end to end from the staff app's /wf-runner (bff-internal WF_RUNNER_UI), so the
-      # controller and the executor are on. Nothing leaves the cluster: the adapters are "manual" (an action waits
-      # for a person in the runner to complete it) and the business rules are the built-in mocks.
-      WORKER_CONSUMER_ENABLED: "true"
-      WORKER_EXECUTOR_ENABLED: "true"
+      # Dev Postgres is a B1ms: 50 connections, 10 reserved. Every service held 5 idle, so the server sat at 39 of 40 and
+      # the migration pod could not connect (TooManyConnectionsError). 2 idle each; overflow still covers a burst.
+      DB_POOL_SIZE: "2"
+      # An Admin runs a workflow end to end from the Workflow Test Console in the staff app (web-internal
+      # /internal/admin/console, via bff-internal WF_RUNNER_UI), so the controller runs on Temporal once
+      # values-workflow-temporal-dev.yaml is added (ADR-0010: the consumer, the executor and the scheduler were removed).
+      # The adapters are "manual" (an action waits for a person in the runner to complete it) and the business rules are
+      # the built-in mocks; the one call that leaves the cluster is the NPI registry lookup (NPI_MODE below).
+      # This base file starts the worker with the HTTP side only; add values-workflow-temporal-dev.yaml (WORKER_ENGINE:
+      # temporal) once a Temporal server is reachable, or nothing is evaluated or sent.
+      # "manual": the lookups and checks wait for a person. invite_user is the exception: with INVITATION_AUTO_APPROVE
+      # below it skips its task and makes the real call to the invitation service, so Okta emails the primary contact.
       WORKER_ADAPTERS: manual
+      # Both or neither (the runner refuses to start with only one). The key is the invitation service's INTERNAL_API_KEY.
+      INVITATION_SERVICE_URL: http://invitation-service:8007
+      # Manual adapters only; ENVIRONMENT must be dev (the runner refuses it in production).
+      INVITATION_AUTO_APPROVE: "true"
       WORKER_RULES: mock
-      # The runner page (allowed in local, dev and qa only; the worker refuses it elsewhere). Reached through the
+      # The console APIs (allowed in local, dev and qa only; the worker refuses them elsewhere). They replace WORKER_TEST_UI:
+      # redeploy with the new name, the worker stops at start-up while WORKER_TEST_UI=true is still set. Reached through the
       # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
-      WORKER_TEST_UI: "true"
+      WORKER_CONSOLE_API: "true"
+      # The services the runner calls over the cluster network (plain http, by Service name). The runner refuses to
+      # start without these values, so the secrets below must exist in the vault BEFORE this is deployed:
+      # infra/devops/docs/case-service-wiring.md, step 2.
+      CASE_SERVICE_URL: http://case-service:8006
+      # The customer tenant and its contact are made through the user-service (the runner never writes onboard.*).
+      USER_SERVICE_URL: http://user-service:8003
+      # The workflow definition and its catalogues (the `config` schema) are read through the configurator-service: the
+      # runner touches the `runtime` schema only. Same namespace, so the Service name resolves.
+      CONFIGURATOR_SERVICE_URL: http://configurator-service:8010
+      # The NPI registry lookup is real: the runner calls npiregistry.cms.hhs.gov (public, no credentials; ADR-0011).
+      # The cluster's egress must allow it on port 443; check from the pod first.
+      NPI_MODE: live
+      # Archive of every third-party API call (request and response, secrets removed and bodies redacted) to Azure
+      # Blob storage (ADR-0011 D8; packages/python/blob-storage), container 3-party-api-logs. Records are written hot and
+      # the lifecycle rule in infra/terraform/envs/dev/data.tfvars moves them to cold and deletes them (the only place retention is set). Needs the
+      # container and "Storage Blob Data Contributor" for id-workflow-runner-dev on it, both from Terraform
+      # (infra/terraform/envs/dev): apply that first, or every upload fails (logged as integration_archive_write_failed;
+      # the lookup itself is not affected).
+      INTEGRATION_AUDIT_ENABLED: "true"
+      INTEGRATION_AUDIT_ACCOUNT_URL: https://stmckessondev01.blob.core.windows.net
+      INTEGRATION_AUDIT_CONTAINER: 3-party-api-logs
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL } # shared: same database
       # JSON {"bff-internal": "<key>"}: a key per calling service, each 24+ characters. The runner (formerly the
       # worker) no longer reads a single shared key (the first image, c350dca, read WORKFLOW_WORKER_TOKEN): it refuses
       # to start without this.
       - { objectName: dev-workflow-runner-tokens, envName: WORKFLOW_RUNNER_TOKENS }
+      # The runner's own keys at the services it calls (one key per caller, 24+ characters). Each is the value of
+      # the "workflow-runner" entry in that service's token JSON: dev-user-service-tokens, dev-case-service-tokens
+      # and dev-configurator-service-tokens. The runner refuses to start without them.
+      - { objectName: dev-workflow-runner-user-service-token, envName: USER_SERVICE_TOKEN }
+      - { objectName: dev-workflow-runner-case-service-token, envName: CASE_SERVICE_TOKEN }
+      - { objectName: dev-workflow-runner-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }
+      # Same secret as the invitation service's INTERNAL_API_KEY and bff-customer's INVITATION_SERVICE_API_KEY.
+      - { objectName: dev-invitation-api-key, envName: INVITATION_SERVICE_API_KEY }
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }
+
+  # The Kafka ingest (python -m app.ingest, the runner's own image): reads the topic MuleSoft publishes to and posts
+  # each message to the runner's POST /events. OFF until the cluster, topics, identity and secrets below exist:
+  # enabling it earlier fails the pods on the missing secrets. Checklist: infra/devops/docs/workflow-ingest-dev.md.
+  workflow-ingest:
+    enabled: false
+    image: { repository: workflow-runner, tag: "" } # the same image as the runner, a different command
+    command: ["python", "-m", "app.ingest"]
+    port: 8008 # its own /health and /ready (INGEST_HEALTH_PORT): the loop's heartbeat, not a web API
+    readinessPath: /ready
+    livenessPath: /health
+    # TODO(before enabling): id-workflow-ingest-dev, with Key Vault read access like id-workflow-runner-dev.
+    workloadIdentityClientId: "00000000-0000-0000-0000-000000000000"
+    replicas: 1 # more is safe (one consumer group, dedupe_key); at most the topic's partitions are useful
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: workflow-ingest
+      INGEST_HEALTH_PORT: "8008"
+      RUNNER_URL: http://workflow-runner:8004 # in-cluster http is accepted; anything else must be https
+      INGEST_TOPIC: salesforce.opportunity # TODO: the real topic names, from the integration team
+      INGEST_DEAD_LETTER_TOPIC: salesforce.opportunity.dead-letter
+      KAFKA_BOOTSTRAP_SERVERS: "TODO-broker-host:9093" # TODO: from the Kafka platform team
+      INGEST_RUNNER_OAUTH_TOKEN_URL: "TODO-https://token-endpoint" # TODO: from the identity provider
+      INGEST_RUNNER_OAUTH_CLIENT_ID: "TODO-client-id" # TODO: the ingest client in the provider
+      KAFKA_SECURITY_PROTOCOL: SASL_SSL # clear text is refused outside ENVIRONMENT=local
+      KAFKA_SASL_MECHANISM: SCRAM-SHA-512 # PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512; for a private CA add KAFKA_SSL_CAFILE
+    secrets:
+      # The OAuth 2.0 client the ingest uses to call the runner (client credentials). The runner
+      # (EVENT_SOURCE_OIDC_*) must trust the same issuer, audience and client id.
+      - { objectName: dev-workflow-ingest-oauth-client-secret, envName: INGEST_RUNNER_OAUTH_CLIENT_SECRET }
+      - { objectName: dev-kafka-ingest-username, envName: KAFKA_SASL_USERNAME }
+      - { objectName: dev-kafka-ingest-password, envName: KAFKA_SASL_PASSWORD }
+    resources:
+      requests: { cpu: 50m, memory: 96Mi }
+      limits: { memory: 256Mi }

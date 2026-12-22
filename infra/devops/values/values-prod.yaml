@@ -8,11 +8,15 @@ bffCustomer:
   config:
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
-    TRUSTED_PROXY_COUNT: "1" # confirm with the dev team for the production ingress
+    TRUSTED_PROXY_COUNT: "1" # one ingress today; 2 once Front Door ships (40-edge). DevOps has not confirmed
     CORS_ORIGINS: https://app.REPLACE-ME
     WEB_APP_URL: https://app.REPLACE-ME
     # TODO once the auth provider is decided: OIDC_ISSUER, OIDC_JWKS_URL, OIDC_AUDIENCE
     # TODO: ACS_SENDER_ADDRESS, INTERNAL_GROUPS
+    # No workflow runner runs in production yet, so a bounced invitation is only logged
+    # (bounce_not_forwarded) and the app logs an ERROR at start-up (bounce_forwarding_not_configured); it does
+    # not stop: the customer sign-in must not depend on the runner. When a production runner exists, add
+    # WORKFLOW_RUNNER_URL here and the token secret below (see workflow-runner-environments.md).
 
 ingress:
   name: onboarding
@@ -33,6 +37,8 @@ keyVault:
     - { objectName: prod-database-url, envName: DATABASE_URL }
     - { objectName: prod-anthropic-api-key, envName: ANTHROPIC_API_KEY }
     - { objectName: prod-acs-connection-string, envName: ACS_CONNECTION_STRING }
+    # WORKFLOW_RUNNER_TOKEN (the bff-customer key of a production runner) is not mounted: neither the
+    # runner nor the key exists, and a Key Vault mount of a missing secret keeps the pod from starting.
 
 migration:
   enabled: true

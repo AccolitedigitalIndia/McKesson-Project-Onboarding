@@ -31,6 +31,7 @@ from typing import Any
 import httpx
 from app.logging import get_logger
 from app.service_calls import user_service_url
+from app.workflow_runner import forward_invitation_bounce
 
 log = get_logger(__name__)
 
@@ -120,9 +121,9 @@ async def handle_email_bounce(bounce: EmailBounce) -> None:
     id, so the bounce can be found in Okta's System Log. A process that stops before the task runs
     loses the bounce the same way: the event is still in the System Log.
 
-    TODO: let the workflow engine drive this instead of a BFF background task. Recording the
-    bounce here bypasses the engine (no durable retry, and the invitation workflow does not see
-    the bounce); route it through the engine like every other Okta event.
+    Once recorded, the bounce is passed to the workflow runner (``app.workflow_runner``), which
+    finds the cases that wait on that person and gives each the event, so the invitation workflow
+    sees it. A failed pass is only logged (``bounce_not_forwarded``): there is no retry.
     """
     occurred_at = bounce.occurred_at.isoformat() if bounce.occurred_at is not None else None
     log.info("email_bounce_received", event_id=bounce.okta_event_id, occurred_at=occurred_at)
@@ -182,3 +183,7 @@ async def handle_email_bounce(bounce: EmailBounce) -> None:
         user_uid=user_uid,
         duration_ms=duration_ms,
     )
+    if isinstance(user_uid, str) and user_uid:
+        await forward_invitation_bounce(user_uid, bounce.okta_event_id, occurred_at)
+    else:
+        log.error("bounce_not_forwarded", event_id=bounce.okta_event_id, reason="no_user_uid")

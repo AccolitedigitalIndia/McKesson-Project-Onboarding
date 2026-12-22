@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from mckesson_logging import get_logger
 
-from app.repository.intake import CaseRef, Definition, IntakeRepository
+from app.repository.intake import CallerKind, CaseRef, Definition, IntakeRepository
 from app.runtime.actions import ActionExecutor, ActionFactory, Context
 from app.schemas import EventIn
 
@@ -49,7 +49,12 @@ async def _existing_onboarding(repo: IntakeRepository, event: EventIn) -> CaseRe
 
 
 async def run_prerequisites(
-    repo: IntakeRepository, definition: Definition, event: EventIn, factory: ActionFactory
+    repo: IntakeRepository,
+    definition: Definition,
+    event: EventIn,
+    factory: ActionFactory,
+    *,
+    caller_kind: CallerKind,
 ) -> Context:
     """Run the event type's actions in order. Returns what they found or made.
 
@@ -63,7 +68,13 @@ async def run_prerequisites(
         )
         for row in rows
     ]
-    ctx = Context(repo=repo, event=event, definition=definition)
+    ctx = Context(
+        repo=repo,
+        event=event,
+        definition=definition,
+        clients=factory.clients,
+        caller_kind=caller_kind,
+    )
     existing = await _existing_onboarding(repo, event)
     if existing is not None:
         ctx.case_uid, ctx.tenant_uid = existing.uid, existing.tenant_uid
@@ -76,4 +87,6 @@ async def run_prerequisites(
             onboarding_case_uid=str(ctx.case_uid) if ctx.case_uid else None,
             tenant_uid=str(ctx.tenant_uid) if ctx.tenant_uid else None,
         )
+        if ctx.ignored_reason is not None:
+            break  # the event is ignored: nothing after the gate may create anything
     return ctx

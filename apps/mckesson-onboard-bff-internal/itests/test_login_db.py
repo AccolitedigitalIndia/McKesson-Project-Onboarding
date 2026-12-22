@@ -97,7 +97,7 @@ async def test_unprovisioned_staff_is_refused_and_not_created(
     assert (await client.get("/api/access")).status_code == 401
 
 
-async def test_provisioned_staff_without_role_gets_no_session_and_pending_redirect(
+async def test_provisioned_staff_without_role_gets_no_session_and_the_failure_screen(
     chain: tuple[httpx.AsyncClient, FastAPI],
     okta: FakeOkta,
 ) -> None:
@@ -106,8 +106,9 @@ async def test_provisioned_staff_without_role_gets_no_session_and_pending_redire
 
     done = await _sign_in(client, okta)
 
+    # A plain refusal, like any other: the failure screen with a reference, not a special page.
     assert done.status_code == 302
-    assert done.headers["location"] == f"{WEB_ORIGIN}/role-pending"  # A1: the staff app's page
+    assert done.headers["location"].startswith(f"{FAILURE}&ref=MCK-AUTH-")
     assert COOKIE not in client.cookies
     assert await _sessions() == 0  # session-core refused the sign-in: no session row either
     assert (await client.get("/api/access")).status_code == 401

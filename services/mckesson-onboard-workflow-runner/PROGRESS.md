@@ -3,12 +3,19 @@
 Branch `wf-engine/impl`. Last commit `8c8c543 till the demo`. This file says where the work stands, what was decided and why, how to run
 and reset it, and what is left. The design lives in `designdocs/wf/`; the detail of each part is in `README.md` and `itests/db/README.md`.
 
+## Update 2026-12-19: the runner touches only `runtime`
+
+- No `onboard.*` table (user-service API, `app/identity.py`) and no `config.*` table: the definition and the catalogues come from `mckesson-onboard-configurator-service` through `app/config_client.py` (caches: published snapshot for good, catalogues 60 s with ETag, current version never). `information_schema` is gone too.
+- The `/configurator` routes, `repository/configurator.py` and `sla_rules.py` moved to the configurator-service; the runner serves the console APIs (`/cases`, `/inbox`, ...) and the staff and event routes only.
+- Needs running: user-service (8003) and configurator-service (8010); env `USER_SERVICE_URL/TOKEN`, `CONFIGURATOR_SERVICE_URL/TOKEN`.
+- Guards: `tests/test_no_onboard_access.py`, `tests/test_no_config_access.py`; stand-ins `testing/fake_user_service.py`, `testing/fake_configurator_service.py`.
+
 ## State in one look
 
 | | |
 |---|---|
 | Committed | Everything in `8c8c543`: the engine change, the S01 chain, S21, the descriptions, the seeds, the tests. |
-| **Not committed** | `src/app/testui/static/index.html` (all the Runner page work below) and three design pages in `designdocs/wf/` (`Child_Workflows_Design.html`, `Runner_Gap_Audit.html`, `SLA_Timers_Proposal.html`). |
+| **Not committed** | the old Runner page work below (the page is gone: the console is now in web-internal) and three design pages in `designdocs/wf/` (`Child_Workflows_Design.html`, `Runner_Gap_Audit.html`, `SLA_Timers_Proposal.html`). |
 | Tests (all green) | worker **632** (unit 291, integration 341), schema/migrations **544**, engine **114**. `ruff` and `mypy` clean. The integration tests need a throwaway database (see "Run it"). |
 | Dev runner | Reset and running on port 8004 against `mckesson_dev`: adapters `manual`, rules `mock`, no onboardings, both workflows published. |
 
@@ -26,8 +33,7 @@ an onboarding, an onboarding needs a tenant). Everything else is an action of S0
 `create_user` → `create_account` → `record_start_values` → `record_start_identifiers` (all wait for the onboarding) → `add_external_ref`
 (waits for the accounts) → `init_wf` (waits for all five) → `start_wf` → **`validate_records` (last)**.
 
-The operations are real (they write the records through the same classes the start event uses) and are registered in every adapter mode.
-Behind an `OnboardServiceClient` interface, so each can later call its own microservice (`TODO(service)`).
+The operations are real (they write the records through user-service and case-service over HTTP, `app/clients/`) and are registered in every adapter mode.
 
 - **S01 is done, and S02 starts, only when the validation passes.** The check reads the records (contact user, parent account, each site's
   Salesforce id, legal name, address, contact email, NPI) and writes nothing.
@@ -44,10 +50,8 @@ In the other modes the mock raises it as it "sends". The invitation service will
 **4. Step descriptions** (the Configurator tab) corrected and completed in one seed, `071_step_descriptions.sql`, and guarded by a test:
 every step has all four parts, and a step with a mock or stand-in says so.
 
-**5. The Workflow Runner page** (`/wf-runner`): tick steps in "Steps started" to filter everything step-bound below; purple rows mark mocks
-(steps, Action Register, Outbox; reasons in `app/mocks.py`); **Action Register** (was "Actions queued") with a Progress column that says what
-happened; yellow tasks for adapter stand-ins (and the invitation); **Expected Events** (was "Fire an event"), where an event tied to an open
-task cannot be fired (button disabled, the task is named); a 404 on a task reloads the list. (The page is the uncommitted change above.)
+**5. The Workflow Test Console (WFC)** is no longer a page of this service: it is `web-internal` at `/internal/admin/console`, reached
+through `bff-internal` at `/wfr/**`. This service serves its API (`app/console/`, switch `WORKER_CONSOLE_API`). Mocks stay listed in `app/mocks.py`.
 
 ## Decisions worth remembering
 
@@ -69,7 +73,7 @@ Never put the database URL (it has a password) in a file. Set it in the shell.
 cd services/mckesson-onboard-workflow-runner
 $env:DATABASE_URL = 'postgresql://<user>:<password>@localhost:5432/mckesson_dev'
 .\scripts\dev-stop.ps1        # a just-stopped worker can hold port 8004 for a few seconds: wait, then start
-.\scripts\dev-start.ps1       # port 8004; page: http://localhost:8004/wf-runner#token=dev-token-0123456789-abcdefgh
+.\scripts\dev-start.ps1       # port 8004; console: web-internal /internal/admin/console
 ```
 
 **Reset `mckesson_dev`** (a published version is frozen, so any seed change needs it): stop the runner; `poetry run python -m alembic -c
@@ -83,10 +87,8 @@ The engine: `cd packages/python/mckesson-onboard-workflow-engine; poetry run pyt
 
 ## Left to do
 
-1. **The cut-over.** The start event still creates the records itself (`056_events.sql`: `record_values`, `add_external_ref`, `create_user`,
-   `record_identifier`, `create_account`), so S01's actions currently find them already made. Remove those rows and S01 is the real creator.
-   Then a bad request (no contact, a taken Salesforce id) fails in S01 as a task, not as a 422 at intake. Many tests assume the records exist
-   at intake and will need the S01 chain run first.
+1. ~~**The cut-over.**~~ Done (MPL-1061, `WFE_0011` and the release SQL): E01 runs `check_start_event`, `create_tenant`, `create_onboarding`; S01's
+   `onboard.*` operations create the records, and a bad request fails there as a staff task. The five old rows are disabled (13 to 17).
 2. **Update the design page** `Event_Driven_Workflow_Model.html`: S01's eight actions, the `onboard.*` events, the restart, S21's new name and
    done condition, the child's plain S01. It is the master copy (the generators in `workflow-engine-arch/_generators` are out of date).
 3. **Child workflows, stages 2 to 5** (stage 1, the database, is done): `onboarding.child.requested` and `create_child_onboarding`, the
@@ -96,9 +98,10 @@ The engine: `cd packages/python/mckesson-onboard-workflow-engine; poetry run pyt
 5. **More yellow tasks.** The credit application, the credit package and the notices are mock senders with no task. Stand-in tasks are not
    highlighted in the Open tasks list (only in the Action Register).
 6. **An exception type** for a dead-lettered S01 action (today only the task alerts staff).
-7. **A restart leaves records behind**: a corrected contact email makes a second user and keeps the first. Clean-up is not written.
+7. ~~**A restart leaves records behind**~~ A corrected contact email is now fixed in place for a never-invited user (MPL-1061); an invited or
+   signed-in user fails `create_user` for staff. Still open: a restart does not remove accounts or numbers that the corrected request no longer names.
 8. **A hard guard** at `POST /events` for `okta.invitation.sent` before the approval (today only the page hides it).
-9. **Microservices.** `onboard.*` operations and the invitation: swap the in-process client for HTTP clients (`TODO(service)`, `TODO(invitation)`).
+9. **Microservices.** The `onboard.*` operations call user-service and case-service over HTTP (done, MPL-1061). Still open: the invitation (`TODO(invitation)`).
 10. **Still open from before:** timers and SLA wake-up (`SLA_Timers_Proposal.html`, a proposal only), the onboarding status (complete or
     cancelled), the real MDM requests, the real sources for the lookups and checks, the method name `make` (a code identifier, left as is).
 
@@ -114,6 +117,7 @@ The engine: `cd packages/python/mckesson-onboard-workflow-engine; poetry run pyt
 
 ## Where things are
 
+- AC8: an owner who loses access (disabled, no role, or no longer a member of the case's tenant, as the user-service staff check says) loses their open cases on each inbox-bridge pass (`temporal/bridge.py`): `runtime/owner_release.py`, `IntakeRepository.release_unqualified_owners`, tests `itests/test_owner_release.py`, `tests/test_owner_release.py`.
 - Engine `packages/python/mckesson-onboard-workflow-engine`; schema `packages/python/mckesson-onboard-db` (migrations `WFE_0001`, the workflow schema, and `WFE_0002`, the case's owning tenant; the `WFE_` prefix keeps them from colliding with other branches, as `MTIS_` does; they follow `MTIS_0001`); worker `services/mckesson-onboard-workflow-runner`.
 - New this stretch: `adapters/onboarding.py`, `mocks.py`, `runtime/actions/restart.py`, seeds `071_onboarding_entities.sql`,
   `071_s21_contact_invitation.sql`, `071_step_descriptions.sql`, tests `test_s01_chain.py`, (removed V1 child-workflow tests), `test_step_descriptions.py`,

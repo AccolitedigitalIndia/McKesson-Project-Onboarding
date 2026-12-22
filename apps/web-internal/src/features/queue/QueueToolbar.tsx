@@ -97,6 +97,7 @@ export function QueueToolbar({
             maxLength={120}
             onChange={(e) => onType(e.target.value)}
             onClear={() => onType("")}
+            clearLabel={QUEUE.clearSearch}
           />
         </div>
         <SegmentedControl

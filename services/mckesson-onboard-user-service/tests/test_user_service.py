@@ -15,8 +15,9 @@ from unittest.mock import create_autospec
 
 import pytest
 from mckesson_db.constants import SUPER_TENANT_UID, UserStatus
+from sqlalchemy.exc import IntegrityError
 
-from app.errors import InactiveDaysRequiredError
+from app.errors import ApiError, InactiveDaysRequiredError
 from app.repository import BounceOutcome, BounceResult, StatusResult, UserRepository
 from app.schemas import UserCreate
 from app.service import UserService
@@ -158,6 +159,45 @@ async def test_tenant_added_and_removed_are_logged_on_success_only(
         {"event": "tenant_added", "user_uid": UID, "tenant_uid": TENANT},
         {"event": "tenant_removed", "user_uid": UID, "tenant_uid": TENANT},
     ]
+
+
+class _Violation(Exception):
+    def __init__(self, constraint: str) -> None:
+        super().__init__("violates " + constraint)
+        self.constraint_name = constraint
+
+
+def _integrity(constraint: str) -> IntegrityError:
+    return IntegrityError("INSERT ...", {"email": EMAIL}, _Violation(constraint))
+
+
+async def test_a_bad_actor_on_the_primary_contact_is_422_at_once_without_a_retry(
+    service: UserService, repo: Any, logs: list[dict[str, Any]]
+) -> None:
+    repo.put_primary_contact.side_effect = _integrity("user_created_by_fk")
+
+    with pytest.raises(ApiError) as caught:
+        await service.put_primary_contact(
+            TENANT, email=EMAIL, display_name="Pat", current_user_uid=None, actor=uuid.uuid4()
+        )
+
+    assert (caught.value.status_code, caught.value.code) == (422, "actor_not_found")
+    assert repo.put_primary_contact.await_count == 1  # retrying cannot make the actor exist
+    assert EMAIL not in repr(logs)
+
+
+async def test_another_violation_is_retried_once_then_mapped(
+    service: UserService, repo: Any
+) -> None:
+    repo.put_primary_contact.side_effect = _integrity("user_external_email_idx")
+
+    with pytest.raises(ApiError) as caught:
+        await service.put_primary_contact(
+            TENANT, email=EMAIL, display_name="Pat", current_user_uid=None, actor=None
+        )
+
+    assert (caught.value.status_code, caught.value.code) == (409, "email_conflict")
+    assert repo.put_primary_contact.await_count == 2
 
 
 async def test_okta_details_update_logs_field_names(
@@ -312,3 +352,26 @@ async def test_super_tenant_grants_and_removals_are_logged_with_the_actor(
             "actor_uid": actor,
         },
     ]
+
+
+async def test_marking_a_user_invited_logs_the_transition_only_when_it_happened(
+    service: UserService, repo: Any, logs: list[dict[str, Any]]
+) -> None:
+    repo.mark_invited.return_value = StatusResult(make_user("invited"), changed=True)
+    await service.mark_invited(UID, None)
+    assert events(logs) == [
+        {
+            "event": "user_status_changed",
+            "user_uid": UID,
+            "old_status": "pending_approval",
+            "new_status": "invited",
+        }
+    ]
+    assert EMAIL not in repr(logs)
+
+    logs.clear()
+    repo.mark_invited.return_value = StatusResult(make_user("invited"), changed=False)
+    await service.mark_invited(UID, None)  # a retry
+    repo.mark_invited.return_value = StatusResult(None, changed=False)
+    assert await service.mark_invited(UID, None) is None
+    assert logs == []

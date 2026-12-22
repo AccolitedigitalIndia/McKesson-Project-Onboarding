@@ -233,6 +233,42 @@ export interface RingStatProps {
 const R = 29;
 const CIRCUMFERENCE = 2 * Math.PI * R;
 
+/** The DS Progress Circle (7566:1055): a 64px ring in the status colour with the percentage in
+ * M Semibold 14/24, Navy · 80. `label` names what it measures, for screen readers. */
+export function ProgressCircle({
+  percent,
+  tone,
+  label,
+}: {
+  percent: number;
+  tone: SummaryTone;
+  label: string;
+}) {
+  const pct = Math.max(0, Math.min(100, Math.round(percent)));
+  const ring = RING[tone];
+  return (
+    <div role="img" aria-label={label} className="size-(--ring-size) relative shrink-0">
+      <svg viewBox="0 0 64 64" aria-hidden="true" className="size-full -rotate-90">
+        <circle cx="32" cy="32" r={R} fill="none" strokeWidth="5" className={ring.track} />
+        <circle
+          cx="32"
+          cy="32"
+          r={R}
+          fill="none"
+          strokeWidth="5"
+          strokeLinecap="round"
+          strokeDasharray={CIRCUMFERENCE}
+          strokeDashoffset={CIRCUMFERENCE * (1 - pct / 100)}
+          className={ring.arc}
+        />
+      </svg>
+      <span className="text-(--ring-fg) absolute inset-0 flex items-center justify-center text-base font-semibold leading-6">
+        {pct}%
+      </span>
+    </div>
+  );
+}
+
 /** One progress card: the name over its status word, and a 64px ring with the percent. */
 export function RingStat({ label, percent, tone, status }: RingStatProps) {
   const pct = Math.max(0, Math.min(100, Math.round(percent)));
@@ -250,29 +286,7 @@ export function RingStat({ label, percent, tone, status }: RingStatProps) {
           {status}
         </StatusBadge>
       </div>
-      <div
-        role="img"
-        aria-label={`${label}: ${pct}%, ${status}`}
-        className="size-(--ring-size) relative shrink-0"
-      >
-        <svg viewBox="0 0 64 64" aria-hidden="true" className="size-full -rotate-90">
-          <circle cx="32" cy="32" r={R} fill="none" strokeWidth="5" className={ring.track} />
-          <circle
-            cx="32"
-            cy="32"
-            r={R}
-            fill="none"
-            strokeWidth="5"
-            strokeLinecap="round"
-            strokeDasharray={CIRCUMFERENCE}
-            strokeDashoffset={CIRCUMFERENCE * (1 - pct / 100)}
-            className={ring.arc}
-          />
-        </svg>
-        <span className="text-(--ring-fg) absolute inset-0 flex items-center justify-center text-base font-semibold leading-6">
-          {pct}%
-        </span>
-      </div>
+      <ProgressCircle percent={pct} tone={tone} label={`${label}: ${pct}%, ${status}`} />
     </div>
   );
 }

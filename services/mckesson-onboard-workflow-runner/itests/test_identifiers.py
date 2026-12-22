@@ -271,7 +271,7 @@ async def test_an_unverified_number_is_shown_but_the_controller_does_not_trust_i
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
         loaded = await ViewRepository(session).state(uuid.UUID(case))
         everything = await TenantIdRepository(session).for_tenant(
-            (await ViewRepository(session).workflow(uuid.UUID(case))).tenant_uid  # type: ignore[union-attr]
+            (await ViewRepository(session).workflow_unscoped(uuid.UUID(case))).tenant_uid  # type: ignore[union-attr]
         )
     assert numbers(loaded.state.identifiers) == {}, "an unverified HIN is not a HIN yet"
     assert [(i.id_value, i.status) for i in everything if i.id_type == "hin"] == [
@@ -296,11 +296,10 @@ async def test_the_start_event_records_the_npi_of_the_organization_as_unverified
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    from itests.test_event_api import start_event
+    from itests.helpers import start_and_settle
 
-    response = await post(client, start_event("006-npi-1", identifiers={"npi": "1234567893"}))
-    assert response.status_code == 202, response.text
-    case = str(response.json()["onboarding_case_uid"])
+    result = await start_and_settle(client, db, "006-npi-1", identifiers={"npi": "1234567893"})
+    case = str(result["onboarding_case_uid"])
     assert await tenant_ids(db, case) == [
         ("npi", "1234567893", "salesforce", case, True, "unverified")
     ]
@@ -316,23 +315,33 @@ async def test_the_npi_is_optional_without_it_nothing_is_recorded(
 
 async def test_the_start_event_takes_no_other_identifier_than_an_npi(
     client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
 ) -> None:
-    from itests.test_event_api import start_event
+    from itests.helpers import start_and_settle
 
-    # E01 is set up to record an npi only: a hin sent with it is refused, nothing is kept
-    response = await post(client, start_event("006-npi-3", identifiers={"hin": "HIN-1"}))
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "identifier_not_allowed"
+    # S01 is set up to record an npi only: a hin sent with the start event is refused (S01's
+    # ``record_start_identifiers`` fails for good since the cut-over), and nothing is kept
+    result = await start_and_settle(client, db, "006-npi-3", identifiers={"hin": "HIN-1"})
+    case = str(result["onboarding_case_uid"])
+    assert await tenant_ids(db, case) == []
+    dead = (
+        await db.exec_driver_sql(
+            "SELECT count(*) FROM runtime.outbox_action o JOIN config.adapter_operation op "
+            "ON op.uid = o.adapter_operation_uid WHERE o.onboarding_case_uid = '" + case + "' "
+            "AND op.operation_key = 'record_start_identifiers' AND o.status = 'dead_letter'"
+        )
+    ).scalar_one()
+    assert dead == 1
 
 
 async def test_an_unverified_npi_is_not_a_trusted_fact(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    from itests.test_event_api import start_event
+    from itests.helpers import start_and_settle
 
-    response = await post(client, start_event("006-npi-4", identifiers={"npi": "1234567893"}))
-    case = str(response.json()["onboarding_case_uid"])
+    result = await start_and_settle(client, db, "006-npi-4", identifiers={"npi": "1234567893"})
+    case = str(result["onboarding_case_uid"])
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
         loaded = await ViewRepository(session).state(uuid.UUID(case))
     assert numbers(loaded.state.identifiers) == {}, "unverified: not a fact"

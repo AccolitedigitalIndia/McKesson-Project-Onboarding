@@ -2,7 +2,10 @@
 //
 // RadioList: a titled group of plain radio buttons with an optional count on the right (the
 // queue filter drawer: "Owner · All owners 12 · Avery Chen 3"). Native radios, so arrow keys and
-// screen readers work as usual. Uses the --radio-* tokens of the design system's radio.
+// screen readers work as usual. The design system's Radio Button (7628:59): 20px, a 0.5px Gray · 60
+// ring; selected, a filled Link Blue circle with a 10px white centre; a 24px Blue · 10 square behind
+// it on hover; a 1px Navy focus ring 2px out. Labels M Regular 14/24 Navy · 100, 12px from the
+// radio.
 
 import type { ReactNode } from "react";
 import { cx } from "./cx";
@@ -45,8 +48,8 @@ export function RadioList<T extends string>({
         className,
       )}
     >
-      <legend className="mb-1 p-0 text-sm font-semibold leading-[21px]">{legend}</legend>
-      <div className="mt-2 flex flex-col gap-2.5">
+      <legend className="type-body-m mb-1 p-0 font-semibold">{legend}</legend>
+      <div className="mt-2 flex flex-col gap-2">
         {options.map((o) => (
           <label
             key={o.value}

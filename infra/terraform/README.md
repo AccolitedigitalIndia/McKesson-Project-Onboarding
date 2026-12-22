@@ -131,6 +131,48 @@ Dev's resources already exist, so `10-foundation` and `20-data` adopt them throu
 (`import_existing = true` in `envs/dev/common.tfvars`) instead of creating them. The values in
 `envs/dev/*.tfvars` were read from Azure on 2026-11-30.
 
+**Dev import: extra tasks for `id-configurator-service-dev`** (created by hand on 2026-12-20): import the identity, its
+federated credential and its `Key Vault Secrets User` role assignment. The hand-made credential is named `aks-dev`; the
+module names it `<namespace>-<service_account>` (`bounteous-mack-onboard-dev-configurator-service`), so the first plan
+shows a replace of the credential: expected, harmless (same issuer and subject), apply it once the import is done. The
+other hand-made dev identities (for example `id-workflow-runner-dev`) have the same `aks-dev` naming.
+
+**Dev import: `id-case-service-dev` and `id-case-service-qa`** (both exist in Azure, made by hand on 2026-12-22: the dev one with the
+credential `aks-dev`, the QA one with `bounteous-mack-onboard-qa-case-service`, each with `Key Vault Secrets User` on the vault):
+import the identity, its federated credential and the role assignment with `module.workload_identity["case-service"]`, as above.
+Dev's credential is the hand-made `aks-dev`, so its first plan shows the usual replace; QA's has the module's own name, so none.
+QA's state exists, so its first `30-cluster` plan shows the three as imports to do.
+
+**`secrets-writer`** (workloads entry in dev and QA, `key_vault = "secrets_officer"`): the only identity that may write Key Vault
+secrets. The deploy workflow's step "Case-service secrets" runs `infra/devops/jobs/case-service-secrets.yaml` as its service
+account to write the case service's two keys from inside the cluster (the vault firewalls admit the cluster, not a GitHub
+runner). After the apply, put `terraform output workload_identity_client_ids` -> `secrets-writer` into `SECRETS_WRITER_CLIENT_ID`
+in `infra/devops/environments/<env>.conf`; while it is empty the step is skipped with a notice.
+
+`id-secrets-writer-qa` was applied (targeted, 3 resources) on 2026-12-22. `id-secrets-writer-dev` was made by hand the same day (identity, credential
+`bounteous-mack-onboard-dev-secrets-writer`, `Key Vault Secrets Officer` on `kv-mckesson-dev01`) because dev has no state: import it with the rest.
+QA state, 2026-12-22: `case-service` and `configurator-service` (identity, credential, Key Vault role) and the `github_deploy` credential
+`refs/heads/qa-release` existed in Azure and were imported into `tfstate-qa` (`terraform import`, state only). The next plan then wanted
+to replace `id-case-service-qa` (made with `az`, which defaulted to `centralindia`; the layer uses `southindia`, and a location cannot
+change) and to create the `workflow-runner` storage role on `3-party-api-logs` (it did not exist). Make hand-made identities with
+the environment's region (QA `southindia`, dev `centralindia`: `az` defaults to `centralindia`, which is right for dev only).
+
+Import commands for `id-configurator-service-dev`, run in `layers/30-cluster` after `init` with dev's backend (not run yet;
+Terraform is not installed on the author's machine; replace `<sub>` with the subscription id and `<guid>` with the id of the
+existing role assignment, read from `az role assignment list --assignee <principalId> --scope <vault id>`):
+
+```bash
+RG=rg-mckesson-onboarding-account-dev   # the identity's resource group
+VAULT_RG=$(az keyvault show -n kv-mckesson-dev01 --query resourceGroup -o tsv)   # may not be $RG: read it, do not assume
+ID=/subscriptions/<sub>/resourceGroups/$RG/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-configurator-service-dev
+terraform import 'module.workload_identity["configurator-service"].azurerm_user_assigned_identity.this' "$ID"
+terraform import 'module.workload_identity["configurator-service"].azurerm_federated_identity_credential.this' "$ID/federatedIdentityCredentials/aks-dev"
+terraform import 'module.workload_identity["configurator-service"].azurerm_role_assignment.this["key-vault"]' \
+  /subscriptions/<sub>/resourceGroups/$VAULT_RG/providers/Microsoft.KeyVault/vaults/kv-mckesson-dev01/providers/Microsoft.Authorization/roleAssignments/<guid>
+```
+
+Then `plan`: the credential shows a replace (name `aks-dev` -> `<namespace>-configurator-service`), which is expected.
+
 The first dev plan of each layer should list every resource as **"will be imported"**, with **tag updates
 only** (the code adds `ManagedBy`/`Repo`, writes `TicketID` and drops "Phase2"). Anything else means the code
 does not yet match Azure:
@@ -224,3 +266,19 @@ permissions it gets. Put the identity's client ID (a `30-cluster` output) into t
 
 A new layer is only worth it for something with a different lifecycle, permissions or blast radius (e.g. a
 future `40-edge` for Front Door, WAF and real DNS).
+
+## QA deploy credential, made by hand on 2026-12-20 (import it before the next `30-cluster` apply for QA)
+
+The QA deploy moved to the `qa-release` branch (`.github/workflows/qa-pipeline.yml`). The credential
+`github-heads-qa-release` on `id-github-deploy-qa` was created with `az identity federated-credential create` (same name,
+issuer, audience and subject the module gives it); `envs/qa/cluster.tfvars` already says `refs = ["refs/heads/qa-release"]`.
+Terraform was not available on the machine that did it (HashiCorp's download is blocked there). So the next QA apply would
+try to create a credential that exists. Import it first, in `layers/30-cluster` after `init` with QA's backend:
+
+```bash
+ID=/subscriptions/<sub>/resourceGroups/rg-mckesson-onboarding-account-qa/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-github-deploy-qa
+terraform import 'module.github_deploy.azurerm_federated_identity_credential.this["refs/heads/qa-release"]' "$ID/federatedIdentityCredentials/github-heads-qa-release"
+```
+
+`github-heads-dev` was removed by hand on 2026-12-20, after the first green QA deploy from `qa-release` (run 50626612702), so the plan has nothing to destroy for it: if the state still lists it, the refresh drops it.
+

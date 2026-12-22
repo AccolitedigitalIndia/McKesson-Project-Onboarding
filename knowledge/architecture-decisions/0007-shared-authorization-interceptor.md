@@ -50,7 +50,8 @@
    interceptor, like `bff-customer`.
 5. **D5: staff are added to the database before their first sign-in.** `bff-internal` never creates a
    staff row at sign-in. A sign-in that matches no single row, or a member with no role, gets no
-   session; a staff member with no role is sent to `STAFF_PENDING_URL`.
+   session; a staff member with no role is refused like any other failure (the failure screen with a
+   support reference, `MCK-AUTH-R01-nnnnn`). `STAFF_PENDING_URL` is no longer used for it.
 6. **D6: the sign-in backend both BFFs share lives in `packages/python/mckesson-onboard-session-login`**
    (`SessionCoreBackend`, `only_user_type`, `identity_rows`, `wiring`, `SessionCookieResolver`), so
    `session-core` stays free of `auth-core`. `ServiceGuard` in `session-core` is removed; the services
@@ -79,14 +80,15 @@ redacted in logs.
 
 - **New variables per service.** `bff-customer` and `bff-internal`: `DATABASE_URL`,
   `SESSION_REFRESH_TOKEN_KEYS`, `SERVICE_TOKEN_PRIVATE_KEY_PEM`, `SERVICE_TOKEN_KID`; `bff-internal` also
-  `OIDC_*` and `STAFF_PENDING_URL`; `user-service` `USER_SERVICE_TOKENS` (one key per calling service: `bff-internal`, `invitation-service`,
+  `OIDC_*`; `user-service` `USER_SERVICE_TOKENS` (one key per calling service: `bff-internal`, `invitation-service`,
   `bff-customer`; each caller keeps its own as `USER_SERVICE_TOKEN`); `invitation-service`
   `INTERNAL_API_KEY`. All of them need `ENVIRONMENT`.
 - **A key per calling service, and routes name their callers.** `user-service` used to open every
   trusted route to anyone holding one shared secret, so a copy taken from the invitation service could
   delete a user or grant a role. Now `USER_SERVICE_TOKENS` holds one key per caller, the key says who
   is calling, and each route names the services it admits (`@trusted_service_for`; the interceptor
-  answers 403 `service_not_allowed`, one `access_denied` line with the service name, never the key).
+  answers 403 `service_not_allowed`, one `access_denied` line with the calling service's name (under `attributes.service`: the envelope `service`
+  is the service that wrote the line), never the key).
   `bff-customer` reaches only the bounce route, `invitation-service` the four routes it calls,
   `bff-internal` the role, permission and access routes and the user routes nobody else needs (the
   destructive ones). A bare `@trusted_service` still means "any trusted service" (the invitation
@@ -111,14 +113,14 @@ redacted in logs.
 These are not solved by this change.
 
 - **(a) Staff web app: done.** `apps/web-internal` serves `/role-pending` without a session or an
-  API call, and a 403 from `/api/access` is the no-access screen in every route guard (`/no-access`
+  API call (a sign-in with no role no longer lands there: it is a plain refusal with a reference), and a 403 from `/api/access` is the no-access screen in every route guard (`/no-access`
   itself renders instead of redirecting to itself). A 401 still goes to sign-in. The customer app's
   sign-in state read (`useSigninState`) is exempt from the global 403 handler, like the sign-in
   mutations.
 - **(b) Infrastructure.** `infra/` must set the new variables before this ships: `SESSION_BACKEND=db`,
   `DATABASE_URL`, `SESSION_REFRESH_TOKEN_KEYS`, `SERVICE_TOKEN_PRIVATE_KEY_PEM`, `SERVICE_TOKEN_KID`,
-  `OIDC_*` for `bff-internal`, `USER_SERVICE_TOKENS`, `INTERNAL_API_KEY`, `ENVIRONMENT`,
-  `STAFF_PENDING_URL`. Services that need a secret refuse to serve trusted calls without it.
+  `OIDC_*` for `bff-internal`, `USER_SERVICE_TOKENS`, `INTERNAL_API_KEY`, `ENVIRONMENT`.
+  Services that need a secret refuse to serve trusted calls without it.
 - **(c) No CI for the database tests.** The repository has no CI configuration that provides
   `TEST_DATABASE_URL`, so the database-backed authorization tests (the role matrix and others) run only
   where a developer exports it.

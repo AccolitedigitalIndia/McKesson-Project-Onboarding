@@ -6,6 +6,8 @@ import { MIN_PASSWORD_LENGTH } from "@mckesson/api-types";
 export const NOTIFICATIONS = "Notifications";
 // The account menu under the avatar (not in Figma).
 export const SIGN_OUT = "Sign out";
+// The account menu entry that opens the Workflow Test Console (dev and QA builds only).
+export const TEST_CONSOLE = "Test console";
 
 export const ROLE_RESOLUTION = {
   // 1.4
@@ -23,8 +25,8 @@ export const NO_APP_ACCESS = {
 
 export const ROLE_PENDING = {
   // 1.7
-  title: "Your role is being set up",
-  body: "You can open McKesson OnBoard, but no role has been assigned to your account yet. Request a role to see your Command Center.",
+  title: "Your role no longer gives you access",
+  body: "You're signed in, but your account has no role that gives you access to McKesson OnBoard right now. Request a role to see your Command Center.",
   requestRole: "Request a role",
   contactItSupport: "Contact IT Support",
   signOut: "Sign out",
@@ -174,6 +176,8 @@ export const ROLE_ADMIN = {
     not_staff: "Only staff can hold roles.",
     role_not_found: "That role no longer exists. Reload the page.",
     role_not_for_staff: "That role is for customer contacts and cannot be given to staff.",
+    role_has_no_permissions:
+      "That role has no permissions yet, so it cannot be given to staff. Add a permission to it first.",
   } as Record<string, string>,
   forbidden: "You are not allowed to manage roles.",
   unavailable: "The role service is not reachable just now. Try again in a moment.",

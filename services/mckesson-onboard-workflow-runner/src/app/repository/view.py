@@ -1,4 +1,4 @@
-"""Read-only queries for the Workflow Runner: onboardings, snapshot, state, inbox and event catalog.
+"""Read-only queries for the Workflow Test Console: onboardings, snapshot, state, inbox, events.
 
 Nothing here writes. The state is read into ``workflow_engine``'s ``OnboardingState`` so the
 library can say where each step stands, and into display rows for the screen. Values of fields
@@ -15,6 +15,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from mckesson_db.access import TenantScope
+from mckesson_logging import get_logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from workflow_engine.state.models import (
@@ -24,14 +26,13 @@ from workflow_engine.state.models import (
     StepInstance,
 )
 
+from app.config_client import ConfigUnavailable
+from app.config_client import current as current_catalog
+from app.identity import current as current_identity
 from app.repository.documents import DocumentRepository
 from app.repository.identifiers import TenantIdRepository
 
-_RESTART_RULES = (
-    "SELECT d.event_type, a.params FROM config.event_prerequisite_action a "
-    "JOIN config.event_definition d ON d.uid = a.event_definition_uid "
-    "WHERE a.action_type = 'restart_step' AND a.enabled AND a.status = 'approved'"
-)
+log = get_logger(__name__)
 
 
 def _like(pattern: str) -> re.Pattern[str]:
@@ -71,14 +72,14 @@ class WorkflowRow:
     opportunity_id: str
     status: str
     started_at: datetime
-    tenant_name: str
-    tenant_code: str
     customer_type: str
     workflow_key: str
     version_no: int
     version_status: str
     tenant_uid: uuid.UUID
-    owning_tenant: str
+    # The tenants' names and codes are the user-service's: a screen that shows them asks for them
+    # (``app.identity``), the evaluation does not need them.
+    owning_tenant_uid: uuid.UUID
     completed_at: datetime | None
     trashed_at: datetime | None = None
 
@@ -163,6 +164,11 @@ class InboxRow:
     onboarding_case_uid: uuid.UUID | None
     opportunity_id: str | None
     description: str | None
+    # the names (never the values) of the data fields and identifier types the event carried
+    values_sent: list[str]
+    identifiers_sent: list[str]
+    # the steps whose actions the controller decided on because of this event
+    steps: list[str]
 
 
 @dataclass(frozen=True)
@@ -175,16 +181,24 @@ class EventRow:
     actions: list[dict[str, Any]]
 
 
+# The names of the customer type and of the workflow version are the configurator-service's:
+# the case row carries their uids, and ``_workflow_rows`` asks for the names in one batch each.
+# Which snapshots name which looked-up attribute: (snapshot sha256, word) -> bool. Bounded.
+_NAMED: dict[tuple[str, str], bool] = {}
+MAX_NAMED = 256
+
+# The attributes of the evaluation that need a call to another service. The rule, for the state, the
+# task context, the notice templates and the adapters alike: such an attribute is looked up ONLY if
+# the case's pinned definition names its key (a task's "Customer" line reads ``tenant_name``), so an
+# evaluation of a workflow that does not read it never waits for the other service. A new one is
+# added here, with its lookup in ``state()``.
+TENANT_NAME = "tenant_name"
+LOOKED_UP_ATTRIBUTES = (TENANT_NAME,)
+
 _WORKFLOW = (
-    "SELECT c.uid, c.opportunity_id, c.status, c.started_at, t.name, t.tenant_code, "
-    "ct.customer_type_key, w.workflow_key, v.version_no, v.status, c.tenant_uid, ot.name, "
-    "c.completed_at, c.trashed_at "
+    "SELECT c.uid, c.opportunity_id, c.status, c.started_at, c.customer_type_uid, "
+    "c.workflow_version_uid, c.tenant_uid, c.owning_tenant_uid, c.completed_at, c.trashed_at "
     "FROM runtime.onboarding_case c "
-    "JOIN onboard.tenant ot ON ot.uid = c.owning_tenant_uid "
-    "JOIN onboard.tenant t ON t.uid = c.tenant_uid "
-    "JOIN config.customer_type ct ON ct.uid = c.customer_type_uid "
-    "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
-    "JOIN config.workflow w ON w.uid = v.workflow_uid "
 )
 
 
@@ -206,63 +220,142 @@ def _typed(row: Any) -> Any:
     return _json(json_v)
 
 
+def _only(scope: TenantScope, alias: str = "c") -> tuple[list[str], dict[str, Any]]:
+    """The WHERE condition (and its parameter) that keeps the cases ``scope`` may see: those the
+    caller's tenants own (ADR-0008, the same rule as the tasks). ``everything``: no condition. An
+    empty scope is ``ANY('{}')``: nothing, never "no filter". There is no default and no ``None``:
+    a caller that forgets the scope does not run (fail closed); the one reader that needs every
+    case, the evaluator, uses ``workflow_unscoped`` by name."""
+    if scope.everything:
+        return [], {}
+    return (
+        [f"{alias}.owning_tenant_uid = ANY(CAST(:own AS uuid[]))"],
+        {"own": sorted(scope.tenant_uids)},
+    )
+
+
 class ViewRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
     async def active_workflows(
-        self, limit: int = 200, *, trashed: bool = False
+        self, limit: int = 200, *, trashed: bool = False, scope: TenantScope
     ) -> list[WorkflowRow]:
         """The onboardings: the active ones first, then the finished ones (complete, cancelled).
-        The ones in the trash are left out unless ``trashed`` is true."""
-        where = "" if trashed else "WHERE c.trashed_at IS NULL "
+        The ones in the trash are left out unless ``trashed`` is true. With a ``scope`` only the
+        cases it may see."""
+        conditions, params = _only(scope)
+        if not trashed:
+            conditions.append("c.trashed_at IS NULL")
+        where = ("WHERE " + " AND ".join(conditions) + " ") if conditions else ""
         rows = await self.session.execute(
             text(
                 _WORKFLOW
                 + where
                 + "ORDER BY (c.status = 'active') DESC, c.started_at DESC LIMIT :n"
             ),
-            {"n": limit},
+            {"n": limit, **params},
         )
-        return [WorkflowRow(*r) for r in rows]
+        return await self._workflow_rows(list(rows))
 
-    async def workflow(self, case_uid: uuid.UUID) -> WorkflowRow | None:
+    async def visible(self, case_uid: uuid.UUID, scope: TenantScope) -> bool:
+        """Whether the case exists and ``scope`` may see it (a case outside it is, to the caller,
+        a case that does not exist)."""
+        conditions, params = _only(scope)
+        found = await self.session.execute(
+            text(
+                "SELECT 1 FROM runtime.onboarding_case c WHERE c.uid = :u"
+                + "".join(f" AND {c}" for c in conditions)
+            ),
+            {"u": case_uid, **params},
+        )
+        return found.first() is not None
+
+    async def _workflow_rows(self, rows: list[Any]) -> list[WorkflowRow]:
+        """The case rows with the names of their customer type and workflow version."""
+        if not rows:
+            return []
+        catalog = current_catalog()
+        types = await catalog.customer_types({r[4] for r in rows})
+        versions = await catalog.versions({r[5] for r in rows})
+        found: list[WorkflowRow] = []
+        for r in rows:
+            ctype, version = types.get(r[4]), versions.get(r[5])
+            found.append(
+                WorkflowRow(
+                    r[0], r[1], r[2], r[3],
+                    ctype.key if ctype else str(r[4]),
+                    version.workflow_key if version else "",
+                    version.version_no if version else 0,
+                    version.status if version else "",
+                    r[6], r[7], r[8], r[9],
+                )
+            )  # fmt: skip
+        return found
+
+    async def workflow(self, case_uid: uuid.UUID, scope: TenantScope) -> WorkflowRow | None:
+        """The case as ``scope`` may see it: a case outside the scope is, to the caller, absent."""
+        conditions, params = _only(scope)
+        return await self._one_workflow(case_uid, conditions, params)
+
+    async def workflow_unscoped(self, case_uid: uuid.UUID) -> WorkflowRow | None:
+        """The case whoever owns it. For the evaluator and the executor, which act for the system
+        on a case they were handed, never for a caller's request: a route must use ``workflow``."""
+        return await self._one_workflow(case_uid, [], {})
+
+    async def _one_workflow(
+        self, case_uid: uuid.UUID, conditions: list[str], params: dict[str, Any]
+    ) -> WorkflowRow | None:
         row = (
-            await self.session.execute(text(_WORKFLOW + "WHERE c.uid = :u"), {"u": case_uid})
+            await self.session.execute(
+                text(_WORKFLOW + "WHERE c.uid = :u" + "".join(f" AND {c}" for c in conditions)),
+                {"u": case_uid, **params},
+            )
         ).first()
-        return WorkflowRow(*row) if row else None
+        return (await self._workflow_rows([row]))[0] if row else None
+
+    async def _version_of(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+        return (
+            await self.session.execute(
+                text("SELECT workflow_version_uid FROM runtime.onboarding_case WHERE uid = :u"),
+                {"u": case_uid},
+            )
+        ).scalar_one_or_none()
 
     async def snapshot_hash(self, case_uid: uuid.UUID) -> tuple[str, bool] | None:
         """The hash of the pinned snapshot, and whether it still matches the snapshot. None if the
         version has no snapshot (it was never published)."""
-        row = (
-            await self.session.execute(
-                text(
-                    "SELECT encode(v.snapshot_sha256, 'hex'), "
-                    "v.snapshot_sha256 = sha256(convert_to(v.definition_snapshot::text, 'UTF8')) "
-                    "FROM runtime.onboarding_case c "
-                    "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
-                    "WHERE c.uid = :u AND v.definition_snapshot IS NOT NULL"
-                ),
-                {"u": case_uid},
-            )
-        ).first()
-        return (row[0], bool(row[1])) if row else None
+        version = await self._version_of(case_uid)
+        found = await current_catalog().snapshot(version) if version else None
+        return (found.sha256, found.hash_matches) if found else None
+
+    async def _snapshot_names(self, word: str, case_uid: uuid.UUID) -> bool:
+        """Whether the case's pinned definition mentions ``word`` (an attribute an action reads).
+
+        The text of a definition is searched once for each (snapshot hash, word): a snapshot is
+        immutable, so the answer is too, and ``state()`` (run for every evaluation) asks only a
+        dictionary."""
+        version = await self._version_of(case_uid)
+        found = await current_catalog().snapshot(version) if version else None
+        if found is None:
+            raise ConfigUnavailable("the onboarding's workflow version has no snapshot")
+        key = (found.sha256, word)
+        named = _NAMED.get(key)
+        if named is None:
+            named = word in json.dumps(found.snapshot)
+            if len(_NAMED) >= MAX_NAMED:
+                _NAMED.clear()
+            _NAMED[key] = named
+        return named
 
     async def snapshot_json(self, case_uid: uuid.UUID) -> dict[str, Any]:
-        raw = (
-            await self.session.execute(
-                text(
-                    "SELECT v.definition_snapshot FROM runtime.onboarding_case c "
-                    "JOIN config.workflow_version v ON v.uid = c.workflow_version_uid "
-                    "WHERE c.uid = :u"
-                ),
-                {"u": case_uid},
-            )
-        ).scalar_one()
-        parsed = _json(raw)
-        assert isinstance(parsed, dict)
-        return parsed
+        """The pinned definition. A case whose version has none is an error (``ConfigUnavailable``,
+        retried), never an empty definition: an empty one would decide on nothing."""
+        version = await self._version_of(case_uid)
+        found = await current_catalog().snapshot(version) if version else None
+        if found is None:
+            raise ConfigUnavailable("the onboarding's workflow version has no snapshot")
+        return found.snapshot
 
     async def account_values(self, case_uid: uuid.UUID) -> dict[str, dict[str, Any]]:
         """What each account brings itself: account key -> data field key -> value.
@@ -272,20 +365,30 @@ class ViewRepository:
         """
         rows = await self.session.execute(
             text(
-                "SELECT a.account_key, f.field_key, f.is_pii, v.value_text, v.value_numeric, "
+                "SELECT a.account_key, v.data_field_uid, v.value_text, v.value_numeric, "
                 "v.value_date, v.value_boolean, v.value_json "
                 "FROM runtime.onboarding_case_value v "
                 "JOIN runtime.onboarding_case_account a ON a.uid = v.onboarding_case_account_uid "
-                "JOIN config.data_field f ON f.uid = v.data_field_uid "
-                "WHERE v.onboarding_case_uid = :c AND v.is_current "
-                "ORDER BY a.account_key, f.field_key"
+                "WHERE v.onboarding_case_uid = :c AND v.is_current"
             ),
             {"c": case_uid},
         )
+        found_rows = list(rows)
+        fields = await current_catalog().data_fields_by_uid({r[1] for r in found_rows})
+        lost = {r[1] for r in found_rows if r[1] not in fields}
+        if lost:
+            # a screen only: the account's other values still show; the loss is not silent
+            log.warning(
+                "account_values_unknown_fields", onboarding_case_uid=str(case_uid), count=len(lost)
+            )
+        ordered = sorted(
+            (r for r in found_rows if r[1] in fields), key=lambda r: (r[0], fields[r[1]].key)
+        )
         found: dict[str, dict[str, Any]] = {}
-        for key, field, pii, text_, num, day, flag, js in rows:
+        for key, field_uid, text_, num, day, flag, js in ordered:
             value = next((x for x in (text_, num, day, flag, js) if x is not None), None)
-            found.setdefault(key, {})[field] = "(hidden)" if pii else value
+            field = fields[field_uid]
+            found.setdefault(key, {})[field.key] = "(hidden)" if field.is_pii else value
         return found
 
     async def accounts(self, case_uid: uuid.UUID) -> list[dict[str, str | None]]:
@@ -310,19 +413,41 @@ class ViewRepository:
     async def state(self, case_uid: uuid.UUID) -> LoadedState:
         value_rows = await self.session.execute(
             text(
-                "SELECT f.field_key, f.label, f.data_type, f.is_pii, v.value_text, "
+                "SELECT v.data_field_uid, v.value_text, "
                 "v.value_numeric, v.value_date, v.value_boolean, v.value_json, v.version_no, "
-                "v.source, "
-                "v.validation_status FROM runtime.onboarding_case_value v "
-                "JOIN config.data_field f ON f.uid = v.data_field_uid "
+                "v.source, v.validation_status FROM runtime.onboarding_case_value v "
                 "WHERE v.onboarding_case_uid = :c AND v.is_current "
-                "AND v.onboarding_case_account_uid IS NULL ORDER BY f.field_key"
+                "AND v.onboarding_case_account_uid IS NULL"
             ),
             {"c": case_uid},
         )
-        values = [
-            ValueRow(r[0], r[1], r[2], r[3], _typed(r[4:9]), r[9], r[10], r[11]) for r in value_rows
-        ]
+        value_list = list(value_rows)
+        dictionary = await current_catalog().data_fields_by_uid({r[0] for r in value_list})
+        # This state DECIDES (the controller reads it): a value whose field the configurator did
+        # not return would be a fact that silently is not there, so the evaluation stops and is
+        # tried again (it is the configurator that is out of step, not the event).
+        unknown = {r[0] for r in value_list if r[0] not in dictionary}
+        if unknown:
+            log.error(
+                "state_unknown_data_fields", onboarding_case_uid=str(case_uid), count=len(unknown)
+            )
+            raise ConfigUnavailable("the configurator does not know a data field of the onboarding")
+        values = sorted(
+            (
+                ValueRow(
+                    dictionary[r[0]].key,
+                    dictionary[r[0]].label,
+                    dictionary[r[0]].data_type,
+                    dictionary[r[0]].is_pii,
+                    _typed(r[1:6]),
+                    r[6],
+                    r[7],
+                    r[8],
+                )
+                for r in value_list
+            ),
+            key=lambda v: v.field_key,
+        )
         decision_rows = await self.session.execute(
             text(
                 "SELECT kind, outcome, version_no, decided_by "
@@ -345,24 +470,30 @@ class ViewRepository:
                 {"c": case_uid},
             )
         }
-        rules = [
-            (r[0], list((r[1] or {}).get("forget_events") or []))
-            for r in await self.session.execute(text(_RESTART_RULES))
-        ]
+        rules = await current_catalog().restart_rules()
         events = events_that_count(arrived, rules)
-        instance_rows = await self.session.execute(
-            text(
-                "SELECT DISTINCT ON (s.code) s.code, i.status, i.run_no "
-                "FROM runtime.workflow_step_instance i "
-                "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
-                "WHERE i.onboarding_case_uid = :c AND "
-                "i.scope IN ('onboarding', 'account', 'form') "
-                "ORDER BY s.code, i.run_no DESC"
-            ),
-            {"c": case_uid},
+        instance_rows = list(
+            await self.session.execute(
+                text(
+                    "SELECT i.workflow_step_uid, i.status, i.run_no "
+                    "FROM runtime.workflow_step_instance i "
+                    "WHERE i.onboarding_case_uid = :c AND "
+                    "i.scope IN ('onboarding', 'account', 'form') "
+                    "ORDER BY i.run_no DESC"
+                ),
+                {"c": case_uid},
+            )
         )
-        step_instances = {r[0]: StepInstance(r[1], r[2]) for r in instance_rows}
-        case = await self.workflow(case_uid)
+        step_names = await current_catalog().steps({r[0] for r in instance_rows})
+        step_instances: dict[str, StepInstance] = {}
+        for step_uid, status, run_no in instance_rows:  # the highest run of each step first
+            info = step_names.get(step_uid)
+            if info is None:  # a step that ran has to be known: else the step looks never started
+                log.error("state_unknown_step", onboarding_case_uid=str(case_uid))
+                raise ConfigUnavailable("the configurator does not know a step of the onboarding")
+            if info.code not in step_instances:
+                step_instances[info.code] = StepInstance(status, run_no)
+        case = await self.workflow_unscoped(case_uid)
         tenant_ids = (
             await TenantIdRepository(self.session).for_tenant(case.tenant_uid) if case else []
         )
@@ -389,16 +520,23 @@ class ViewRepository:
             )
             for d in await DocumentRepository(self.session).current(case_uid)
         }
-        attributes = (
+        attributes: dict[str, str] = (
             {
                 "onboarding_id": str(case_uid),
                 "opportunity_id": case.opportunity_id,
-                "tenant_name": case.tenant_name,
                 "customer_type": case.customer_type,
             }
             if case
             else {}
         )
+        if case and await self._snapshot_names(TENANT_NAME, case_uid):
+            # The customer's name is the user-service's. It is asked for only when the pinned
+            # definition reads it (a task's "Customer" line), so an evaluation of a workflow that
+            # does not never waits for it.
+            names = await current_identity().tenants([case.tenant_uid])
+            attributes[TENANT_NAME] = (
+                names[case.tenant_uid].name if case.tenant_uid in names else str(case.tenant_uid)
+            )
         clocks = await self._clocks(case_uid)
         state = OnboardingState(
             values={v.field_key: v.value for v in values},
@@ -410,6 +548,7 @@ class ViewRepository:
             documents=documents,
             value_statuses={v.field_key: v.validation_status for v in values},
             decisions={d.kind: d.outcome for d in decisions},
+            decision_versions={d.kind: d.version_no for d in decisions},
             events_seen=frozenset(events),
             clocks=clocks,
             case_status=case.status if case else "active",
@@ -421,22 +560,29 @@ class ViewRepository:
 
         A clock runs from its latest ``start`` event, and has stopped if a ``stop`` came after it.
         """
-        event_rows = await self.session.execute(
-            text(
-                "SELECT ck.clock_key, e.effect, e.occurred_at, s.code "
-                "FROM runtime.sla_clock_event e "
-                "JOIN config.sla_milestone m ON m.uid = e.sla_milestone_uid "
-                "JOIN config.sla_clock ck ON ck.uid = m.clock_uid "
-                "LEFT JOIN runtime.workflow_step_instance i "
-                "ON i.uid = e.workflow_step_instance_uid "
-                "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
-                "WHERE e.onboarding_case_uid = :c AND e.effect IN ('start', 'stop') "
-                "ORDER BY e.occurred_at, e.created_at"
-            ),
-            {"c": case_uid},
+        event_rows = list(
+            await self.session.execute(
+                text(
+                    "SELECT e.sla_milestone_uid, e.effect, e.occurred_at, i.workflow_step_uid "
+                    "FROM runtime.sla_clock_event e "
+                    "LEFT JOIN runtime.workflow_step_instance i "
+                    "ON i.uid = e.workflow_step_instance_uid "
+                    "WHERE e.onboarding_case_uid = :c AND e.effect IN ('start', 'stop') "
+                    "ORDER BY e.occurred_at, e.created_at"
+                ),
+                {"c": case_uid},
+            )
         )
+        catalog = current_catalog()
+        milestones = await catalog.sla_milestones_by_uid({r[0] for r in event_rows})
+        steps = await catalog.steps({r[3] for r in event_rows if r[3] is not None})
         clocks: dict[str, ClockState] = {}
-        for key, effect, at, code in event_rows:
+        for milestone_uid, effect, at, step_uid in event_rows:
+            milestone = milestones.get(milestone_uid)
+            if milestone is None:
+                continue
+            key = milestone.clock_key
+            code = steps[step_uid].code if step_uid in steps else None
             now = clocks.get(key)
             if effect == "start" and (now is None or now.stopped_at is not None):
                 clocks[key] = ClockState(at, None, code)
@@ -448,14 +594,25 @@ class ViewRepository:
         """The steps the controller has started: saved rows, not a calculation."""
         rows = await self.session.execute(
             text(
-                "SELECT s.code, s.name, i.status, i.run_no, i.waiting_on, i.started_at, i.done_at "
-                "FROM runtime.workflow_step_instance i "
-                "JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
-                "WHERE i.onboarding_case_uid = :c ORDER BY s.code, i.run_no"
+                "SELECT i.workflow_step_uid, i.status, i.run_no, i.waiting_on, i.started_at, "
+                "i.done_at FROM runtime.workflow_step_instance i "
+                "WHERE i.onboarding_case_uid = :c"
             ),
             {"c": case_uid},
         )
-        return [StepInstanceRow(r[0], r[1], r[2], r[3], list(r[4] or []), r[5], r[6]) for r in rows]
+        found = list(rows)
+        names = await current_catalog().steps({r[0] for r in found})
+        if any(r[0] not in names for r in found):
+            # a screen: the known steps still show; the loss is not silent
+            log.warning("step_instances_unknown_steps", onboarding_case_uid=str(case_uid))
+        made = [
+            StepInstanceRow(
+                names[r[0]].code, names[r[0]].name, r[1], r[2], list(r[3] or []), r[4], r[5]
+            )
+            for r in found
+            if r[0] in names
+        ]
+        return sorted(made, key=lambda s: (s.code, s.run_no))
 
     async def outbox(self, case_uid: uuid.UUID) -> list[OutboxRow]:
         """The actions the controller has queued, and what each one is.
@@ -465,7 +622,7 @@ class ViewRepository:
         """
         rows = await self.session.execute(
             text(
-                "SELECT o.uid, s.code, o.action_type, "
+                "SELECT o.uid, i.workflow_step_uid, o.action_type, "
                 "coalesce(o.payload->>'title', o.payload->>'operation', "
                 "o.payload->>'template', o.payload->>'what', o.payload->>'event_type', "
                 "o.payload->>'step'), "
@@ -476,23 +633,31 @@ class ViewRepository:
                 "FROM runtime.outbox_action o "
                 "LEFT JOIN runtime.workflow_step_instance i "
                 "ON i.uid = o.workflow_step_instance_uid "
-                "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
                 "LEFT JOIN runtime.task t ON t.outbox_action_uid = o.uid "
-                "WHERE o.onboarding_case_uid = :c ORDER BY o.created_at, s.code, o.uid"
+                "WHERE o.onboarding_case_uid = :c"
             ),
             {"c": case_uid},
         )
-        return [OutboxRow(*r) for r in rows]
+        found = list(rows)
+        names = await current_catalog().steps({r[1] for r in found if r[1] is not None})
+        made = [OutboxRow(r[0], names[r[1]].code if r[1] in names else None, *r[2:]) for r in found]
+        return sorted(
+            made, key=lambda o: (o.created_at, o.step_code is None, o.step_code or "", o.uid)
+        )
 
     async def outbox_list(
-        self, case_uid: uuid.UUID | None, limit: int = 100
+        self, case_uid: uuid.UUID | None, limit: int = 100, *, scope: TenantScope
     ) -> list[OutboxListRow]:
         """The latest outbox rows, all or for one onboarding. Like ``outbox``, only the parts of
-        the payload that name the action are read (never a context or an input)."""
-        where = "WHERE o.onboarding_case_uid = :c " if case_uid else ""
+        the payload that name the action are read (never a context or an input). With a ``scope``
+        only the rows of the cases it may see."""
+        conditions, scoped = _only(scope)
+        if case_uid:
+            conditions.append("o.onboarding_case_uid = :c")
+        where = ("WHERE " + " AND ".join(conditions) + " ") if conditions else ""
         rows = await self.session.execute(
             text(
-                "SELECT o.uid, c.opportunity_id, s.code, o.action_type, "
+                "SELECT o.uid, c.opportunity_id, i.workflow_step_uid, o.action_type, "
                 "coalesce(o.payload->>'title', o.payload->>'operation', "
                 "o.payload->>'template', o.payload->>'what', o.payload->>'event_type', "
                 "o.payload->>'step'), "
@@ -504,34 +669,62 @@ class ViewRepository:
                 "JOIN runtime.onboarding_case c ON c.uid = o.onboarding_case_uid "
                 "LEFT JOIN runtime.workflow_step_instance i "
                 "ON i.uid = o.workflow_step_instance_uid "
-                "LEFT JOIN config.workflow_step s ON s.uid = i.workflow_step_uid "
                 f"{where}ORDER BY o.created_at DESC, o.uid LIMIT :n"
             ),
-            {"c": case_uid, "n": limit} if case_uid else {"n": limit},
+            {"n": limit, **scoped, **({"c": case_uid} if case_uid else {})},
         )
-        return [OutboxListRow(*r) for r in rows]
+        found = list(rows)
+        names = await current_catalog().steps({r[2] for r in found if r[2] is not None})
+        return [
+            OutboxListRow(r[0], r[1], names[r[2]].code if r[2] in names else None, *r[3:])
+            for r in found
+        ]
 
-    async def inbox(self, case_uid: uuid.UUID | None, limit: int = 100) -> list[InboxRow]:
-        where = "WHERE i.onboarding_case_uid = :c " if case_uid else ""
+    async def inbox(
+        self, case_uid: uuid.UUID | None, limit: int = 100, *, scope: TenantScope
+    ) -> list[InboxRow]:
+        """The latest events received, all or for one onboarding. With a ``scope`` only those of
+        the cases it may see (an event not yet tied to a case is seen only by ``everything``)."""
+        conditions, scoped = _only(scope)
+        if case_uid:
+            conditions.append("i.onboarding_case_uid = :c")
+        where = ("WHERE " + " AND ".join(conditions) + " ") if conditions else ""
         rows = await self.session.execute(
             text(
                 "SELECT i.uid, i.event_type, i.status, i.attempts, i.last_error, i.received_at, "
-                "i.onboarding_case_uid, c.opportunity_id, COALESCE(i.description, d.description) "
+                "i.onboarding_case_uid, c.opportunity_id, i.description, i.event_definition_uid, "
+                "CASE WHEN jsonb_typeof(i.payload->'values') = 'object' "
+                "THEN ARRAY(SELECT jsonb_object_keys(i.payload->'values')) "
+                "ELSE ARRAY[]::text[] END, "
+                "CASE WHEN jsonb_typeof(i.payload->'identifiers') = 'object' "
+                "THEN ARRAY(SELECT jsonb_object_keys(i.payload->'identifiers')) "
+                "ELSE ARRAY[]::text[] END, "
+                "ARRAY(SELECT DISTINCT a->>'step' FROM runtime.evaluation_log e, "
+                "jsonb_array_elements(CASE WHEN jsonb_typeof(e.actions) = 'array' "
+                "THEN e.actions ELSE '[]'::jsonb END) a "
+                "WHERE e.event_inbox_uid = i.uid AND a->>'step' IS NOT NULL ORDER BY 1) "
                 "FROM runtime.event_inbox i "
                 "LEFT JOIN runtime.onboarding_case c ON c.uid = i.onboarding_case_uid "
-                "LEFT JOIN config.event_definition d ON d.uid = i.event_definition_uid "
                 f"{where}ORDER BY i.received_at DESC LIMIT :n"
             ),
-            {"c": case_uid, "n": limit} if case_uid else {"n": limit},
+            {"n": limit, **scoped, **({"c": case_uid} if case_uid else {})},
         )
-        return [InboxRow(*r) for r in rows]
+        found = list(rows)
+        described: dict[uuid.UUID, str | None] = {}
+        if any(r[8] is None and r[9] is not None for r in found):
+            # an event that came without a description of its own shows the catalogue's
+            described = {d.uid: d.description for d in await current_catalog().event_definitions()}
+        return [
+            InboxRow(
+                r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7],
+                r[8] if r[8] is not None else described.get(r[9]),
+                list(r[10]), list(r[11]), list(r[12]),
+            )
+            for r in found
+        ]  # fmt: skip
 
     async def document_type_names(self, keys: list[str]) -> dict[str, str]:
-        rows = await self.session.execute(
-            text("SELECT type_key, name FROM config.document_type WHERE type_key = ANY(:k)"),
-            {"k": keys},
-        )
-        return {r[0]: r[1] for r in rows}
+        return await current_catalog().document_type_names(keys)
 
     async def fired_events(self, case_uid: uuid.UUID) -> set[tuple[str, str | None]]:
         """(event type, status) of the events this onboarding has already received."""
@@ -546,31 +739,20 @@ class ViewRepository:
 
     async def event_catalog(self) -> list[EventRow]:
         """Every event type, with the prerequisite actions that are configured for it."""
-        definitions = await self.session.execute(
-            text(
-                "SELECT uid, event_type, source_system, description, statuses "
-                "FROM config.event_definition ORDER BY event_type"
-            )
-        )
-        actions = await self.session.execute(
-            text(
-                "SELECT event_definition_uid, position, action_type, params "
-                "FROM config.event_prerequisite_action WHERE enabled "
-                "AND status IN ('approved', 'published') ORDER BY event_definition_uid, position"
-            )
-        )
-        by_event: dict[uuid.UUID, list[dict[str, Any]]] = {}
-        for uid, position, action_type, params in actions:
-            by_event.setdefault(uid, []).append(
-                {"position": position, "action_type": action_type, "params": _json(params)}
-            )
         return [
-            EventRow(r[0], r[1], r[2], r[3], list(r[4]) if r[4] else None, by_event.get(r[0], []))
-            for r in definitions
+            EventRow(
+                d.uid,
+                d.event_type,
+                d.source_system,
+                d.description,
+                d.statuses,
+                [
+                    {"position": a.position, "action_type": a.action_type, "params": a.params}
+                    for a in d.actions
+                ],
+            )
+            for d in await current_catalog().event_definitions()
         ]
 
     async def customer_type_keys(self) -> list[str]:
-        rows = await self.session.execute(
-            text("SELECT customer_type_key FROM config.customer_type ORDER BY 1")
-        )
-        return [r[0] for r in rows]
+        return await current_catalog().customer_type_keys()

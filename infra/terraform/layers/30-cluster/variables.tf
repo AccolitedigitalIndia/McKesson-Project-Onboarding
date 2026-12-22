@@ -97,7 +97,8 @@ variable "workloads" {
   description = <<-EOT
     The apps that run in the cluster, by app name. Each gets a managed identity id-<app>-<env> that its
     Kubernetes service account may act as, with only these permissions:
-      key_vault           "secrets_user": read secrets from the environment's Key Vault
+      key_vault           "secrets_user": read secrets from the environment's Key Vault; "secrets_officer": also write them
+                          (only the secrets-writer Job that makes service keys, infra/devops/jobs/case-service-secrets.yaml)
       storage_containers  container name => "blob_contributor" or "blob_reader", on the storage account
   EOT
   type = map(object({
@@ -114,8 +115,8 @@ variable "workloads" {
   }
 
   validation {
-    condition     = alltrue([for w in values(var.workloads) : w.key_vault == null || w.key_vault == "secrets_user"])
-    error_message = "workloads[*].key_vault must be \"secrets_user\" or left out."
+    condition     = alltrue([for w in values(var.workloads) : w.key_vault == null || contains(["secrets_user", "secrets_officer"], w.key_vault)])
+    error_message = "workloads[*].key_vault must be \"secrets_user\", \"secrets_officer\" or left out."
   }
 
   validation {
@@ -130,15 +131,21 @@ variable "github_deploy" {
   description = <<-EOT
     The identity GitHub Actions deploys this environment as (id-github-deploy-<env>, modules/github-deploy-identity).
     null = none. Otherwise:
-      repository  "<owner>/<name>" whose workflows may act as it
+      repository  whose workflows may act as it, as in GitHub's OIDC subject: "<owner>@<id>/<name>@<id>" with
+                  immutable subjects (this repository), else "<owner>/<name>"
       refs        git refs whose runs may (federated credentials), e.g. ["refs/heads/dev"]; must match ALLOWED_REF
                   in infra/devops/environments/<env>.conf
       namespace   the only Kubernetes namespace it may change (the Helm release's)
+      postgresql_admin  true makes it a Microsoft Entra administrator of the environment's PostgreSQL server, so the
+                  pipeline can run infra/devops/jobs/temporal-db-setup.yaml (Temporal's role and databases; the
+                  server has no public access). An administrator can create roles and databases: leave it false
+                  where nothing needs that. Default false.
   EOT
   type = object({
-    repository = string
-    refs       = list(string)
-    namespace  = string
+    repository       = string
+    refs             = list(string)
+    namespace        = string
+    postgresql_admin = optional(bool, false)
   })
   default = null
 }

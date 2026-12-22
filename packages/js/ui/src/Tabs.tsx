@@ -101,9 +101,7 @@ export function Tabs<T extends string>({
             )}
           >
             {item.label}
-            {item.count !== undefined && (
-              <CountTag className={selected ? "font-medium" : "font-normal"}>{item.count}</CountTag>
-            )}
+            {item.count !== undefined && <CountTag>{item.count}</CountTag>}
           </button>
         );
       })}

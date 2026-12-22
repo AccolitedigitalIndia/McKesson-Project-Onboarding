@@ -13,12 +13,20 @@ import uuid
 from datetime import UTC, datetime
 
 from mckesson_db.constants import SUPER_TENANT_UID, UserStatus, UserType
-from mckesson_db.models import User
+from mckesson_db.models import Tenant, User
 from mckesson_logging import get_logger
+from sqlalchemy.exc import IntegrityError
 
 from app.audit import Stopwatch, changed_fields
-from app.errors import InactiveDaysRequiredError
-from app.repository import BounceOutcome, OktaEventResult, UserRepository
+from app.errors import InactiveDaysRequiredError, actor_not_found_error, map_integrity_error
+from app.repository import (
+    BouncedInvitation,
+    BounceOutcome,
+    ContactMembership,
+    OktaEventResult,
+    StaffInTenant,
+    UserRepository,
+)
 from app.schemas import InactiveUserReport, InactiveUserReportItem, UserCreate, UserOut
 
 log = get_logger(__name__)
@@ -93,17 +101,135 @@ class UserService:
             log.info("user_status_changed", user_uid=uid, new_status=status, duration_ms=watch.ms)
         return user
 
+    async def ensure_tenant(
+        self, tenant_code: str, name: str, actor: uuid.UUID | None
+    ) -> tuple[Tenant, bool]:
+        """The customer tenant with this code (made if missing) and whether this call made it."""
+        watch = Stopwatch()
+        tenant, created = await self._repo.ensure_external_tenant(tenant_code, name, actor)
+        if created:
+            log.info(
+                "tenant_created",
+                tenant_uid=tenant.uid,
+                tenant_code=tenant_code,
+                duration_ms=watch.ms,
+            )
+        return tenant, created
+
+    async def get_tenant(self, uid: uuid.UUID) -> Tenant | None:
+        watch = Stopwatch()
+        tenant = await self._repo.get_tenant(uid)
+        log.debug("tenant_read", tenant_uid=uid, found=tenant is not None, duration_ms=watch.ms)
+        return tenant
+
+    async def list_tenants(self, uids: list[uuid.UUID]) -> list[Tenant]:
+        watch = Stopwatch()
+        tenants = await self._repo.list_tenants(uids)
+        log.info("tenants_listed", requested=len(uids), returned=len(tenants), duration_ms=watch.ms)
+        return tenants
+
+    async def customer_tenants_named(self, name: str) -> list[Tenant]:
+        """The customer tenants with this name (case and edge spaces ignored)."""
+        watch = Stopwatch()
+        tenants = await self._repo.external_tenants_named(name)
+        log.info("tenants_searched_by_name", returned=len(tenants), duration_ms=watch.ms)
+        return tenants
+
+    async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
+        """``pending_approval`` -> ``invited`` (the first invitation is being sent). Idempotent."""
+        watch = Stopwatch()
+        user, changed = await self._repo.mark_invited(uid, actor)
+        if changed:  # a repeat call, or a user that was not pending, writes nothing
+            log.info(
+                "user_status_changed",
+                user_uid=uid,
+                old_status=UserStatus.PENDING_APPROVAL,
+                new_status=UserStatus.INVITED,
+                duration_ms=watch.ms,
+            )
+        return user
+
     async def tenant_uid_for_code(
-        self, tenant_code: str, *, create: bool = False, actor: uuid.UUID | None = None
+        self,
+        tenant_code: str,
+        *,
+        create: bool = False,
+        actor: uuid.UUID | None = None,
+        name: str | None = None,
     ) -> uuid.UUID:
         """The uid of the tenant with this code; with `create`, a missing one is made."""
         watch = Stopwatch()
         tenant_uid, created = await self._repo.tenant_uid_for_code(
-            tenant_code, create=create, actor=actor
+            tenant_code, create=create, actor=actor, name=name
         )
         if created:
-            log.info("tenant_created", tenant_uid=tenant_uid, duration_ms=watch.ms)
+            log.info(
+                "tenant_created",
+                tenant_uid=tenant_uid,
+                tenant_code=tenant_code,
+                duration_ms=watch.ms,
+            )
         return tenant_uid
+
+    async def create_customer_tenant(
+        self, tenant_code: str, name: str, salesforce_account_id: str, actor: uuid.UUID | None
+    ) -> tuple[uuid.UUID, bool]:
+        watch = Stopwatch()
+        tenant_uid, created = await self._repo.create_customer_tenant(
+            tenant_code, name, salesforce_account_id, actor
+        )
+        log.info(
+            "customer_tenant_created" if created else "customer_tenant_found",
+            tenant_uid=tenant_uid,
+            duration_ms=watch.ms,
+        )
+        return tenant_uid, created
+
+    async def put_primary_contact(
+        self,
+        tenant_uid: uuid.UUID,
+        *,
+        email: str,
+        display_name: str,
+        current_user_uid: uuid.UUID | None,
+        actor: uuid.UUID | None,
+    ) -> tuple[uuid.UUID, str, bool]:
+        watch = Stopwatch()
+        for attempt in (1, 2):
+            try:
+                user_uid, outcome, is_primary = await self._repo.put_primary_contact(
+                    tenant_uid,
+                    email=email,
+                    display_name=display_name,
+                    current_user_uid=current_user_uid,
+                    actor=actor,
+                )
+                break
+            except IntegrityError as exc:
+                # the same address was made by a request for another tenant a moment ago (the
+                # lock is per tenant): the second look finds that user and links it
+                await self._repo.rollback()
+                actor_error = actor_not_found_error(exc)
+                if actor_error is not None:
+                    raise actor_error from exc  # retrying cannot make the actor exist
+                if attempt == 2:
+                    raise map_integrity_error(exc) from exc
+
+        log.info(
+            "primary_contact_put",
+            tenant_uid=tenant_uid,
+            user_uid=user_uid,
+            outcome=outcome,
+            is_primary=is_primary,
+            duration_ms=watch.ms,
+        )
+        return user_uid, outcome, is_primary
+
+    async def primary_users_of_tenant(self, tenant_uid: uuid.UUID) -> tuple[list[uuid.UUID], int]:
+        return await self._repo.primary_users_of_tenant(tenant_uid)
+
+    async def staff_in_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> StaffInTenant | None:
+        return await self._repo.staff_in_tenant(uid, tenant_uid)
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
@@ -138,6 +264,39 @@ class UserService:
                     actor_uid=actor,
                 )
         return removed
+
+    async def bounced_invitations(
+        self, limit: int, after: tuple[datetime, uuid.UUID] | None
+    ) -> list[BouncedInvitation]:
+        watch = Stopwatch()
+        rows = await self._repo.bounced_invitations(limit, after)
+        log.info(
+            "invitation_bounces_listed",
+            returned=len(rows),
+            limit=limit,
+            continued=after is not None,
+            duration_ms=watch.ms,
+        )
+        return rows
+
+    async def display_names(self, uids: list[uuid.UUID]) -> list[tuple[uuid.UUID, str]]:
+        watch = Stopwatch()
+        rows = await self._repo.display_names(uids)
+        log.info(
+            "display_names_read", requested=len(uids), returned=len(rows), duration_ms=watch.ms
+        )
+        return rows
+
+    async def contact_membership(self, uid: uuid.UUID) -> ContactMembership | None:
+        watch = Stopwatch()
+        found = await self._repo.contact_membership(uid)
+        log.info(
+            "contact_membership_read",
+            user_uid=uid,
+            found=found is not None,
+            duration_ms=watch.ms,
+        )
+        return found
 
     async def record_invitation_bounce(
         self,

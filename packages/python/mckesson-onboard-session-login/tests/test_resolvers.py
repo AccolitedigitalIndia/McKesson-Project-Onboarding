@@ -215,6 +215,31 @@ async def test_a_dead_cookie_falls_back_to_bearer_only_on_401(
     assert bearer.calls == 0
 
 
+@pytest.mark.parametrize("code", [500, 502])
+async def test_a_5xx_from_the_bearer_check_is_an_error_not_a_denial(
+    backend: FakeBackend, code: int
+) -> None:
+    def broken(_request: Request) -> AuthContext:
+        raise HTTPException(status_code=code)
+
+    resolver = SessionCookieResolver(COOKIE, backend, allow_bearer=True, bearer=broken)
+    with capture_logs() as logs:
+        assert await status_of(resolver, request_with(bearer=BEARER)) == code
+    [line] = [e for e in logs if e["event"] == "auth_refused"]
+    assert line["reason"] == "bearer_refused"
+    assert line["log_level"] == "error" and line["outcome"] == "failure"
+
+
+async def test_a_401_from_the_bearer_check_stays_a_denial(
+    backend: FakeBackend, bearer: FakeBearer
+) -> None:
+    resolver = SessionCookieResolver(COOKIE, backend, allow_bearer=True, bearer=bearer)
+    with capture_logs() as logs:
+        assert await status_of(resolver, request_with(bearer="forged")) == 401
+    [line] = [e for e in logs if e["event"] == "auth_refused"]
+    assert line["log_level"] == "info" and line["outcome"] == "denied"
+
+
 async def test_a_bearer_check_that_is_async_is_awaited(backend: FakeBackend) -> None:
     async def check(request: Request) -> AuthContext:
         return context(internal=None, groups=[], user_uid=None)

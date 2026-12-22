@@ -1,11 +1,14 @@
 // Author: Mehzabeen Malik
 //
 // Small controls for work queues (Figma "UI – Dashboard"):
-//   IconButton        28px round outlined icon button (white outline on the hero), or the
-//                     row's square expand toggle
-//   SearchField       Search (2215:21028): 44px, 24px corners, the 16/search glyph
-//   SegmentedControl  Filter/Tabs (Table / Cards; All Notifications / Unread): a white track,
-//                     the selected item filled Link Blue
+//   IconButton        28px round outlined icon button (white outline on the hero), the row's
+//                     expand toggle (DS List Dropdown, 7519:1913) and the 32px More button
+//   SearchField       Search (DS 7503:1520): 44px, 24px corners, the 16/search glyph; a 1.5px
+//                     Navy border while typing and a Link Blue clear button once filled
+//   SegmentedControl  Filter Tabs (DS 519:8466; Table / Cards; All Notifications / Unread): a white
+//                     track, the selected item filled Link Blue
+// Focus is a 1px Navy ring and hover a Blue · 5 background on these controls (the design system's
+// 2026 update); the round icon button keeps its navy fill on hover.
 //   FilterChip        an applied filter that removes itself when clicked
 // "Filter By" is the secondary Button with the 16/filter glyph (`<Button icon={FilterGlyph}>`).
 // Values from the --icon-button-*, --search-* and --segmented-* tokens.
@@ -14,10 +17,10 @@ import { createLink } from "@tanstack/react-router";
 import { useState, type ComponentPropsWithRef, type ComponentType, type ReactNode } from "react";
 import { cx } from "./cx";
 import { CloseGlyph, SearchGlyph } from "./glyphs";
-import type { IconProps } from "./icons";
+import { type IconProps } from "./icons";
 
 const FOCUS =
-  "focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-2 focus-visible:outline-(--link-focus-ring)";
+  "focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-2 focus-visible:outline-(--control-focus-ring)";
 
 export interface IconButtonProps extends Omit<ComponentPropsWithRef<"button">, "children"> {
   icon: ComponentType<IconProps>;
@@ -25,8 +28,9 @@ export interface IconButtonProps extends Omit<ComponentPropsWithRef<"button">, "
   label: string;
   /** "round" (default) outlined 28px, "square" the row toggle (Blue · 10, 8px corners),
    * "squareLight" the same toggle on an open row (no container until hover, then white),
+   * "more" the 32px round More button (white, Link Blue outline),
    * "onDark" white outline on the hero. */
-  shape?: "round" | "square" | "squareLight" | "onDark";
+  shape?: "round" | "square" | "squareLight" | "more" | "onDark";
 }
 
 export function IconButton({
@@ -49,6 +53,7 @@ export function IconButton({
           "size-(--icon-button-square-size) hover:bg-(--icon-button-square-bg) text-(--icon-button-fg) rounded-lg",
         shape === "squareLight" &&
           "size-(--icon-button-square-size) hover:bg-(--table-expanded-toggle-bg) text-(--icon-button-fg) rounded-lg",
+        "size-(--icon-button-square-size) border-(--icon-button-border) bg-(--icon-button-bg) text-(--icon-button-fg) not-disabled:hover:bg-(--icon-button-hover-bg) not-disabled:hover:text-(--icon-button-hover-fg) not-disabled:hover:border-(--icon-button-hover-bg) rounded-full border",
         shape === "round" &&
           "size-(--icon-button-size) border-(--icon-button-border) bg-(--icon-button-bg) text-(--icon-button-fg) not-disabled:hover:bg-(--icon-button-hover-bg) not-disabled:hover:text-(--icon-button-hover-fg) not-disabled:hover:border-(--icon-button-hover-bg) rounded-full border",
         shape === "onDark" &&
@@ -65,10 +70,18 @@ export function IconButton({
 export interface IconButtonAnchorProps extends Omit<ComponentPropsWithRef<"a">, "children"> {
   icon: ComponentType<IconProps>;
   label: string;
+  /** The icon's size in px, for an icon drawn on a larger grid (a 24px Material icon at 16). */
+  iconSize?: number;
 }
 
 /** The round IconButton as a link (e.g. "open this case"). */
-export function IconButtonAnchor({ icon: Icon, label, className, ...rest }: IconButtonAnchorProps) {
+export function IconButtonAnchor({
+  icon: Icon,
+  label,
+  iconSize,
+  className,
+  ...rest
+}: IconButtonAnchorProps) {
   return (
     <a
       aria-label={label}
@@ -80,7 +93,7 @@ export function IconButtonAnchor({ icon: Icon, label, className, ...rest }: Icon
       )}
       {...rest}
     >
-      <Icon />
+      {iconSize ? <Icon size={iconSize} /> : <Icon />}
     </a>
   );
 }
@@ -224,7 +237,7 @@ export function SegmentedControl<T extends string>({
         "flex flex-wrap",
         dark
           ? "gap-2"
-          : "bg-(--segmented-track-bg) border-(--segmented-track-border) w-fit gap-1 rounded-full border-[0.5px] p-1",
+          : "bg-(--segmented-track-bg) border-(--segmented-track-border) w-fit gap-[15px] rounded-full border-[0.5px] p-1",
         className,
       )}
     >
@@ -239,6 +252,7 @@ export function SegmentedControl<T extends string>({
             className={cx(
               "inline-flex cursor-pointer items-center gap-1 rounded-full px-3.5 py-1.5 text-sm leading-6",
               FOCUS,
+              !dark && "focus-visible:outline-offset-(--focus-ring-offset)",
               dark && "focus-visible:outline-white",
               on &&
                 !dark &&

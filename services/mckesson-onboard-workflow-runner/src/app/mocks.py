@@ -1,4 +1,4 @@
-"""Which actions involve a mock: so the Workflow Runner can highlight them.
+"""Which actions involve a mock: so the Workflow Test Console can highlight them.
 
 An action involves a mock when what it does is **not real yet**:
 
@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.adapters.factory import AdapterFactory, default_adapters
+from app.clients import ServiceClients
 
 # Outside systems, by the first part of the operation key, for the words.
 _SYSTEMS = {
@@ -49,13 +50,22 @@ STAND_IN_TASKS = {
 }
 
 _registry: AdapterFactory | None = None
+# The operations the running app calls for real (``NPI_MODE=live``): never a mock, whatever the
+# simulated registry above says about their class.
+_live: frozenset[str] = frozenset()
 
 
 def _adapters() -> AdapterFactory:
     global _registry
     if _registry is None:
-        _registry = default_adapters("simulated")
+        _registry = default_adapters("simulated", ServiceClients.unconnected())
     return _registry
+
+
+def set_live(operations: frozenset[str]) -> None:
+    """Tell the page which operations run against the real system. Called once at start-up."""
+    global _live
+    _live = operations
 
 
 def mock_reason(action_type: str, what: str | None) -> str | None:
@@ -66,6 +76,8 @@ def mock_reason(action_type: str, what: str | None) -> str | None:
     """
     if action_type == "call_adapter":
         key = what or ""
+        if key in _live:
+            return None
         is_mock = _adapters().is_mock(key)
         if is_mock is False:
             return None

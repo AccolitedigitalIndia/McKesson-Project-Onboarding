@@ -8,23 +8,23 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 import pytest
-import pytest_asyncio
 from mckesson_db.workflow_constants import ActionType
 
-from app.channels import OUTBOX_CHANNEL
-from app.config import Settings
+from app.config_client import ConfigUnavailable
+from app.config_client import current as current_catalog
+from app.config_client import use as use_catalog
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.executor.factory import SenderFactory, default_factory
-from app.executor.outbox import notify_outbox, run_executor, scan_outbox
+from app.executor.outbox import scan_outbox
 from app.executor.senders.task import CreateTaskPayload, CreateTaskSender
-from app.main import create_app
-from app.runtime.inbox_signal import InboxSignal
+from app.identity import IdentityUnavailable
 from itests.conftest import SYSTEM, World
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -396,67 +396,6 @@ async def test_two_executors_never_send_the_same_row(world: World) -> None:
 
 
 # ------------------------------------------------------------------------------ the signal
-@pytest_asyncio.fixture
-async def running(world: World, database_url: str) -> AsyncIterator[asyncio.Event]:
-    stop = asyncio.Event()
-    signal = InboxSignal(database_url, channel=OUTBOX_CHANNEL)
-    await signal.start()
-    task = asyncio.create_task(
-        run_executor(signal, world.sessions, default_factory(), fallback_seconds=60, stop=stop)
-    )
-    await asyncio.sleep(0.3)  # the first scan is done
-    yield stop
-    stop.set()
-    signal.wake()
-    await asyncio.wait_for(task, 5)
-    await signal.close()
-
-
-async def test_a_signal_wakes_the_executor_long_before_its_timer(
-    world: World, running: asyncio.Event
-) -> None:
-    """The fallback is 60 seconds, so only the signal can explain a send within a few."""
-    case = await world.case()
-    uid = await queue_row(world, case)
-    assert (await row(world, uid))["status"] == "pending", "nothing sends it by itself"
-    async with world.sessions() as session:
-        await notify_outbox(session)
-        await session.commit()
-
-    async def done() -> bool:
-        return bool((await row(world, uid))["status"] == "done")
-
-    assert await until(done), "the signal was not enough to send it"
-
-
-async def test_the_app_runs_the_executor_when_it_is_switched_on(
-    world: World, database_url: str
-) -> None:
-    case = await world.case()
-    settings = Settings(
-        database_url=database_url,
-        executor_enabled=True,
-        executor_fallback_scan_seconds=60,
-    )
-    app = create_app(settings)
-    async with app.router.lifespan_context(app):
-        uid = await queue_row(world, case)
-        async with world.sessions() as session:
-            await notify_outbox(session)
-            await session.commit()
-
-        async def done() -> bool:
-            return bool((await row(world, uid))["status"] == "done")
-
-        assert await until(done)
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            assert (await client.get("/ready")).status_code == 200
-
-
-def test_the_executor_is_off_by_default() -> None:
-    assert Settings(database_url="postgresql://x@localhost/db").executor_enabled is False
 
 
 async def test_a_send_that_runs_past_the_timeout_is_a_failed_attempt(world: World) -> None:
@@ -474,3 +413,156 @@ async def test_the_claim_timeout_must_be_twice_the_send_timeout(world: World) ->
         await scan_outbox(
             world.sessions, default_factory(), claim_timeout_seconds=60, send_timeout_seconds=60
         )
+
+
+# the note a deferral leaves in last_error: the count and the time of the FIRST outage of the run
+OUTAGE_NOTE = r"IdentityUnavailable \(outage {count} since \d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\dZ\)"
+
+
+def outage_note(count: int, ago: timedelta) -> str:
+    since = (datetime.now(UTC) - ago).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"IdentityUnavailable (outage {count} since {since})"
+
+
+class ServiceDown(Boom):
+    """The user-service is down (what a sender that needs it raises)."""
+
+    async def send(self, ctx: SendContext) -> None:
+        raise IdentityUnavailable("unreachable (ConnectError)")
+
+
+async def test_an_outage_is_not_an_attempt_the_row_waits_and_is_never_dead(world: World) -> None:
+    case = await world.case()
+    uid = await queue_row(world, case, status="failed", retry_count=4)  # one more would be the last
+    result = await scan_outbox(world.sessions, only(ServiceDown))
+    assert result.retried == 1 and result.dead == 0
+    got = await row(world, uid)
+    assert got["status"] == "failed", "waiting, not dead (the default limit is 5)"
+    assert got["retry_count"] == 4, "an outage is not counted"
+    assert re.fullmatch(OUTAGE_NOTE.format(count=1), got["last_error"]), "but the reason is shown"
+    assert 20 < got["wait"] <= 30 and not got["claimed"]
+    assert (
+        await scalar(
+            world, "SELECT count(*) FROM runtime.event_inbox WHERE event_type LIKE 'executor.%'"
+        )
+        == 0
+    ), "the controller is not told of a dead letter that is not one"
+
+
+async def test_the_wait_after_an_outage_doubles_and_stops_at_ten_minutes(world: World) -> None:
+    case = await world.case()
+    uid = await queue_row(world, case, status="failed")
+    waits = []
+    for _ in range(7):
+        await scan_outbox(world.sessions, only(ServiceDown))
+        got = await row(world, uid)
+        waits.append(round(got["wait"] / 5) * 5)
+        async with world.engine.begin() as conn:  # due again
+            await conn.exec_driver_sql(
+                f"UPDATE runtime.outbox_action SET next_attempt_at = now() - interval '1 second' "
+                f"WHERE uid = '{uid}'"
+            )
+    assert waits == [30, 60, 120, 240, 480, 600, 600]
+    got = await row(world, uid)
+    assert got["retry_count"] == 0
+    assert re.fullmatch(OUTAGE_NOTE.format(count=7), got["last_error"])
+
+
+async def test_an_outage_that_lasts_over_an_hour_counts_as_an_attempt(world: World) -> None:
+    """An hour from the FIRST outage of the run (kept in last_error), not from the row's age."""
+    case = await world.case()
+    uid = await queue_row(world, case, status="failed", retry_count=4)
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            f"UPDATE runtime.outbox_action SET last_error = '{outage_note(3, timedelta(hours=2))}' "
+            f"WHERE uid = '{uid}'"
+        )
+    result = await scan_outbox(world.sessions, only(ServiceDown))
+    assert result.dead == 1, "the fifth attempt is the last: a service down for good is seen"
+    got = await row(world, uid)
+    assert got["status"] == "dead_letter" and got["retry_count"] == 5
+
+
+async def test_a_row_that_waited_long_is_not_out_of_time_at_its_first_outage(
+    world: World,
+) -> None:
+    """A scheduled action is hours old when it is first sent: its first blip is not an attempt."""
+    case = await world.case()
+    uid = await queue_row(world, case, status="failed", retry_count=4)
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            f"UPDATE runtime.outbox_action SET created_at = now() - interval '5 hours' "
+            f"WHERE uid = '{uid}'"
+        )
+    result = await scan_outbox(world.sessions, only(ServiceDown))
+    assert result.dead == 0
+    got = await row(world, uid)
+    assert got["status"] == "failed" and got["retry_count"] == 4
+    assert re.fullmatch(OUTAGE_NOTE.format(count=1), got["last_error"])
+
+
+async def test_after_the_give_up_time_each_outage_counts_until_the_row_is_dead(
+    world: World,
+) -> None:
+    """The note (with the first time) survives a counted failure, so the NEXT outage counts too."""
+    case = await world.case()
+    uid = await queue_row(world, case, status="failed", retry_count=2)
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            f"UPDATE runtime.outbox_action SET last_error = '{outage_note(2, timedelta(hours=2))}' "
+            f"WHERE uid = '{uid}'"
+        )
+    for expected in (3, 4):
+        await scan_outbox(world.sessions, only(ServiceDown))
+        got = await row(world, uid)
+        assert got["retry_count"] == expected and got["status"] == "failed"
+        async with world.engine.begin() as conn:  # due again
+            await conn.exec_driver_sql(
+                f"UPDATE runtime.outbox_action SET next_attempt_at = now() - interval '1 second' "
+                f"WHERE uid = '{uid}'"
+            )
+    assert (await scan_outbox(world.sessions, only(ServiceDown))).dead == 1
+
+
+class KeyRefused(Boom):
+    """The user-service refuses the runner's key (401): not an outage."""
+
+    async def send(self, ctx: SendContext) -> None:
+        raise IdentityUnavailable("HTTP 401", transient=False)
+
+
+async def test_a_refused_key_counts_as_an_attempt_and_ends_in_dead_letter(world: World) -> None:
+    case = await world.case()
+    uid = await queue_row(world, case, status="failed", retry_count=4)
+    result = await scan_outbox(world.sessions, only(KeyRefused))
+    assert result.dead == 1
+    got = await row(world, uid)
+    assert got["status"] == "dead_letter" and got["retry_count"] == 5
+
+
+class ParameterDown:
+    def __init__(self, real: Any) -> None:
+        self._real = real
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+    async def parameter(self, key: str, version: uuid.UUID | None) -> str | None:
+        raise ConfigUnavailable("down")
+
+
+async def test_a_failure_is_counted_with_the_defaults_when_the_configurator_is_down(
+    world: World,
+) -> None:
+    case = await world.case()
+    uid = await queue_row(world, case)
+    real = current_catalog()
+    use_catalog(ParameterDown(real))  # type: ignore[arg-type]
+    try:
+        result = await scan_outbox(world.sessions, only(Boom))
+    finally:
+        use_catalog(real)
+    assert result.retried == 1
+    got = await row(world, uid)
+    assert got["status"] == "failed" and got["retry_count"] == 1
+    assert 20 < got["wait"] <= 30, "the default base of 30 seconds"

@@ -40,14 +40,14 @@ const SECOND_ROW = "min-h-[3.375rem]";
 
 export function CaseSummary({
   c,
-  hidden = [],
+  columns = [],
 }: {
   c: QueueCase;
-  /** Columns the table left out for lack of space. */
-  hidden?: DataTableColumn<QueueCase>[];
+  /** The table's columns. An open row shows this panel in place of its cells, so every column
+   * the panel does not already cover (`EXPANDED.shown`) gets its own card here. */
+  columns?: DataTableColumn<QueueCase>[];
 }) {
-  // Everything the panel already shows; a hidden column outside this list gets its own card.
-  const extra = hidden.filter((col) => !EXPANDED.shown.includes(col.key));
+  const extra = columns.filter((col) => !EXPANDED.shown.includes(col.key));
   return (
     <SummaryPanel
       band={
@@ -89,7 +89,7 @@ export function CaseSummary({
           <SummaryColumn>
             <SummaryField label={EXPANDED.specialty}>{c.specialty}</SummaryField>
             <SummaryField label={EXPANDED.goLive} className={SECOND_ROW}>
-              {isoDate(c.goLiveDate)}
+              {c.goLiveDate ? isoDate(c.goLiveDate) : NONE}
             </SummaryField>
           </SummaryColumn>
         </SummaryColumns>
@@ -124,7 +124,7 @@ export function CaseSummary({
                         text={c.otherIssues.join("\n")}
                         label={COLUMNS.moreIssues(c.otherIssues.length)}
                       >
-                        <CountTag active>+{c.otherIssues.length}</CountTag>
+                        <CountTag>+{c.otherIssues.length}</CountTag>
                       </Toggletip>
                     </span>
                   )}

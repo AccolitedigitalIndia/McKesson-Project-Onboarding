@@ -23,6 +23,7 @@ from mckesson_db.workflow_constants import EventActionType
 from mckesson_logging import get_logger
 from pydantic import ValidationError
 
+from app.clients import ServiceClients
 from app.errors import ApiError
 from app.runtime.actions.base import ActionExecutor
 
@@ -32,7 +33,13 @@ E = TypeVar("E", bound=ActionExecutor)
 
 
 class ActionFactory:
-    def __init__(self, actions: Iterable[type[ActionExecutor]] = ()) -> None:
+    def __init__(
+        self,
+        actions: Iterable[type[ActionExecutor]] = (),
+        clients: ServiceClients | None = None,
+    ) -> None:
+        # given to every event's Context: the services that make the tenant and the case
+        self.clients = clients
         self._registry: dict[EventActionType, type[ActionExecutor]] = {}
         for action in actions:
             self.register(action)

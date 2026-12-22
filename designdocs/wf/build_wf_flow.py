@@ -1,6 +1,7 @@
-"""Builds WF_V2_Flow.html: ONE self-contained file with the tabs  Flow v2 | Flow v2.1 | Open Items | Change log.
+"""Builds WF_V2_Flow.html: ONE self-contained file with the tabs  Flow v2 | Flow v2.1 | Flow v2.2 | Open Items | Change log.
 
 Sources (edit these, then run  python build_wf_flow.py):
+  src/WF_V2_Flow_v2_2.src.html   the latest flow (a copy of v2.1, then edited)
   src/WF_V2_Flow_v2_1.src.html   the flow after the 10 Dec review
   src/WF_V2_Flow_v2_0.src.html   the flow before it
   WF_V2_OpenItems.js             the open items (shown in the Open Items tab and as TBD marks on both flows)
@@ -24,7 +25,7 @@ def inner(name):
 
 def node_labels():
     # the step names of the flow nodes, so the Open Items table says where an item shows
-    js = re.findall(r'<script>(.*?)</script>', rd(here / 'src' / 'WF_V2_Flow_v2_1.src.html'), re.S)[-1]
+    js = re.findall(r'<script>(.*?)</script>', rd(here / 'src' / 'WF_V2_Flow_v2_2.src.html'), re.S)[-1]
     tmp = here / 'src' / '_labels_tmp.js'
     tmp.write_text(js + '\nconsole.log(JSON.stringify(Object.fromEntries(Object.values(NODES).map(n=>[n.id,n.label]))));', encoding='utf8')
     try:
@@ -68,13 +69,15 @@ iframe{width:100%;height:100%;border:0;display:block}
 <body>
 <nav id="tabs">
  <button class="tab" data-tab="v2">Flow v2</button>
- <button class="tab on" data-tab="v21">Flow v2.1</button>
+ <button class="tab" data-tab="v21">Flow v2.1</button>
+ <button class="tab on" data-tab="v22">Flow v2.2</button>
  <button class="tab" data-tab="q">Open Items <span class="qn" id="qcount"></span></button>
  <button class="tab" data-tab="log">Change log</button>
 </nav>
 <div id="panes">
  <div class="pane" id="pane-v2"></div>
- <div class="pane on" id="pane-v21"></div>
+ <div class="pane" id="pane-v21"></div>
+ <div class="pane on" id="pane-v22"></div>
  <div class="pane" id="pane-q"><div class="qwrap">
   <h2 style="margin:0 0 4px">Open Items</h2>
   <p class="hint">An item still undecided. It shows as a red <span class="tbd">TBD</span> on its step in the Flow tabs. Owners are the people named in the design page or the call; empty means not yet assigned. An item that is decided or no longer relevant is removed.</p>
@@ -82,7 +85,7 @@ iframe{width:100%;height:100%;border:0;display:block}
  </div></div>
  <div class="pane" id="pane-log"><div class="qwrap">
   <h2 style="margin:0 0 4px">Change log</h2>
-  <p class="hint">Every change round to the flow, newest first. Flow v2.1 is the latest version. Flow v2 is the version before the 10 Dec review.</p>
+  <p class="hint">Every change round to the flow, newest first. Flow v2.2 is the latest version. Flow v2.1 is the version after the 10 Dec review. Flow v2 is the version before it.</p>
   <div id="logbody"></div>
  </div></div>
 </div>
@@ -93,6 +96,7 @@ iframe{width:100%;height:100%;border:0;display:block}
 <script>window.WF_LABELS=@@LABELS@@;</script>
 <script type="application/json" id="page-v2">@@V2@@</script>
 <script type="application/json" id="page-v21">@@V21@@</script>
+<script type="application/json" id="page-v22">@@V22@@</script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -107,13 +111,13 @@ function load(k){if(loaded[k])return;loaded[k]=1;const f=document.createElement(
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+b.dataset.tab));
- if(b.dataset.tab==='v2'||b.dataset.tab==='v21')load(b.dataset.tab)});
-load('v21');
+ if(['v2','v21','v22'].includes(b.dataset.tab))load(b.dataset.tab)});
+load('v22');
 </script>
 </body>
 </html>
 '''
 out = (WRAP.replace('@@OQ@@', oq.replace('</script>', '<\\/script>')).replace('@@LOG@@', log.replace('</script>', '<\\/script>'))
-       .replace('@@LABELS@@', json.dumps(node_labels()).replace('</', '<\\/')).replace('@@V2@@', js_str(inner('WF_V2_Flow_v2_0.src.html'))).replace('@@V21@@', js_str(inner('WF_V2_Flow_v2_1.src.html'))))
+       .replace('@@LABELS@@', json.dumps(node_labels()).replace('</', '<\\/')).replace('@@V2@@', js_str(inner('WF_V2_Flow_v2_0.src.html'))).replace('@@V21@@', js_str(inner('WF_V2_Flow_v2_1.src.html'))).replace('@@V22@@', js_str(inner('WF_V2_Flow_v2_2.src.html'))))
 (here / 'WF_V2_Flow.html').write_text(out, encoding='utf8', newline='')
 print('built WF_V2_Flow.html', len(out) // 1024, 'KB')

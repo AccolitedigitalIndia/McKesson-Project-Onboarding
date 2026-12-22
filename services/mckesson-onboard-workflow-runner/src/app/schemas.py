@@ -8,7 +8,7 @@ the listener only checks it and stores it. So nothing here depends on how a sour
 
     {
       "event_type": "salesforce.opportunity.secure_voc",   # a config.event_definition
-      "dedupe_key": "salesforce:evt-90611",                # the sender's id: accepted once
+      "dedupe_key": "salesforce:salesforce.opportunity.secure_voc:006-4411",  # accepted once
       "occurred_at": "2026-11-28T09:30:00Z",               # optional: when, at the source
       "subject": {"opportunity_id": "006-4411"},           # which onboarding: exactly one of three
       "status": "approved",                                # only if the event type has statuses
@@ -30,7 +30,7 @@ from datetime import datetime
 from typing import Any, Literal, Self
 
 from mckesson_db.workflow_constants import TenantIdType
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 KEY = r"^[a-z0-9_]+$"
 
@@ -202,12 +202,46 @@ class EventIn(BaseModel):
         return self
 
 
+class InvitationBounceIn(BaseModel):
+    """A bounced invitation email, as the customer BFF reports it after recording it on the user.
+    It names the person, not a case: the runner finds the cases that wait on that person."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_uid: uuid.UUID
+    # The source's own id of the bounce (Okta's event uuid): with the case, the event's dedupe key
+    # "<id>:<case uuid>" (37 more characters), which EventIn caps at 200: so 160 here.
+    okta_event_id: str = Field(min_length=1, max_length=160)
+    # When Okta published the bounce. Required: without it a late hook for an address that has
+    # been corrected since would raise a task. Must carry a timezone.
+    occurred_at: AwareDatetime
+
+
+class InvitationBounceOut(BaseModel):
+    # The cases the bounce was sent to (a repeat of a bounce names the same ones again).
+    case_uids: list[uuid.UUID]
+
+
 class EventAccepted(BaseModel):
-    inbox_uid: uuid.UUID
-    status: Literal["accepted", "duplicate"]
+    # None for an "ignored" event: a cancelled timer is not stored.
+    inbox_uid: uuid.UUID | None
+    status: Literal["accepted", "duplicate", "ignored"]
     # None until the event can be tied to an onboarding (it may arrive before its start event).
     onboarding_case_uid: uuid.UUID | None
     # True when this event created the onboarding.
     started: bool
     # The tenant of the onboarding (None while the event is not tied to one).
     tenant_uid: uuid.UUID | None = None
+    # Why an ignored event was ignored (``existing_customer``); None otherwise.
+    reason: str | None = None
+
+
+class TimerEventIn(BaseModel):
+    """What the timer-listener sends for one due Service Bus message: the three ids the runner put
+    in it. The runner delivers it only if it recorded that timer (``POST /timer-events``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: str = Field(min_length=1, max_length=200)
+    onboarding_id: uuid.UUID
+    dedupe_key: str = Field(min_length=1, max_length=200)

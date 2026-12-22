@@ -1,19 +1,21 @@
 """Database migration (Alembic), not a test: creates the ``system.wf_runner`` staff role (dev, QA).
 
-``system.wf_runner`` is a staff role for people who work on the workflow Runner screen
-(``/wf-runner``) and nothing else. It holds one permission, ``wf_runner.access``, which this
+``system.wf_runner`` is a staff role for people who work on the Workflow Test Console (``/wfr`` in
+the staff app) and nothing else. It holds one permission, ``wf_runner.access``, which this
 revision creates. The Runner admits a person who holds ``roles.manage`` (the administrator) or
 ``wf_runner.access`` (this role). That permission is the whole Runner, not only its screen: the
-worker gates raising events and every ``/test-ui/api`` call (clock moves, trash, restore) on the
-same two permissions. It does NOT reach the workflow definition: the ``/configurator`` routes
-(edit, approve, publish) need ``configurator.access``, which this role does not hold. Give it only
-to people who may do all of the above on dev and QA test data.
+staff API (bff-internal ``/wfr/**``) and the worker's console APIs (raising events, clock moves,
+trash, restore) are gated on the same two permissions. It does NOT reach the workflow definition:
+the Configurator routes (``/wfr/configurator/**``, served by the configurator-service: edit,
+approve, publish) need ``configurator.access``, which this role does not hold. Give it only to
+people who may do all of the above on dev and QA test data.
 
-**Runs only in the ``dev`` and ``qa`` environments**, like PWLOGIN_0001 and PWLOGIN_0002: anything
-else, including an unset ``ENVIRONMENT``, does nothing and says so in the log. So the role and its
-permission never exist in production (the Runner is a development and demo tool, and its switch,
-``WF_RUNNER_UI``, is off there anyway). A permission that no database holds grants nothing, so the
-code that checks it is harmless in production.
+**Runs only in the ``dev`` and ``qa`` environments, and in ``local`` against a local database
+host** (loopback, or the Postgres Service of the local kind cluster), like PWLOGIN_0001 and
+PWLOGIN_0002: anything else, including an unset ``ENVIRONMENT``, does nothing and says so in the
+log. So the role and its permission never exist in production (the Runner is a development and
+demo tool, and its switch, ``WF_RUNNER_UI``, is off there anyway). A permission that no database
+holds grants nothing, so the code that checks it is harmless in production.
 
 ``PWLOGIN_SEED=off`` skips the role, as it skips PWLOGIN_0002's seed: it exists only for the test
 suites, which need the role list as the earlier revisions leave it; it can switch seeding off, never
@@ -39,7 +41,10 @@ down_revision = "WFE_0009"
 branch_labels = None
 depends_on = None
 
-ALLOWED_ENVIRONMENTS = ("dev", "qa")
+# local: a developer's own database (same sign-in as dev and QA), and only when the connection
+# goes to a local host: loopback, or the Postgres Service of the local kind cluster.
+ALLOWED_ENVIRONMENTS = ("local", "dev", "qa")
+LOCAL_DATABASE_HOSTS = ("localhost", "127.0.0.1", "::1", "postgres.mckesson.svc.cluster.local")
 
 ROLE = "system.wf_runner"
 ROLE_TYPE = "internal"
@@ -53,10 +58,34 @@ PERMISSION_DESCRIPTION = (
 _log = logging.getLogger("alembic.runtime.migration")
 
 
-def runs_here(environ: Mapping[str, str] | None = None) -> bool:
-    """True only for ``ENVIRONMENT`` = ``dev`` or ``qa`` (case and spaces ignored)."""
+def runs_here(environ: Mapping[str, str] | None = None, host: str | None = None) -> bool:
+    """True for ``ENVIRONMENT`` = ``dev`` or ``qa``; for ``local`` only with a local database host.
+
+    Case and spaces are ignored. ``host`` is the host of the database connection. It matters only
+    for ``local``, and a missing host (a Unix socket, unknown) counts as not local.
+    """
     env = os.environ if environ is None else environ
-    return (env.get("ENVIRONMENT") or "").strip().lower() in ALLOWED_ENVIRONMENTS
+    name = (env.get("ENVIRONMENT") or "").strip().lower()
+    if name == "local":
+        return (host or "").strip().lower() in LOCAL_DATABASE_HOSTS
+    return name in ALLOWED_ENVIRONMENTS
+
+
+def _host_if_local() -> str | None:
+    """The database host, read only for ``ENVIRONMENT=local`` (the one case that depends on it).
+
+    Never logged or printed: a connection URL carries credentials.
+    """
+    if (os.environ.get("ENVIRONMENT") or "").strip().lower() != "local":
+        return None
+    bind = op.get_bind()
+    if bind is None:
+        return None
+    url = bind.engine.url
+    # ?host= / ?hostaddr= make the driver connect elsewhere than url.host says: not a local database
+    if "host" in url.query or "hostaddr" in url.query:
+        return None
+    return url.host
 
 
 def create_role(bind: sa.engine.Connection) -> None:
@@ -117,8 +146,8 @@ def remove_role(bind: sa.engine.Connection) -> None:
 
 
 def upgrade() -> None:
-    if not runs_here():
-        _log.warning("migration_skipped_not_dev_qa: WFRUNNER_0001 upgrade does nothing here")
+    if not runs_here(host=_host_if_local()):
+        _log.warning("migration_skipped_environment_or_host: WFRUNNER_0001 upgrade is a no-op")
         return
     if (os.environ.get("PWLOGIN_SEED") or "").strip().lower() == "off":
         _log.warning("role_skipped: PWLOGIN_SEED=off")
@@ -128,7 +157,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if not runs_here():
-        _log.warning("migration_skipped_not_dev_qa: WFRUNNER_0001 downgrade does nothing here")
+    if not runs_here(host=_host_if_local()):
+        _log.warning("migration_skipped_environment_or_host: WFRUNNER_0001 downgrade is a no-op")
         return
     remove_role(op.get_bind())

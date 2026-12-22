@@ -52,6 +52,13 @@ export function HealthBadge({ c }: { c: QueueCase }) {
   // One width for every status, so the badges line up down the column: the width of the widest
   // label ("On Track", about 91px), so the rest are padded out to match it.
   const width = "min-w-[5.75rem]";
+  // A cancelled onboarding did not reach its goal: neutral, not the teal of a completed one.
+  if (c.outcome === "cancelled")
+    return (
+      <StatusBadge tone="info" className={width}>
+        {CASE_OUTCOME_LABELS[c.outcome]}
+      </StatusBadge>
+    );
   if (c.outcome && c.status !== "declined")
     return (
       <StatusBadge tone="on_track" className={width}>
@@ -140,15 +147,17 @@ export function NextActionCell({ c }: { c: QueueCase }) {
 }
 
 function GoLiveCell({ c }: { c: QueueCase }) {
+  const goLive = c.goLiveDate;
+  if (!goLive) return <CellText tone="muted">–</CellText>;
   const late =
-    daysFromToday(c.goLiveDate) < 0 && !c.outcome && !["complete", "declined"].includes(c.status);
+    daysFromToday(goLive) < 0 && !c.outcome && !["complete", "declined"].includes(c.status);
   return late ? (
     <CellText tone="danger" title={COLUMNS.pastDue}>
-      {isoDate(c.goLiveDate)}
+      {isoDate(goLive)}
       <span className="sr-only"> ({COLUMNS.pastDue})</span>
     </CellText>
   ) : (
-    <CellText tone="strong">{isoDate(c.goLiveDate)}</CellText>
+    <CellText tone="strong">{isoDate(goLive)}</CellText>
   );
 }
 
@@ -239,7 +248,7 @@ function PacketsCell({ c }: { c: QueueCase }) {
               text={`${PACKET_STATUS_LABELS[status]}: ${names.join(", ")}`}
               label={`${names.length - 1} more ${PACKET_STATUS_LABELS[status].toLowerCase()}`}
             >
-              <CountTag active>+{names.length - 1}</CountTag>
+              <CountTag>+{names.length - 1}</CountTag>
             </Toggletip>
           )}
         </span>

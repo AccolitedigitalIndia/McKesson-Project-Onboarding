@@ -4,12 +4,14 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from audit_core import assert_audited_routes_declared
 from authz_core import assert_routes_declared, public
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from mckesson_logging import (
     CorrelationMiddleware,
     configure_logging,
+    get_logger,
     register_access_denied_handler,
 )
 from sqlalchemy import text
@@ -18,7 +20,7 @@ from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
 from app.errors import register_error_handlers
 from app.guard import build_interceptor
-from app.routes import access, users
+from app.routes import access, tenants, users
 
 VERSION = "0.1.0"
 
@@ -27,6 +29,7 @@ VERSION = "0.1.0"
 os.environ.setdefault("SERVICE_NAME", "user-service")
 os.environ.setdefault("APP_VERSION", VERSION)
 configure_logging()
+log = get_logger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -63,6 +66,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # before any route, because a router copies the app's dependencies when a route is added.
     app.router.dependencies.append(Depends(build_interceptor(app, resolved)))
     app.include_router(users.router)
+    app.include_router(tenants.router)
+    app.include_router(tenants.case_router)
     for router in access.routers:
         app.include_router(router)
 
@@ -73,7 +78,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             async with request.app.state.session_factory() as session:
                 await session.execute(text("SELECT 1"))
-        except Exception:  # any failure means "not ready"; the reason is not exposed
+        except Exception as exc:  # any failure means "not ready"; the reason is not exposed
+            # Type only (the message can carry the database host or credentials).
+            log.warning("readiness_check_failed", error_type=type(exc).__name__)
             return JSONResponse(
                 {"code": "not_ready", "message": "The database is not reachable"}, status_code=503
             )
@@ -86,4 +93,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Refuse to start with a route the interceptor cannot cover (undeclared, a mounted app...).
     assert_routes_declared(app, docs_ok=resolved.enable_docs)
+    assert_audited_routes_declared(app)
     return app

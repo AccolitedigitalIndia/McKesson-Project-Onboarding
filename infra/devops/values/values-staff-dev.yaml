@@ -23,12 +23,13 @@
 #   3. In the staff Okta Web app: sign-in redirect URI https://<host>/auth/callback and the host as a Trusted
 #      Origin (CORS + Redirect).
 # The host appears in several places and they must all match: internalIngress.host, the TLS certificate,
-# WEB_ORIGIN / OKTA_REDIRECT_URI / STAFF_PENDING_URL below, and the Okta app. The web-internal image bakes in
+# WEB_ORIGIN / OKTA_REDIRECT_URI below, and the Okta app. The web-internal image bakes in
 # the CUSTOMER app's URL, not this one (see the build args at the bottom).
 
 internalIngress:
   enabled: true
-  wfRunner: true # /wf-runner goes to bff-internal, not to the web app
+  wfRunner: true # /wfr goes to bff-internal, not to the web app
+  temporalUi: true # /temporal (the Temporal web UI, read only) goes to bff-internal too
   host: mck.dev-bounteous.com # the staff host; the customer app is on mck-customer.dev-bounteous.com (values-customer-okta-dev.yaml)
   tls:
     enabled: true
@@ -47,6 +48,9 @@ services:
     config:
       LOG_FORMAT: json
       SERVICE_NAME: bff-internal
+      # Dev Postgres is a B1ms: 50 connections, 10 reserved. Every service held 5 idle, so the server sat at 39 of 40 and
+      # the migration pod could not connect (TooManyConnectionsError). 2 idle each; overflow still covers a burst.
+      DB_POOL_SIZE: "2"
       TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
       COOKIE_SECURE: "true"
       WEB_ORIGIN: https://mck.dev-bounteous.com
@@ -64,20 +68,30 @@ services:
       OIDC_JWKS_URL: https://integrator-5878844.okta.com/oauth2/default/v1/keys
       OIDC_AUDIENCE: api://default
       # Where a failed sign-in lands (the failure screen 1.10 lives in the CUSTOMER app, so the customer host:
-      # web-internal has no /login/error) and where a staff member with no role yet lands (web-internal's
-      # "role being set up" page, on the staff host).
+      # web-internal has no /login/error). A staff member with no role yet lands there too, with a support
+      # reference: STAFF_PENDING_URL is no longer used.
       LOGIN_FAILURE_URL: https://mck-customer.dev-bounteous.com/login/error?who=staff
-      STAFF_PENDING_URL: https://mck.dev-bounteous.com/role-pending
       # bff-internal's admin proxy (/api/admin/access/*: roles, role assignments, the staff list) calls user-service
       # inside the cluster, so the /api path of internalIngress carries it. /me/* is outside /api and is not exposed.
       # Dev/QA-only email + password sign-in at /login/ba (ADR-0009): the chart refuses to render it in any other
       # environment and the API refuses to start with it.
       PASSWORD_LOGIN: "true"
       USER_SERVICE_URL: http://user-service:8003
-      # The workflow runner (/wf-runner), for staff who hold roles.manage (the Admin). Needs the worker's WORKER_TEST_UI
+      # The Workflow Test Console's proxy (/wfr; the screen is web-internal /internal/admin/console), for staff who hold roles.manage (the Admin). Needs the worker's WORKER_CONSOLE_API
       # (values-workflow-dev.yaml) and internalIngress.wfRunner below. The worker is its own release in this namespace.
       WF_RUNNER_UI: "true"
+      # The Temporal web UI (read only) at /temporal, for the same staff as the runner. The UI is the Temporal chart's
+      # web service (values-temporal-server-dev.yaml sets its public path to /temporal); needs internalIngress.temporalUi.
+      TEMPORAL_UI_PROXY: "true"
+      TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
       WORKFLOW_RUNNER_URL: http://workflow-runner:8004
+      # The Configurator (the workflow definition: /wfr/configurator and /workflow/configurator) is the configurator-service's. Both paths reach
+      # bff-internal through internalIngress (/wfr needs wfRunner; /workflow is always routed, also for the case views and task assign).
+      CONFIGURATOR_SERVICE_URL: http://configurator-service:8010
+      # The staff queue reads cases from the database (runtime.onboarding_case), the same one the workflow runner
+      # writes to (dev-database-url). Unset, ENVIRONMENT=dev falls back to the made-up mock cases
+      # (app/cases/__init__.py, DEFAULT_LOCAL), so runner-created cases never reach the Team Lead's queue.
+      CASE_SOURCE: db
     # SESSION_BACKEND unset = db. Secret names follow dev-<purpose>; the values are put in kv-mckesson-dev01 by
     # hand. The session and service-token secrets are bff-internal's OWN (not bff-customer's).
     secrets:
@@ -90,6 +104,8 @@ services:
       - { objectName: dev-staff-user-service-token, envName: USER_SERVICE_TOKEN }
       # Its key at the worker: the same value as the "bff-internal" entry of dev-workflow-runner-tokens (JSON).
       - { objectName: dev-staff-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
+      # Its key at the configurator-service: the same value as the "bff-internal" entry of dev-configurator-service-tokens (JSON).
+      - { objectName: dev-staff-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }
 
 # Image build arguments (build time, public values; see infra/docker/web.Dockerfile):
 #   web-internal:  --build-arg APP=web-internal --build-arg VITE_CUSTOMER_APP_URL=https://mck-customer.dev-bounteous.com

@@ -14,15 +14,22 @@ Sequence for one email address:
   4c. user-service: DELETE /users/{uid}/invitation-bounce, only when Okta had reported the previous
       invitation email as bounced (MPL-348; a failure is only logged)
 
-An address that already has a user is not invited again and gets no email. It is given the tenant
-asked for (`POST /users/{uid}/tenants` on the user-service; a tenant code no tenant has yet creates
-the customer tenant), whether the user is pending (`invited`) or active. Asking for a tenant the
-user already has is 409 `already_member`. A disabled user is left alone.
+A user the onboarding recorded as `pending_approval` (the contact of a customer, made when the
+onboarding starts) IS invited: the first invitation. They are given the requested tenant if they
+lack it, moved to `invited` through the user-service (`POST /users/{uid}/invite`), then Okta
+creates them and sends the email, as for a new address (action `invited`, header
+`X-Address-Had-Account: false`: they have no account yet). To send that contact another email
+later (expired link, bounce), use `POST /invitationService/resend`.
+
+Any other address that already has a user is not invited again and gets no email. It is given the
+tenant asked for (`POST /users/{uid}/tenants` on the user-service; a tenant code no tenant has yet
+creates the customer tenant), whether the user is pending (`invited`) or active. Asking for a
+tenant the user already has is 409 `already_member`. A disabled user is left alone.
 
 The answer for a new or an existing address is 202 `{"status": "accepted"}`: it carries no uid,
 email, status or tenant. The calling service alone is told whether the address already had an
 account, in the `X-Address-Had-Account` header (`true`/`false`); it must not pass that on. What
-happened is logged (`action`: created, linked, ignored).
+happened is logged (`action`: created, invited, linked, ignored).
 
 The user row turns `active` later, on the person's first sign-in to the customer app
 (bff-customer, GET /me).
@@ -37,9 +44,17 @@ An Okta failure answers a status and a `detail` of `{code, message, retryable, r
 (retryable), 502 `okta_unavailable` (retryable), 502 `okta_misconfigured` (this service's
 credentials or scopes), 503 `okta_user_limit_reached` (the org's licensed active users) or 502
 `okta_request_failed` (anything else). The user stays `invited`; when `retryable`, sending the
-same request again resumes: it finds the `invited` user and the Okta user the
-failed attempt created (STAGED: activate it; PROVISIONED: re-send the email). An address that
-already has an account is given the tenant (see above) or answers 409.
+same request again resumes: it finds the `invited` user that has no Okta status yet, or the
+Okta user the failed attempt created (STAGED: activate it; PROVISIONED: re-send the email). An
+address that already has an account is given the tenant (see above) or answers 409.
+
+Repeats: both calls take an optional `Idempotency-Key` header (the workflow runner sends its outbox
+row's key). Once a key has sent the email, the same key for the same address sends nothing more and
+answers as the first call did (202 `accepted` with `X-Address-Had-Account: false`, or the user for a
+resend): so a caller that lost the answer, or failed while saving it, can repeat the request without
+the person getting a second email, and a repeat of the first invitation as a resend is covered too.
+A failed attempt is not remembered, so repeating it runs again. The same key for another address is
+422 `idempotency_key_reused`. The memory is in this process (see `app/idempotency.py`).
 
 Auth: a trusted internal caller only (`@trusted_service`): the shared interceptor needs
 `X-API-Key` to equal INTERNAL_API_KEY; with no key configured every call is refused, except when
@@ -54,11 +69,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import structlog
 from authz_core import trusted_service
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from mckesson_logging import get_logger
 from okta_client import (
     OktaAuthError,
@@ -71,6 +86,7 @@ from okta_client import (
     OktaValidationError,
 )
 
+from app.idempotency import MAX_KEY_LENGTH, KeyReused, SentInvitations, short
 from app.schemas.invitation import (
     FactorResetRequest,
     InvitationCreate,
@@ -93,17 +109,19 @@ log = get_logger(__name__)
 
 INVITED = "invited"
 ACTIVE = "active"
+# What the onboarding makes its contact: recorded, not yet invited (`UserStatus.PENDING_APPROVAL`).
+PENDING_APPROVAL = "pending_approval"
 # Okta's names for a person invited without them (both are required in Okta's profile).
 DEFAULT_FIRST_NAME = "Test"
 DEFAULT_LAST_NAME = "User"
 ALREADY_ACTIVE = "already_active"
 
 # What a call did for the address (logged; the body is the same for all of them).
-Action = Literal["created", "linked", "ignored"]
+Action = Literal["created", "invited", "linked", "ignored"]
 # Told to the calling service only (never in the body): did this address already have an account?
 # The caller must not pass it on to the person who asked.
 HAD_ACCOUNT_HEADER = "x-address-had-account"
-DELIVERS = ("created",)  # the actions that send the person an Okta email
+DELIVERS = ("created", "invited")  # the actions that send the person an Okta email
 
 
 router = APIRouter(prefix="/invitationService", tags=["invitations"])
@@ -138,6 +156,38 @@ def _okta(request: Request) -> OktaUsersApiClient:
 def _user_service(request: Request) -> UserServiceClient:
     client: UserServiceClient = request.app.state.user_service
     return client
+
+
+# The caller's key for a request that may be repeated (see "Repeats" above).
+IdempotencyKey = Annotated[
+    str | None, Header(alias="Idempotency-Key", min_length=1, max_length=MAX_KEY_LENGTH)
+]
+
+
+def _sent(request: Request) -> SentInvitations:
+    store: SentInvitations = request.app.state.sent_invitations
+    return store
+
+
+def _already_sent(request: Request, key: str | None, email: str, call: str) -> bool:
+    """Did this key already send the email to this address? (Logged; never the address.)"""
+    if not key:
+        return False
+    try:
+        if not _sent(request).was_sent(key, email):
+            return False
+    except KeyReused:
+        log.warning("idempotency_key_reused", call=call, key=short(key))
+        raise HTTPException(
+            422,
+            detail={
+                "code": "idempotency_key_reused",
+                "message": "This Idempotency-Key already sent an invitation to another address",
+                "retryable": False,
+            },
+        ) from None
+    log.info("invitation_replayed", call=call, key=short(key))
+    return True
 
 
 def _names(body: InvitationCreate) -> tuple[str, str]:
@@ -288,6 +338,77 @@ async def _record_okta_details(
         )
 
 
+async def _invite_pending(
+    users: UserServiceClient, existing: UserRecord, body: InvitationCreate
+) -> tuple[UserRecord, Action]:
+    """The first invitation of a contact the onboarding recorded as `pending_approval`.
+
+    Makes sure they have the requested tenant (they usually do: the onboarding put them in it, so
+    `already_member` is expected here, not an error), then moves them to `invited`. The caller
+    then has Okta create them and send the email. Done before anything goes to Okta, as for a new
+    address: a refused tenant stops it with nothing sent. After this the person is `invited`, so
+    a retry of the same request is `POST /invitationService/resend`.
+    """
+    try:
+        await users.add_tenant(
+            existing.uid, tenant_uid=body.tenant_uid, tenant_code=body.tenant_code
+        )
+    except AlreadyMemberError:
+        pass  # the onboarding already made them a member of this tenant
+    except InvalidTenantError:
+        log.warning("invitation_rejected", reason="invalid_tenant", **_tenant_log_fields(body))
+        raise HTTPException(422, "tenant is not an active customer tenant") from None
+    except UserServiceError as exc:
+        raise _user_service_failed("tenant_link_failed", exc) from exc
+    try:
+        invited = await users.mark_invited(existing.uid)
+    except UserServiceError as exc:
+        if exc.code == "not_pending_approval":
+            # Someone changed the person between our lookup and now (they signed up, or were
+            # disabled): do not email them.
+            log.info("invitation_rejected", reason="no_longer_pending", user_uid=str(existing.uid))
+            raise _already_active() from None
+        raise _user_service_failed("user_invite_failed", exc) from exc
+    log.info(
+        "pending_user_invited",
+        user_uid=str(invited.uid),
+        tenant_uids=[str(t) for t in invited.tenant_uids],
+    )
+    return invited, "invited"
+
+
+def _never_reached_okta(existing: UserRecord) -> bool:
+    """An `invited` person whose invitation never got to Okta (no Okta status is recorded).
+
+    The record is made `invited` before Okta is called, so a failed first send leaves exactly
+    this: nobody has been emailed, and a repeat of the request must deliver, not answer 409.
+    """
+    return (
+        existing.status == INVITED
+        and existing.addon_info is not None
+        and existing.addon_info.okta_status is None
+    )
+
+
+async def _resume_undelivered(
+    users: UserServiceClient, existing: UserRecord, body: InvitationCreate
+) -> tuple[UserRecord, Action]:
+    """Finish an invitation an Okta failure left undelivered: the tenant, then the email."""
+    try:
+        await users.add_tenant(
+            existing.uid, tenant_uid=body.tenant_uid, tenant_code=body.tenant_code
+        )
+    except AlreadyMemberError:
+        pass  # the failed attempt already linked them
+    except InvalidTenantError:
+        log.warning("invitation_rejected", reason="invalid_tenant", **_tenant_log_fields(body))
+        raise HTTPException(422, "tenant is not an active customer tenant") from None
+    except UserServiceError as exc:
+        raise _user_service_failed("tenant_link_failed", exc) from exc
+    log.info("invitation_resumed", user_uid=str(existing.uid))
+    return existing, "invited"
+
+
 async def _handle_existing(
     users: UserServiceClient, existing: UserRecord, body: InvitationCreate
 ) -> tuple[UserRecord, Action]:
@@ -296,9 +417,13 @@ async def _handle_existing(
     No email goes out, whether the user is pending or active. Asking for a tenant they already
     have is a 409; a disabled user is left alone.
     """
+    if existing.status == PENDING_APPROVAL:
+        return await _invite_pending(users, existing, body)
     if existing.status not in (INVITED, ACTIVE):
         log.info("invitation_ignored", reason="account_disabled", user_uid=str(existing.uid))
         return existing, "ignored"
+    if _never_reached_okta(existing):
+        return await _resume_undelivered(users, existing, body)
     try:
         linked = await users.add_tenant(
             existing.uid, tenant_uid=body.tenant_uid, tenant_code=body.tenant_code
@@ -409,7 +534,10 @@ async def _record_invited(
 )
 @trusted_service
 async def create_invitation(
-    body: InvitationCreate, request: Request, response: Response
+    body: InvitationCreate,
+    request: Request,
+    response: Response,
+    idempotency_key: IdempotencyKey = None,
 ) -> InvitationResult:
     """Invite a person to a customer tenant.
 
@@ -425,6 +553,10 @@ async def create_invitation(
     started = time.monotonic()
 
     async with _one_at_a_time(email):
+        if _already_sent(request, idempotency_key, email, "invite"):
+            # the same request already sent the email: say what the first answer said, send nothing
+            response.headers[HAD_ACCOUNT_HEADER] = "false"
+            return InvitationResult()
         user, action = await _record_invited(
             users,
             body=body,
@@ -443,6 +575,8 @@ async def create_invitation(
         okta_user_id, resend = await _deliver_invitation(
             okta, users, user, email=email, first_name=first_name, last_name=last_name
         )
+        if idempotency_key:
+            _sent(request).record(idempotency_key, email)
 
     log.info(
         "invitation_sent",
@@ -478,15 +612,19 @@ async def create_invitation(
     },
 )
 @trusted_service
-async def resend_invitation(body: InvitationResend, request: Request) -> UserRecord:
+async def resend_invitation(
+    body: InvitationResend, request: Request, idempotency_key: IdempotencyKey = None
+) -> UserRecord:
     """Send a pending person a new invitation email (an expired or locked link).
 
-    Needs only the email: the person, their tenants and their Okta user already exist.
+    Needs only the email: the person, their tenants and their Okta user already exist. The name
+    (optional) is used only if the Okta user has to be made again.
     """
     okta = _okta(request)
     users = _user_service(request)
     email = str(body.email)
-    first_name, last_name = DEFAULT_FIRST_NAME, DEFAULT_LAST_NAME
+    first_name = body.first_name or DEFAULT_FIRST_NAME
+    last_name = body.last_name or DEFAULT_LAST_NAME
     started = time.monotonic()
 
     async with _one_at_a_time(email):
@@ -497,12 +635,16 @@ async def resend_invitation(body: InvitationResend, request: Request) -> UserRec
         if user is None:
             log.info("invitation_resend_rejected", reason="no_invitation")
             raise HTTPException(status.HTTP_404_NOT_FOUND, "No pending invitation")
+        if _already_sent(request, idempotency_key, email, "resend"):
+            return user  # the same request already sent the email (even if they signed in since)
         if user.status != INVITED:
             log.info("invitation_resend_rejected", reason="already_active", user_uid=str(user.uid))
             raise _already_active()
         okta_user_id, _ = await _deliver_invitation(
             okta, users, user, email=email, first_name=first_name, last_name=last_name
         )
+        if idempotency_key:
+            _sent(request).record(idempotency_key, email)
 
     log.info(
         "invitation_resent",

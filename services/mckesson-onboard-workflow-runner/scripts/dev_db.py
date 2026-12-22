@@ -7,8 +7,8 @@
 ``DATABASE_URL`` (environment) says which database: it holds a password, so it is never kept in a
 file. Run it from ``services/mckesson-onboard-workflow-runner`` with ``poetry run``.
 
-``seed`` applies the scripts in ``itests/db`` and publishes version 1, then loads and publishes
-workflow v2 (``itests/db/v2``, customer type ``wf_v2``). A published version cannot
+``seed`` applies the scripts in ``itests/db``, then loads and publishes the workflow
+(``itests/db/v2``: the draft, then its publish script). A published version cannot
 be changed, so seeding a database that is already seeded is refused: use ``reset``.
 
 ``reset`` drops migration WFE_0001 (the workflow schema, so every onboarding, task, inbox and
@@ -72,9 +72,9 @@ async def seed(url: str) -> None:
         if published:
             sys.exit("The workflow is already seeded and published. Use: dev_db.py reset --yes")
         async with engine.begin() as conn:
-            # the 21-step workflow, then workflow v2 (customer type wf_v2), each published
+            # the reference data, then the one workflow (onboarding_v2) and its publish script
             v2 = sorted((SCRIPTS_DIR / "v2").glob("*.sql"))
-            for path in [*scripts(), SCRIPTS_DIR / "publish" / "090_publish.sql", *v2]:
+            for path in [*scripts(), *v2]:
                 for statement in statements(path.read_text(encoding="utf-8")):
                     await conn.exec_driver_sql(statement)
     finally:

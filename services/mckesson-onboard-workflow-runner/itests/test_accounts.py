@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from itests.helpers import post_and_settle, settle
 from itests.test_evaluation import rows
 from itests.test_event_api import (  # noqa: F401  (fixtures)
     one,
@@ -44,9 +45,8 @@ async def test_a_start_event_makes_the_parent_account_and_its_child_sites(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    response = await post(client, with_accounts("006-acc-1", [PARENT, NORTH, SOUTH]))
-    assert response.status_code == 202, response.text
-    case = response.json()["onboarding_case_uid"]
+    result = await post_and_settle(client, db, with_accounts("006-acc-1", [PARENT, NORTH, SOUTH]))
+    case = result["onboarding_case_uid"]
     assert await accounts_of(db, case) == [
         ("parent", "Patel Ophthalmology", None),
         ("site_1", "North", "parent"),
@@ -58,8 +58,8 @@ async def test_the_salesforce_id_of_an_account_is_kept_against_that_account(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    started = await post(client, with_accounts("006-acc-2", [PARENT, NORTH, SOUTH]))
-    case = started.json()["onboarding_case_uid"]
+    started = await post_and_settle(client, db, with_accounts("006-acc-2", [PARENT, NORTH, SOUTH]))
+    case = started["onboarding_case_uid"]
     found = await rows(
         db,
         "SELECT r.external_id, a.account_key FROM runtime.external_ref r "
@@ -74,9 +74,10 @@ async def test_the_same_event_again_makes_no_second_account(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    first = (await post(client, with_accounts("006-acc-3", [PARENT, NORTH]))).json()
+    first = await post_and_settle(client, db, with_accounts("006-acc-3", [PARENT, NORTH]))
     again = await post(client, with_accounts("006-acc-3", [PARENT, NORTH]))
     assert again.status_code == 202 and again.json()["started"] is False
+    await settle(db, first["onboarding_case_uid"])
     assert len(await accounts_of(db, first["onboarding_case_uid"])) == 2
 
 
@@ -167,8 +168,8 @@ async def test_the_runner_screen_lists_the_accounts_parent_first(
 
     from app.repository.view import ViewRepository
 
-    started = await post(client, with_accounts("006-acc-ui", [PARENT, NORTH, SOUTH]))
-    case = UUID(started.json()["onboarding_case_uid"])
+    started = await post_and_settle(client, db, with_accounts("006-acc-ui", [PARENT, NORTH, SOUTH]))
+    case = UUID(started["onboarding_case_uid"])
     found = await ViewRepository(db).accounts(case)  # type: ignore[arg-type]
     assert [(a["account_key"], a["parent_key"], a["salesforce_id"]) for a in found] == [
         ("parent", None, "001PARENT"),
@@ -192,9 +193,10 @@ async def test_what_a_site_brings_is_kept_as_its_own_values_not_the_customers(
         "license_state": "TX",
         "license_type": "MD",
     }
-    started = await post(client, with_accounts("006-acc-site", [PARENT, north, SOUTH]))
-    assert started.status_code == 202, started.text
-    case = started.json()["onboarding_case_uid"]
+    started = await post_and_settle(
+        client, db, with_accounts("006-acc-site", [PARENT, north, SOUTH])
+    )
+    case = started["onboarding_case_uid"]
     kept = await rows(
         db,
         "SELECT a.account_key, f.field_key, v.source FROM runtime.onboarding_case_value v "
@@ -233,10 +235,10 @@ async def test_the_same_start_event_again_records_a_site_value_once(
 ) -> None:
     north = {**NORTH, "license_state": "TX"}
     event = with_accounts("006-acc-site-2", [PARENT, north])
-    first = await post(client, event)
-    assert first.status_code == 202, first.text
+    first = await post_and_settle(client, db, event)
     second = await post(client, {**event, "dedupe_key": "another-delivery"})
     assert second.status_code == 202, second.text
+    await settle(db, first["onboarding_case_uid"])
     count = await one(
         db,
         "SELECT count(*) FROM runtime.onboarding_case_value v JOIN config.data_field f "
@@ -278,32 +280,35 @@ async def test_a_site_id_that_another_onboarding_holds_is_refused_not_dropped(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
 ) -> None:
-    first = await post(client, with_accounts("006-acc-dupe-1", [PARENT, NORTH]))
-    assert first.status_code == 202, first.text
+    """After the cut-over the id is checked by S01's ``onboard.create_account``, not at intake: the
+    start is accepted, S01's action fails for good (a staff task), and the id is not given to
+    two accounts nor dropped."""
+    first = await post_and_settle(client, db, with_accounts("006-acc-dupe-1", [PARENT, NORTH]))
     other_customer = {"name": "Another Clinic", "salesforce_account_id": "001-ANOTHER"}
-    second = await post(
+    second = await post_and_settle(
         client,
+        db,
         with_accounts(
             "006-acc-dupe-2",
             [{"key": "parent", "name": "Another Clinic"}, NORTH],
             tenant=other_customer,
         ),
     )
-    assert second.status_code == 409, second.text
-    assert second.json()["error"]["code"] == "salesforce_id_in_use"
-    assert (
-        await one(
-            db,
-            "SELECT count(*) FROM runtime.onboarding_case WHERE opportunity_id = '006-acc-dupe-2'",
-        )
-        == 0
-    ), "nothing of the refused start is kept"
+    assert second["onboarding_case_uid"] != first["onboarding_case_uid"]
+    case = second["onboarding_case_uid"]
+    dead = await one(
+        db,
+        "SELECT count(*) FROM runtime.outbox_action o JOIN config.adapter_operation op "
+        "ON op.uid = o.adapter_operation_uid WHERE o.onboarding_case_uid = '" + case + "' "
+        "AND op.operation_key = 'create_account' AND o.status = 'dead_letter'",
+    )
+    assert dead == 1, "S01's create_account failed for good"
     holders = await one(
         db,
         "SELECT count(*) FROM runtime.external_ref WHERE system = 'salesforce' "
         "AND external_id = '001NORTH'",
     )
-    assert holders == 1
+    assert holders == 1, "the id stays with the first account"
 
 
 async def test_the_same_start_event_delivered_again_is_not_a_duplicate_site_id(

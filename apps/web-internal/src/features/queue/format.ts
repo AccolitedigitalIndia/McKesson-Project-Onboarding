@@ -53,3 +53,11 @@ export function daysFromToday(iso: string, today: Date = new Date()): number {
 export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** A day and a time of day: "Dec 4, 2:15 PM". */
+export function dateTime(iso: string): string {
+  const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(
+    new Date(iso),
+  );
+  return `${day}, ${clockTime(iso)}`;
+}

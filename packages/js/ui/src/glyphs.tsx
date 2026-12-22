@@ -12,8 +12,13 @@ import check from "@mckesson/design-tokens/icons/check.svg";
 import chevronDown from "@mckesson/design-tokens/icons/chevron-down.svg";
 import close from "@mckesson/design-tokens/icons/close.svg";
 import edit from "@mckesson/design-tokens/icons/edit.svg";
+import dataTable from "@mckesson/design-tokens/icons/data-table.svg";
+import draft from "@mckesson/design-tokens/icons/draft.svg";
+import eventNote from "@mckesson/design-tokens/icons/event-note.svg";
 import filter from "@mckesson/design-tokens/icons/filter.svg";
+import homeStorage from "@mckesson/design-tokens/icons/home-storage.svg";
 import info from "@mckesson/design-tokens/icons/info.svg";
+import listAlt from "@mckesson/design-tokens/icons/list-alt.svg";
 import search from "@mckesson/design-tokens/icons/search.svg";
 import type { CSSProperties } from "react";
 import { cx } from "./cx";
@@ -68,3 +73,15 @@ export const FilterGlyph = maskGlyph("Filter", filter, 16);
 export const CloseGlyph = maskGlyph("Close", close, 16);
 /** The checkbox tick (14×10). */
 export const CheckGlyph = maskGlyph("Check", check, 14, 10);
+
+// The left rail's links (Figma "UI – case details" 200:36521), 16px each.
+/** home_storage: Overview. */
+export const HomeStorageGlyph = maskGlyph("HomeStorage", homeStorage, 16);
+/** data_table: Data verification. */
+export const DataTableGlyph = maskGlyph("DataTable", dataTable, 16);
+/** draft: Documents. */
+export const DraftGlyph = maskGlyph("Draft", draft, 16);
+/** list_alt: Tasks. */
+export const ListAltGlyph = maskGlyph("ListAlt", listAlt, 16);
+/** event_note: Activity. */
+export const EventNoteGlyph = maskGlyph("EventNote", eventNote, 16);
