@@ -98,7 +98,13 @@ async def upload(
     # specialist who has no task on this case may not upload to it, or close its document tasks.
     viewer = await build_viewer(session, person, scope)
     if not await case_visible(session, case.uid, viewer):
-        log.warning("access_denied", reason="case_not_visible", onboarding_id=str(case.uid))
+        log.info(
+            "access_denied",
+            category="security",
+            outcome="denied",
+            reason="case_not_visible",
+            onboarding_id=str(case.uid),
+        )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     if await DocumentRepository(session).type_uid(body.document_type) is None:
         raise ApiError(422, "unknown_document_type", "No document type has this key")
