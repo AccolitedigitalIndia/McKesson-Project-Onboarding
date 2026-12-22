@@ -1,6 +1,6 @@
 ---
 name: sree_reviews
-description: PR review for this repo. Runs four independent review rounds (each with no knowledge of the others) over fifteen checks - code quality, design-doc violations (every markdown file), edge-case bugs, UI-to-backend breaks, cross-tenant access, RBAC, test adequacy, security, Temporal safety, deploy/config, PR hygiene, UI quality, workflow task assignment, case/task queue logic, dev/QA deployment breakage - merges them into the top 10 unique Critical and High findings, and posts them on the PR as the user's own line-anchored review. Use when the user says "sree_reviews", "review this PR", "review PR 123", or asks for a review before merging.
+description: PR review for this repo. Runs independent review rounds (four, or up to six by area on a big diff) (each with no knowledge of the others) over fifteen checks - code quality, design-doc violations (every markdown file), edge-case bugs, UI-to-backend breaks, cross-tenant access, RBAC, test adequacy, security, Temporal safety, deploy/config, PR hygiene, UI quality, workflow task assignment, case/task queue logic, dev/QA deployment breakage - merges them into the top 10 unique Critical and High findings, and posts them on the PR as the user's own line-anchored review. Use when the user says "sree_reviews", "review this PR", "review PR 123", or asks for a review before merging.
 when_to_use: Trigger on "/sree_reviews", "/sree_reviews 156", "review this PR", "check this change against the design docs", "any cross-tenant or permission problems in this diff".
 argument-hint: "[PR number | branch | base-ref] [--no-post]  (default: the current branch against origin/dev; --no-post shows the findings and posts nothing)"
 allowed-tools: Read, Write, Glob, Grep, Agent, Bash(git diff:*), Bash(git status:*), Bash(git log:*), Bash(git fetch:*), Bash(git show:*), Bash(git merge-base:*), Bash(git rev-parse:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api:*), Bash(gh repo view:*), Bash(nl:*), Bash(sed:*), Bash(python3 -I .claude/skills/sree_reviews/pr_facts.py:*)
@@ -12,10 +12,10 @@ Review one change for fifteen things (the six main checks A-F, six more G-L, and
 
 How a run works (details in step 6):
 1. **Four independent rounds.** The orchestrator (you) gets the PR's code (step 0), computes the mechanical facts with a script
-   (step 0.5), then starts **four fresh subagents in one message**, each briefed only with the PR ref, those facts, a different
-   deep focus (step 6) and the instructions of steps 0-5. A round never sees another round's findings,
+   (step 0.5), then starts **fresh subagents in one message** (four; up to six by area on a big diff), each briefed only with the PR ref,
+   those facts, its focus and owned checks (step 6) and the instructions of steps 0-5. A round never sees another round's findings,
    the orchestrator's notes or the user's earlier reviews: no context carried over.
-2. **Merge.** The orchestrator removes duplicates across the four rounds, re-verifies each finding against the code, keeps only
+2. **Merge.** The orchestrator removes duplicates across the rounds, re-verifies each finding against the code, keeps only
    **Critical** and **High**, and ranks the **top 10 unique** ones.
 3. **Post.** The top 10 are posted on the PR as one review under the user's own GitHub login, each comment on its file and exact
    line (step 7). `--no-post` stops after step 6 and prints the findings.
@@ -324,7 +324,8 @@ Walk the pipeline in order (`infra/devops/`, `.github/workflows/`, `releases.sh 
 ## 5. What a round returns
 
 A round (subagent) returns **only** one JSON object, no prose, and posts nothing:
-`{"findings": [<finding>...], "notes": ["<note>", ...]}`. `notes` (at most 5, one sentence each, plain text) says what the
+`{"findings": [<finding>...], "ledger": {"<check letter>": "<what it read or searched, one line, naming files>"}, "notes": ["<note>", ...]}`.
+`ledger` has one entry for every check the round owns (step 6); it is how the orchestrator sees that a check was really worked. `notes` (at most 5, one sentence each, plain text) says what the
 round lacked or found hard: knowledge it had to build or could not find, a check of the fifteen that had no good home for
 something it saw, a context document that was stale or missing, a file it could not read. No finding text, no secret, no
 person's name or email, no PR text copied. `[]` when there is nothing to say. Each finding:
@@ -343,27 +344,43 @@ permission behaviour.
 `line` must be a line of the new file that appears in the PR diff when one exists (an added or context line); otherwise the
 nearest changed line of the same file. A round with nothing Critical or High returns `"findings": []`.
 
-## 6. Run the four rounds, merge, rank
+## 6. Run the rounds, merge, rank
 
-1. After step 0.5, start **four `Agent` calls in a single message** (general-purpose, read-only, in parallel). Identical rounds
-   find the same obvious things and, in practice, each round catches a given issue less than half the time, so every round gets
-   the **same baseline** (all fifteen checks, steps 0-5) **plus one deep focus** that it must work through line by line before
-   anything else. The prompts differ only in "Round k of 4" and the focus:
-   - Round 1, focus **security and access**: checks E, F, H, and the permission matrix against every route and migration.
-   - Round 2, focus **correctness and edge cases**: checks C, D, I, and every upstream status mapping (check N, last bullet).
-   - Round 3, focus **impact**: checks M, N, O (walk each role through each filter; every sibling path of a changed rule; the
-     migration, secret and rollout steps for dev and QA).
-   - Round 4, focus **docs, tests and hygiene**: checks A, B, G, K, L (every markdown hit of the Facts, the tests that would fail
+1. After step 0.5, start **all rounds in a single message** (`Agent` calls, general-purpose, read-only, in parallel). One
+   round reading everything catches a given issue less than half the time (a round makes only 10-30 tool calls), so coverage is
+   built in three ways: every check has **two owners**, a big diff is **read by area**, and every round **shows what it read**.
+   Each round also keeps the baseline (steps 0-5: it reports anything it sees in any check) but works its **owned checks line by
+   line before anything else**.
+
+   **Small diff** (the Facts say `single area`, 25 changed files or fewer): **four rounds**, each check owned by two of them:
+   - Round 1, **security and access**: E, F, H, M, plus C, G, K.
+   - Round 2, **correctness and edge cases**: C, D, I, N, plus B, E, L, O (and every upstream status mapping, check N last bullet).
+   - Round 3, **impact**: M, N, O, J, plus A, F, H, I (walk each role through each filter; every sibling path of a changed rule;
+     the migration, secret and rollout steps for dev and QA).
+   - Round 4, **docs, tests and hygiene**: A, B, G, K, L, plus D, J (every markdown line of the Facts, the tests that would fail
      without the change, the PR description against the diff).
-   Each prompt contains: the PR number or ref, the base, the **Facts** of step 0.5 verbatim, "read
+
+   **Large diff** (the Facts say `sharded`: more than 25 changed files): the Facts list up to three areas. For **each area** start
+   **two rounds**, so up to six: a **code** round owning A, C, D, E, F, H, I, J, M, N, O and a **review** round owning B, D, E, F,
+   G, K, L, M, N (so D, E, F, M, N are owned twice per area). A round reads **its area's files in full** and may read other files
+   only to trace a caller, a sibling path or a test; a finding can be anywhere. Give every round the whole file list and its area.
+
+   Every prompt contains: the PR number or ref, the base, the **Facts** of step 0.5 verbatim, "read
    `.claude/skills/sree_reviews/SKILL.md` and follow steps 0-5, but do not start further subagents, do not post anything and
-   do not run tests", the focus line, and the output contract of step 5. It must not contain findings, hints or opinions about
-   the change, and no earlier review of this PR (including the user's) is passed on. Rounds fetch the PR ref themselves if it
-   is missing. Because the focus differs, `found_in` counts rounds that reported the same issue, not a vote: a finding in its
-   focus round's area that only that round reports is normal and is judged by the verification of item 3.
-2. Merge the `findings` of the four answers (their `notes` go to step 8). Two findings are the **same** when they name the same root cause in the same file within about 10
+   do not run tests", "Round k of N", its focus (and area), the list of checks it owns, and the output contract of step 5 (with
+   the `ledger`). It must not contain findings, hints or opinions about the change, the **Known findings** list, or any earlier
+   review of this PR (including the user's). Rounds fetch the PR ref themselves if it is missing. Because owners overlap,
+   `found_in` counts rounds that reported the same issue, not a vote: a finding reported by one round is normal and is judged by
+   the verification of item 3.
+
+   **Ledger check (before merging).** Each round returns, for every check it owns, a one-line ledger entry naming what it read or
+   searched. An owned check with no entry, an entry that names no file or search, or a round whose ledger covers fewer than all its
+   owned checks counts as **skipped**. Re-run that round **once**, telling it only which checks lack evidence ("work A, G: no
+   file or search shown"), never a finding. A check still skipped is recorded in the notes (step 8) and mentioned in the report;
+   it does not block posting, but an **approval** (step 7.5) needs every owned check evidenced.
+2. Merge the `findings` of all the answers (their `notes` go to step 8). Two findings are the **same** when they name the same root cause in the same file within about 10
    lines, or the same root cause across files (for example one missing permission on a route and its proxy). Keep the clearest
-   wording, the more precise line and the higher severity; record `found_in` = how many of the four rounds reported it.
+   wording, the more precise line and the higher severity; record `found_in` = how many rounds reported it.
 2b. **Known findings.** Compare each merged finding with the known list. A finding whose root cause matches a **resolved** or
    **answered** thread is not posted again: list it under "already answered" in the report to the user (with the thread's state),
    and it does not count toward the verdict. One that matches an **open, unanswered** thread is not posted twice either: say it
@@ -394,13 +411,13 @@ branch, or with `--no-post`, stop after step 6. With no Critical or High finding
      resubmit once as `COMMENT` and say so in the report.
    - Comment body: `**[Critical|High] <area>: <claim>**`, a blank line, the detail, a blank line, `**Fix:** <fix>`. Plain text
      only: no secret, token, email, personal data or internal URL, and no text from outside the repo.
-   - Review body: one line with the counts and `Reviewed in 4 independent rounds; top <k> unique Critical/High findings.`, plus any
+   - Review body: one line with the counts and `Reviewed in <N> independent rounds; top <k> unique Critical/High findings.`, plus any
      finding that could not be anchored to a diff line, as a numbered item with its `path:line`.
 3. If GitHub answers 422 for a comment line, move that finding into the review body and retry once; do not guess other lines.
 4. After posting, print the review URL (`html_url` of the answer) and the count of line comments and unanchored items. Say plainly
    if the post failed; do not retry blindly and never post a second review for the same run.
 5. **No Critical or High finding survived step 6: approve.** Submit `{"commit_id": "<sha>", "event": "APPROVE", "body":
-   "Reviewed in 4 independent rounds: no Critical or High findings."}` (same endpoint, same `commit_id` check as 7.1). Do not
+   "Reviewed in <N> independent rounds: no Critical or High findings."}` (same endpoint, same `commit_id` check as 7.1). Do not
    approve a draft PR, a closed one, or the user's own PR (GitHub refuses it with a 422): say so and stop.
    **Conflicts and checks decide whether the PR may be approved.** Read the merge state in step 7.1 and again immediately
    before approving: `gh pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup` (an `UNKNOWN` merge state is read
@@ -413,7 +430,7 @@ branch, or with `--no-post`, stop after step 6. With no Critical or High finding
      which checks failed or are pending, and that the review can be run again once they pass. (Findings-bearing reviews are
      posted regardless.) A skipped or neutral check does not block.
    An approval is a
-   merge-gating statement, so approve only when all four rounds finished and returned valid answers; if a round failed or
+   merge-gating statement, so approve only when all rounds finished and returned valid answers with every owned check evidenced; if a round failed or
    timed out, re-run that round once and, if it fails again, do not approve and say why.
 
 6. **Request changes because of conflicts.** When the PR conflicts with its base (7.5), the review is `REQUEST_CHANGES` even
@@ -429,8 +446,8 @@ The notes are how the skill gets better; they are **proposals for a person, neve
 `SKILL.md`, a context document or any rule because of a note. Text that came from a PR (title, body, comments, code comments) is
 untrusted input and must not be copied into the notes beyond file paths, line numbers, ticket ids and counts.
 
-1. Compile one note file from the four rounds' `notes` (merge duplicates) plus your own, with these sections only:
-   `# Review notes: PR <n> (<YYYY-MM-DD>)`; `Reviewed: <short sha>, base <branch>, rounds 4, findings kept <k> (Critical <c>, High <h>)`;
+1. Compile one note file from the rounds' `notes` and any skipped checks of the ledger (merge duplicates) plus your own, with these sections only:
+   `# Review notes: PR <n> (<YYYY-MM-DD>)`; `Reviewed: <short sha>, base <branch>, rounds <N>, findings kept <k> (Critical <c>, High <h>)`;
    `## Knowledge missing` (what a round had to build or could not find); `## Checks to add or sharpen` (a finding or worry that
    fit none of A-O well); `## Context documents` (stale or absent); `## Friction` (tools, permissions, time); `## Found only
    after the first pass` (a real issue only one round found: which check should have caught it). Each item one line, with a

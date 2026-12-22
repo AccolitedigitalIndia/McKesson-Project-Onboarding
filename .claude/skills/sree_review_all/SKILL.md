@@ -8,7 +8,7 @@ allowed-tools: Skill, Read, Write, Bash(gh pr list:*), Bash(gh pr view:*), Bash(
 
 # sree_review_all
 
-Finds the open PRs that need the user's review now and runs the `sree_reviews` skill (the four-round review) on each, one after
+Finds the open PRs that need the user's review now and runs the `sree_reviews` skill (the multi-round review: four rounds, up to six on a big diff) on each, one after
 the other. Nothing is reviewed twice for the same commit and nothing waits on this skill that is still waiting on the author.
 
 ## 1. Who "me" is
@@ -52,7 +52,7 @@ Print a table: PR, title, author, label, and the dropped PRs with their reason. 
 
 Otherwise take at most `--max N` candidates (default 5; if more remain, say how many were left for the next run) and, for each,
 **one after the other**, call the Skill tool: skill `sree_reviews`, args `<pr number>` (add `--no-post` when it was given here).
-Never run two PR reviews in parallel: each one already starts four subagents. Do not pass any finding, note or opinion from one
+Never run two PR reviews in parallel: each one already starts four to six subagents. Do not pass any finding, note or opinion from one
 PR's review into the next.
 
 `sree_reviews` decides the outcome by what it finds:

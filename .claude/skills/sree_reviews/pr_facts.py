@@ -196,6 +196,34 @@ def earlier_reviews(n: str) -> None:
         print(f"- {t['path']}:{t['line']} [{state}, {answered}] {first}")
 
 
+AREAS = (
+    ("services", ("services/",)),
+    ("apps-and-ui", ("apps/", "packages/js/")),
+    ("db-infra-docs-tooling", ()),  # everything else: packages/python, infra, knowledge, docs, .claude, .github
+)
+SHARD_OVER = 25  # a diff with more changed files than this is read by area (SKILL.md step 6)
+
+
+def print_areas(changed: list[str]) -> None:
+    print(f"\n## Changed files: {len(changed)} (more than {SHARD_OVER}: shard the rounds by area, step 6)")
+    placed: dict[str, list[str]] = {name: [] for name, _ in AREAS}
+    for f in changed:
+        for name, prefixes in AREAS:
+            if prefixes and f.startswith(prefixes):
+                placed[name].append(f)
+                break
+        else:
+            placed["db-infra-docs-tooling"].append(f)
+    mode = "sharded" if len(changed) > SHARD_OVER else "single area"
+    print(f"- mode: {mode}")
+    for name, files in placed.items():
+        if files:
+            print(f"- area {name}: {len(files)} files")
+            if mode == "sharded":
+                for f in files:
+                    print(f"  - {f}")
+
+
 def main() -> int:
     args = [a for a in sys.argv[1:] if a != "--known"]
     if len(args) != 1 or not args[0].isdigit():
@@ -226,6 +254,7 @@ def main() -> int:
                 "the PR is behind dev or forks the chain (Critical, check O)"
             )
     changed = [f for f in run("git", "diff", "--name-only", f"origin/dev...pr-{n}").split() if f]
+    print_areas(changed)
     code = [f for f in changed if not f.endswith(".md") and "/tests/" not in f and "/itests/" not in f]
     docs = [f for f in run("git", "ls-tree", "-r", "--name-only", "origin/dev").split() if f.endswith(".md")]
     print("\n## Markdown files outside the diff that name a changed file (read each hit; does it still hold?)")
