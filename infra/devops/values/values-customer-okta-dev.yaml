@@ -135,13 +135,12 @@ services:
       # One key per caller, JSON: {"bff-customer": <dev-user-service-token>, "invitation-service": <dev-invitation-user-service-token>, "workflow-runner": <dev-workflow-runner-user-service-token>, "configurator-service": <dev-configurator-service-user-service-token>}
       - { objectName: dev-user-service-tokens, envName: USER_SERVICE_TOKENS }
   # The case service: cases and their records. Only the workflow runner calls it (values-workflow-dev.yaml).
-  # OFF, and the identity below is the placeholder, until id-case-service-dev exists (infra/terraform/envs/dev/workloads.tfvars,
-  # then `terraform output workload_identity_client_ids`) and its two secrets are in the vault. Then paste the client
-  # ID, set enabled: true, in the same change that deploys the runner's new values. The chart refuses the placeholder
-  # once enabled. Order and commands: infra/devops/docs/case-service-wiring.md.
+  # ON. Needs its two secrets in the vault BEFORE this deploys (infra/devops/scripts/create-case-service-secrets.sh dev),
+  # and the runner's new values (values-workflow-dev.yaml). The identity is made by
+  # infra/devops/scripts/create-workload-identity.sh. Order and commands: infra/devops/docs/case-service-wiring.md.
   case-service:
-    enabled: false
-    workloadIdentityClientId: "00000000-0000-0000-0000-000000000000" # id-case-service-dev (to create)
+    enabled: true
+    workloadIdentityClientId: bd98c28f-434f-48bb-8bab-2ab0665a153c # id-case-service-dev
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL }
       # One key per caller, JSON: {"workflow-runner": <dev-workflow-runner-case-service-token>}, 24+ characters
