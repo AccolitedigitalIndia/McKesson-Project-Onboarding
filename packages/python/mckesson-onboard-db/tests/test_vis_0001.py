@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from typing import Any
 
 from mckesson_db.departments import FULL_VIEW_ROLES
 from mckesson_db.permission_matrix import (
@@ -23,7 +24,7 @@ PATH = (
 )
 
 
-def _migration():  # type: ignore[no-untyped-def]
+def _migration() -> Any:
     spec = importlib.util.spec_from_file_location("migration_vis_0001", PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -50,5 +51,5 @@ def test_the_code_is_not_part_of_the_documents_grid() -> None:
     assert all(VIEW_ALL_IN_TENANT not in codes for codes in ROLES.values())
 
 
-def test_the_migration_follows_sales_0001() -> None:
-    assert _migration().down_revision == "SALES_0001"
+def test_the_migration_follows_jobs_0001() -> None:
+    assert _migration().down_revision == "JOBS_0001"

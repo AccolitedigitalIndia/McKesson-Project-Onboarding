@@ -3,7 +3,7 @@
 for the Provider Solutions tenant and for the SES tenant, so the case-owner pool rule can be tried
 in every environment that has test users (dev, QA and a local database).
 
-The rule (code: ``mckesson_db.access.owner_pool_tenants``, the same everywhere):
+The rule (code: ``access.owner_pool_tenants`` in the shared db package, the same everywhere):
 
 * a Provider Solutions Team Lead assigns a case to a specialist of the Provider Solutions tenant;
 * an SES Team Lead assigns a case to a specialist of the SES tenant;
