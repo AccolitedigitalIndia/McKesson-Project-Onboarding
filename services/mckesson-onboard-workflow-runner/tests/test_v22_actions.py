@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from app.adapters.base import AdapterContext
 from app.adapters.factory import default_adapters
 from app.adapters.signatures import CHECK_EVENT, SignatureCheck, SimulatedSignatureClient
+from app.clients import ServiceClients
 from app.repository.documents import DocumentRow
 from app.runtime.actions import records, restart, tasks
 from app.runtime.actions.base import Context
@@ -208,10 +209,17 @@ def test_the_signature_check_has_a_human_task_and_is_registered_in_both_modes() 
     assert human.context == {"Document type": "w_9"}
     for mode in ("simulated", "manual"):
         assert isinstance(
-            default_adapters(mode).create("docusign.check_signature", {"document_type": "w_9"}),
+            default_adapters(mode, ServiceClients.unconnected()).create(
+                "docusign.check_signature", {"document_type": "w_9"}
+            ),
             SignatureCheck,
         )
-    assert default_adapters("simulated").is_mock("docusign.check_signature") is True
+    assert (
+        default_adapters("simulated", ServiceClients.unconnected()).is_mock(
+            "docusign.check_signature"
+        )
+        is True
+    )
 
 
 @pytest.mark.parametrize(
@@ -219,4 +227,4 @@ def test_the_signature_check_has_a_human_task_and_is_registered_in_both_modes() 
 )
 def test_the_sends_take_no_inputs_in_every_mode(operation: str) -> None:
     for mode in ("simulated", "manual"):
-        default_adapters(mode).create(operation, {})
+        default_adapters(mode, ServiceClients.unconnected()).create(operation, {})

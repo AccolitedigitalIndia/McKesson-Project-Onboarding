@@ -49,8 +49,9 @@ claim, so this request no longer asks for groups (an earlier draft did). See
 
 1. A McKesson test account entered on the customer sign-in screen reaches McKesson's
    sign-in and returns to the Command Center.
-2. A test account that has a staff row but no role lands on the "role being set up" page
-   and gets no session.
+2. A test account that has a staff row but no role lands on the sign-in failure screen (1.10)
+   with a support reference that carries the `R01` tag (`MCK-AUTH-R01-nnnnn`), and gets no
+   session.
 3. A test account with no staff row lands on the sign-in failure screen (1.10) with a
    support reference.
 4. A staff member opening a page their roles do not allow gets 403 (1.8).

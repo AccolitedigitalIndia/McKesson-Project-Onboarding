@@ -66,7 +66,7 @@ def test_the_url_must_be_http(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_one_call_must_end_before_the_send_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="less than"):
-        settings(monkeypatch, INVITATION_SERVICE_TIMEOUT_SECONDS="60", **INVITE)
+        settings(monkeypatch, INVITATION_SERVICE_TIMEOUT_SECONDS="150", **INVITE)
 
 
 @pytest.mark.parametrize("environment", ["dev", "qa", "prod", ""])

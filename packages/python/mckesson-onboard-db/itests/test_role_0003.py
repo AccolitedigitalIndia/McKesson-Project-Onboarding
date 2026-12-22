@@ -64,7 +64,7 @@ async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
     )
     assert others == 0
     for role, codes in AT_HEAD.items():
-        assert await column(conn, _CODES_OF_ROLE, g=role) == codes, role
+        assert sorted(await column(conn, _CODES_OF_ROLE, g=role)) == sorted(codes), role
 
 
 async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_takes_it_away(
@@ -95,7 +95,9 @@ async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_ta
             if now in DEPARTMENT_SPECIALISTS:  # TASK_0001
                 assert set(codes) == {"queue.view_own", "signoff.business_unit"}, now
             else:
-                assert codes == AT_HEAD.get(now, []), now
+                assert sorted(codes) == sorted(AT_HEAD.get(now, [])), (
+                    now
+                )  # row order is not defined
 
 
 async def test_a_mapping_added_since_is_not_touched(engine: AsyncEngine) -> None:

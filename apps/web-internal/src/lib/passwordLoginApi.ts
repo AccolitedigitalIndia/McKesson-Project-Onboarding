@@ -7,7 +7,7 @@
  *  - /auth/password/login         the sign-in; 204 plus the same HttpOnly session cookie as Okta's
  *
  * The browser never sees a token. A refusal is a value, not text from the server: only the support
- * reference of a 401 and the "role being set up" answer are kept.
+ * reference of a refusal is kept.
  */
 
 import { API_PATHS, PasswordStatusResponseSchema, supportReferenceOf } from "@mckesson/api-types";
@@ -15,7 +15,7 @@ import { useMutation } from "@tanstack/react-query";
 
 export type PasswordLoginResult =
   | { ok: true }
-  | { ok: false; status: number; reference?: string; rolePending: boolean };
+  | { ok: false; status: number; reference?: string };
 
 export type PasswordStatus = { exists: boolean; passwordSet: boolean; questions: [string, string] };
 
@@ -40,7 +40,7 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-// `detail` of a refusal (`role_pending`, `password_rules`): only ever compared, never shown.
+// `detail` of a refusal (`password_rules`): only ever compared, never shown.
 function detailOf(body: unknown): unknown {
   return (body as { detail?: unknown } | null)?.detail;
 }
@@ -52,12 +52,7 @@ export async function postPasswordLogin(
   const response = await post(API_PATHS.authPasswordLogin, { email, password });
   if (response.ok) return { ok: true };
   const body = await readJson(response);
-  return {
-    ok: false,
-    status: response.status,
-    reference: supportReferenceOf(body),
-    rolePending: response.status === 403 && detailOf(body) === "role_pending",
-  };
+  return { ok: false, status: response.status, reference: supportReferenceOf(body) };
 }
 
 /**

@@ -16,6 +16,7 @@ import pytest_asyncio
 from workflow_engine import step2_settings as step2
 
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -68,7 +69,7 @@ def services_for(
     auto_approve: bool = False,
 ) -> ExecutorServices:
     return ExecutorServices(
-        adapters=default_adapters(mode),
+        adapters=default_adapters(mode, ServiceClients.unconnected()),
         auto_approve_invitation=auto_approve,
         invitations=InvitationClient(
             "http://invitations.test",
@@ -233,7 +234,9 @@ async def test_a_tenant_with_no_primary_contact_is_a_permanent_failure(world: Wo
 async def test_with_no_service_configured_the_invitation_is_still_the_mock(world: World) -> None:
     case = await world.case()
     uid = await invite_row(world, case)
-    await run(world, ExecutorServices(adapters=default_adapters("off")))
+    await run(
+        world, ExecutorServices(adapters=default_adapters("off", ServiceClients.unconnected()))
+    )
     assert (await row(world, uid))["status"] == "done"
     assert [e for e in await events(world, case) if e[0] == SENT] == [(SENT, None)]
 
@@ -469,7 +472,10 @@ async def test_auto_approve_sends_the_real_invitation_without_a_task(
 async def test_auto_approve_with_no_service_uses_the_mock(world: World, contact: str) -> None:
     case = await world.case()
     uid = await invite_row(world, case)
-    services = ExecutorServices(adapters=default_adapters("manual"), auto_approve_invitation=True)
+    services = ExecutorServices(
+        adapters=default_adapters("manual", ServiceClients.unconnected()),
+        auto_approve_invitation=True,
+    )
     await run(world, services)
     assert (await row(world, uid))["status"] == "done"
     assert await invitation_tasks(world, case) == []

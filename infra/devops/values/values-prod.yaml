@@ -8,7 +8,7 @@ bffCustomer:
   config:
     LOG_FORMAT: json
     SERVICE_NAME: bff-customer
-    TRUSTED_PROXY_COUNT: "1" # confirm with the dev team for the production ingress
+    TRUSTED_PROXY_COUNT: "1" # one ingress today; 2 once Front Door ships (40-edge). DevOps has not confirmed
     CORS_ORIGINS: https://app.REPLACE-ME
     WEB_APP_URL: https://app.REPLACE-ME
     # TODO once the auth provider is decided: OIDC_ISSUER, OIDC_JWKS_URL, OIDC_AUDIENCE

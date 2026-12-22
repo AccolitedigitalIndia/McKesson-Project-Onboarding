@@ -17,7 +17,8 @@ McKesson customer onboarding transformation: AI-assisted onboarding for pharmace
    +-- apps/mckesson-onboard-bff-internal  (FastAPI)             staff admin / "me" routes (small)
           |  internal HTTP (service tokens / X-API-Key)
           v
-   +-- services/mckesson-onboard-user-service        users, tenants, roles, permissions (owns writes to onboard.user*)
+   +-- services/mckesson-onboard-user-service        users, tenants, roles, permissions (owns writes to onboard.user*, onboard.tenant and the Salesforce Account number of a tenant in runtime.tenant_id)
+   +-- services/mckesson-onboard-case-service        onboarding cases: the case, its sites, start values, identifiers, workflow init/start (owns writes to runtime.onboarding_case*, external_ref and the NPI row of runtime.tenant_id; the case's primary_user_uid must be a member of its tenant)
    +-- services/mckesson-onboard-invitation-service  invites a user via user-service + Okta (no DB of its own)
           |
           v
@@ -81,6 +82,7 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 | Service | Role |
 | --- | --- |
 | `mckesson-onboard-user-service` (port 8003) | CRUD for users, tenants (`onboard.user_tenant`), roles/permissions (`auth-groups`, `auth-permissions`, `user-groups`), staff access lookup, Okta linkage fields, soft delete. Runs no migrations. Has a Postman collection. |
+| `mckesson-onboard-case-service` (port 8006) | The onboarding case and what is recorded on it (`/cases...`), called by the workflow runner only. Same layering as user-service. |
 | `mckesson-onboard-workflow-runner` | Runs the workflow controller (`packages/python/mckesson-onboard-workflow-engine`) for each onboarding: inbox consumer, evaluation, timer poller, daily sweep, outbox executor. It touches the `runtime` schema only: identity comes from the user-service and the workflow definition from the configurator-service. Its console APIs (`/cases`, `/inbox`, ...) serve the Workflow Test Console in web-internal. |
 | `mckesson-onboard-configurator-service` | Owns the `config` schema (port 8010): the Configurator (`/configurator/...`, for the staff BFF) and the read API the workflow runner uses at run time (published snapshots, event catalogue, parameters, data fields, adapters, templates; ETag + cache headers). Reads no other schema; who may configure is asked of the user-service. The workflow runner reads `config` only through this service (it touches `runtime` only). |
 | `mckesson-onboard-invitation-service` | `POST /invitationService`: records an `invited` user via user-service, has Okta send the invitation email. No database; uses `okta-client`. |
@@ -106,6 +108,7 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 | `mckesson-onboard-auth-core` | OIDC verification, routing, and the in-process `session_login` (memory backend, DPoP, cookies) |
 | `mckesson-onboard-workflow-engine` (`workflow_engine`) | The workflow controller as a pure library: a published snapshot and the state of one onboarding in, a `Decision` out. No database, HTTP or clock. Structure only so far. |
 | `mckesson-onboard-okta-client` | Okta Users API client with retry, redaction, exchange archive |
+| `mckesson-onboard-jobs` (`onboard_jobs`) | Scheduled jobs: `run_job` records every run in `onboard.job_run`; the first job lists users with no sign-in for N days (MPL-1172). Scheduled by a Temporal Schedule in the workflow runner |
 
 ## infra/ and scripts/
 
@@ -141,7 +144,7 @@ pnpm check:test-layout  # test layout check (docs/testing-standard.md)
 
 Things on disk that CLAUDE.md's structure section does not mention (or mentions differently):
 
-- Not listed: `services/mckesson-onboard-user-service`, `services/mckesson-onboard-invitation-service`, `packages/js/{auth,design-tokens,ui}`, `packages/python/{auth-core,okta-client}`, `docs/`.
+- Not listed: `services/mckesson-onboard-user-service`, `services/mckesson-onboard-case-service`, `services/mckesson-onboard-invitation-service`, `packages/js/{auth,design-tokens,ui}`, `packages/python/{auth-core,okta-client}`, `docs/`.
 - CLAUDE.md lists `knowledge/context/poc-scope.md`, `knowledge/implementation-plans/poc-task-breakdown.md`, and ADRs 0001/0004, but only ADRs 0005 and 0006 and `context/invitation-demo-gaps.md` exist in `knowledge/`.
 - `bff-customer` has grown beyond the "onboarding" description: Okta IDX sign-in, activation/recovery, Okta event hook, legal pages, and a workflow engine (`workflows/`).
 - `pnpm lint:python` does not cover `services/*` or `okta-client`.

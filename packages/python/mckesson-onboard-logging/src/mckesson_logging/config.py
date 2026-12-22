@@ -17,6 +17,11 @@ from opentelemetry import trace
 from structlog.processors import CallsiteParameter, CallsiteParameterAdder
 from structlog.stdlib import ProcessorFormatter
 
+from mckesson_logging.contract import (
+    reserve_identity_fields,
+    resolve_explicit_aliases,
+    shape_contract,
+)
 from mckesson_logging.masking import redact_sensitive
 
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
@@ -119,6 +124,8 @@ def configure_logging(level: str | None = None) -> None:
     numeric_level = getattr(logging, log_level, logging.INFO)
 
     shared_processors: list[Any] = [
+        reserve_identity_fields,  # a caller's service=/filename= is data, not the envelope
+        resolve_explicit_aliases,  # before the context is merged: sees only the call's fields
         structlog.contextvars.merge_contextvars,
         _add_static_fields,
         _add_trace_context,
@@ -138,6 +145,7 @@ def configure_logging(level: str | None = None) -> None:
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
+        shape_contract,  # the log contract; before masking, so attributes are masked too
         redact_sensitive,
     ]
 

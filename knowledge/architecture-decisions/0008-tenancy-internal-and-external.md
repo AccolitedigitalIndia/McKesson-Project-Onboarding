@@ -93,3 +93,23 @@
   needs a staff-side flow in `bff-internal` that checks the requester's tenant scope first.
 - **`bff-customer`** still resolves one customer per user (the oldest membership). A primary user in
   several customer tenants needs a list and an active-customer choice.
+- **case-service has no tenant scoping (MPL-1061, gap).** Every route of `case-service` takes a bare
+  `case_uid` or `opportunity_id` and the runner's calls carry no `X-Tenant-Scope`, so the service checks
+  only who the caller is (`@trusted_service_for`), not which tenant's records it may touch. The runner's
+  own checks (the scoped person's start event, `_check_scope`) are the only tenant guard, and a leaked
+  `workflow-runner` key could read or write the identifiers, values and references of every tenant.
+  Accepted for now because only the runner reaches the service and it is not exposed outside the cluster.
+  To close it: the runner sends `X-Tenant-Uid` and every `/cases/{uid}/*` route answers 404 when it does
+  not match `onboarding_case.tenant_uid`, with wrong-tenant tests; a NetworkPolicy limiting who can reach
+  the service is a second layer.
+- **`external_ref` is unique across tenants (MPL-1061, gap).** `(system, external_id)` is unique over the
+  whole table and the caller chooses `system`, so a start event that carries another customer's Salesforce
+  id can claim it first and the real owner then gets `409 salesforce_id_in_use`. A per-tenant key
+  `(tenant_uid, system, external_id)` would stop that but also ends the lookup of a case by an id alone
+  (the runner finds a case by `subject.external_ref` without a tenant), so it needs that lookup redesigned
+  first. Until then the sender of start events must be trusted to send its own ids.
+- **A contact is linked to a second customer only if they belong to no tenant yet (MPL-1061).** One email
+  is one external user. `PUT /tenants/{uid}/primary-contact` adds an existing user only when they are
+  pending, never signed in, made by the same caller and in no tenant; otherwise `409
+  existing_user_not_linkable`. So a person who leads two customers cannot be added by a start event; an
+  administrator links them by hand (see the previous item).

@@ -8,6 +8,8 @@ and ``params``. ``params`` says how to fill the payload from the onboarding, as 
 ``{"case": "tenant_name"}``   a fact about the onboarding itself (``CASE_ATTRIBUTES``)
 ``{"identifier": "npi"}``      the customer's identifier of this type (verified, else unverified)
 ``{"value": "text"}``         a fixed value
+``{"optional": "f"}``       a field's value, or nothing (a task's context; never holds)
+``{"missing": ["f", ...]}``  the listed fields with no value, as text, or nothing (a task)
 
 ========================  ===========================================  ==========================
 action type               params                                       payload
@@ -97,6 +99,9 @@ from workflow_engine.snapshot.models import Action, Calendar, Step
 CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_type")
 _MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
 WHILE_HELD = ("run", "skip")
+# Sources that are left out when they have no value, instead of holding the action: a task shows
+# what it has (a lookup result that never came, the fields that are missing).
+OPTIONAL_SOURCES = ("optional", "missing")
 # Who a task is for: the kinds of user, and the shape of a role key (like an auth group name).
 USER_TYPES = ("internal", "external")
 _ROLE_KEY = re.compile(r"^[a-z][a-z0-9_.]*$")
@@ -154,14 +159,21 @@ _ALLOWED = {kind: {*params, "while_held"} for kind, params in _ALLOWED.items()}
 
 def _source_problems(src: Any, field_keys: set[str]) -> list[str]:
     if not isinstance(src, dict) or len(src) != 1:
-        return ["a source is an object with exactly one of field, case, identifier, value"]
+        return [
+            "a source is an object with exactly one of "
+            "field, case, identifier, missing, optional, value"
+        ]
     ((kind, arg),) = src.items()
-    if kind == "field":
+    if kind in ("field", "optional"):
         return [] if arg in field_keys else [f"no data field {arg!r}"]
     if kind == "case":
         return [] if arg in CASE_ATTRIBUTES else [f"no case attribute {arg!r}"]
     if kind == "identifier":
         return [] if isinstance(arg, str) and arg else ["an identifier source names a type"]
+    if kind == "missing":
+        if not isinstance(arg, list) or not arg or not all(isinstance(f, str) for f in arg):
+            return ["a missing source is a list of data fields"]
+        return [f"no data field {f!r}" for f in arg if f not in field_keys]
     if kind == "value":
         return []
     return [f"unknown source {kind!r}"]
@@ -287,6 +299,10 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
         return [*problems, f"{key} must map a name to a source"]
     for name, src in sorted(mapping.items()):
         problems += [f"{key}.{name}: {p}" for p in _source_problems(src, field_keys)]
+        if key == "inputs" and isinstance(src, dict) and set(src) & set(OPTIONAL_SOURCES):
+            problems.append(
+                f"{key}.{name}: optional and missing are only for what a task or notice shows"
+            )
     schema = action.param_schema
     if action.action_type == "call_adapter" and schema is not None:
         required = set(schema.get("required", []))
@@ -329,10 +345,13 @@ def _plain(value: Any) -> Any:
 
 def _resolve(src: Mapping[str, Any], ctx: EvalContext) -> Any:
     ((kind, arg),) = src.items()
-    if kind == "field":
+    if kind in ("field", "optional"):
         return ctx.state.values.get(arg)
     if kind == "case":
         return ctx.state.attributes.get(arg)
+    if kind == "missing":
+        # the fields of the list with no value, as text; none missing is no value (left out)
+        return ", ".join(f for f in arg if ctx.state.values.get(f) is None) or None
     if kind == "identifier":
         found = ctx.state.identifiers.get(arg) or ctx.state.unverified_identifiers.get(arg)
         return found[0] if found else None
@@ -345,7 +364,10 @@ def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any],
     for name, src in mapping.items():
         value = _resolve(src, ctx)
         if value is None:
-            missing.append(name)
+            # an ``optional`` or ``missing`` source with nothing to show is left out: it is not an
+            # input the action waits for (a held action would never reach the person)
+            if next(iter(src)) not in OPTIONAL_SOURCES:
+                missing.append(name)
         else:
             filled[name] = _plain(value)
     return filled, tuple(missing)

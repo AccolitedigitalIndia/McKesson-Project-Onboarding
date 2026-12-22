@@ -12,6 +12,7 @@ from app.adapters.requests import (
     SendDeclarations,
     SendPrefilledForm,
 )
+from app.clients import ServiceClients
 
 
 def _ctx() -> AdapterContext:
@@ -19,7 +20,7 @@ def _ctx() -> AdapterContext:
 
 
 async def test_each_request_is_accepted_and_raises_no_event_of_its_own() -> None:
-    adapters = default_adapters("simulated")
+    adapters = default_adapters("simulated", ServiceClients.unconnected())
     for key, kind in (
         ("salesforce.request_account_number", RequestAccountNumber),
         ("salesforce.complete_account", CompleteAccount),
@@ -33,5 +34,5 @@ async def test_each_request_is_accepted_and_raises_no_event_of_its_own() -> None
 
 
 def test_the_requests_are_not_there_when_adapters_are_off() -> None:
-    off = default_adapters("off")
+    off = default_adapters("off", ServiceClients.unconnected())
     assert "salesforce.request_account_number" not in off.operations

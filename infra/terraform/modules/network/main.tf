@@ -32,7 +32,7 @@ resource "azurerm_subnet" "this" {
   dynamic "delegation" {
     for_each = each.value.delegation == null ? [] : [each.value.delegation]
     content {
-      name = "delegation"
+      name = delegation.value.name
       service_delegation {
         name    = delegation.value.service
         actions = delegation.value.actions

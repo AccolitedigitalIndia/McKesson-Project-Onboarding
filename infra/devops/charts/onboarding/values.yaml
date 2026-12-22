@@ -158,6 +158,24 @@ services:
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 384Mi }
+  # The case service: cases and their records (accounts, start values, identifiers, external refs). Internal-only;
+  # the workflow runner calls it with its own key. It runs no migrations (the db-migrate image owns the schema).
+  case-service:
+    enabled: false
+    image:
+      repository: case-service
+      tag: ""
+    port: 8006
+    readinessPath: /ready # checks the database
+    livenessPath: /health
+    workloadIdentityClientId: ""
+    config:
+      LOG_FORMAT: json
+      SERVICE_NAME: case-service
+    # - { objectName: dev-database-url, envName: DATABASE_URL }
+    # - { objectName: dev-case-service-tokens, envName: CASE_SERVICE_TOKENS } # JSON: {"workflow-runner": <key>}, 24+ characters
+    # Enabling this needs, in the same change: the runner's CASE_SERVICE_URL/TOKEN and USER_SERVICE_URL/TOKEN
+    # (values-workflow-dev.yaml) and a `workflow-runner` key in user-service's USER_SERVICE_TOKENS, or every runner call is a 403.
   # The configurator-service owns the `config` schema (the workflow definition and its catalogues). Internal-only;
   # workflow-runner (read API) and bff-internal (the Configurator) call it with their own keys. It runs no migrations
   # (the db-migrate image owns the schema). Its database role needs `config` only; it asks user-service who may configure.
