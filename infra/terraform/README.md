@@ -155,7 +155,7 @@ QA state, 2026-12-22: `case-service` and `configurator-service` (identity, crede
 `refs/heads/qa-release` existed in Azure and were imported into `tfstate-qa` (`terraform import`, state only). The next plan then wanted
 to replace `id-case-service-qa` (made with `az`, which defaulted to `centralindia`; the layer uses `southindia`, and a location cannot
 change) and to create the `workflow-runner` storage role on `3-party-api-logs` (it did not exist). Make hand-made identities with
-`--location southindia` (dev's `id-secrets-writer-dev` was made without it: it will show the same replace at the dev import).
+the environment's region (QA `southindia`, dev `centralindia`: `az` defaults to `centralindia`, which is right for dev only).
 
 Import commands for `id-configurator-service-dev`, run in `layers/30-cluster` after `init` with dev's backend (not run yet;
 Terraform is not installed on the author's machine; replace `<sub>` with the subscription id and `<guid>` with the id of the
