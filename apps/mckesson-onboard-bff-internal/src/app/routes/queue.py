@@ -164,9 +164,14 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
     me = await _me(source, role, staff)
     people = staff_in_scope(staff, await source.staff())
     cases = in_scope(staff, await source.cases(staff.scope))
+    # The caller's cases are the ones the runner lists for them (full view, owner, a task);
+    # `None`: the source has no task rules (the mock) and every case of their tenants stays.
+    visible = await source.visible_case_ids()
+    if visible is not None:
+        cases = [c for c in cases if c.id in visible]
     incoming = in_scope(staff, await source.incoming())
     synced = await source.last_synced_at()
-    # The Team Lead and MDM also find the cases that have an open task for them.
+    # The Team Lead, MDM, Credit and GPO also find the cases that have an open task for them.
     task_cases = await source.task_cases(role) if role in TASK_TAB else ()
     queue = build_queue(
         role=role,
@@ -177,6 +182,7 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
         last_synced_at=synced,
         permissions=staff.permissions,
         task_cases=task_cases,
+        assigner=staff.scope,
     )
     log.info(
         "staff_queue_viewed",
@@ -259,7 +265,7 @@ async def assign_owner(
     case, me = await _checked_case(action, case_id, staff, source)
     started = time.perf_counter()
     try:
-        await source.assign_owner(case.id, body.owner_id, actor_id=me.id)
+        await source.assign_owner(case.id, body.owner_id, actor_id=me.id, assigner=staff.scope)
     except (CaseNotFoundError, CaseActionRefusedError) as exc:
         raise _refused(staff, action, case_id, exc) from None
     log.info(

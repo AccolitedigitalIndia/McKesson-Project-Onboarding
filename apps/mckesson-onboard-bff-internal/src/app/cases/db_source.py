@@ -38,6 +38,7 @@ from app.cases.runner_client import RunnerTasks
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
 from app.db.engine import get_sessionmaker
 from mckesson_db.access import TenantScope, tenant_scope
+from mckesson_db.constants import SUPER_TENANT_UID
 from mckesson_db.models import AuthGroup, OnboardingCase, Task, Tenant, User, UserGroup
 from mckesson_logging import get_logger
 from shared_api import (
@@ -48,7 +49,7 @@ from shared_api import (
     WaitingOnParty,
     WorkFunction,
 )
-from sqlalchemy import Select, func, literal_column, select, text, update
+from sqlalchemy import Select, func, literal_column, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = get_logger(__name__)
@@ -63,7 +64,18 @@ def _ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000, 2)
 
 
-def _holds_group_in_owning_tenant(user_uid: Any, group_name: str) -> Any:
+def extra_pool_tenants(assigner: TenantScope | None) -> frozenset[uuid.UUID]:
+    """Tenants besides the case's own that the assigner may pick an owner from (McKesson only)."""
+    return (
+        frozenset({SUPER_TENANT_UID})
+        if assigner is not None and assigner.everything
+        else frozenset()
+    )
+
+
+def _holds_group_in_owning_tenant(
+    user_uid: Any, group_name: str, also_in: frozenset[uuid.UUID] = frozenset()
+) -> Any:
     """EXISTS: `user_uid` is an active internal user holding `group_name` in the tenant that owns
     the case (correlated to `OnboardingCase`)."""
     return (
@@ -72,7 +84,10 @@ def _holds_group_in_owning_tenant(user_uid: Any, group_name: str) -> Any:
         .join(User, User.uid == UserGroup.user_uid)
         .where(
             UserGroup.user_uid == user_uid,
-            UserGroup.tenant_uid == OnboardingCase.owning_tenant_uid,
+            or_(
+                UserGroup.tenant_uid == OnboardingCase.owning_tenant_uid,
+                UserGroup.tenant_uid.in_(also_in),
+            ),
             User.user_type == "internal",
             User.status == "active",
             AuthGroup.group_name == group_name,
@@ -421,7 +436,9 @@ class DbCaseSource:
                 return person
         raise StaffNotFoundError(role.value)
 
-    async def assign_owner(self, case_id: str, owner_id: str, *, actor_id: str) -> CaseRecord:
+    async def assign_owner(
+        self, case_id: str, owner_id: str, *, actor_id: str, assigner: TenantScope | None = None
+    ) -> CaseRecord:
         started = time.perf_counter()
 
         def refused(reason: str, **extra: float) -> None:
@@ -456,7 +473,9 @@ class DbCaseSource:
                 OnboardingCase.uid == case_uid,
                 OnboardingCase.trashed_at.is_(None),
                 OnboardingCase.status.in_(LIVE_STATUSES),
-                _holds_group_in_owning_tenant(owner_uid, ASSIGNABLE_GROUP),
+                _holds_group_in_owning_tenant(
+                    owner_uid, ASSIGNABLE_GROUP, also_in=extra_pool_tenants(assigner)
+                ),
             )
             .values(owner_user_uid=owner_uid, updated_by=actor_uid)
             .execution_options(synchronize_session=False)
@@ -587,6 +606,12 @@ class DbCaseSource:
             for t in await self._runner.open_tasks(who)
             if t.role == role.value and t.user_type == "internal"
         )
+
+    async def visible_case_ids(self) -> Collection[str] | None:
+        who = acting()
+        if who is None:
+            return frozenset()  # nobody signed in: no case, never "no filter"
+        return frozenset(await self._runner.visible_cases(who))
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
         await self._case(case_id)  # an unknown case has no Tasks page, not an empty one

@@ -77,6 +77,27 @@ async def recreate(url: str, name: str) -> None:
         await conn.close()
 
 
+async def apply_visibility(conn, roles) -> None:  # type: ignore[no-untyped-def]
+    """Give the visibility codes (migration VIS_0001) to the roles that now hold a permission.
+
+    The migration ran before `apply_matrix` gave the team lead its permissions, so it found a role
+    that held nothing and mapped nothing: map the code here, the same way (only to a role that
+    holds something, so no role gains a sign-in it did not have)."""
+    for role, codes in roles.items():
+        for code in sorted(codes):
+            await conn.execute(
+                "INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) "
+                "SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p "
+                "WHERE g.group_name = $1 AND p.code = $2 "
+                "AND EXISTS (SELECT 1 FROM onboard.auth_group_permission h "
+                "WHERE h.group_uid = g.uid) "
+                "ON CONFLICT (group_uid, permission_uid) DO NOTHING",
+                role,
+                code,
+            )
+            print(f"  {role}: {code} (view of every case in its tenants)")
+
+
 async def apply_matrix(url: str) -> None:
     """Give each role that holds no permission the PROPOSED matrix's permissions.
 
@@ -85,7 +106,7 @@ async def apply_matrix(url: str) -> None:
     only; roles that already hold a mapping are left exactly as they are.
     """
     import asyncpg
-    from mckesson_db.permission_matrix import ROLES
+    from mckesson_db.permission_matrix import ROLES, VISIBILITY_ROLES
 
     conn = await asyncpg.connect(url.replace("postgresql+asyncpg://", "postgresql://", 1))
     try:
@@ -108,6 +129,7 @@ async def apply_matrix(url: str) -> None:
                         code,
                     )
                 print(f"  {role}: {len(codes)} permissions from the proposed matrix")
+            await apply_visibility(conn, VISIBILITY_ROLES)
     finally:
         await conn.close()
 

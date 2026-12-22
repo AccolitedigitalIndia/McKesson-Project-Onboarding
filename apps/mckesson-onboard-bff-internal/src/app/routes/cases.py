@@ -263,6 +263,7 @@ async def case_tasks(
         cases=opened.cases,
         locked=read_only(opened.case, opened.role, opened.me),
         permissions=staff.permissions,
+        assigner=staff.scope,
     )
     log.info(
         "case_tasks_viewed",

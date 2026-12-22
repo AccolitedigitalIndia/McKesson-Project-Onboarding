@@ -15,6 +15,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+from mckesson_db.access import owner_qualifying_tenants
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SYSTEM_USER_UID
 from mckesson_logging import get_logger
 from sqlalchemy import text
@@ -70,6 +71,15 @@ OWNER_CHECK_MAX_CONSECUTIVE_FAILURES = 3
 OWNER_CHECK_BUDGET_SECONDS = 20.0
 
 
+async def _qualifies(identity: UserDirectory, owner: uuid.UUID, tenant: uuid.UUID) -> bool:
+    """Whether ``owner`` may own a case of ``tenant``: staff of that tenant, or of the McKesson
+    tenant (whose Team Leads pick owners from both). Stops at the first yes."""
+    for candidate in sorted(owner_qualifying_tenants(tenant), key=lambda t: t != tenant):
+        if await identity.is_staff_of_tenant(owner, candidate):
+            return True
+    return False
+
+
 async def unqualified_pairs(
     identity: UserDirectory,
     pairs: Sequence[tuple[uuid.UUID, uuid.UUID]],
@@ -97,7 +107,7 @@ async def unqualified_pairs(
             stopped = "budget_spent"
             break
         try:
-            if not await identity.is_staff_of_tenant(owner, tenant):
+            if not await _qualifies(identity, owner, tenant):
                 lost.append((owner, tenant))
             answered += 1
             failures_in_a_row = 0
@@ -691,7 +701,7 @@ class IntakeRepository:
             )
         ).first()
         # the user-service decides who is active staff with a role in the case's own tenant
-        if row is None or not await self.identity.is_staff_of_tenant(user_uid, row[0]):
+        if row is None or not await _qualifies(self.identity, user_uid, row[0]):
             raise ApiError(
                 422,
                 "owner_not_allowed",

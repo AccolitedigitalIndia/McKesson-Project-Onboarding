@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 
-from mckesson_db.access import TenantScope
+from mckesson_db.access import TenantScope, owner_qualifying_tenants
 from mckesson_db.workflow_constants import EventActionType
 from mckesson_logging import get_logger
 
@@ -25,7 +25,8 @@ async def _holds(ctx: Context, owner: uuid.UUID, role: str) -> bool:
     tenant = await ctx.repo.case_owner(ctx.require_onboarding().uid)
     if tenant is None:
         return False
-    scope = TenantScope(everything=False, tenant_uids=frozenset({tenant}))
+    # the case's tenant, or the McKesson tenant (the pool a McKesson Team Lead picks from)
+    scope = TenantScope(everything=False, tenant_uids=owner_qualifying_tenants(tenant))
     # fresh: who may own a case is decided here, so a role just removed stops counting at once and a
     # person just given it counts at once (the round robin picked from the live list)
     return await StaffRepository(ctx.repo.identity).holds(owner, role, scope, fresh=True)

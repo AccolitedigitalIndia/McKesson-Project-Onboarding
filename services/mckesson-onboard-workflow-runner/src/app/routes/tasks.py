@@ -17,7 +17,7 @@ from typing import Annotated, Any
 
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
-from mckesson_db.access import TenantScope
+from mckesson_db.access import TenantScope, owner_pool_tenants
 from mckesson_db.departments import department_of, specialist_role, team_lead_role
 from mckesson_logging import AccessDenied, get_logger
 from pydantic import BaseModel, ConfigDict, Field
@@ -323,9 +323,11 @@ async def approve_task(
         if chosen.get("ask_owner") and body.owner_user_uid is None:
             raise ApiError(422, "owner_required", "This answer needs the user who owns the case")
         if chosen.get("ask_owner") and chosen.get("owner_role"):
-            # the owner works the case, so belongs to the case's own tenant (not just any tenant)
+            # the owner works the case, so belongs to the case's own tenant (a McKesson-tenant
+            # assigner may also pick from the McKesson tenant: ``owner_pool_tenants``)
             case_scope = TenantScope(
-                everything=False, tenant_uids=frozenset({task.owning_tenant_uid})
+                everything=False,
+                tenant_uids=owner_pool_tenants(task.owning_tenant_uid, scope),
             )
             # fresh: the right to act is decided on the current roles, not a list kept for seconds
             if not await StaffRepository().holds(

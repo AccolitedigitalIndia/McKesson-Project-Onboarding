@@ -13,6 +13,7 @@ from __future__ import annotations
 import uuid
 
 import httpx
+from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from itests.helpers import (  # noqa: F401  (fixtures)
@@ -47,13 +48,20 @@ PEOPLE = frozenset(
 CREDIT_LEAD_ROLE = "credit.team_lead"
 
 
+# the people who hold ``case.view_all_in_tenant`` (VIS_0001 maps it to these two roles)
+VIEW_ALL = frozenset({ONBOARDING_LEAD, PORTAL_ADMIN})
+
+
 def as_person(db: AsyncConnection, person: str, scope: str) -> httpx.AsyncClient:  # noqa: F811
-    """A client for one of the test people with every permission (the roles decide)."""
+    """A client for one of the test people with every permission (the roles decide), and the
+    view-all permission for the two who hold it."""
     return build_client(
         db,
         actor=person,
         scope=scope,
-        permissions=ALL_PERMISSIONS | {"task.reassign"},
+        permissions=ALL_PERMISSIONS
+        | {"task.reassign"}
+        | ({VIEW_ALL_IN_TENANT} if person in VIEW_ALL else set()),
         also_permitted=PEOPLE,
     )
 

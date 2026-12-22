@@ -11,9 +11,11 @@ from __future__ import annotations
 import uuid
 
 import httpx
+from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.callers import EVENT_SOURCE
+from itests.helpers import ALL_PERMISSIONS
 from itests.test_evaluation import begin
 from itests.test_event_api import (  # noqa: F401  (fixtures)
     SUPER_SCOPE,
@@ -29,7 +31,12 @@ SES = "00000000-0000-0000-0000-000000030000"  # another internal tenant
 # The tenant scope is the first rule; inside it the caller's roles decide (app.visibility).
 # These tests are about the scope, so the person is an Onboarding Team Lead.
 ONBOARDING_LEAD = "00000000-0000-0000-0002-000000000102"
-AS_LEAD = {"actor": ONBOARDING_LEAD, "also_permitted": frozenset({ONBOARDING_LEAD})}
+# the Team Lead holds the view-all permission (VIS_0001), which is what lets them see every case
+AS_LEAD = {
+    "actor": ONBOARDING_LEAD,
+    "also_permitted": frozenset({ONBOARDING_LEAD}),
+    "permissions": ALL_PERMISSIONS | {VIEW_ALL_IN_TENANT},
+}
 
 
 async def two_cases(api: httpx.AsyncClient, conn: AsyncConnection) -> tuple[str, str, str, str]:

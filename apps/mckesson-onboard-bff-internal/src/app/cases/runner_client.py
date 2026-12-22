@@ -172,6 +172,26 @@ class RunnerTasks:
             return self._no_tasks("tasks.list", response)
         return [to_task_record(t) for t in response.json()]
 
+    async def visible_cases(self, who: Acting) -> dict[str, tuple[str, ...]]:
+        """The cases the person may see, with why (`full_view`, `owner`, `open_task`,
+        `task_history`): the runner's rule (`GET /cases/visible`), the one the task list and the
+        case page use. A runner that is down or not configured is an error (503/502) and an answer
+        the runner refuses is no cases: this decides who sees a case, so it never falls back to
+        "every case"."""
+        response = await self._send(who, "GET", "/cases/visible", route="cases.visible")
+        if response.status_code != 200:
+            log.warning(
+                "upstream_read_refused",
+                target="workflow_runner",
+                route="cases.visible",
+                status=response.status_code,
+            )
+            return {}
+        return {
+            str(row["case_id"]): tuple(str(r) for r in row.get("reasons") or ())
+            for row in response.json()
+        }
+
     async def tasks_of(self, who: Acting, case_id: str, *, status: str | None) -> list[TaskRecord]:
         """The tasks of one case, open (the default) or one status, oldest first."""
         params = {"onboarding_id": case_id}
