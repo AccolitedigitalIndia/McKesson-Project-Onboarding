@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest_asyncio
 from mckesson_db import normalize_url
+from mckesson_db.constants import SYSTEM_USER_UID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -115,10 +116,10 @@ async def test_a_code_with_no_number_gets_the_number_attached(
         uid = (
             await conn.execute(
                 text(
-                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name) "
-                    "VALUES (:c, 'external', 'x') RETURNING uid"
+                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name, created_by, "
+                    "updated_by) VALUES (:c, 'external', 'x', :s, :s) RETURNING uid"
                 ),
-                {"c": payload["tenant_code"]},
+                {"c": payload["tenant_code"], "s": SYSTEM_USER_UID},
             )
         ).scalar_one()
     response = await client.post("/tenant", json=payload)
@@ -127,6 +128,36 @@ async def test_a_code_with_no_number_gets_the_number_attached(
     assert await numbers(engine, str(uid)) == [
         ("salesforce_account", payload["salesforce_account_id"])
     ]
+
+
+async def test_a_code_naming_a_tenant_someone_else_made_is_not_adopted(
+    client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    """An empty shell made by another caller (invitation-service, a person) may be about to get
+    its first user: only a tenant this same caller made is adopted."""
+    payload = body()
+    maker = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                'INSERT INTO onboard."user" (uid, user_type, email, display_name, status, '
+                "created_by, updated_by) VALUES (:u, 'internal', :e, 'Maker', 'active', :s, :s)"
+            ),
+            {"u": maker, "e": f"maker{maker.hex[:8]}@mckesson.com", "s": SYSTEM_USER_UID},
+        )
+        shell = (
+            await conn.execute(
+                text(
+                    "INSERT INTO onboard.tenant (tenant_code, tenant_type, name, created_by, "
+                    "updated_by) VALUES (:c, 'external', 'x', :m, :m) RETURNING uid"
+                ),
+                {"c": payload["tenant_code"], "m": maker},
+            )
+        ).scalar_one()
+    response = await client.post("/tenant", json=payload)
+    assert response.status_code == 409
+    assert response.json()["code"] == "tenant_code_taken"
+    assert await numbers(engine, str(shell)) == []
 
 
 async def test_a_code_naming_a_tenant_that_already_has_a_user_is_not_adopted(

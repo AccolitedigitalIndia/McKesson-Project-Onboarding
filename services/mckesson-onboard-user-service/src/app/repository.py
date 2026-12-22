@@ -583,7 +583,10 @@ class UserRepository:
             async with self._session.begin_nested():
                 row = (
                     await self._session.execute(
-                        text("SELECT uid, tenant_type FROM onboard.tenant WHERE tenant_code = :c"),
+                        text(
+                            "SELECT uid, tenant_type, created_by FROM onboard.tenant "
+                            "WHERE tenant_code = :c"
+                        ),
                         {"c": tenant_code},
                     )
                 ).first()
@@ -619,7 +622,9 @@ class UserRepository:
                         ),
                         {"t": tenant_uid},
                     )
-                    if row[1] != "external" or held or in_use:
+                    # and only one this same caller made: invitation-service or a person may have
+                    # made it and be about to add its first user
+                    if row[1] != "external" or held or in_use or row[2] != by:
                         raise _refusal(
                             409,
                             "tenant_code_taken",
@@ -756,12 +761,14 @@ class UserRepository:
 
     async def _linkable(self, user_uid: uuid.UUID, by: uuid.UUID) -> bool:
         """Whether an existing user may be added to a tenant by the contact flow: pending
-        approval, never invited or signed in, and made by this same caller (``created_by``)."""
+        approval, never invited or signed in, made by this same caller (``created_by``) and in no
+        tenant yet (so a contact of one customer is never pulled into another)."""
         row = (
             await self._session.execute(
                 text(
                     "SELECT u.status = 'pending_approval' AND u.last_login_at IS NULL "
                     "AND a.okta_user_id IS NULL AND u.created_by = :by "
+                    "AND NOT EXISTS (SELECT 1 FROM onboard.user_tenant x WHERE x.user_uid = u.uid) "
                     'FROM onboard."user" u '
                     "LEFT JOIN onboard.user_addon_info a ON a.user_uid = u.uid WHERE u.uid = :u"
                 ),
@@ -915,9 +922,13 @@ class UserRepository:
             if await self._is_member(user_uid, tenant_uid):
                 # A member without a profile row holds no permissions: give it one (primary when
                 # the tenant has no primary user).
+                # A member who is no one's primary while the tenant has none is promoted too.
                 if not await self._has_profile(user_uid):
                     user_is_primary = existing_primary is None
                     await self._upsert_profile(user_uid, email, user_is_primary, by)
+                elif existing_primary is None and not user_is_primary:
+                    user_is_primary = True
+                    await self._upsert_profile(user_uid, email, True, by)
                 await self._session.commit()
                 return user_uid, "unchanged", user_is_primary
             if not await self._linkable(user_uid, by):

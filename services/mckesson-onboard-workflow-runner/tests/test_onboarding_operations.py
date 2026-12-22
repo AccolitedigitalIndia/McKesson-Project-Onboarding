@@ -12,13 +12,13 @@ from typing import Any
 
 import pytest
 
-from app.adapters.base import AdapterContext, AdapterError
+from app.adapters.base import AdapterContext
 from app.adapters.factory import default_adapters
 from app.adapters.onboarding import ENTITY_OPERATIONS
 from app.clients import ServiceClients, ServiceUnavailable
 from app.clients.case_service import CaseRef
 from app.clients.user_service import ContactResult, PrimaryUsers
-from app.errors import ApiError
+from app.errors import ApiError, is_outage
 from app.executor.base import PermanentFailure
 from app.schemas import EventIn
 
@@ -229,8 +229,9 @@ async def test_a_service_that_does_not_answer_is_tried_again() -> None:
     ):
         op, service = operation(key)
         service.case.refuse = ServiceUnavailable("case-service", "status 503")
-        with pytest.raises(AdapterError):
+        with pytest.raises(ApiError) as caught:
             await op.call(CTX)
+        assert is_outage(caught.value)
 
 
 def test_an_unknown_input_is_refused() -> None:

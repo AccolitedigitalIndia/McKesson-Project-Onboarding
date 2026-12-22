@@ -49,6 +49,30 @@ class CaseService:
         """The onboarding for the opportunity, in the tenant, on the published workflow of its
         type. An opportunity that already has an onboarding does not start a second one."""
         watch = Stopwatch()
+        # A re-sent start event finds its case first: a workflow unpublished since, or a type
+        # renamed, must not turn the repeat into an error.
+        existing = await self._repo.case_by_opportunity(opportunity_id)
+        if existing is not None:
+            if existing.tenant_uid != tenant_uid:
+                log.warning(
+                    "opportunity_in_other_tenant",
+                    opportunity_id=opportunity_id,
+                    onboarding_case_uid=existing.uid,
+                    tenant_uid=existing.tenant_uid,
+                    requested_tenant_uid=tenant_uid,
+                )
+                raise ApiError(
+                    409,
+                    "opportunity_in_other_tenant",
+                    "The opportunity already has an onboarding in another tenant",
+                )
+            log.info(
+                "onboarding_case_found",
+                onboarding_case_uid=existing.uid,
+                tenant_uid=existing.tenant_uid,
+                duration_ms=watch.ms,
+            )
+            return existing, False
         if not await self._repo.external_tenant_exists(tenant_uid):
             # Not found and "is a McKesson tenant" look the same: a customer tenant is required.
             log.warning("tenant_not_found", tenant_uid=tenant_uid, opportunity_id=opportunity_id)
@@ -169,6 +193,16 @@ class CaseService:
         row = await self._case(case_uid, lock=True)
         case = CaseRef(row.uid, row.tenant_uid)
         parent = next(a for a in accounts if a.parent is None)  # the schema guarantees one
+        held = await self._repo.parent_salesforce_id(case.uid)
+        if held is not None and parent.salesforce_id and parent.salesforce_id != held:
+            # The onboarding's parent account is one customer: a request that names it with
+            # another Salesforce id is another customer's, not a correction.
+            log.warning("parent_account_conflict", onboarding_case_uid=case.uid)
+            raise ApiError(
+                409,
+                "parent_account_conflict",
+                "The parent account of this onboarding already has another Salesforce id",
+            )
         for entry in accounts:  # check them all first: nothing is made if one is taken
             await self._claim_id(case, entry)
         made = 0
@@ -221,6 +255,12 @@ class CaseService:
         if owner is not None and owner != case.uid:
             log.warning(code, onboarding_case_uid=case.uid, system=system)
             raise ApiError(409, code, "That id already belongs to another onboarding")
+        if owner == case.uid and account_uid is not None:
+            holder = await self._repo.external_ref_account(system, external_id)
+            if holder is not None and holder != account_uid:
+                # another account of this same onboarding has it: never skip it silently
+                log.warning(code, onboarding_case_uid=case.uid, system=system)
+                raise ApiError(409, code, "That id already belongs to another account")
 
     async def _account_extras(
         self, case: CaseRef, entry: AccountIn, account_uid: uuid.UUID, source_system: str

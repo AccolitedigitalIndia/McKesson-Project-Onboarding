@@ -122,48 +122,46 @@ async def test_the_primary_of_another_customer_cannot_be_a_second_primary_here(
     assert response.json()["code"] == "primary_user_conflict"
 
 
-async def test_the_same_pending_person_leads_two_customers_when_neither_has_another_primary(
+async def test_a_contact_of_one_customer_is_not_pulled_into_another(
     client: httpx.AsyncClient, new_tenant: NewTenant
 ) -> None:
-    """One person, two onboardings: one user in two tenants (never a second account)."""
-    one, two = await new_tenant(), await new_tenant()
-    first = (await put(client, one, contact("boss@example.com"))).json()
-    response = await put(client, two, contact("boss@example.com"))
-    assert response.status_code == 200
-    body = response.json()
-    assert body["user_uid"] == first["user_uid"] and body["outcome"] == "member_added"
-    assert body["is_primary"] is True
-    assert (await client.get(f"/tenants/{two}/primary-users")).json()["member_count"] == 1
-
-
-async def test_a_pending_user_made_by_this_flow_is_added_and_gets_a_profile(
-    client: httpx.AsyncClient, new_tenant: NewTenant
-) -> None:
+    """One email is one user. A start event of customer B that carries the email of customer A's
+    pending contact must not make that person B's member or primary (the email is unverified)."""
     one, two = await new_tenant(), await new_tenant()
     await put(client, one, contact("boss@example.com"))
     member = (await put(client, one, contact("member@example.com"))).json()
-    added = (await put(client, two, contact("member@example.com"))).json()
-    assert added["user_uid"] == member["user_uid"]
-    # tenant two had no primary: the linked user is its primary, and its profile says so
-    assert added["outcome"] == "member_added" and added["is_primary"] is True
+    for email in ("boss@example.com", "member@example.com"):
+        response = await put(client, two, contact(email))
+        assert response.status_code == 409, response.text
+        assert response.json()["code"] == "existing_user_not_linkable"
     assert (await client.get(f"/tenants/{two}/primary-users")).json() == {
-        "user_uids": [member["user_uid"]],
-        "member_count": 1,
+        "user_uids": [],
+        "member_count": 0,
     }
+    assert (await client.get(f"/users/{member['user_uid']}")).json()["tenant_uids"] == [one]
 
 
-async def test_a_linked_user_is_not_primary_where_the_tenant_has_one(
-    client: httpx.AsyncClient, new_tenant: NewTenant
+async def test_a_member_who_is_not_primary_is_promoted_when_the_tenant_has_none(
+    client: httpx.AsyncClient, new_tenant: NewTenant, database_url: str
 ) -> None:
-    one, two = await new_tenant(), await new_tenant()
-    await put(client, one, contact("boss@example.com"))
-    member = (await put(client, one, contact("member@example.com"))).json()
-    boss_two = (await put(client, two, contact("boss.two@example.com"))).json()
-    added = (await put(client, two, contact("member@example.com"))).json()
-    assert added["user_uid"] == member["user_uid"]
-    assert added["outcome"] == "member_added" and added["is_primary"] is False
-    assert (await client.get(f"/tenants/{two}/primary-users")).json() == {
-        "user_uids": [boss_two["user_uid"]],
+    """A secondary member left alone with no primary would fail ``validate_records`` for ever."""
+    tenant = await new_tenant()
+    first = (await put(client, tenant, contact())).json()
+    second = (await put(client, tenant, contact("other@example.com"))).json()
+    assert second["is_primary"] is False
+    engine = create_async_engine(normalize_url(database_url))
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE onboard.user_addon_info SET is_primary = false WHERE user_uid = :u"),
+            {"u": first["user_uid"]},
+        )
+    try:
+        again = (await put(client, tenant, contact("other@example.com"))).json()
+    finally:
+        await engine.dispose()
+    assert again == {"user_uid": second["user_uid"], "outcome": "unchanged", "is_primary": True}
+    assert (await client.get(f"/tenants/{tenant}/primary-users")).json() == {
+        "user_uids": [second["user_uid"]],
         "member_count": 2,
     }
 

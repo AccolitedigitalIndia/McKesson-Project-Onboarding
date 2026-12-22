@@ -41,18 +41,18 @@ class ServiceClients:
             limit = settings.service_timeout_seconds
             return httpx.AsyncClient(timeout=httpx.Timeout(limit, connect=min(2.0, limit)))
 
-        return cls(
-            CaseServiceClient(
-                _required(settings.case_service_url, "CASE_SERVICE_URL"),
-                settings.case_service_token,
-                http(),
-            ),
-            UserServiceClient(
-                _required(settings.user_service_url, "USER_SERVICE_URL"),
-                settings.user_service_token,
-                http(),
-            ),
+        case = CaseServiceClient(
+            _required(settings.case_service_url, "CASE_SERVICE_URL"),
+            settings.case_service_token,
+            http(),
         )
+        users = UserServiceClient(
+            _required(settings.user_service_url, "USER_SERVICE_URL"),
+            settings.user_service_token,
+            http(),
+        )
+        case.total_timeout = users.total_timeout = settings.service_timeout_seconds
+        return cls(case, users)
 
     @classmethod
     def unconnected(cls) -> ServiceClients:

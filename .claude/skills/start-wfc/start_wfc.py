@@ -58,6 +58,7 @@ PORTS = {
 K_RUNNER_USER = "dev-runner-user-service-0123456789"  # also dev-start.ps1's default
 K_CONF_USER = "dev-configurator-user-service-0123456789"
 K_BFF_USER = "dev-bff-internal-user-service-0123456789"
+K_RUNNER_CASE = "dev-runner-case-service-0123456789"  # also dev-start.ps1's default
 K_RUNNER_CONF = "dev-runner-configurator-0123456789"  # also dev-start.ps1's default
 K_BFF_CONF = "dev-bff-internal-configurator-0123456789"
 K_BFF_RUNNER = "dev-token-0123456789-abcdefgh"  # dev-start.ps1's default WORKFLOW_RUNNER_TOKEN
@@ -246,6 +247,14 @@ def main() -> None:
         [poetry, "run", "uvicorn", "--factory", "app.main:create_app", "--app-dir", "src", "--port", "8003"],
         REPO / "services" / "mckesson-onboard-user-service",
         {**base, "ENVIRONMENT": "local", "USER_SERVICE_TOKENS": json.dumps(user_tokens)},
+    )
+
+    # 2b. case-service: the runner's start event is refused (503) without it
+    launch(
+        "case-service", 8006, "/ready",
+        [poetry, "run", "uvicorn", "--factory", "app.main:create_app", "--app-dir", "src", "--port", "8006"],
+        REPO / "services" / "mckesson-onboard-case-service",
+        {**base, "ENVIRONMENT": "local", "CASE_SERVICE_TOKENS": json.dumps({"workflow-runner": K_RUNNER_CASE})},
     )
 
     # 3. configurator-service
