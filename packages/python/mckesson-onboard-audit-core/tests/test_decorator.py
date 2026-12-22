@@ -370,3 +370,30 @@ async def test_the_refusal_has_the_shape_the_services_use_and_says_whether_the_c
     assert response.status_code == 503
     assert response.json()["code"] == "audit_unavailable"
     assert response.json()["change_made"] is True
+
+
+async def test_a_handler_that_takes_the_request_itself_still_receives_it(
+    written: list[AuditRecord],
+) -> None:
+    """FastAPI injects one Request per route: the decorator's own must not take the handler's."""
+    from fastapi import Request
+
+    from audit_core import audited
+
+    seen: dict[str, object] = {}
+    state = {"n": 0}
+
+    async def load() -> object:
+        state["n"] += 1
+        return {"a": state["n"]}
+
+    def make(app):  # type: ignore[no-untyped-def]
+        @app.post("/x")
+        @audited(entity="thing", action="update", load=load, entity_uid=None)
+        async def change(request: Request) -> None:
+            seen["request"] = request
+
+    async with client(_app_with(make)) as c:
+        response = await c.post("/x")
+    assert response.status_code == 200
+    assert isinstance(seen["request"], Request)
