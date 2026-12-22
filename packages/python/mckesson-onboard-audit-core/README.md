@@ -44,11 +44,13 @@ async def update_user(uid: UUID, body: UserUpdate, service: Service, actor: Acto
   a create"; `ignore_fields` leaves bookkeeping columns (`updated_at`) out of the comparison.
 * No row is written when the handler fails or nothing changed. An `override` without a reason or a
   person is refused with 422 before the handler runs.
-* The row is written after the handler has committed. If it cannot be made or stored the client gets
-  503 `{"code": "audit_unavailable", "message": ..., "change_made": true}` and `audit_record_failed`
-  is logged at ERROR (error type only, never the values). The change IS made, so a retry is
-  usually refused as a repeat (409) and does not write the missing row: the log line is the only
-  trace.
+* The row is written after the handler has committed. **Auditing never blocks or fails a request**:
+  if the caller is unknown, a snapshot cannot be read, the row cannot be made or the store is down,
+  the route answers as if it were not decorated and `audit_record_failed` is logged at ERROR (with
+  the `stage`; error type only, never the values). The change IS made, so a retry is usually refused
+  as a repeat (409) and does not write the missing row: the log line is the only trace.
+* A handler may take `request: Request` itself: the decorator reuses that parameter instead of adding
+  a second one (FastAPI injects one `Request` per route).
 * A handler must be defined at module level (the decorator resolves its annotations with
   `typing.get_type_hints`, which cannot see names local to a function).
 * The host app needs the authorization interceptor (`request.state.caller`); call

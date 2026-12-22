@@ -49,7 +49,8 @@ async def new_usable_group(client: httpx.AsyncClient, name: str | None = None) -
     group = await new_group(client, name)
     permission = await new_permission(client)
     mapped = await client.post(
-        f"/auth-groups/{group['uid']}/permissions", json={**WHY, "permission_uid": permission["uid"]}
+        f"/auth-groups/{group['uid']}/permissions",
+        json={**WHY, "permission_uid": permission["uid"]},
     )
     assert mapped.status_code == 201, mapped.text
     return group

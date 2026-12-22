@@ -58,11 +58,18 @@
    required `TenantScope` (ADR-0008): an empty scope sees nothing, and a row with no tenant is
    seen only by the super tenant. The export route must build the scope with
    `mckesson_db.access.tenant_scope` and be tested for cross-tenant reads.
-7. **D7: failure is not silent.** The row is written in its own transaction after the handler has
-   committed (the repositories commit for themselves). If it cannot be made or stored the client gets
-   503 `{"code": "audit_unavailable", "change_made": true}` (the services' own error shape), and `audit_record_failed` is logged at
-   ERROR. **A retry does not write the missing row** (the change is already there, so nothing
-   differs), so that log line is the only trace.
+7. **D7: the audit never blocks a request, and its failure is not silent.** `@audited` only marks a
+   route as recorded. The row is written in its own transaction after the handler has committed (the
+   repositories commit for themselves). If the caller is unknown, a snapshot cannot be read, the row
+   cannot be made or the store is down, the route still runs and answers exactly as if it were not
+   decorated, and `audit_record_failed` is logged at ERROR (with the stage; the error type only).
+   **A retry does not write the missing row** (the change is already there, so nothing differs), so
+   that log line is the only trace: alert on it. (An earlier version answered 503 `audit_unavailable`;
+   it was dropped because an audit fault must not stop staff from working.) The one refusal left is
+   an `override` without a reason or a person (422, before the handler runs): the reason is part of
+   what an override is. A handler may take `request: Request` itself: the decorator reuses that
+   parameter (FastAPI injects one `Request` per route; a second one added by the decorator won and
+   the handler failed with a missing argument).
 
 ## 3. Consequences
 

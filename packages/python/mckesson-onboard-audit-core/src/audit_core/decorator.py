@@ -16,11 +16,18 @@ has committed, and the request needs ONE database connection (a second one, take
 is held, would exhaust the pool under load). Without ``session`` the row is written through
 ``app.state.session_factory`` in a connection of its own.
 
-If the row cannot be made or stored, the client gets a 503 ``audit_unavailable`` whose
-``change_made`` is true, and ``audit_record_failed`` is logged at ERROR with the entity: a retry of
-the request does not write the missing row (the change is already there, and the retry is usually
-refused as a repeat), so that log line is the only trace. Not built: writing the row in the
-handler's own transaction, which would close this gap.
+Auditing never blocks or fails a request. The decorator only marks a route as one that is recorded:
+if the caller is unknown, a snapshot cannot be read, the row cannot be made or the store is down,
+the handler still runs (or its answer is still returned) as if the route were not decorated, and
+``audit_record_failed`` is logged at ERROR with the entity and the stage (never the values). That
+log line is then the only trace of the missing record: a retry does not write it (the change is
+already there). Not built: writing the row in the handler's own transaction, which would close this
+gap. The one refusal left is an ``override`` without a reason or a person (422, before the handler
+runs): the reason is part of what an override is, not a failure of the audit.
+
+A handler may take ``request: Request`` itself: FastAPI injects one ``Request`` per route, so the
+decorator leaves the handler's own out of the route signature (its own would win and the handler
+would be called without it) and hands the real request to the handler when it calls it.
 
 Two requests that change the same entity at the same moment can each be recorded with the other's
 field changes: the before and the after are read outside the handler's transaction.
@@ -38,7 +45,6 @@ from typing import Any
 from fastapi import Depends, HTTPException, Request
 from mckesson_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.responses import JSONResponse
 
 from audit_core.actor import resolve_actor
 from audit_core.diff import changed_fields, redact, snapshot
@@ -51,20 +57,8 @@ SPEC_ATTRIBUTE = "__audit_spec__"
 REQUEST_PARAMETER = "audit_request__"
 SESSION_PARAMETER = "audit_session__"
 
-# What the client is told. The first one means the change was NOT made; the second that it WAS.
-NOT_MADE = "The change was not made: it could not be audited"
-MADE_NOT_RECORDED = "The change was made but its audit record could not be stored"
-
 Resolver = str | Callable[[AuditContext], Any] | None
 Loader = Callable[..., Any]
-
-
-def _refuse(status: int, code: str, message: str, *, change_made: bool = False) -> JSONResponse:
-    """An answer in the shape the services use for their own refusals (``code`` and ``message``)."""
-    return JSONResponse(
-        status_code=status,
-        content={"code": code, "message": message, "change_made": change_made},
-    )
 
 
 class AuditSpec:
@@ -224,7 +218,8 @@ def audited(
     ``changed_fields``). ``ignore_fields`` (bookkeeping such as ``updated_at``) are left out of the
     record and the comparison, so a call that changes only those records nothing.
     An ``override`` is refused with 422 ``reason_required`` before the handler runs when it has no
-    reason or no person behind it.
+    reason or no person behind it. Nothing else here can refuse or fail a request: a problem with
+    the audit is logged (``audit_record_failed``) and the route answers as if it were not audited.
     """
     if action not in ACTIONS:
         raise ValueError(f"unknown audit action {action!r}")
@@ -246,38 +241,38 @@ def audited(
         async def wrapper(*args: Any, **kwargs: Any) -> Any:
             request: Request = kwargs.pop(REQUEST_PARAMETER)
             own_session: AsyncSession | None = kwargs.pop(SESSION_PARAMETER, None)
-            actor = resolve_actor(request)
-            if actor is None:
-                # An audited route is always declared for authorization, so a caller is known;
-                # without one there is nobody to record, and the change is not made.
-                log.error("audit_actor_missing", outcome="failure", entity_type=entity)
-                return _refuse(503, "audit_unavailable", NOT_MADE)
+            actor = _actor_of(spec, request)
             before: dict[str, Any] | None = None
-            if before_wanted:
+            if actor is not None and before_wanted:
                 try:
                     before = _drop(snapshot(await _call_loader(load, kwargs)), ignore_fields)
-                except HTTPException:
-                    raise  # the loader refused the call itself (a 404, say): not an audit failure
                 except Exception as exc:
-                    return _failed(spec, "before_snapshot", exc, made=False)
+                    _lost(spec, "before_snapshot", exc)
+                    await _clean(own_session)
+                    actor = None  # no "before" to compare with: run the route, record nothing
             if action == "override":
                 _require_reason(reason, AuditContext(kwargs, before, None), actor)
 
             result = await fn(*args, **kwargs, **dict.fromkeys(own_requests, request))
 
+            if actor is None:
+                return result
             try:
                 record = await _record_of(spec, request, actor, kwargs, before, result)
-            except HTTPException:
-                raise
             except Exception as exc:
-                return _failed(spec, "after_snapshot", exc, made=True)
+                _lost(spec, "after_snapshot", exc)
+                await _clean(own_session)
+                return result
             if record is None:
                 return result  # nothing changed (a retry, a repeated enable): nothing to record
             target = own_session or getattr(request.app.state, "session_factory", None)
             try:
                 await write_record(target, record)
             except AuditWriteError:
-                return _refuse(503, "audit_unavailable", MADE_NOT_RECORDED, change_made=True)
+                pass  # logged by the store; the change is made and the answer stands
+            except Exception as exc:  # a value the store cannot take, say: still not the client's
+                _lost(spec, "write", exc)
+                await _clean(own_session)
             return result
 
         wrapper.__signature__ = _signature_with_extras(fn, session)  # type: ignore[attr-defined]
@@ -287,21 +282,42 @@ def audited(
     return decorate
 
 
-def _failed(spec: _Spec, stage: str, exc: Exception, *, made: bool) -> JSONResponse:
-    """Log what could not be audited and answer 503. Only the error type is logged, never the
-    message or the traceback: they can carry the loader's data or the audited values."""
+def _actor_of(spec: _Spec, request: Request) -> Actor | None:
+    """Who is calling, or ``None`` (logged) when that cannot be told: the route then runs
+    unaudited."""
+    try:
+        actor = resolve_actor(request)
+    except Exception as exc:
+        _lost(spec, "actor", exc)
+        return None
+    if actor is None:
+        # An audited route is always declared for authorization, so a caller is normally known.
+        _lost(spec, "actor", None)
+    return actor
+
+
+def _lost(spec: _Spec, stage: str, exc: Exception | None) -> None:
+    """Log a record that will not be made. Only the error type is logged, never the message or the
+    traceback: they can carry the loader's data or the audited values."""
     log.error(
         "audit_record_failed",
         outcome="failure",
         entity_type=spec.entity,
         action=spec.action,
         stage=stage,
-        change_made=made,
-        error_type=type(exc).__name__,
+        error_type=type(exc).__name__ if exc is not None else None,
     )
-    return _refuse(
-        503, "audit_unavailable", MADE_NOT_RECORDED if made else NOT_MADE, change_made=made
-    )
+
+
+async def _clean(session: AsyncSession | None) -> None:
+    """After an audit read failed on the request's own session, leave it usable for the route (a
+    failed statement aborts a PostgreSQL transaction until it is rolled back)."""
+    if session is None:
+        return
+    try:
+        await session.rollback()
+    except Exception as exc:
+        log.warning("audit_session_rollback_failed", error_type=type(exc).__name__)
 
 
 async def _record_of(
@@ -337,7 +353,7 @@ async def _record_of(
     )
 
 
-def _require_reason(spec: Resolver, ctx: AuditContext, actor: Actor) -> None:
+def _require_reason(spec: Resolver, ctx: AuditContext, actor: Actor | None) -> None:
     reason = _text(_resolve(spec, ctx))
-    if actor.user_uid is None or not (reason and reason.strip()):
+    if actor is None or actor.user_uid is None or not (reason and reason.strip()):
         raise HTTPException(422, "reason_required")

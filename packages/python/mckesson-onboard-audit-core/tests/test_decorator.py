@@ -2,10 +2,17 @@ from __future__ import annotations
 
 import pytest
 from fastapi import Request
+from structlog.testing import capture_logs
 
 from audit_core import AuditRecord, AuditWriteError
 from audit_core import decorator as decorator_module
 from testing.helpers import ACTOR, THING, Caller, Store, build_app, client
+
+
+# Module level, like a real route's: the decorator resolves a handler's annotations with
+# ``typing.get_type_hints``, which cannot see names local to a function.
+async def _fake_session() -> object:
+    return object()
 
 
 @pytest.fixture
@@ -90,15 +97,18 @@ async def test_a_trusted_service_is_recorded_with_the_person_it_acts_for(
     assert record.actor.user_uid == ACTOR
 
 
-async def test_a_call_with_no_known_actor_is_refused_before_the_change(
+async def test_a_call_with_no_known_actor_still_runs_and_records_nothing(
     written: list[AuditRecord],
 ) -> None:
     store = Store()
-    async with client(build_app(store, None)) as c:
-        response = await c.post(f"/things/{THING}/disable")
-    assert response.status_code == 503
-    assert store.rows[THING]["status"] == "active"
+    with capture_logs() as logs:
+        async with client(build_app(store, None)) as c:
+            response = await c.post(f"/things/{THING}/disable")
+    assert response.status_code == 204
+    assert store.rows[THING]["status"] == "disabled"  # the audit never blocks the change
     assert written == []
+    [lost] = [e for e in logs if e["event"] == "audit_record_failed"]
+    assert lost["stage"] == "actor" and lost["entity_type"] == "thing"
 
 
 async def test_an_override_without_a_reason_is_refused_and_the_handler_does_not_run(
@@ -135,14 +145,34 @@ async def test_an_override_with_a_reason_and_a_person_is_recorded(
     assert record.actor.user_uid == ACTOR
 
 
-async def test_a_record_that_cannot_be_stored_is_a_503(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_record_that_cannot_be_stored_does_not_fail_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def failing_write(factory: object, record: AuditRecord) -> None:
         raise AuditWriteError
 
     monkeypatch.setattr(decorator_module, "write_record", failing_write)
-    async with client(build_app(Store(), Caller())) as c:
+    store = Store()
+    async with client(build_app(store, Caller())) as c:
         response = await c.post(f"/things/{THING}/disable")
-    assert response.status_code == 503
+    assert response.status_code == 204
+    assert store.rows[THING]["status"] == "disabled"
+
+
+async def test_a_store_that_fails_in_an_unexpected_way_does_not_fail_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def odd_write(factory: object, record: AuditRecord) -> None:
+        raise TypeError("a value the store cannot take: secret detail")
+
+    monkeypatch.setattr(decorator_module, "write_record", odd_write)
+    with capture_logs() as logs:
+        async with client(build_app(Store(), Caller())) as c:
+            response = await c.post(f"/things/{THING}/disable")
+    assert response.status_code == 204
+    [lost] = [e for e in logs if e["event"] == "audit_record_failed"]
+    assert lost["stage"] == "write" and lost["error_type"] == "TypeError"
+    assert "secret detail" not in repr(logs)  # the type is logged, never the message
 
 
 def test_an_unknown_action_is_refused_when_the_route_is_defined() -> None:
@@ -206,7 +236,7 @@ def _app_with(handler_factory):  # type: ignore[no-untyped-def]
     return app
 
 
-async def test_an_entity_that_cannot_be_read_after_the_change_is_a_503_that_says_it_was_made(
+async def test_an_entity_that_cannot_be_read_after_the_change_does_not_fail_the_request(
     written: list[AuditRecord],
 ) -> None:
     from audit_core import audited
@@ -223,12 +253,13 @@ async def test_an_entity_that_cannot_be_read_after_the_change_is_a_503_that_says
         async def change() -> None:
             state["changed"] = True
 
-    async with client(_app_with(make)) as c:
-        response = await c.post("/x")
-    assert response.status_code == 503
-    assert "was made" in response.text
+    with capture_logs() as logs:
+        async with client(_app_with(make)) as c:
+            response = await c.post("/x")
+    assert response.status_code == 200
     assert state["changed"] is True
     assert written == []
+    assert [e["stage"] for e in logs if e["event"] == "audit_record_failed"] == ["after_snapshot"]
 
 
 async def test_a_tenant_that_is_not_an_id_does_not_fail_the_request(
@@ -275,9 +306,10 @@ async def test_a_call_that_finds_nothing_before_and_after_records_nothing(
     assert written == []
 
 
-async def test_a_loader_that_refuses_the_call_is_not_turned_into_an_audit_failure(
+async def test_a_loader_that_raises_http_error_does_not_block_the_route(
     written: list[AuditRecord],
 ) -> None:
+    """The loader is audit code: even a 404 it raises is not the route's answer."""
     from fastapi import HTTPException
 
     from audit_core import audited
@@ -295,11 +327,12 @@ async def test_a_loader_that_refuses_the_call_is_not_turned_into_an_audit_failur
 
     async with client(_app_with(make)) as c:
         response = await c.post("/x")
-    assert response.status_code == 404
-    assert ran == []  # the handler did not run
+    assert response.status_code == 200
+    assert ran == [1]  # the handler ran
+    assert written == []
 
 
-async def test_a_loader_that_fails_before_the_change_says_the_change_was_not_made(
+async def test_a_loader_that_fails_before_the_change_does_not_block_the_route(
     written: list[AuditRecord],
 ) -> None:
     from audit_core import audited
@@ -315,23 +348,68 @@ async def test_a_loader_that_fails_before_the_change_says_the_change_was_not_mad
         async def change() -> None:
             ran.append(1)
 
+    with capture_logs() as logs:
+        async with client(_app_with(make)) as c:
+            response = await c.post("/x")
+    assert response.status_code == 200 and "secret detail" not in response.text
+    assert ran == [1]  # the route ran; there was no "before" to compare, so nothing is recorded
+    assert written == []
+    [lost] = [e for e in logs if e["event"] == "audit_record_failed"]
+    assert lost["stage"] == "before_snapshot" and lost["error_type"] == "RuntimeError"
+    assert "secret detail" not in repr(logs)
+
+
+async def test_a_handler_that_takes_the_request_itself_still_gets_it_and_is_audited(
+    written: list[AuditRecord],
+) -> None:
+    """FastAPI injects one Request per route: the decorator must reuse the handler's own and not
+    add a second that wins (the handler then failed with a missing argument: a 500)."""
+    from audit_core import audited
+
+    rows = {"status": "pending"}
+    seen: list[str] = []
+
+    async def load() -> dict[str, str]:
+        return dict(rows)
+
+    def make(app):  # type: ignore[no-untyped-def]
+        @app.post("/approve")
+        @audited(entity="task", action="approve", load=load, entity_uid=None)
+        async def approve(request: Request, note: str = "") -> dict[str, str]:
+            seen.append(request.url.path)  # the handler really got a request
+            rows["status"] = "approved"
+            return {"ok": note}
+
+    async with client(_app_with(make)) as c:
+        response = await c.post("/approve?note=fine")
+    assert response.status_code == 200 and response.json() == {"ok": "fine"}
+    assert seen == ["/approve"]
+    (record,) = written
+    assert record.action == "approve" and record.changed_fields == ["status"]
+    assert record.route == "POST /approve"
+
+
+async def test_a_handler_that_takes_the_request_and_a_session_dependency_still_works(
+    written: list[AuditRecord],
+) -> None:
+    from audit_core import audited
+
+    rows = {"n": 0}
+
+    async def load() -> dict[str, int]:
+        return dict(rows)
+
+    def make(app):  # type: ignore[no-untyped-def]
+        @app.post("/x")
+        @audited(entity="thing", action="update", load=load, entity_uid=None, session=_fake_session)
+        async def change(request: Request) -> dict[str, str]:
+            rows["n"] += 1
+            return {"path": request.url.path}
+
     async with client(_app_with(make)) as c:
         response = await c.post("/x")
-    assert response.status_code == 503
-    assert "was not made" in response.text and "secret detail" not in response.text
-    assert ran == []
-
-
-async def test_a_record_that_cannot_be_stored_says_the_change_was_made(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def failing_write(factory: object, record: AuditRecord) -> None:
-        raise AuditWriteError
-
-    monkeypatch.setattr(decorator_module, "write_record", failing_write)
-    async with client(build_app(Store(), Caller())) as c:
-        response = await c.post(f"/things/{THING}/disable")
-    assert response.status_code == 503 and "was made" in response.text
+    assert response.status_code == 200 and response.json() == {"path": "/x"}
+    assert len(written) == 1
 
 
 async def test_a_connection_error_on_the_write_is_an_audit_write_error() -> None:
@@ -359,18 +437,23 @@ def test_the_loader_is_required_because_it_is_where_the_record_is_cut_down() -> 
         decorator_module.audited(entity="x", action="create", load=None)  # type: ignore[arg-type]
 
 
-async def test_the_refusal_has_the_shape_the_services_use_and_says_whether_the_change_was_made(
+async def test_a_failing_audit_never_changes_what_the_client_is_told(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Same status and body whether or not the audit worked."""
+
     async def failing_write(target: object, record: AuditRecord) -> None:
         raise AuditWriteError
 
+    async with client(build_app(Store(), Caller())) as c:
+        healthy = await c.post("/things", json={"name": "n"})
     monkeypatch.setattr(decorator_module, "write_record", failing_write)
     async with client(build_app(Store(), Caller())) as c:
-        response = await c.post(f"/things/{THING}/disable")
-    assert response.status_code == 503
-    assert response.json()["code"] == "audit_unavailable"
-    assert response.json()["change_made"] is True
+        degraded = await c.post("/things", json={"name": "n"})
+    assert (degraded.status_code, set(degraded.json())) == (
+        healthy.status_code,
+        set(healthy.json()),
+    )
 
 
 async def test_a_handler_that_takes_the_request_itself_still_receives_it(
