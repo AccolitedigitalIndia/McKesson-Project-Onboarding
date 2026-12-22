@@ -29,10 +29,10 @@ A task **assigned to a person** is seen only by that person, the department's te
 
 ## Where the rules are applied
 
-Applied through `visibility.py`: the task routes (list, read, approve, assign), the outbox retry, `GET /cases/{id}/view` and the
-handoff-readiness route. **Not applied** (they check only the tenant scope and their own permission): the events routes and the
-document upload. A role-level rule there is "not built yet" in the module's own words: a change that adds sensitive data to those
-routes should be checked against this.
+Applied through `visibility.py`: the task routes (list, read, approve, assign), the outbox retry, `GET /cases/{id}/view`, the
+handoff-readiness route and the document upload (after its tenant scope; a case the caller cannot see is a 404, the same as a
+missing one). **Not applied** (they check only the tenant scope and their own permission): the events routes. A role-level rule
+there is "not built yet" in the module's own words: a change that adds sensitive data to those routes should be checked against this.
 
 ## Who may assign
 
