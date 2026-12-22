@@ -44,6 +44,13 @@ workloads = {
     }
   }
 
+  # The case service: internal-only, called by the workflow runner. Part of the customer release (onboarding).
+  case-service = {
+    namespace       = "bounteous-mack-onboard-qa"
+    service_account = "case-service"
+    key_vault       = "secrets_user"
+  }
+
   # The configurator-service: owns the `config` schema; its own Helm release (onboarding-configurator). Reads the database URL, its
   # token map and its key at the user-service (secret values are set by hand).
   # Expected: the QA identity does not exist yet; it is created by the next apply of 30-cluster (nothing to import).
