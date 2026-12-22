@@ -7,6 +7,7 @@ itests/test_step1_settings.py.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections.abc import Mapping
 from types import SimpleNamespace
@@ -26,6 +27,7 @@ from workflow_engine.snapshot import Snapshot
 from workflow_engine.snapshot.models import Action, Fact, Step
 
 from app.adapters.base import AdapterContext, AdapterError
+from app.adapters.catalog import OperationPolicy
 from app.adapters.factory import AdapterFactory
 from app.adapters.lookups import HibccLookup, LexisNexisLookup
 from app.clients import ServiceClients, StaticStep1Settings, Step1SettingsClient
@@ -375,11 +377,11 @@ async def run_lookup(
     operation = services.adapters.create(
         key, {"legal_name": "Patel", "address": {"city": "Austin"}}
     )
-    plan = await sender._plan(ctx, operation)
+    plan = await sender._plan(ctx, operation, OperationPolicy())
     if plan is None:
         return True, operation.not_enriched()
     adapter_ctx = AdapterContext(uuid.uuid4(), "OPP_PATEL_1", uuid.uuid4())
-    return False, await sender._call_timed(ctx, operation, adapter_ctx, plan)
+    return False, await sender._call_timed(ctx, operation, adapter_ctx, plan, time.monotonic())
 
 
 def lookups(**by_source: LookupSetting) -> Step1Settings:
