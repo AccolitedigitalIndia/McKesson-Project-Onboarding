@@ -46,6 +46,9 @@ log = get_logger(__name__)
 INVITATION_PATH = "/invitationService"
 RESEND_PATH = "/invitationService/resend"
 HAD_ACCOUNT_HEADER = "x-address-had-account"
+# What the invitation service answers (409) to a first invitation for an address that is already a
+# member of the tenant and invited: the sender treats it as sent when it repeats its first call.
+ALREADY_MEMBER = "already_member"
 # Status codes that mean "try again" whatever the body says (the body may refine a 502 / 503).
 _RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 
@@ -177,7 +180,10 @@ class InvitationClient:
             )
             log.info(
                 "invitation_service_called",
-                outcome="accepted",
+                category="integration",
+                outcome="success",
+                target_system="invitation_service",
+                result="accepted",
                 call="invite" if path == INVITATION_PATH else "resend",
                 status_code=response.status_code,
                 had_account=had_account,
@@ -198,10 +204,24 @@ class InvitationClient:
     ) -> InvitationServiceError:
         # Retryable failures are recoverable (the executor tries again): a warning. A permanent
         # one needs attention: an error, logged once more by the executor when it gives up.
-        emit = log.warning if retryable else log.error
+        # ``already_member`` is logged WARNING/skipped here: skipped when the caller is repeating
+        # its first call (the lost 202 case, ``executor/senders/invite.py``); on a first call the
+        # caller treats it as a refusal and logs the failure itself.
+        already_member = code == ALREADY_MEMBER
+        emit = log.warning if retryable or already_member else log.error
+        if already_member:
+            outcome = "skipped"
+        else:
+            # a retryable failure is tried again by the executor (WARNING, retry); a permanent
+            # one cannot go further (ERROR, failure). The attempt count is the executor's own
+            # (``action_send_failed``), not known here.
+            outcome = "retry" if retryable else "failure"
         emit(
             "invitation_service_called",
-            outcome="failed",
+            category="integration",
+            outcome=outcome,
+            target_system="invitation_service",
+            result="already_member" if already_member else "failed",
             error_code=code,
             retryable=retryable,
             status_code=status_code,

@@ -210,13 +210,12 @@ def test_trusted_route_with_no_service_token_configured_is_refused(
     path: str,
     unset: str | None,
     headers: dict[str, str],
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A service whose token is unset must refuse every trusted call, never open it."""
     app = _app()
     app.state.service_tokens = unset  # what a hand-built, unprotected configuration would leave
     client = TestClient(app, raise_server_exceptions=False)
-    with caplog.at_level("WARNING", logger="user_service"), capture_logs() as logs:
+    with capture_logs() as logs:
         response = client.request(
             method, path, headers=headers, json={} if method == "POST" else None
         )
@@ -226,10 +225,11 @@ def test_trusted_route_with_no_service_token_configured_is_refused(
         "message": "A valid service token is required",
     }
     # The misconfiguration itself is one error line (deps.py); the refusal is ONE structured line.
-    assert "service_token_unconfigured route=" in caplog.text
+    [unconfigured] = [e for e in logs if e["event"] == "service_token_unconfigured"]
+    assert unconfigured["log_level"] == "error" and unconfigured["route"]
     [denied] = [e for e in logs if e["event"] == "access_denied"]
     assert denied["reason"] == "service_token_unconfigured"
-    assert TOKEN not in caplog.text and TOKEN not in repr(logs)
+    assert TOKEN not in repr(logs)
 
 
 def test_health_and_ready_stay_open_with_no_service_token_configured() -> None:

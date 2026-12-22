@@ -11,6 +11,7 @@ from workflow_engine.snapshot.models import Action
 
 from app.adapters.factory import default_adapters
 from app.adapters.onboarding import ENTITY_OPERATIONS
+from app.clients import ServiceClients
 from app.mocks import SENDER_MOCKS, STAND_IN_TASKS, mock_reason, set_live, step_mocks
 
 SEED = Path(__file__).resolve().parents[1] / "itests" / "db" / "v2" / "100_workflow_v2.sql"
@@ -52,7 +53,12 @@ def test_an_operation_the_app_calls_for_real_is_not_a_mock() -> None:
 
 
 def test_an_operation_with_no_adapter_yet_is_said_to_have_none() -> None:
-    assert default_adapters("simulated").is_mock("okta.create_user_and_invite") is None
+    assert (
+        default_adapters("simulated", ServiceClients.unconnected()).is_mock(
+            "okta.create_user_and_invite"
+        )
+        is None
+    )
     assert "no adapter yet" in (mock_reason("call_adapter", "okta.create_user_and_invite") or "")
 
 

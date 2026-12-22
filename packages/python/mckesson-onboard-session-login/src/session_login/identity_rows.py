@@ -114,8 +114,10 @@ async def caller_with_user_row(
             route=route,
         )
     if len(uids) != 1:
-        log.warning(
+        log.info(
             "access_denied",
+            category="security",
+            outcome="denied",
             reason="no_user_row" if not uids else "user_ambiguous",
             user_type=caller.user_type,
             idp_user_id=caller.idp_user_id,

@@ -102,11 +102,20 @@ def needs_any(*codes: str) -> Callable[..., Awaitable[Actor]]:
             )
             raise Unavailable("Service unavailable") from exc
         if not access.active:
-            log.warning("access_denied", reason="unknown_actor", user_id=str(uid), route=route)
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="unknown_actor",
+                user_id=str(uid),
+                route=route,
+            )
             raise AccessDenied(logged=True)
         if not access.codes.intersection(codes):
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason="missing_permission",
                 needs="any",
                 required=sorted(codes),

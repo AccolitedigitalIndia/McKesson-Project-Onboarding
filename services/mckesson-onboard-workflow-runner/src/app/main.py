@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import httpx
+from audit_core import assert_audited_routes_declared
 from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
 from mckesson_logging import (
@@ -36,6 +37,7 @@ from app.adapters.factory import AdapterFactory, default_adapters
 from app.adapters.live import LiveAdapters
 from app.adapters.npi.connector import build_npi_connector
 from app.carriers.servicebus import open_carrier
+from app.clients import ServiceClients
 from app.config import Settings, get_settings
 from app.config_client import ConfigCatalog, ConfiguratorServiceClient
 from app.config_client import use as use_catalog
@@ -72,6 +74,7 @@ from app.runtime.evaluation import evaluate_onboarding
 from app.runtime.inbox import Handler
 from app.runtime.scheduled import republish_scheduled
 from app.task_types import run_assignment_alerts
+from app.temporal.job_activities import JobActivities
 from app.temporal.models import run_url
 from app.temporal.runner_activities import Activities
 from app.temporal.service import run_temporal
@@ -91,6 +94,7 @@ def create_app(
     action_factory: ActionFactory | None = None,
     sender_factory: SenderFactory | None = None,
     adapter_factory: AdapterFactory | None = None,
+    service_clients: ServiceClients | None = None,
     identity: UserDirectory | None = None,
     catalog: ConfigCatalog | None = None,
 ) -> FastAPI:
@@ -108,6 +112,7 @@ def create_app(
     ``CONFIGURATOR_SERVICE_TOKEN``): the runner never reads or writes ``config.*``
     """
     resolved = settings or get_settings()
+    clients = service_clients or ServiceClients.from_settings(resolved)
     rules = default_rules(resolved.rules_mode)
     handler = handler or partial(evaluate_onboarding, rules=rules)
 
@@ -181,7 +186,13 @@ def create_app(
                 api_version=resolved.npi.api_version,
             )
         services = ExecutorServices(
-            adapters=adapter_factory or default_adapters(resolved.adapters_mode, live),
+            adapters=adapter_factory
+            or default_adapters(
+                resolved.adapters_mode,
+                clients,
+                live,
+                lookup_timeout_seconds=resolved.lookup_timeout_seconds,
+            ),
             event_actions=app.state.action_factory,
             timers=timers,
             invitations=invitations,
@@ -204,7 +215,10 @@ def create_app(
                     resolved,
                     stop,
                     sessions,
-                    activities.all(),
+                    [
+                        *activities.all(),
+                        *JobActivities(sessions, enabled=resolved.scheduled_jobs_enabled).all(),
+                    ],
                     on_client=lambda c: setattr(app.state, "temporal_client", c),
                     on_state=lambda up: setattr(app.state, "temporal_up", up),
                 ),
@@ -293,6 +307,7 @@ def create_app(
             if configurator is not None:
                 await configurator.aclose()
             await engine.dispose()
+            await clients.aclose()
             log.info("worker_stopped")
 
     # The built-in docs routes are open to anyone, so they are off unless asked for.
@@ -310,7 +325,10 @@ def create_app(
     app.state.console_api_enabled = resolved.console_api_enabled
     app.state.permission_loader = staff_permissions  # tests replace it
     app.state.max_payload_bytes = resolved.max_payload_bytes
-    app.state.action_factory = action_factory or default_factory()
+    app.state.intake_slots = asyncio.Semaphore(resolved.intake_slots)
+    app.state.intake_wait_seconds = resolved.intake_wait_seconds
+    app.state.action_factory = action_factory or default_factory(clients)
+    app.state.service_clients = clients
     app.state.rules = rules
     app.state.temporal_up = False  # whether the Temporal worker is connected and running
     app.state.temporal_client = None  # set once the Temporal worker has connected
@@ -343,4 +361,5 @@ def create_app(
         log.warning("console_api_enabled")  # development only: never where real customers are
     # Refuse to start with a route the interceptor cannot cover (undeclared, a mounted app...).
     assert_routes_declared(app, docs_ok=docs)
+    assert_audited_routes_declared(app)
     return app

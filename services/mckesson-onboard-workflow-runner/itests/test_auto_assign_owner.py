@@ -13,6 +13,7 @@ import pytest
 import pytest_asyncio
 
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -79,7 +80,9 @@ async def run_assign(world: World, case: uuid.UUID, pool: str = POOL) -> uuid.UU
         },
     )
     await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters("off"))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("off", ServiceClients.unconnected())),
     )
     return row
 
@@ -201,7 +204,9 @@ async def test_a_retried_row_picks_no_second_owner(
             f"WHERE uid = '{row}'"
         )
     await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters("off"))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("off", ServiceClients.unconnected())),
     )
     assert await owner_of(world, case) == owner
     async with world.engine.connect() as conn:

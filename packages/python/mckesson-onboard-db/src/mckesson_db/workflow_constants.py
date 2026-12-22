@@ -39,6 +39,9 @@ class VersionStatus(StrEnum):
 class EventActionType(StrEnum):
     """Used by event_prerequisite_action.action_type: what the worker does before it passes an event on."""
 
+    CHECK_START_EVENT = (
+        "check_start_event"  # the start event's shape, and the existing-customer gate
+    )
     CREATE_TENANT = "create_tenant"
     CREATE_ONBOARDING = "create_onboarding"
     CREATE_USER = "create_user"

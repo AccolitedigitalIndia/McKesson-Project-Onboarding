@@ -44,6 +44,9 @@ services:
     config:
       LOG_FORMAT: json
       SERVICE_NAME: workflow-runner
+      # Dev Postgres is a B1ms: 50 connections, 10 reserved. Every service held 5 idle, so the server sat at 39 of 40 and
+      # the migration pod could not connect (TooManyConnectionsError). 2 idle each; overflow still covers a burst.
+      DB_POOL_SIZE: "2"
       # An Admin runs a workflow end to end from the Workflow Test Console in the staff app (web-internal
       # /internal/admin/console, via bff-internal WF_RUNNER_UI), so the controller runs on Temporal once
       # values-workflow-temporal-dev.yaml is added (ADR-0010: the consumer, the executor and the scheduler were removed).
@@ -63,8 +66,11 @@ services:
       # redeploy with the new name, the worker stops at start-up while WORKER_TEST_UI=true is still set. Reached through the
       # staff app, which checks the person holds roles.manage; the worker itself has no sign-in.
       WORKER_CONSOLE_API: "true"
+      # The services the runner calls over the cluster network (plain http, by Service name). The runner refuses to
+      # start without these values, so the secrets below must exist in the vault BEFORE this is deployed:
+      # infra/devops/docs/case-service-wiring.md, step 2.
+      CASE_SERVICE_URL: http://case-service:8006
       # The customer tenant and its contact are made through the user-service (the runner never writes onboard.*).
-      # Same namespace, so the Service name resolves.
       USER_SERVICE_URL: http://user-service:8003
       # The workflow definition and its catalogues (the `config` schema) are read through the configurator-service: the
       # runner touches the `runtime` schema only. Same namespace, so the Service name resolves.
@@ -87,11 +93,11 @@ services:
       # worker) no longer reads a single shared key (the first image, c350dca, read WORKFLOW_WORKER_TOKEN): it refuses
       # to start without this.
       - { objectName: dev-workflow-runner-tokens, envName: WORKFLOW_RUNNER_TOKENS }
-      # Its own key at the user-service (24+ characters): the same value as the "workflow-runner" entry of
-      # dev-user-service-tokens (JSON). The runner refuses to start without it.
+      # The runner's own keys at the services it calls (one key per caller, 24+ characters). Each is the value of
+      # the "workflow-runner" entry in that service's token JSON: dev-user-service-tokens, dev-case-service-tokens
+      # and dev-configurator-service-tokens. The runner refuses to start without them.
       - { objectName: dev-workflow-runner-user-service-token, envName: USER_SERVICE_TOKEN }
-      # Its own key at the configurator-service (24+ characters): the same value as the "workflow-runner" entry of
-      # dev-configurator-service-tokens (JSON). The runner refuses to start without it.
+      - { objectName: dev-workflow-runner-case-service-token, envName: CASE_SERVICE_TOKEN }
       - { objectName: dev-workflow-runner-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }
       # Same secret as the invitation service's INTERNAL_API_KEY and bff-customer's INVITATION_SERVICE_API_KEY.
       - { objectName: dev-invitation-api-key, envName: INVITATION_SERVICE_API_KEY }

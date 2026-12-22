@@ -12,20 +12,25 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Annotated, Any
 
+from audit_core import audited
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
 from mckesson_db.access import TenantScope, owner_pool_tenants
 from mckesson_db.departments import department_of, specialist_role, team_lead_role
 from mckesson_logging import AccessDenied, get_logger
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.base import ADAPTER_ROLE, AdapterContext
 from app.adapters.factory import default_adapters
 from app.callers import BFF_INTERNAL
+from app.clients import ServiceClients, ServiceUnavailable
+from app.clients.user_service import staff_in_pool
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
@@ -46,6 +51,47 @@ router = APIRouter(tags=["tasks"])
 OUTCOME_APPROVED = "approved"
 Session = Annotated[AsyncSession, Depends(get_session)]
 Scope = Annotated[TenantScope, Depends(required_scope)]
+
+
+# One plain read of the columns the record keeps: no call to the configurator or the user-service
+# (``TaskRepository.get`` makes them), so the audit read cannot fail on another service after the
+# change is made, and it is the database's current answer (no object kept by the session).
+_AUDIT_SELECT = (
+    "SELECT t.uid, t.onboarding_case_uid, c.owning_tenant_uid AS tenant_uid, t.status, t.outcome, "
+    "t.for_role, t.for_user_uid, t.task_type, t.completion_event_type, t.completion_event_status "
+    "FROM runtime.task t JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
+)
+
+
+async def load_task_for_audit(session: AsyncSession, task_id: uuid.UUID) -> dict[str, Any] | None:
+    """The part of a task its audit record keeps (MPL-1184): who has it, where it stands and the
+    case it belongs to. Not the title, the context or a name: those may hold personal data."""
+    row = (
+        (
+            await session.execute(
+                text(_AUDIT_SELECT + "WHERE t.uid = :u"),
+                {"u": task_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    return None if row is None else dict(row)
+
+
+def audited_task(
+    action: str,
+) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
+    """``@audited`` for a task route: the case is the record's ``case_ref``."""
+    return audited(
+        entity="task",
+        action=action,
+        load=load_task_for_audit,
+        session=get_session,
+        entity_uid="task_id",
+        case_ref="onboarding_case_uid",
+        tenant_uid="tenant_uid",
+    )
 
 
 class AnswerOption(BaseModel):
@@ -170,7 +216,7 @@ async def _options(session: AsyncSession, t: TaskRow) -> list[dict[str, Any]]:
 
 
 # The operations by key, for ``human_task`` only: no client is called to build an answer list.
-_OPERATIONS = default_adapters("simulated")
+_OPERATIONS = default_adapters("simulated", ServiceClients.unconnected())
 
 
 def _out(
@@ -265,8 +311,10 @@ def _check_assignee(task: TaskRow, person: Actor | None) -> None:
         return
     if person.uid == task.for_user_uid or REASSIGN_PERMISSION in person.permissions:
         return
-    log.warning(
+    log.info(
         "access_denied",
+        category="security",
+        outcome="denied",
         reason="task_assigned_to_someone_else",
         task_id=str(task.uid),
         user_id=str(person.uid),
@@ -276,6 +324,7 @@ def _check_assignee(task: TaskRow, person: Actor | None) -> None:
 
 @router.post("/tasks/{task_id}/approve", response_model=Approved)
 @trusted_service_for(BFF_INTERNAL)
+@audited_task("approve")
 async def approve_task(
     task_id: uuid.UUID,
     body: ApproveIn,
@@ -302,7 +351,13 @@ async def approve_task(
         or not await repo.is_visible(task_id, viewer)
     ):
         if task is not None:
-            log.warning("access_denied", reason="task_not_visible", task_id=str(task_id))
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="task_not_visible",
+                task_id=str(task_id),
+            )
         raise ApiError(404, "task_not_found", "No such task")
     if task.status not in OPEN_STATUSES:
         raise ApiError(409, "task_not_open", f"The task is already {task.status}")
@@ -324,15 +379,33 @@ async def approve_task(
             raise ApiError(422, "owner_required", "This answer needs the user who owns the case")
         if chosen.get("ask_owner") and chosen.get("owner_role"):
             # the owner works the case, so belongs to the case's own tenant (a McKesson-tenant
-            # assigner may also pick from the McKesson tenant: ``owner_pool_tenants``)
-            case_scope = TenantScope(
-                everything=False,
-                tenant_uids=owner_pool_tenants(task.owning_tenant_uid, scope),
-            )
-            # fresh: the right to act is decided on the current roles, not a list kept for seconds
-            if not await StaffRepository().holds(
-                body.owner_user_uid, chosen["owner_role"], case_scope, fresh=True
-            ):
+            # assigner may also pick from the McKesson tenant: ``owner_pool_tenants``); user-service
+            # answers, the same as when the assignment itself runs
+            clients: ServiceClients = request.app.state.service_clients
+            owner_uid = body.owner_user_uid
+            try:
+                staff = (
+                    await staff_in_pool(
+                        clients.users,
+                        sorted(
+                            owner_pool_tenants(task.owning_tenant_uid, scope),
+                            key=lambda t: t != task.owning_tenant_uid,
+                        ),
+                        owner_uid,
+                        str(chosen["owner_role"]),
+                    )
+                    if owner_uid is not None
+                    else None
+                )
+            except ServiceUnavailable as exc:  # the user-service is away: 503, the person retries
+                raise exc.to_api_error() from None
+            if staff is None or not staff.may_own(str(chosen["owner_role"])):
+                log.warning(
+                    "owner_refused",
+                    task_id=str(task_id),
+                    owner_user_uid=str(owner_uid),
+                    reason="role_not_held",
+                )
                 raise ApiError(
                     422, "owner_not_allowed", f"The owner must hold the role {chosen['owner_role']}"
                 )
@@ -443,6 +516,7 @@ class AssignIn(BaseModel):
 
 @router.post("/tasks/{task_id}/assign", response_model=TaskOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited_task("update")
 async def assign_task(
     task_id: uuid.UUID,
     body: AssignIn,
@@ -469,14 +543,22 @@ async def assign_task(
         or not await repo.is_visible(task_id, viewer)
     ):
         if task is not None:
-            log.warning("access_denied", reason="task_not_visible", task_id=str(task_id))
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="task_not_visible",
+                task_id=str(task_id),
+            )
         raise ApiError(404, "task_not_found", "No such task")
     department = department_of(task.for_role)
     if department is None:
         raise ApiError(422, "task_not_assignable", "Only a department task can be assigned")
     if team_lead_role(department) not in viewer.roles:
-        log.warning(
+        log.info(
             "access_denied",
+            category="security",
+            outcome="denied",
             reason="not_department_team_lead",
             task_id=str(task_id),
             department=department,

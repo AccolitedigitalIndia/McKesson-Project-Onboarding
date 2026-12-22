@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
+from audit_core import audited
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import RoleType
@@ -39,14 +40,41 @@ from app.access_schemas import (
 )
 from app.access_service import AccessService
 from app.callers import BFF_INTERNAL, CONFIGURATOR_SERVICE, WORKFLOW_RUNNER
+from app.db import get_session
 from app.deps import get_access_service, get_actor_uid
-from app.errors import ApiError, map_integrity_error
+from app.errors import ApiError, RoleHasNoPermissionsError, map_integrity_error
 from app.refusals import log_refused
 
 log = get_logger(__name__)
 
 Actor = Annotated[uuid.UUID | None, Depends(get_actor_uid)]
 Service = Annotated[AccessService, Depends(get_access_service)]
+
+
+# MPL-1184: who gained or lost a role or a permission is on record (ids only, no personal data).
+# Bookkeeping columns: a call that changes only these is not a change worth recording.
+AUDIT_IGNORE = ("updated_at", "updated_by")
+
+
+async def load_assignment(service: AccessService, uid: uuid.UUID) -> object | None:
+    """A role assignment as it is now (its row, active or not)."""
+    return await service.get_assignment(uid)
+
+
+def load_created(result: object) -> object:
+    """The row a create route has just made (the route's return value)."""
+    return result
+
+
+async def load_role_permissions(service: AccessService, uid: uuid.UUID) -> dict[str, object] | None:
+    """The permissions a role holds now, as a sorted list of permission ids."""
+    rows = await service.list_group_permissions(uid)
+    if rows is None:
+        return None
+    held = sorted(str(r.permission_uid) for r in rows)  # the query keeps the active mappings only
+    return {"uid": str(uid), "permission_uids": held}
+
+
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0)]
 
@@ -196,6 +224,13 @@ async def list_group_permissions(uid: uuid.UUID, service: Service) -> object:
 
 @groups_router.put("/{uid}/permissions", response_model=GroupPermissionList)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="role_permissions",
+    action="update",
+    load=load_role_permissions,
+    session=get_session,
+    ignore_fields=AUDIT_IGNORE,
+)
 async def set_group_permissions(
     uid: uuid.UUID, body: GroupPermissionSet, service: Service, actor: Actor
 ) -> object:
@@ -211,6 +246,13 @@ async def set_group_permissions(
 
 @groups_router.post("/{uid}/permissions", status_code=201, response_model=GroupPermissionOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="role_permissions",
+    action="update",
+    load=load_role_permissions,
+    session=get_session,
+    ignore_fields=AUDIT_IGNORE,
+)
 async def add_group_permission(
     uid: uuid.UUID, body: GroupPermissionCreate, service: Service, actor: Actor
 ) -> object:
@@ -225,6 +267,13 @@ async def add_group_permission(
 
 @groups_router.delete("/{uid}/permissions/{permission_uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="role_permissions",
+    action="update",
+    load=load_role_permissions,
+    session=get_session,
+    ignore_fields=AUDIT_IGNORE,
+)
 async def remove_group_permission(
     uid: uuid.UUID, permission_uid: uuid.UUID, service: Service, actor: Actor
 ) -> Response:
@@ -241,15 +290,37 @@ user_groups_router = APIRouter(prefix="/user-groups", tags=["role assignments"])
 
 @user_groups_router.post("", status_code=201, response_model=UserGroupOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="user_group",
+    action="create",
+    load=load_created,
+    session=get_session,
+    tenant_uid="tenant_uid",
+    ignore_fields=AUDIT_IGNORE,
+)
 async def assign_role(
     body: UserGroupCreate, service: Service, actor: Actor, response: Response
 ) -> object:
     """Give a role: a staff member an internal role, a customer contact an external role (the
     external teams). 409 ``already_assigned`` for a repeat; 422 for a user who is not in the
-    tenant, an unknown user or role, a contact with an internal role (``not_staff``) or staff with
-    a customer-contact role (``role_not_for_staff``)."""
+    tenant, an unknown user or role, a contact with an internal role (``not_staff``), staff with
+    a customer-contact role (``role_not_for_staff``), or a role that carries no active permission
+    (``role_has_no_permissions``)."""
     try:
         row = await service.assign(body.user_uid, body.group_uid, body.tenant_uid, actor)
+    except RoleHasNoPermissionsError as exc:
+        log.warning(
+            "role_assignment_refused",
+            reason="role_has_no_permissions",
+            user_uid=body.user_uid,
+            group_uid=body.group_uid,
+            tenant_uid=body.tenant_uid,
+        )
+        raise ApiError(
+            422,
+            "role_has_no_permissions",
+            "The role carries no permission, so it cannot be given to staff",
+        ) from exc
     except ApiError as error:
         log.warning(
             "role_assignment_refused",
@@ -301,6 +372,14 @@ async def get_assignment(uid: uuid.UUID, service: Service) -> object:
 
 @user_groups_router.delete("/{uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="user_group",
+    action="status_change",
+    load=load_assignment,
+    session=get_session,
+    tenant_uid="tenant_uid",
+    ignore_fields=AUDIT_IGNORE,
+)
 async def revoke_role(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
     """Deactivates the assignment; the row is kept. 404 if there is no active one."""
     if not await service.revoke(uid, actor):

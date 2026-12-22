@@ -79,7 +79,7 @@ async def handoff_readiness(
     person: Annotated[Actor | None, Depends(needs_any(*VIEW))],
 ) -> HandoffReadiness:
     started = time.perf_counter()
-    owner = await IntakeRepository(session).case_owner(onboarding_id)
+    owner = await IntakeRepository(session).owning_tenant_uid(onboarding_id)
     viewer = await build_viewer(session, person, scope)
     if (
         owner is None
@@ -87,8 +87,12 @@ async def handoff_readiness(
         or not await case_visible(session, onboarding_id, viewer)
     ):
         if owner is not None:
-            log.warning(
-                "access_denied", reason="case_not_visible", onboarding_id=str(onboarding_id)
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="case_not_visible",
+                onboarding_id=str(onboarding_id),
             )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     view = ViewRepository(session)
