@@ -139,7 +139,9 @@ other hand-made dev identities (for example `id-workflow-runner-dev`) have the s
 
 **Dev import: `id-case-service-dev`** (made by `infra/devops/scripts/create-workload-identity.sh dev case-service`): same three
 imports as above with `module.workload_identity["case-service"]`. The script names the credential
-`bounteous-mack-onboard-dev-case-service`, the module's own name, so the first plan shows no replace for it.
+`bounteous-mack-onboard-dev-case-service`, the module's own name, so the first plan shows no replace for it (dev's
+existing credential is the hand-made `aks-dev`, so it shows the usual replace). `id-case-service-qa` was made the same way
+(`create-workload-identity.sh qa case-service`); QA's state exists, so its first `30-cluster` plan shows these as imports to do.
 
 Import commands for `id-configurator-service-dev`, run in `layers/30-cluster` after `init` with dev's backend (not run yet;
 Terraform is not installed on the author's machine; replace `<sub>` with the subscription id and `<guid>` with the id of the

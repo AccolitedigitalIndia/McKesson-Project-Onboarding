@@ -49,7 +49,8 @@ else
   echo "created: federated credential $credential"
 fi
 
-vault_id=$(az keyvault show --subscription "$sub" -n "$vault" --query id -o tsv)
+# explicit group: a default group in `az configure` must not decide which vault is found (dev and QA vaults sit in their own groups)
+vault_id=$(az keyvault show --subscription "$sub" -g "$RESOURCE_GROUP" -n "$vault" --query id -o tsv)
 role="Key Vault Secrets User"
 if [ -n "$(az role assignment list --subscription "$sub" --assignee "$principal_id" --scope "$vault_id" --role "$role" --query "[0].id" -o tsv)" ]; then
   echo "ok: $role on $vault exists"
