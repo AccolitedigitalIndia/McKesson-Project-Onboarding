@@ -44,10 +44,18 @@ Things a script can decide are not left to a round's memory. For a PR number run
 `python3 -I .claude/skills/sree_reviews/pr_facts.py <n>` (read-only; needs `pr-<n>` and `origin/dev` from step 0). It prints:
 the Alembic heads of `origin/dev` and of the PR, the revisions the PR adds, **the heads dev would have after the merge**
 (exactly one is required) and whether the PR's first revision revises dev's current head, markdown files outside the diff that
-name a changed file, and changed markdown files whose first lines still read "draft", "design only" or "no code changed".
+name a changed file, **markdown lines (CLAUDE.md first) that mention a concept the diff adds or removes** (a permission or
+role code, a route path, a CONSTANT; docs the PR edits are searched whole, because the stale sentence is usually outside the hunks),
+**the functions and classes the diff adds or changes that no test file mentions**, and changed markdown files whose first lines
+still read "draft", "design only" or "no code changed".
 Put its output **verbatim** in every round's prompt as "Facts" (it is data, not an opinion about the change). A head count other
-than one after the merge, or a first revision that does not revise dev's head, is a Critical finding (check O) without further proof; each listed markdown file is
-read by a round for check B. If the script fails, say so and compute the same facts by hand.
+than one after the merge, or a first revision that does not revise dev's head, is a Critical finding (check O) without further proof; each listed markdown line is
+read by a round for check B (a sentence the change makes false is a finding), and each function without a test mention is
+checked by a round for check G (tested another way, or a High finding when it carries new permission, tenant or status behaviour). If the script fails, say so and compute the same facts by hand.
+
+**Known findings (orchestrator only).** Run `python3 -I .claude/skills/sree_reviews/pr_facts.py <n> --known`. It lists the signed-in
+user's earlier review comments on the PR, each with its state (resolved or open; answered by the user, replied by others, or no
+reply). This list is **never** put in a round's prompt (the rounds stay independent); it is used at the merge (step 6, item 2b).
 
 ## 1. Get the change
 
@@ -356,6 +364,10 @@ nearest changed line of the same file. A round with nothing Critical or High ret
 2. Merge the `findings` of the four answers (their `notes` go to step 8). Two findings are the **same** when they name the same root cause in the same file within about 10
    lines, or the same root cause across files (for example one missing permission on a route and its proxy). Keep the clearest
    wording, the more precise line and the higher severity; record `found_in` = how many of the four rounds reported it.
+2b. **Known findings.** Compare each merged finding with the known list. A finding whose root cause matches a **resolved** or
+   **answered** thread is not posted again: list it under "already answered" in the report to the user (with the thread's state),
+   and it does not count toward the verdict. One that matches an **open, unanswered** thread is not posted twice either: say it
+   is still open. Only a finding with new evidence (a new commit changed the code it names) is posted again.
 3. **Verify each merged finding yourself**: read the lines in the PR's version (`git show pr-<n>:<path>`), trace the claim to
    a real caller or input, and drop what you cannot confirm. A finding reported by only one round is not dropped for that
    reason alone, but needs a visible trigger.

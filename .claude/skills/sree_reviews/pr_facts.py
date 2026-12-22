@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
 """Mechanical facts about a PR, computed before the review rounds start (sree_reviews step 0.5).
 
-Usage: python3 -I .claude/skills/sree_reviews/pr_facts.py <pr-number>
+Usage: python3 -I .claude/skills/sree_reviews/pr_facts.py <pr-number>          (facts for the rounds)
+       python3 -I .claude/skills/sree_reviews/pr_facts.py <pr-number> --known  (ORCHESTRATOR ONLY)
 
 Needs the PR fetched as `pr-<n>` and `origin/dev` fetched (step 0). Read-only: git reads only.
 Prints markdown: Alembic heads of the base and of the PR, the revisions the PR adds, the heads dev
 would have after the merge (only the code on dev counts, not other open PRs), whether the PR's first
 revision revises dev's head, and markdown files outside the diff that name a changed file.
-No PR text is printed beyond file paths, revision ids and PR numbers.
+Also: markdown lines (CLAUDE.md included) that mention a concept the diff adds or removes (a permission or
+role code, a route path, a CONSTANT, a function name), and the changed functions no test file mentions.
+`--known` lists the signed-in user's earlier review comments on the PR and whether each thread is resolved
+or answered; the orchestrator uses it at the merge step and never passes it to a round.
+No PR text is printed beyond file paths, identifiers, revision ids and PR numbers.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -56,12 +62,150 @@ def added_revisions(diff: str) -> list[tuple[str, str]]:
     return found
 
 
+SKIP_DOCS = (
+    "knowledge/context/api-contract-map.md",
+    "knowledge/context/ui-access-map.md",
+    "knowledge/context/env-parity.md",
+    "knowledge/context/db-schema-snapshot.md",
+    "knowledge/context/known-gaps.md",
+    "knowledge/context/access-matrix.md",
+    ".claude/skills/",
+)
+FILE_EXT = (".py", ".ts", ".tsx", ".js", ".json", ".md", ".yaml", ".yml", ".sql", ".txt", ".css", ".html")
+TEST_PATHS = (
+    ":(glob)**/tests/**",
+    ":(glob)**/itests/**",
+    ":(glob)**/test_*.py",
+    ":(glob)**/*.test.ts",
+    ":(glob)**/*.test.tsx",
+)
+
+
+def changed_lines(n: str) -> tuple[list[str], list[str]]:
+    """Added and removed lines of the non-markdown, non-test, non-generated source in the diff."""
+    diff = run(
+        "git", "diff", f"origin/dev...pr-{n}", "-U0", "--", ".",
+        ":(exclude)*.md", ":(exclude)**/tests/**", ":(exclude)**/itests/**",
+    )  # fmt: skip
+    plus = [x[1:] for x in diff.splitlines() if x.startswith("+") and not x.startswith("+++")]
+    minus = [x[1:] for x in diff.splitlines() if x.startswith("-") and not x.startswith("---")]
+    return plus, minus
+
+
+def concepts(lines: list[str]) -> set[str]:
+    """Identifiers a document may describe: quoted codes (permission, role), route paths, CONSTANTS."""
+    found: set[str] = set()
+    for line in lines:
+        for m in re.finditer(r"[\"']([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)[\"']", line):
+            if not m.group(1).endswith(FILE_EXT) and len(m.group(1)) >= 8:
+                found.add(m.group(1))
+        for m in re.finditer(r"[\"'](/[a-z][a-z0-9_{}/-]{4,})[\"']", line):
+            if "tests" not in m.group(1):
+                found.add(m.group(1))
+        for m in re.finditer(r"\b[A-Z][A-Z0-9]*_[A-Z0-9_]{3,}\b", line):
+            found.add(m.group(0))
+    return found
+
+
+def defined(lines: list[str]) -> set[str]:
+    out = set()
+    for line in lines:
+        if m := re.match(r"\s*(?:async\s+)?(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]{6,})", line):
+            out.add(m.group(1))
+    return out
+
+
+def concept_hits(n: str, ids: set[str], changed: list[str], top: int = 30) -> None:
+    """Markdown lines that mention the diff's concepts, best first. A line that names several of
+    them ranks above one that names a single one; identifiers found on more than 40 lines are too
+    generic to mean anything (`DATABASE_URL`) and are dropped."""
+    print(
+        "\n## Markdown lines that mention a concept this diff adds or removes "
+        "(CLAUDE.md included; does each still hold?)"
+    )
+    rows: list[tuple[str, int, str, set[str]]] = []
+    for chunk in [sorted(ids)[i : i + 60] for i in range(0, len(ids), 60)]:
+        args = ["git", "grep", "-n", "-I", "-F"]
+        for ident in chunk:
+            args += ["-e", ident]
+        for line in run(*args, "origin/dev", "--", "*.md").splitlines():
+            _, _, rest = line.partition(":")
+            path, _, rest = rest.partition(":")
+            num, _, text = rest.partition(":")
+            if path.startswith(SKIP_DOCS) or not num.isdigit():  # a doc the PR edits is searched too: the stale sentence is often outside its hunks
+                continue
+            rows.append((path, int(num), text, {i for i in chunk if i in text}))
+    freq: dict[str, int] = {}
+    for _, _, _, hit in rows:
+        for ident in hit:
+            freq[ident] = freq.get(ident, 0) + 1
+    generic = {i for i, c in freq.items() if c > 40}
+    scored = []
+    for path, num, text, hit in rows:
+        hit = hit - generic
+        if hit:
+            # rare identifiers count more; every CLAUDE.md hit is listed first (the standard every round reads)
+            weight = sum(1.0 / freq[i] for i in hit)
+            scored.append((weight, path, num, text, hit))
+    scored.sort(key=lambda r: (r[1] != "CLAUDE.md", -r[0], r[1], r[2]))  # CLAUDE.md first, all of it
+    for _, path, num, text, hit in scored[:top]:
+        first = min(text.find(i) for i in hit)
+        window = text[max(0, first - 90) : first + 150].strip()
+        print(f"- {path}:{num} [{', '.join(sorted(hit)[:3])}] ...{window}")
+    if not scored:
+        print("- none")
+    elif len(scored) > top:
+        print(f"- ... and {len(scored) - top} more lines (generic identifiers dropped: {sorted(generic)[:6]})")
+
+
+def untested(n: str, names: set[str]) -> None:
+    print("\n## Functions and classes the diff adds or changes that no test file mentions (is the behaviour tested another way?)")
+    names = {x for x in names if not x.startswith("test_")}
+    mentioned: set[str] = set()
+    ordered = sorted(names)
+    for chunk in [ordered[i : i + 50] for i in range(0, len(ordered), 50)]:
+        out = run("git", "grep", "-h", "-o", "-w", "-I", "-E", "|".join(chunk), f"pr-{n}", "--", *TEST_PATHS)
+        mentioned.update(out.split())
+    missing = [x for x in ordered if x not in mentioned]
+    print("- " + ", ".join(missing) if missing else "- none")
+
+
+def earlier_reviews(n: str) -> None:
+    print(f"# PR {n}: earlier review comments of the signed-in user (ORCHESTRATOR ONLY: never pass to a round)\n")
+    me = run("gh", "api", "user", "-q", ".login").strip()
+    repo = run("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+    owner, _, name = repo.partition("/")
+    query = (
+        "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){"
+        "reviewThreads(first:100){nodes{isResolved path line comments(first:20){nodes{author{login} body}}}}}}}"
+    )
+    raw = run("gh", "api", "graphql", "-f", f"query={query}", "-f", f"o={owner}", "-f", f"r={name}", "-F", f"n={n}")
+    try:
+        nodes = json.loads(raw)["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    except (ValueError, KeyError, TypeError):
+        print("- could not read the threads (say so; the merge step then has no known list)")
+        return
+    mine = [t for t in nodes if t["comments"]["nodes"] and t["comments"]["nodes"][0]["author"]["login"] == me]
+    if not mine:
+        print("- none")
+    for t in mine:
+        first = t["comments"]["nodes"][0]["body"].splitlines()[0][:150]
+        replies = [c["author"]["login"] for c in t["comments"]["nodes"][1:]]
+        state = "resolved" if t["isResolved"] else "open"
+        answered = "answered" if any(r == me for r in replies) else ("replied by others" if replies else "no reply")
+        print(f"- {t['path']}:{t['line']} [{state}, {answered}] {first}")
+
+
 def main() -> int:
-    if len(sys.argv) != 2 or not sys.argv[1].isdigit():
+    args = [a for a in sys.argv[1:] if a != "--known"]
+    if len(args) != 1 or not args[0].isdigit():
         print(__doc__)
         return 2
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
-    n = sys.argv[1]
+    n = args[0]
+    if "--known" in sys.argv:
+        earlier_reviews(n)
+        return 0
     base, pr = revisions("origin/dev"), revisions(f"pr-{n}")
     print(f"# PR {n}: mechanical facts\n")
     print(f"- Alembic heads on origin/dev: {heads(base)}")
@@ -96,6 +240,9 @@ def main() -> int:
             print(f"- {doc}: {', '.join(named[:5])}")
     if not hits:
         print("- none")
+    plus, minus = changed_lines(n)
+    concept_hits(n, concepts(plus) | concepts(minus), changed)
+    untested(n, defined(plus) | defined(minus))
     print("\n## Markdown files in the diff whose status line may be stale")
     for doc in (f for f in changed if f.endswith(".md")):
         head = run("git", "show", f"pr-{n}:{doc}").splitlines()[:8]
