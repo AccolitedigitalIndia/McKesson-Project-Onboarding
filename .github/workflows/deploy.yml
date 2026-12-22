@@ -442,6 +442,35 @@ jobs:
             echo "done=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # The case service's two Key Vault secrets (the runner's key and the service's key list) are written from inside the
+      # cluster by a Job, because the vaults' firewall admits the cluster and not a GitHub runner. Nothing existing is
+      # overwritten, no key is printed. Before the Helm releases: the runner pod does not start without its key. Skipped with a
+      # notice while SECRETS_WRITER_CLIENT_ID is empty in the environment's .conf (the identity is not made yet): then the
+      # secrets must already exist. infra/devops/jobs/case-service-secrets.yaml
+      - name: Case-service secrets (written in the cluster)
+        if: steps.current.outputs.deploy == 'true'
+        run: |
+          source "infra/devops/environments/$ENVIRONMENT.conf"
+          if [ -z "${SECRETS_WRITER_CLIENT_ID:-}" ]; then
+            echo "::notice::SECRETS_WRITER_CLIENT_ID is empty in environments/$ENVIRONMENT.conf: the case-service secrets are not written (they must exist already)"
+            exit 0
+          fi
+          if ! [[ "$SECRETS_WRITER_CLIENT_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "::error::SECRETS_WRITER_CLIENT_ID in environments/$ENVIRONMENT.conf is not a client ID"
+            exit 1
+          fi
+          tenant=$(az account show --query tenantId -o tsv)
+          kubectl -n "$NAMESPACE" apply -f - <<EOF
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: secrets-writer
+            annotations:
+              azure.workload.identity/client-id: "$SECRETS_WRITER_CLIENT_ID"
+              azure.workload.identity/tenant-id: "$tenant"
+          EOF
+          bash infra/devops/scripts/run-job.sh infra/devops/jobs/case-service-secrets.yaml "$NAMESPACE" "$REGISTRY" "$TAG"
+
       # The synced Kubernetes secrets (<service>-env) never get a new key or a changed value after their first mount: the
       # Secrets Store CSI driver does not update one that exists (rotation is off) and the old pod of the rolling update
       # keeps it alive (the workflow runner crash-looped on a missing USER_SERVICE_TOKEN; user-service kept an old token

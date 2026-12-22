@@ -34,6 +34,14 @@ workloads = {
     }
   }
 
+  # The Job that writes the case-service keys into the vault from inside the cluster (infra/devops/jobs/case-service-secrets.yaml,
+  # run by the deploy workflow). The only workload that may WRITE secrets: "Key Vault Secrets Officer" on this vault.
+  secrets-writer = {
+    namespace       = "bounteous-mack-onboard-dev"
+    service_account = "secrets-writer"
+    key_vault       = "secrets_officer"
+  }
+
   # The case service: internal-only, called by the workflow runner. Part of the customer release (onboarding).
   case-service = {
     namespace       = "bounteous-mack-onboard-dev"
