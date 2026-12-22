@@ -137,6 +137,26 @@ module names it `<namespace>-<service_account>` (`bounteous-mack-onboard-dev-con
 shows a replace of the credential: expected, harmless (same issuer and subject), apply it once the import is done. The
 other hand-made dev identities (for example `id-workflow-runner-dev`) have the same `aks-dev` naming.
 
+**Dev import: `id-case-service-dev` and `id-case-service-qa`** (both exist in Azure, made by hand on 2026-12-22: the dev one with the
+credential `aks-dev`, the QA one with `bounteous-mack-onboard-qa-case-service`, each with `Key Vault Secrets User` on the vault):
+import the identity, its federated credential and the role assignment with `module.workload_identity["case-service"]`, as above.
+Dev's credential is the hand-made `aks-dev`, so its first plan shows the usual replace; QA's has the module's own name, so none.
+QA's state exists, so its first `30-cluster` plan shows the three as imports to do.
+
+**`secrets-writer`** (workloads entry in dev and QA, `key_vault = "secrets_officer"`): the only identity that may write Key Vault
+secrets. The deploy workflow's step "Case-service secrets" runs `infra/devops/jobs/case-service-secrets.yaml` as its service
+account to write the case service's two keys from inside the cluster (the vault firewalls admit the cluster, not a GitHub
+runner). After the apply, put `terraform output workload_identity_client_ids` -> `secrets-writer` into `SECRETS_WRITER_CLIENT_ID`
+in `infra/devops/environments/<env>.conf`; while it is empty the step is skipped with a notice.
+
+`id-secrets-writer-qa` was applied (targeted, 3 resources) on 2026-12-22. `id-secrets-writer-dev` was made by hand the same day (identity, credential
+`bounteous-mack-onboard-dev-secrets-writer`, `Key Vault Secrets Officer` on `kv-mckesson-dev01`) because dev has no state: import it with the rest.
+QA state, 2026-12-22: `case-service` and `configurator-service` (identity, credential, Key Vault role) and the `github_deploy` credential
+`refs/heads/qa-release` existed in Azure and were imported into `tfstate-qa` (`terraform import`, state only). The next plan then wanted
+to replace `id-case-service-qa` (made with `az`, which defaulted to `centralindia`; the layer uses `southindia`, and a location cannot
+change) and to create the `workflow-runner` storage role on `3-party-api-logs` (it did not exist). Make hand-made identities with
+the environment's region (QA `southindia`, dev `centralindia`: `az` defaults to `centralindia`, which is right for dev only).
+
 Import commands for `id-configurator-service-dev`, run in `layers/30-cluster` after `init` with dev's backend (not run yet;
 Terraform is not installed on the author's machine; replace `<sub>` with the subscription id and `<guid>` with the id of the
 existing role assignment, read from `az role assignment list --assignee <principalId> --scope <vault id>`):

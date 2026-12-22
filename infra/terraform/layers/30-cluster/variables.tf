@@ -97,7 +97,8 @@ variable "workloads" {
   description = <<-EOT
     The apps that run in the cluster, by app name. Each gets a managed identity id-<app>-<env> that its
     Kubernetes service account may act as, with only these permissions:
-      key_vault           "secrets_user": read secrets from the environment's Key Vault
+      key_vault           "secrets_user": read secrets from the environment's Key Vault; "secrets_officer": also write them
+                          (only the secrets-writer Job that makes service keys, infra/devops/jobs/case-service-secrets.yaml)
       storage_containers  container name => "blob_contributor" or "blob_reader", on the storage account
   EOT
   type = map(object({
@@ -114,8 +115,8 @@ variable "workloads" {
   }
 
   validation {
-    condition     = alltrue([for w in values(var.workloads) : w.key_vault == null || w.key_vault == "secrets_user"])
-    error_message = "workloads[*].key_vault must be \"secrets_user\" or left out."
+    condition     = alltrue([for w in values(var.workloads) : w.key_vault == null || contains(["secrets_user", "secrets_officer"], w.key_vault)])
+    error_message = "workloads[*].key_vault must be \"secrets_user\", \"secrets_officer\" or left out."
   }
 
   validation {
