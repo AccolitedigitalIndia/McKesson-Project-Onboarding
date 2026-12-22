@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.callers import BFF_INTERNAL, EVENT_SOURCE
 from app.db import get_session
-from app.deps import event_scope, needs_any
+from app.deps import event_scope, intake_slot, needs_any
 from app.errors import ApiError
 from app.permissions import RUNNER
 from app.repository.identifiers import TenantIdRepository
@@ -135,10 +135,12 @@ async def _check_scope(repo: IntakeRepository, body: EventIn, scope: TenantScope
             raise ApiError(404, "onboarding_not_found", "No such onboarding")
         if _CASE_MAKING & types:
             await _refuse_taken_name(repo, body)
-        if EventActionType.CREATE_USER.value in types and not scope.everything:
+        # the contact is recorded later, by the S01 step (through the user-service), so the guard
+        # runs for any event that starts a case; it returns at once when the event has no contact
+        if _CASE_MAKING & types and not scope.everything:
             await _refuse_existing_contact(repo, body)
         return  # no case yet: ``_check_resolved_tenant`` will not keep it for a scoped caller
-    owner = await repo.case_owner(case.uid)
+    owner = await repo.owning_tenant_uid(case.uid)
     if owner is None or not scope.allows(owner):
         log.info(
             "access_denied",
@@ -158,7 +160,7 @@ async def _check_resolved_tenant(
     answer for a case that does not exist too."""
     # the internal tenant that works the case (``owning_tenant_uid``): the one a scope is made of
     tenant = (
-        await repo.case_owner(accepted.onboarding_case_uid)
+        await repo.owning_tenant_uid(accepted.onboarding_case_uid)
         if accepted.onboarding_case_uid is not None
         else None
     )
@@ -203,6 +205,7 @@ async def post_event(
     body: EventIn,
     request: Request,
     response: Response,
+    _slot: Annotated[None, Depends(intake_slot)],  # before the session: waiting holds no connection
     session: Annotated[AsyncSession, Depends(get_session)],
     scope: Annotated[TenantScope | None, Depends(event_scope)],
 ) -> EventAccepted:
@@ -254,8 +257,15 @@ async def post_event(
         response.status_code = 200
     return EventAccepted(
         inbox_uid=accepted.inbox_uid,
-        status="duplicate" if accepted.duplicate else "accepted",
+        status=(
+            "ignored"
+            if accepted.ignored_reason
+            else "duplicate"
+            if accepted.duplicate
+            else "accepted"
+        ),
         onboarding_case_uid=accepted.onboarding_case_uid,
         started=accepted.started,
         tenant_uid=accepted.tenant_uid,
+        reason=accepted.ignored_reason,
     )

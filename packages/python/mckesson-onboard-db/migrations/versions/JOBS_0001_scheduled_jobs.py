@@ -13,13 +13,13 @@ Every statement is safe to run again: the workflow-release retry stamps the revi
 to head, which runs this migration a second time on a database that already has the tables.
 
 Revision ID: JOBS_0001
-Revises: AUDIT_0001
+Revises: CASE_0001
 """
 
 from alembic import op
 
 revision = "JOBS_0001"
-down_revision = "AUDIT_0001"
+down_revision = "CASE_0001"
 branch_labels = None
 depends_on = None
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,18 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from testing.support import SERVICE_ENV
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = REPO_ROOT / "packages" / "python" / "mckesson-onboard-db"
+
+
+@pytest.fixture(autouse=True)
+def _service_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings the runner cannot start without: the services it calls. Every test that builds
+    ``get_settings()`` gets them; a test about a missing one removes it itself."""
+    for name, value in SERVICE_ENV.items():
+        monkeypatch.setenv(name, value)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -53,17 +64,57 @@ def _db_name(url: str) -> str:
     return urlsplit(url).path.lstrip("/")
 
 
+def _with_database(url: str, name: str) -> str:
+    parts = urlsplit(url)
+    return parts._replace(path=f"/{name}").geturl()
+
+
+def _admin(url: str, sql: str) -> None:
+    """Run one statement on the server's maintenance database (CREATE/DROP DATABASE)."""
+    import asyncio
+
+    import asyncpg
+
+    async def run() -> None:
+        plain = _with_database(url, "postgres").replace("postgresql+asyncpg://", "postgresql://")
+        conn = await asyncpg.connect(plain)
+        try:
+            await conn.execute(sql)
+        finally:
+            await conn.close()
+
+    asyncio.run(run())
+
+
 @pytest.fixture(scope="session")
 def database_url() -> Iterator[str]:
-    """The throwaway database, migrated to head. Refuses anything that is not clearly a test DB."""
-    url = _test_url()
-    assert url is not None  # the integration tests are skipped without it
-    if "test" not in _db_name(url).lower():
-        pytest.exit(f"refusing to use database {_db_name(url)!r}: its name must contain 'test'")
-    if url == os.environ.get("DATABASE_URL"):
+    """A database of this run's own, migrated to head. Refuses anything that is not clearly a test
+    DB.
+
+    The integration tests commit the published workflow (the services they start read it through
+    their own connections), and a published version can be neither changed nor taken back. So the
+    run makes a database for itself, named after the one it was given with a random suffix, and
+    drops it at the end; the given database is never written to. If the server will not make one
+    (no CREATEDB), the given database is used as it is: it must then be empty of an earlier run.
+    """
+    base = _test_url()
+    assert base is not None  # the integration tests are skipped without it
+    if "test" not in _db_name(base).lower():
+        pytest.exit(f"refusing to use database {_db_name(base)!r}: its name must contain 'test'")
+    if base == os.environ.get("DATABASE_URL"):
         pytest.exit("the test database URL must differ from DATABASE_URL")
-    _alembic(url, "upgrade", "head")
-    yield url
+    name = f"{_db_name(base)}_run{uuid.uuid4().hex[:8]}"
+    url, own = _with_database(base, name), True
+    try:
+        _admin(base, f'CREATE DATABASE "{name}"')
+    except Exception:  # no CREATEDB: use the database as given
+        url, own = base, False
+    try:
+        _alembic(url, "upgrade", "head")
+        yield url
+    finally:
+        if own:
+            _admin(base, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 def _alembic(url: str, *args: str) -> None:

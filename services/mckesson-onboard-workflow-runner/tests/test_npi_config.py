@@ -140,6 +140,8 @@ def test_a_live_call_that_can_outlast_its_budget_stops_the_start(
     monkeypatch: pytest.MonkeyPatch, name: str, value: str
 ) -> None:
     monkeypatch.setenv("NPI_MODE", "live")
+    # a lookup is tried twice inside one send: keep that start-up rule out of the way
+    monkeypatch.setenv("LOOKUP_TIMEOUT_SECONDS", "5")
     monkeypatch.setenv(name, value)
     with pytest.raises(RuntimeError, match="worst case"):
         get_settings()

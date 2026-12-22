@@ -32,6 +32,7 @@ from typing import Any
 
 from mckesson_logging import get_logger
 
+from app.clients import ServiceUnavailable
 from app.errors import ApiError
 from app.repository.intake import CallerKind, Definition, IntakeRepository
 from app.runtime.actions import ActionFactory
@@ -48,6 +49,7 @@ class Accepted:
     onboarding_case_uid: uuid.UUID | None
     started: bool = False
     tenant_uid: uuid.UUID | None = None
+    ignored_reason: str | None = None  # stored, but nothing was done for it (see check_start_event)
     ignored: bool = False  # a cancelled timer: answered, not stored
 
 
@@ -138,6 +140,31 @@ async def accept_event(
             event_type=event.event_type,
         )
         raise
+    except ServiceUnavailable as exc:
+        # a service the event needs did not answer: nothing is kept (the caller rolls back the
+        # inbox row), and the sender retries. Every route called is idempotent.
+        log.warning(
+            "event_rejected",
+            reason="service_unavailable",
+            service=exc.service,
+            event_type=event.event_type,
+        )
+        raise exc.to_api_error() from None
+    if ctx.ignored_reason is not None:
+        # an existing customer's start event: kept in the inbox for the record, never processed,
+        # and no case, no consumer wake-up and no onboarding_started
+        await repo.mark_inbox_ignored(inbox_uid, ctx.ignored_reason)
+        if commit:
+            await repo.session.commit()
+        log.info(
+            "event_ignored",
+            event_type=event.event_type,
+            reason=ctx.ignored_reason,
+            inbox_uid=str(inbox_uid),
+            existing_onboarding_case_uid=str(ctx.case_uid) if ctx.case_uid else None,
+            duration_ms=round((time.monotonic() - began) * 1000, 2),
+        )
+        return Accepted(inbox_uid, False, None, False, None, ctx.ignored_reason)
     if ctx.case is not None:
         await repo.attach_case(inbox_uid, ctx.case)
     scheduled_delivered = await repo.mark_scheduled_delivered(

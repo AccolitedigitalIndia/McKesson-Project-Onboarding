@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from types import TracebackType
+from types import SimpleNamespace, TracebackType
 from typing import Any
 
 import pytest
@@ -212,7 +212,12 @@ async def _bridge_passes(
         return 0, 0
 
     monkeypatch.setattr(bridge, "wake_due", _wake)
+
+    async def _orphans(sessions: Any, age: float) -> int:
+        return 0
+
     monkeypatch.setattr(bridge, "alert_overdue", _alert)
+    monkeypatch.setattr(bridge, "alert_orphan_cases", _orphans)
     monkeypatch.setattr(bridge, "release_cases_of_lost_owners", _release)
     stop = asyncio.Event()
     with structlog.testing.capture_logs() as logs:
@@ -220,7 +225,7 @@ async def _bridge_passes(
             bridge.run_bridge(
                 _Signal(stop, passes),  # type: ignore[arg-type]
                 None,  # type: ignore[arg-type]
-                None,  # type: ignore[arg-type]
+                SimpleNamespace(orphan_case_age_seconds=0.0),  # type: ignore[arg-type]
                 None,  # type: ignore[arg-type]
                 fallback_seconds=0.01,
                 stop=stop,

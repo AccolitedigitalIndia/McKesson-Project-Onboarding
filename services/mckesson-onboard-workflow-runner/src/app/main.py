@@ -37,6 +37,7 @@ from app.adapters.factory import AdapterFactory, default_adapters
 from app.adapters.live import LiveAdapters
 from app.adapters.npi.connector import build_npi_connector
 from app.carriers.servicebus import open_carrier
+from app.clients import ServiceClients
 from app.config import Settings, get_settings
 from app.config_client import ConfigCatalog, ConfiguratorServiceClient
 from app.config_client import use as use_catalog
@@ -92,6 +93,7 @@ def create_app(
     action_factory: ActionFactory | None = None,
     sender_factory: SenderFactory | None = None,
     adapter_factory: AdapterFactory | None = None,
+    service_clients: ServiceClients | None = None,
     identity: UserDirectory | None = None,
     catalog: ConfigCatalog | None = None,
 ) -> FastAPI:
@@ -109,6 +111,7 @@ def create_app(
     ``CONFIGURATOR_SERVICE_TOKEN``): the runner never reads or writes ``config.*``
     """
     resolved = settings or get_settings()
+    clients = service_clients or ServiceClients.from_settings(resolved)
     rules = default_rules(resolved.rules_mode)
     handler = handler or partial(evaluate_onboarding, rules=rules)
 
@@ -182,7 +185,13 @@ def create_app(
                 api_version=resolved.npi.api_version,
             )
         services = ExecutorServices(
-            adapters=adapter_factory or default_adapters(resolved.adapters_mode, live),
+            adapters=adapter_factory
+            or default_adapters(
+                resolved.adapters_mode,
+                clients,
+                live,
+                lookup_timeout_seconds=resolved.lookup_timeout_seconds,
+            ),
             event_actions=app.state.action_factory,
             timers=timers,
             invitations=invitations,
@@ -297,6 +306,7 @@ def create_app(
             if configurator is not None:
                 await configurator.aclose()
             await engine.dispose()
+            await clients.aclose()
             log.info("worker_stopped")
 
     # The built-in docs routes are open to anyone, so they are off unless asked for.
@@ -314,7 +324,10 @@ def create_app(
     app.state.console_api_enabled = resolved.console_api_enabled
     app.state.permission_loader = staff_permissions  # tests replace it
     app.state.max_payload_bytes = resolved.max_payload_bytes
-    app.state.action_factory = action_factory or default_factory()
+    app.state.intake_slots = asyncio.Semaphore(resolved.intake_slots)
+    app.state.intake_wait_seconds = resolved.intake_wait_seconds
+    app.state.action_factory = action_factory or default_factory(clients)
+    app.state.service_clients = clients
     app.state.rules = rules
     app.state.temporal_up = False  # whether the Temporal worker is connected and running
     app.state.temporal_client = None  # set once the Temporal worker has connected

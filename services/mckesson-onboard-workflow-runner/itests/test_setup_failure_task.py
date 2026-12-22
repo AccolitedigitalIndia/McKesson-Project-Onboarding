@@ -13,6 +13,7 @@ import pytest
 import structlog.testing
 
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
 from app.config_client import use as use_catalog
@@ -24,9 +25,10 @@ from app.identity import current as current_identity
 from app.identity import use as use_identity
 from app.repository.tasks import TaskRepository
 from itests.conftest import World
+from itests.helpers import live_clients
 from itests.test_executor import queue_row, row, scalar
 
-pytestmark = pytest.mark.usefixtures("clean")
+pytestmark = pytest.mark.usefixtures("clean", "services")
 
 
 class NobodyHere:
@@ -50,8 +52,10 @@ def _user_service(world: World) -> Iterator[None]:
     use_identity(inner)
 
 
-def services() -> ExecutorServices:
-    return ExecutorServices(adapters=default_adapters("off"))
+def services(live: bool = False) -> ExecutorServices:
+    """``live``: the operations call the real case-service and user-service (validation does)."""
+    clients = live_clients() if live else ServiceClients.unconnected()
+    return ExecutorServices(adapters=default_adapters("off", clients))
 
 
 async def failing_setup_row(
@@ -63,7 +67,9 @@ async def failing_setup_row(
     uid = await queue_row(
         world, case, action_type="call_adapter", payload={"operation": operation, "inputs": {}}
     )
-    await scan_outbox(world.sessions, default_factory(), services())
+    await scan_outbox(
+        world.sessions, default_factory(), services(live=operation.endswith("validate_records"))
+    )
     return case, uid
 
 
@@ -97,6 +103,20 @@ async def test_a_second_dead_letter_of_the_same_row_makes_no_second_task(world: 
     assert count == 1
 
 
+async def test_a_dead_lettered_email_check_makes_a_task_for_staff(world: World) -> None:
+    """The release is waiting on the check: if it can never answer, someone must know (MPL-1083)."""
+    case, uid = await failing_setup_row(world, "contact_email.check")  # no email input: permanent
+    assert (await row(world, uid))["status"] == "dead_letter"
+    task = await scalar(
+        world,
+        "SELECT t.for_role || '|' || t.title || '|' || t.status FROM runtime.task t "
+        f"WHERE t.onboarding_case_uid = '{case}' AND t.outbox_action_uid = '{uid}'",
+    )
+    assert (
+        task == "onboarding.specialist|The contact email could not be checked: release waits|open"
+    )
+
+
 async def test_a_dead_letter_of_an_outside_call_makes_no_staff_task(world: World) -> None:
     case = await world.case()
     await queue_row(
@@ -106,7 +126,9 @@ async def test_a_dead_letter_of_an_outside_call_makes_no_staff_task(world: World
         payload={"operation": "npi.lookup", "inputs": {}},  # inputs do not fit: a PermanentFailure
     )
     await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters("simulated"))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected())),
     )
     count = await scalar(
         world, f"SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = '{case}'"

@@ -35,7 +35,8 @@ def test_the_action_check_keeps_every_earlier_value_and_adds_complete_tasks() ->
 
     module = _load()
     new = {v.strip().strip("'") for v in module._NEW.split(",")}
-    assert new == {a.value for a in EventActionType}
+    # WFE_0011 (the start event's gate) comes after this revision and adds check_start_event
+    assert new == {a.value for a in EventActionType} - {"check_start_event"}
     assert set(module._OLD.split(", ")) < set(module._NEW.split(", "))
 
 

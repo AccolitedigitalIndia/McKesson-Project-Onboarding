@@ -17,12 +17,12 @@ scripts stay the **drafts**: build and test the next version here (the runner UI
 
 ```bash
 cd packages/python/mckesson-onboard-db
-poetry run python -m mckesson_db.workflow_release --workflow onboarding_v2 --version 2 --name onboarding_v2_2 \
+poetry run python -m mckesson_db.workflow_release --workflow onboarding_v2 --version 3 --name onboarding_v2_3 \
     [--replaces 1] --note "Sprint 14"
 ```
 
-`100_workflow_v2.sql` must already build the version you release (`version_no = 2`). The command writes a frozen folder
-(`migrations/releases/onboarding_v2_2/`) and the revision `WFR_000n` that loads it. Review both, run the db package tests, commit them
+`100_workflow_v2.sql` must already build the version you release (`version_no = 3`). The command writes a frozen folder
+(`migrations/releases/onboarding_v2_3/`) and the revision `WFR_000n` that loads it. Review both, run the db package tests, commit them
 together. A frozen folder and an applied revision are never edited.
 
 | Case | Flag | What the release does |
@@ -108,7 +108,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/mckesson-onboard-workflow-ru
 | `054_notifications.sql` | the **notification templates** and **audiences** |
 | `056_events.sql` | the **events** and their **prerequisite actions** (what the worker does before it passes an event on) |
 | `071_onboarding_entities.sql` | the `onboard` adapter (its operations), the `onboard.*` events and facts for creating the onboarding's records |
-| `v2/100_workflow_v2.sql` | the workflow `onboarding_v2`, its draft version 1, and its assignment to the five customer archetypes |
+| `v2/100_workflow_v2.sql` | the workflow `onboarding_v2`, its draft version 3, and its assignment to the five customer archetypes |
 | `v2/190_publish_v2.sql` | **not part of the normal run**: approve, build the snapshot, publish and make version 1 current |
 
 ## The workflow (`v2/`)
