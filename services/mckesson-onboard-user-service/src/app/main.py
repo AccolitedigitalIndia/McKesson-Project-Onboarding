@@ -4,6 +4,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from audit_core import assert_audited_routes_declared
 from authz_core import assert_routes_declared, public
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -87,4 +88,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Refuse to start with a route the interceptor cannot cover (undeclared, a mounted app...).
     assert_routes_declared(app, docs_ok=resolved.enable_docs)
+    assert_audited_routes_declared(app)
     return app

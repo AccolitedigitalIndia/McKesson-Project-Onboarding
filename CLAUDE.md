@@ -76,6 +76,7 @@ Production system (graduated from the original PoC build). Known gaps carried ov
 - Tests follow `docs/testing-standard.md` in every project, and `pnpm check:test-layout` checks it on every PR: unit tests in `<project>/tests/` (no database, no network, no running service), integration tests in `<project>/itests/`, shared helpers in an importable `<project>/testing/` package, fixtures in the project-root `conftest.py`, scripts `test` and `test:int`. No `unit`/`integration` subfolders of `tests/`, no `int-test(s)` folder, no `__tests__` folder. A test that opens a database goes in `itests/`; a new project gets this layout from the start
 - Python targets 3.11+, uses ruff for linting and formatting
 - API path constants defined in `@mckesson/api-types` `api.ts`
+- A new route that changes a value or a status carries `@audited(...)` (`audit_core`, ADR-0012): it records what changed, who changed it and when in the append-only `audit.audit_log`. Add it in the same change as the route (ADR-0012 section 4 lists the routes that have it; the others are not yet audited)
 
 ## Logging (ADR-0005) — apply to every new feature, route, service or integration
 
@@ -152,6 +153,7 @@ packages/
     mckesson-onboard-workflow-engine/ -- `workflow_engine`: the workflow controller as a pure library (no I/O): snapshot in, state in, Decision out (structure only so far)
     mckesson-onboard-session-login/ -- Database sign-in backend and cookie resolver shared by both BFFs (ADR-0007)
     mckesson-onboard-authz-core/ -- The shared authorization interceptor: route declarations, start-up audit, DB permission source (ADR-0007)
+    mckesson-onboard-audit-core/ -- The audit store: the `@audited` route decorator and the append-only `audit.audit_log` writer (ADR-0012, MPL-1184)
     mckesson-onboard-3party-integration-core/ -- `integration_core`: calls to third-party systems from workflow steps: errors, retry, rate limit, HTTP transport, exchange record (ADR-0011; archived by `packages/python/blob-storage/mckesson-onboard-3party-integration-storage` to Azure Blob when `INTEGRATION_AUDIT_ENABLED` is true, best-effort, bodies only for an adapter that sets `store_bodies`)
 infra/
   docker/         -- Web Dockerfile + nginx SPA config (BFF/service Dockerfiles sit beside each app)
@@ -201,8 +203,8 @@ pnpm verify       # The full gate: lint, typecheck, tests, migration tests, JS +
 pnpm format       # Format with prettier
 pnpm winit        # Full workspace init (install + validate + build + python + migrations when DATABASE_URL is set)
 pnpm db:migrate   # Apply the database migrations (needs DATABASE_URL, env or apps/mckesson-onboard-bff-customer/.env)
-pnpm typecheck:authz / typecheck:login   # mypy for authz-core / session-login
-pnpm test:authz / test:login             # pytest for authz-core / session-login
+pnpm typecheck:authz / typecheck:login / typecheck:audit   # mypy for authz-core / session-login / audit-core
+pnpm test:authz / test:login / test:audit             # pytest for authz-core / session-login / audit-core
 pnpm db:test      # Model + migration tests (integration ones need TEST_DATABASE_URL, a throwaway database)
 pnpm build:python # Check poetry locks and build the Python packages
 ```

@@ -28,6 +28,11 @@ WORKDIR /srv/packages/python/mckesson-onboard-authz-core
 COPY packages/python/mckesson-onboard-authz-core/pyproject.toml packages/python/mckesson-onboard-authz-core/README.md ./
 COPY packages/python/mckesson-onboard-authz-core/src ./src
 
+# audit-core (the @audited decorator, MPL-1184) is a path dependency too.
+WORKDIR /srv/packages/python/mckesson-onboard-audit-core
+COPY packages/python/mckesson-onboard-audit-core/pyproject.toml packages/python/mckesson-onboard-audit-core/README.md ./
+COPY packages/python/mckesson-onboard-audit-core/src ./src
+
 # session-core (who is calling) is a path dependency too and itself depends on db.
 WORKDIR /srv/packages/python/mckesson-onboard-session-core
 COPY packages/python/mckesson-onboard-session-core/pyproject.toml packages/python/mckesson-onboard-session-core/README.md ./
@@ -39,7 +44,7 @@ RUN poetry install --only main --no-root --no-ansi
 # authz_core imports mckesson_logging, which is put on the path (not installed): the check needs it.
 COPY packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 # Fail the build, not the container start, if the editable install of mckesson_db drifts.
-RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, session_core, authz_core"
+RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, session_core, authz_core, audit_core"
 
 
 FROM python:3.11-slim AS runtime
@@ -59,6 +64,7 @@ COPY --from=builder --chown=onboard:onboard /srv/services/mckesson-onboard-user-
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-db/src /srv/packages/python/mckesson-onboard-db/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-session-core/src /srv/packages/python/mckesson-onboard-session-core/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-authz-core/src /srv/packages/python/mckesson-onboard-authz-core/src
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-audit-core/src /srv/packages/python/mckesson-onboard-audit-core/src
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 COPY --chown=onboard:onboard services/mckesson-onboard-user-service/src ./src
 
