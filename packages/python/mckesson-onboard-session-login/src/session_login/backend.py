@@ -178,6 +178,10 @@ class SessionCoreBackend:
         # Raised only now: the transaction above has committed whatever the refusal recorded
         # (for example the sessions a user with no role loses).
         if issued_secret is None:
+            # A refused sign-in: the line carries the caller's address (`client_ip`) from the
+            # request context. Which database row, if any, the attempt matched stays in the
+            # audit record; the log names no person.
+            # TODO(CM): also send this refusal to CM once that process is defined; the log stays.
             log.warning("login_refused", reason=refusal)
             raise LoginRefused(refusal or "unknown")
         return issued_secret

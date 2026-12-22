@@ -14,7 +14,7 @@ import { API_PATHS, PasswordStatusResponseSchema, supportReferenceOf } from "@mc
 
 export type PasswordLoginResult =
   | { ok: true }
-  | { ok: false; status: number; reference?: string; rolePending: boolean };
+  | { ok: false; status: number; reference?: string };
 
 export type PasswordStatus = { exists: boolean; passwordSet: boolean; questions: [string, string] };
 
@@ -39,7 +39,7 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-// `detail` of a refusal (`role_pending`, `password_rules`): only ever compared, never shown.
+// `detail` of a refusal (`password_rules`): only ever compared, never shown.
 function detailOf(body: unknown): unknown {
   return (body as { detail?: unknown } | null)?.detail;
 }
@@ -51,12 +51,7 @@ export async function postPasswordLogin(
   const response = await post(API_PATHS.authPasswordLogin, { email, password });
   if (response.ok) return { ok: true };
   const body = await readJson(response);
-  return {
-    ok: false,
-    status: response.status,
-    reference: supportReferenceOf(body),
-    rolePending: response.status === 403 && detailOf(body) === "role_pending",
-  };
+  return { ok: false, status: response.status, reference: supportReferenceOf(body) };
 }
 
 /**

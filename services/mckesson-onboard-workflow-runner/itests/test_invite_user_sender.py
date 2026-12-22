@@ -61,9 +61,15 @@ async def contact(world: World, request: pytest.FixtureRequest) -> AsyncIterator
         await conn.exec_driver_sql(f"DELETE FROM onboard.\"user\" WHERE uid = '{user}'")
 
 
-def services_for(handler: Callable[[httpx.Request], httpx.Response]) -> ExecutorServices:
+def services_for(
+    handler: Callable[[httpx.Request], httpx.Response],
+    *,
+    mode: str = "off",
+    auto_approve: bool = False,
+) -> ExecutorServices:
     return ExecutorServices(
-        adapters=default_adapters("off"),
+        adapters=default_adapters(mode),
+        auto_approve_invitation=auto_approve,
         invitations=InvitationClient(
             "http://invitations.test",
             "secret-key-0123456789",
@@ -415,3 +421,67 @@ async def test_a_retry_of_a_resend_is_still_a_resend(world: World, contact: str)
 
     assert paths == ["/invitationService/resend"]
     assert (await row(world, uid))["status"] == "done"
+
+
+# ------------------------------------------------ manual adapters and INVITATION_AUTO_APPROVE
+async def invitation_tasks(world: World, case: uuid.UUID) -> list[str]:
+    async with world.engine.connect() as conn:
+        rows = await conn.exec_driver_sql(
+            f"SELECT title FROM runtime.task WHERE onboarding_case_uid = '{case}' "
+            "AND title LIKE 'Invitation:%'"
+        )
+        return [str(r[0]) for r in rows]
+
+
+async def test_manual_adapters_raise_a_task_and_send_nothing(world: World, contact: str) -> None:
+    case = await world.case()
+    await invite_row(world, case)
+    called: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called.append(request)
+        return accepted()(request)
+
+    await run(world, services_for(handler, mode="manual"))
+    assert called == [], "a person sends it"
+    assert len(await invitation_tasks(world, case)) == 1
+    assert [e for e in await events(world, case) if e[0] == SENT] == []
+
+
+async def test_auto_approve_sends_the_real_invitation_without_a_task(
+    world: World, contact: str
+) -> None:
+    case = await world.case()
+    uid = await invite_row(world, case)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return accepted()(request)
+
+    await run(world, services_for(handler, mode="manual", auto_approve=True))
+    assert (await row(world, uid))["status"] == "done"
+    assert len(seen) == 1 and json.loads(seen[0].content)["email"] == contact
+    assert await invitation_tasks(world, case) == []
+    assert [e for e in await events(world, case) if e[0] == SENT] == [(SENT, None)]
+
+
+async def test_auto_approve_with_no_service_uses_the_mock(world: World, contact: str) -> None:
+    case = await world.case()
+    uid = await invite_row(world, case)
+    services = ExecutorServices(adapters=default_adapters("manual"), auto_approve_invitation=True)
+    await run(world, services)
+    assert (await row(world, uid))["status"] == "done"
+    assert await invitation_tasks(world, case) == []
+    assert [e for e in await events(world, case) if e[0] == SENT] == [(SENT, None)]
+
+
+async def test_auto_approve_does_nothing_unless_the_adapters_are_manual(
+    world: World, contact: str
+) -> None:
+    """The flag only skips the human task; simulated adapters never made one."""
+    case = await world.case()
+    uid = await invite_row(world, case)
+    await run(world, services_for(accepted(), mode="simulated", auto_approve=True))
+    assert (await row(world, uid))["status"] == "done"
+    assert await invitation_tasks(world, case) == []

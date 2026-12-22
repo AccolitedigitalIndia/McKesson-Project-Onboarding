@@ -2,9 +2,9 @@
 
 With SIGNIN_GATEWAY=mock, GET /auth/login?login_hint=<email> signs in a mock staff member from
 `app.mock.users` as if McKesson's identity provider had authenticated them, then lands on the staff
-app. It mirrors the real staff sign-in: staff with no role get no session and go to the "role being
-set up" page, and an unknown email gets the sign-in failure screen with a support reference. No
-Okta or identity-provider call is made. Registered before auth-core's /auth/login, so it wins.
+app. It mirrors the real staff sign-in: staff with no role, and an unknown email, get no session
+and the sign-in failure screen with a support reference. No Okta or identity-provider call is
+made. Registered before auth-core's /auth/login, so it wins.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import secrets
 from app.mock import users as mock_staff
 from auth_core.oidc import is_development_env
 from auth_core.session_login import (
+    NO_ROLE_TAG,
     LoginRefused,
     TokenSet,
     new_reference,
@@ -55,9 +56,17 @@ def build_mock_federation_router() -> APIRouter:
             log.warning("login_failed", reason="unknown_mock_staff", reference=reference)
             return RedirectResponse(_with_ref(settings.failure_url, reference), status_code=302)
         if person.is_staff and not person.roles:
-            # As the real staff sign-in: no role, no session (STAFF_PENDING_URL).
-            log.info("login_refused", reason="no_role", idp_user_id=person.sub, gateway="mock")
-            return RedirectResponse(settings.pending_url, status_code=302)
+            # As the real staff sign-in: no role, no session, the failure screen with a reference
+            # that carries the same opaque reason code.
+            reference = new_reference(NO_ROLE_TAG)
+            log.warning(
+                "login_failed",
+                reason="no_role",
+                reference=reference,
+                idp_user_id=person.sub,
+                gateway="mock",
+            )
+            return RedirectResponse(_with_ref(settings.failure_url, reference), status_code=302)
 
         backend = request.app.state.session_login.backend
         claims: dict[str, object] = {

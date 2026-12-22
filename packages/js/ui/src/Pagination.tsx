@@ -26,7 +26,7 @@ export interface PaginationProps {
 }
 
 const NAV =
-  "border-(--pagination-border) text-(--pagination-accent) flex h-full cursor-pointer items-center border-l-[0.5px] px-4 sm:px-9 disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-(--link-focus-ring) sm:last:rounded-r-full";
+  "border-(--pagination-border) text-(--pagination-accent) flex h-full cursor-pointer items-center border-l-[0.5px] px-4 sm:px-9 disabled:cursor-not-allowed disabled:opacity-35 not-disabled:hover:bg-(--control-hover-bg) focus-visible:outline-1 focus-visible:-outline-offset-4 focus-visible:outline-(--control-focus-ring) sm:last:rounded-r-full";
 
 export function Pagination({
   page,
@@ -78,7 +78,7 @@ export function Pagination({
             onKeyDown={(e) => {
               if (e.key === "Enter" && draft) submit();
             }}
-            className="border-(--pagination-accent) text-(--pagination-accent) focus-visible:outline-(--link-focus-ring) size-[30px] rounded-md border text-center text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="border-(--pagination-accent) text-(--pagination-accent) focus-visible:outline-(--control-focus-ring) size-[30px] rounded-md border text-center text-xs outline-none focus-visible:outline-1 focus-visible:outline-offset-2"
           />
           <span>{ofPages(pageCount)}</span>
         </div>
@@ -89,7 +89,7 @@ export function Pagination({
           onClick={() => go(page - 1)}
           className={NAV}
         >
-          <Chevron direction="left" className="size-4" />
+          <Chevron direction="left" className="size-5" />
         </button>
         <button
           type="button"
@@ -98,7 +98,7 @@ export function Pagination({
           onClick={() => go(page + 1)}
           className={NAV}
         >
-          <Chevron direction="right" className="size-4" />
+          <Chevron direction="right" className="size-5" />
         </button>
       </div>
     </nav>

@@ -2,7 +2,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.errors import ApiError, map_integrity_error, register_error_handlers
 
@@ -97,3 +97,30 @@ def test_an_unhandled_error_keeps_the_services_500_body_and_carries_a_request_id
         "message": "The request could not be completed",
     }
     assert response.headers["x-request-id"]
+
+
+class _Aborted(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__("the driver's own text, which can hold data")
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "status", "body_code"),
+    [("40P01", 409, "retry"), ("40001", 409, "retry"), ("23505", 500, "internal_error")],
+)
+def test_a_collision_the_database_aborted_is_a_409_retry_and_any_other_database_error_a_500(
+    sqlstate: str, status: int, body_code: str
+) -> None:
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise DBAPIError("UPDATE ...", {"email": "p@x.com"}, _Aborted(sqlstate))
+
+    response = TestClient(app, raise_server_exceptions=False).get("/boom")
+
+    assert response.status_code == status
+    assert response.json()["code"] == body_code
+    assert "p@x.com" not in response.text and "UPDATE" not in response.text

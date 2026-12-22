@@ -66,6 +66,9 @@ def _deny(reason: str, path: str, method: str, status: int = 403) -> None:
     caller: it is logged at error with outcome failure. Ids only: never the cookie, a token or an
     email."""
     event = "access_denied" if status == 403 else "auth_refused"
+    # The caller's address is on this line through the request context (`client_ip`). A 401 has no
+    # user to link it to; a 403 is a signed-in user, whose id the context adds once resolved.
+    # TODO(CM): also send this refusal to CM once that process is defined; the log line stays.
     # A 5xx means the store or the bearer check failed: processing cannot go on, so it is an
     # error, not a denial.
     if status >= 500:

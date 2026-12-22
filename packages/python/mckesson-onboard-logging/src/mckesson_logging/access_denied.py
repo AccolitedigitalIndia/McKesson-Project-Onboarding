@@ -68,6 +68,7 @@ async def _handle(request: Request, exc: Exception) -> Response:
     state: dict[str, Any] = request.scope.get("state") or {}
     if not getattr(exc, "logged", False):
         route = request.scope.get("route")
+        # TODO(CM): also send this refusal to CM once that process is defined; the log stays.
         # INFO, not WARNING: a refused request is the system working as designed (MPL-1183).
         get_logger(__name__).bind(**state.get(LOG_CONTEXT_KEY, {})).info(
             "access_denied",

@@ -50,10 +50,6 @@ class Settings:
     # Where a failed login lands (the sign-in failure screen), absolute URL.
     # Empty means <web_origin>/login/error. A `ref` support reference is added.
     login_failure_url: str = ""
-    # Where a sign-in the portal refuses for want of a role lands (the staff app's "your role is
-    # being set up" page), absolute URL. Empty means <web_origin>/role-pending. Used by the staff
-    # BFF only (build_auth_router(role_pending_redirect=True)).
-    staff_pending_url: str = ""
     # How long before an idle timeout the web app warns the user (1.9a).
     session_warning_seconds: int = 300
     # True (default): the session cookie lives as long as the session. False: a browser-session
@@ -69,10 +65,6 @@ class Settings:
     @property
     def failure_url(self) -> str:
         return self.login_failure_url or f"{self.web_origin}/login/error"
-
-    @property
-    def pending_url(self) -> str:
-        return self.staff_pending_url or f"{self.web_origin}/role-pending"
 
 
 _REQUIRED = ("OKTA_ISSUER", "OKTA_CLIENT_ID", "OKTA_CLIENT_SECRET", "OKTA_REDIRECT_URI")
@@ -154,7 +146,6 @@ def load_settings(default_cookie_name: str = "session") -> Settings:
         refresh_skew_seconds=int(os.getenv("SESSION_REFRESH_SKEW_SECONDS", "60")),
         dpop_enabled=os.getenv("OKTA_DPOP_ENABLED", "false").lower() == "true",
         login_failure_url=_optional_url("LOGIN_FAILURE_URL"),
-        staff_pending_url=_optional_url("STAFF_PENDING_URL"),
         session_warning_seconds=int(os.getenv("SESSION_WARNING_SECONDS", "300")),
         session_cookie_persistent=_persistent_cookie(),
     )

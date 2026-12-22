@@ -44,8 +44,15 @@ export const API_PATHS = {
   // Command Center: the caller's work queue for one of their roles, the dashboard actions,
   // and notifications.
   staffQueue: "/api/queue",
+  // Case Details: one case, for the role it is opened in.
+  staffCase: "/api/cases/:caseId",
   staffCaseAssign: "/api/cases/:caseId/assign",
   staffCaseRelease: "/api/cases/:caseId/release",
+  staffCaseTasks: "/api/cases/:caseId/tasks",
+  staffCaseTaskAnswer: "/api/cases/:caseId/tasks/:taskId/answer",
+  // Sales' review before the release: settle a difference, change a preset setting.
+  staffCaseReleaseIssue: "/api/cases/:caseId/release-review/issues/:issueId",
+  staffCaseReleaseConfig: "/api/cases/:caseId/release-review/config/:key",
   staffNotifications: "/api/notifications",
   staffNotificationsRead: "/api/notifications/read",
   // Handoff readiness of an onboarding (the milestones each function needs).
