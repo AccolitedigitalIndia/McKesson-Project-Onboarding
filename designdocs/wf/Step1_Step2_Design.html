@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Onboarding workflow: Step 1 and Step 2 design</title>
+<style>
+  :root {
+    --navy: #1E3A8A; --blue: #1D4ED8; --teal: #0F766E; --purple: #6D28D9;
+    --amber: #B45309; --red: #B91C1C; --green: #047857;
+    --bg: #F3F4F6; --card: #FFFFFF; --ink: #111827; --muted: #4B5563; --line: #D1D5DB;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Segoe UI", Arial, sans-serif; line-height: 1.5; }
+  header { background: var(--navy); color: #fff; padding: 20px 32px; }
+  header h1 { margin: 0 0 4px; font-size: 24px; }
+  header p { margin: 0; font-size: 14px; opacity: .85; }
+  nav { position: sticky; top: 0; z-index: 5; background: #fff; border-bottom: 1px solid var(--line); padding: 0 24px; display: flex; gap: 2px; flex-wrap: wrap; }
+  nav a { padding: 12px 11px; font-size: 13.5px; font-weight: 600; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; }
+  nav a:hover { color: var(--navy); border-bottom-color: var(--navy); }
+  nav .sep { align-self: center; color: var(--line); padding: 0 4px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px 24px 64px; }
+  section { margin-bottom: 44px; scroll-margin-top: 56px; }
+  h2 { font-size: 22px; color: var(--navy); margin: 0 0 4px; }
+  h3 { font-size: 16px; color: var(--navy); margin: 18px 0 4px; }
+  p { margin: 6px 0; }
+  .part { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--purple); margin: 0 0 2px; }
+  .lede { color: var(--muted); margin: 0 0 16px; max-width: 880px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .grid { display: grid; gap: 14px; }
+  .g4 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px; border-radius: 99px; color: #fff; vertical-align: middle; white-space: nowrap; }
+  .t-live { background: var(--green); } .t-gap { background: var(--red); } .t-note { background: var(--amber); } .t-info { background: var(--blue); }
+  .big { font-size: 15px; font-weight: 700; margin: 6px 0 4px; }
+  .small { font-size: 13px; color: var(--muted); }
+  code { font-family: Consolas, monospace; font-size: 12.5px; background: #EEF2F7; padding: 1px 5px; border-radius: 4px; }
+  ul.tight { margin: 6px 0 0 18px; padding: 0; }
+  ul.tight li { margin: 3px 0; }
+  .callout { border-left: 5px solid var(--amber); background: #FFFBEB; padding: 10px 14px; border-radius: 6px; margin: 12px 0; font-size: 14px; }
+  .callout.decide { border-left-color: var(--purple); background: #F5F3FF; }
+  .journey { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding: 4px 0 8px; }
+  .step { flex: 1 0 150px; background: #fff; border: 1px solid var(--line); border-top: 5px solid var(--blue); border-radius: 8px; padding: 10px 12px; position: relative; margin-right: 22px; }
+  .step:last-child { margin-right: 0; }
+  .step:not(:last-child)::after { content: "\2192"; position: absolute; right: -19px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 18px; }
+  .step .n { font-size: 11px; font-weight: 700; color: var(--muted); }
+  .step .t { font-weight: 700; font-size: 14px; margin: 2px 0; }
+  .step .d { font-size: 12.5px; color: var(--muted); }
+  .step.ok { border-top-color: var(--green); }
+  .step.mock { border-top-color: var(--amber); }
+  .step.end { border-top-color: var(--navy); }
+  .step.s2 { border-top-color: var(--purple); }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; background: #fff; margin: 6px 0; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #EEF2F7; }
+  .diagram { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-x: auto; margin: 8px 0; }
+  pre.mermaid { margin: 0; text-align: center; font-family: Consolas, monospace; font-size: 12px; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+  footer { text-align: center; font-size: 12.5px; color: var(--muted); padding: 16px; }
+  @media print { nav { display: none; } header { padding: 12px 20px; } section { page-break-inside: avoid; } body { background: #fff; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Onboarding workflow: Step 1 and Step 2 design</h1>
+  <p>From the Secure VOC event to the customer's first sign-in &middot; runner, user, case, invitation and configurator services &middot; 2026-12-22 &middot; Draft for review</p>
+</header>
+
+<nav>
+  <a href="#overview">Overview</a>
+  <a href="#landscape">1. Services</a>
+  <a href="#engine">2. Event loop</a>
+  <span class="sep">|</span>
+  <a href="#step1">3. Step 1 flow</a>
+  <a href="#create">4. Create case</a>
+  <a href="#s1tasks">5. Step 1 tasks</a>
+  <a href="#release">6. Release</a>
+  <span class="sep">|</span>
+  <a href="#step2">7. Step 2 flow</a>
+  <a href="#invite">8. Invitation call</a>
+  <a href="#timers">9. Timers and tasks</a>
+  <a href="#bounce">10. Bounce</a>
+  <span class="sep">|</span>
+  <a href="#actions">11. Case actions</a>
+  <a href="#detail">12. Case detail</a>
+  <a href="#assign">13. Owner</a>
+  <a href="#answer">14. Answering</a>
+  <span class="sep">|</span>
+  <a href="#mocks">15. Real vs mocked</a>
+  <a href="#data">16. Data</a>
+  <a href="#status">17. Statuses</a>
+</nav>
+
+<main>
+
+<section id="overview">
+  <h2>The big picture</h2>
+  <p class="lede">A customer onboarding is a case that moves through steps. Every change is an event. The workflow runner reads each event, decides what comes next from the published workflow, and carries out the resulting actions: create a task, call a lookup, set a timer, invite the customer. People answer tasks in the console, and the answer is another event. This document covers the first two steps: <b>Step 1</b> (from the Secure VOC event to Sales releasing the case) and <b>Step 2</b> (the invitation, until the customer first signs in).</p>
+
+  <div class="journey">
+    <div class="step"><div class="n">STEP 1</div><div class="t">Start event</div><div class="d">Secure VOC arrives (E01) with the customer, contact, NPI and values.</div></div>
+    <div class="step"><div class="n">STEP 1</div><div class="t">Case created</div><div class="d">Tenant and primary contact in user-service, the case in case-service.</div></div>
+    <div class="step ok"><div class="n">STEP 1</div><div class="t">Checks and lookups</div><div class="d">Five mandatory fields, then NPI, HIBCC and LexisNexis at the same time.</div></div>
+    <div class="step"><div class="n">STEP 1</div><div class="t">Sales review</div><div class="d">Release, run the lookups again, or cancel. The contact email is checked before release.</div></div>
+    <div class="step s2"><div class="n">STEP 2</div><div class="t">Invitation</div><div class="d">The invitation service invites the primary contact. 48 h and 72 h timers start.</div></div>
+    <div class="step s2"><div class="n">STEP 2</div><div class="t">Follow-up tasks</div><div class="d">No sign-in, a bounce or a failed call give the Team Lead side a task.</div></div>
+    <div class="step end"><div class="n">DONE</div><div class="t">Customer signs in</div><div class="d">E05 completes Step 2 and Step 3 starts.</div></div>
+  </div>
+
+  <div class="grid g4" style="margin-top:14px">
+    <div class="card"><span class="tag t-live">Built</span><div class="big">Event driven</div><div class="small">Every step is the result of an event. Nothing calls the next step directly, so any step can be replayed or inspected from the event log.</div></div>
+    <div class="card"><span class="tag t-live">Built</span><div class="big">Workflow as data</div><div class="small">Steps, rules, tasks and timers come from a published workflow version (<code>onboarding_v2</code>, version 5) in the configurator service, not from code.</div></div>
+    <div class="card"><span class="tag t-live">Built</span><div class="big">Services own their data</div><div class="small">People and roles live in user-service, the case in case-service, the workflow in the configurator. The runner holds the case's run state.</div></div>
+    <div class="card"><span class="tag t-note">Partly mocked</span><div class="big">Outside systems</div><div class="small">NPI can be live. LexisNexis, HIBCC, the SAP shell account and Salesforce are simulated or stubbed. The invitation is a real service call (section 15).</div></div>
+  </div>
+
+</section>
+
+<section id="landscape">
+  <h2>1. Who talks to whom</h2>
+  <p class="lede">The browser never calls the runner directly. The staff API checks the person first, then calls the runner with its own service key. The runner is the only service that drives the workflow. The customer API receives the Okta bounce hook and passes it on.</p>
+  <div class="two">
+    <div class="card">
+      <ul class="tight small">
+        <li>The console calls <b>bff-internal</b> with a session cookie.</li>
+        <li><b>bff-internal</b> calls the runner with a service key and the actor's id.</li>
+        <li>The runner calls <b>user-service</b> (tenants, roles), <b>case-service</b> (cases, owners), the <b>configurator</b> (workflow, rules) and the <b>invitation service</b>.</li>
+        <li>The <b>invitation service</b> has no database. It calls user-service and Okta.</li>
+        <li><b>bff-customer</b> receives Okta's bounce hook and the customer's sign-in, and calls user-service and the runner.</li>
+        <li><b>Temporal</b> wakes each case so the runner evaluates, sends and fires timers.</li>
+        <li>All services share one PostgreSQL database in separate schemas.</li>
+      </ul>
+    </div>
+    <div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph Clients
+    WI["web-internal<br/>console"]
+    MK["MuleSoft + Kafka<br/>start events"]
+    CU["Customer<br/>email, Okta sign-in"]
+  end
+  BI["bff-internal<br/>staff API"]
+  BC["bff-customer<br/>customer API"]
+  RUN["workflow-runner<br/>events, rules, tasks, executor"]
+  TMP["Temporal<br/>wake-ups and timers"]
+  subgraph Services
+    US["user-service<br/>tenants, roles"]
+    CS["case-service<br/>cases, owners"]
+    CF["configurator<br/>workflow, rules"]
+    IV["invitation-service<br/>invite, resend"]
+  end
+  OK["Okta"]
+  DB[("PostgreSQL")]
+  WI -- cookie --> BI
+  BI -- "service key" --> RUN
+  MK -- "start event" --> RUN
+  CU --> BC
+  BC -- "bounce" --> RUN
+  BC --> US
+  RUN --> US
+  RUN --> CS
+  RUN --> CF
+  RUN --> IV
+  IV --> US
+  IV --> OK
+  RUN <--> TMP
+  US --> DB
+  CS --> DB
+  CF --> DB
+  RUN --> DB
+    </pre></div>
+  </div>
+</section>
+
+<section id="engine">
+  <h2>2. The event loop</h2>
+  <p class="lede">The same loop drives every step. An event is recorded, evaluated against the workflow, turned into actions, and each action's result comes back as a new event. A step is a set of <b>facts</b> (for example <i>invitation_sent</i> means "the event okta.invitation.sent was seen") and <b>actions</b> that fire once their condition on those facts is true.</p>
+  <div class="two">
+    <div class="card">
+      <ul class="tight small">
+        <li>The <b>inbox</b> records each event once (deduplicated by key).</li>
+        <li>An event type can carry <b>prerequisite actions</b> (rows of <code>config.event_prerequisite_action</code>) that run first, in order: create the tenant, record a decision, restart a step.</li>
+        <li><b>Evaluate</b> reads the workflow version from the configurator, works out the facts, and decides which steps change and which actions to queue.</li>
+        <li>The <b>outbox</b> holds the actions. The <b>executor</b> sends them: create a task, call a lookup, schedule a timer, invite a user, set an owner.</li>
+        <li>Results are events, so the loop continues until nothing is left to do.</li>
+        <li>A failed action is retried with backoff (30 s, doubling to one hour, five tries). After that it is a dead letter and the event <code>executor.call.failed</code> goes back into the inbox.</li>
+        <li>Temporal wakes each case so it is evaluated promptly, and holds one durable timer per scheduled event.</li>
+      </ul>
+    </div>
+    <div class="diagram"><pre class="mermaid">
+flowchart LR
+  EV["Event in<br/>console, MuleSoft, task answer,<br/>Okta bounce, timer"] --> IN["Inbox<br/>dedupe and record"]
+  IN --> PRE["Prerequisite actions<br/>of the event type"]
+  PRE --> EVAL["Evaluate<br/>facts + step actions"]
+  EVAL --> OUT["Outbox<br/>actions to run"]
+  OUT --> EX["Executor<br/>create_task, call_adapter,<br/>schedule_event, invite_user"]
+  EX --> RES["Result events"]
+  RES --> IN
+  TMP["Temporal"] -. "wakes the case, fires timers" .-> EX
+    </pre></div>
+  </div>
+</section>
+
+<section id="step1">
+  <p class="part">Part A &middot; Step 1</p>
+  <h2>3. Step 1, start to finish</h2>
+  <p class="lede">Step 1 (<code>S01</code>, "ON SVOC") starts when the onboarding exists, because Sales moved the opportunity to Secure VOC. It is done when Sales releases the case. Nothing before the start event happens; after it, the step creates the entities, checks the data, enriches it, and hands it to Sales. Amber steps are simulated or stubbed.</p>
+  <div class="two">
+    <div class="card">
+      <ul class="tight small">
+        <li><b>Mandatory fields.</b> Five: legal name, address, contact email, specialty, location count. The list is configuration. A missing field gives Sales a task: correct it, or override with a reason. The lookups wait for it.</li>
+        <li><b>Lookups.</b> NPI, HIBCC and LexisNexis run at the same time (D&amp;B is out of scope, its adapter is off). A HIN that HIBCC does not have is requested by the system itself, with no task.</li>
+        <li><b>A source that does not answer</b> does not stop the case: the review is marked <b>not enriched</b> and goes on. An unexpected error from a lookup gives the Team Lead a task: retry, or ignore and continue.</li>
+        <li><b>Sales review.</b> Always raised when the lookups are done, whatever they returned: release, run the lookups again (after correcting data), or cancel (a note is required).</li>
+        <li><b>Email check.</b> Before a release counts, the contact email must be a well-formed business address, not a free provider. If not, release is stopped, Sales sees the reason, and corrects the address or cancels.</li>
+        <li><b>Release</b> is the event <code>command_center.case.released</code>. It ends Step 1 and starts Step 2 (section 6).</li>
+      </ul>
+    </div>
+    <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A["E01 Secure VOC event"] --> B["Create tenant, case and primary contact<br/>user-service + case-service"]
+  B --> C{"5 mandatory<br/>fields present?"}
+  C -- no --> D["Sales task:<br/>correct, or override with a reason"]
+  D --> E
+  C -- yes --> E["Lookups at the same time<br/>NPI, HIBCC, LexisNexis"]
+  E --> N{"Did every<br/>source answer?"}
+  N -- no --> M["Marked not enriched,<br/>the case goes on"]
+  N -- yes --> F
+  M --> F["Sales review task"]
+  F -- "run again after a correction" --> E
+  F -- cancel --> X["Case cancelled"]
+  F -- release --> G{"Contact email valid,<br/>business address?"}
+  G -- no --> F2["Release stopped,<br/>Sales corrects or cancels"]
+  F2 --> F
+  G -- yes --> R["Event case.released<br/>Step 1 done, Step 2 starts"]
+  style E fill:#FEF3C7,stroke:#B45309
+    </pre></div>
+  </div>
+  <div class="callout"><b>Same flow as the design.</b> This matches the Step 1 box of the walkthrough, with two differences: the design has Salesforce create a Project and one Onboarding Account per site at release (no Salesforce client exists), and puts "assign the owner" and "shell account" in the release fork (in code they are tasks of Step 2, section 6).</div>
+</section>
+
+<section id="create">
+  <h2>4. Create tenant and case</h2>
+  <p class="lede">What happens inside the runner when the start event arrives, before any workflow step runs. The runner saves the event first. It then runs the prerequisite actions of that event type, in order. The order is configuration, not code. The runner never writes the tenant, user or case tables: it calls user-service and case-service.</p>
+  <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant C as Console or ingest
+  participant R as Runner
+  participant U as user-service
+  participant K as case-service
+  participant D as PostgreSQL
+  C->>R: start event (opportunity, tenant, contact, customer type)
+  R->>D: save in event_inbox (dedupe key)
+  Note over R: prerequisite actions, in order
+  R->>R: check_start_event (first start event of this opportunity?)
+  R->>U: create_tenant: POST /tenants
+  U-->>R: tenant_uid (a repeat finds the same tenant)
+  R->>K: create_onboarding: POST /cases
+  K-->>R: case_uid, pinned to the published workflow of the customer type
+  R->>K: record_values: PUT /cases/{id}/start-values
+  R->>K: add_external_ref: PUT /cases/{id}/external-refs
+  R->>U: create_user: PUT /tenants/{t}/primary-contact
+  U-->>R: contact user_uid (status pending_approval)
+  R->>K: PUT /cases/{id}/primary-user
+  R->>K: record_identifier: PUT /cases/{id}/identifiers
+  R->>K: create_account: PUT /cases/{id}/accounts
+  R->>D: wake the case (Temporal), the controller starts S01
+  </pre></div>
+  <div class="grid g4" style="margin-top:14px">
+    <div class="card"><div class="big">user-service owns</div><div class="small">The customer tenant and its primary contact (a user in that tenant). The same Salesforce account id always gives the same tenant.</div></div>
+    <div class="card"><div class="big">case-service owns</div><div class="small">The case, its accounts, start values, identifiers (NPI) and external references. It pins the workflow version when it creates the case.</div></div>
+    <div class="card"><div class="big">Safe to repeat</div><div class="small">The calls are not in the runner's transaction. If one fails, the event is retried and each call finds what the earlier try made. A refusal (for example a tenant code that is taken) is a 4xx and nothing further runs.</div></div>
+  </div>
+  <div class="callout"><b>Source.</b> Order read from <code>config.event_prerequisite_action</code> for <code>salesforce.opportunity.secure_voc</code> and the runner's <code>identity.py</code> and <code>clients/</code>. S01 then also runs the same operations as workflow actions (<code>onboard.create_user</code>, <code>create_account</code>, <code>record_start_values</code>, <code>record_start_identifiers</code>, <code>add_external_ref</code>, then <code>init_wf</code> and <code>start_wf</code> in case-service), each guarded by a fact so it runs once.</div>
+</section>
+
+<section id="s1tasks">
+  <h2>5. Step 1: tasks, roles and events</h2>
+  <p class="lede">Everything Step 1 asks a person to do, from the published release v2_5. Tasks are rows of <code>config.workflow_step_action</code>; the answer buttons of a task are the events they raise.</p>
+  <table>
+    <tr><th>Task or action</th><th>When it fires</th><th>Role</th><th>Answers and the event each raises</th></tr>
+    <tr><td>Mandatory fields are missing</td><td>A mandatory field has no value</td><td>Sales (<code>bd.sales_ae</code>)</td><td><i>Fields corrected</i> &rarr; <code>customer_data.corrected</code> (asks for the five values). <i>Override with a reason</i> &rarr; <code>mandatory_fields.overridden</code> (note required).</td></tr>
+    <tr><td>NPI, HIBCC, LexisNexis lookups</td><td>Fields settled and the workflow started</td><td>System</td><td>Result event <code>adapters.lookup.responded</code>. HIBCC with no HIN: <code>hibcc.request_hin</code>, answered later by <code>hibcc.hin.issued</code>.</td></tr>
+    <tr><td>A lookup failed unexpectedly (one task per source)</td><td>The adapter errored (not "no answer")</td><td>Team Lead</td><td><i>Retry</i> &rarr; <code>onboard.setup.restarted</code>. <i>Ignore and continue</i> &rarr; lookup answered as ignored.</td></tr>
+    <tr><td>Sales review of what was found</td><td>Lookups done. A second version of the title says NOT ENRICHED.</td><td>Sales (<code>sales.account_manager</code>)</td><td><i>Release</i> &rarr; <code>command_center.case.released</code>. <i>Run again</i> &rarr; <code>customer_data.corrected</code>. <i>Cancel</i> &rarr; <code>onboarding.cancelled</code>, reason <code>terminated_by_person</code>, note required.</td></tr>
+    <tr><td>Contact email check</td><td>A release was asked for</td><td>System (adapter <code>contact_email.check</code>)</td><td>Valid business email: the release counts. Otherwise a task to Sales: <i>Email corrected</i> or <i>Cancel</i>.</td></tr>
+  </table>
+  <div class="callout"><b>Facts that tie it together.</b> <code>release_requested</code> = the release event was seen. <code>contact_email_valid</code> = the email check answered valid. <code>released</code> = both. <code>step1_complete</code> = <code>released</code>. Step 2 starts when <code>step1_complete</code> is true.</div>
+</section>
+
+<section id="release">
+  <h2>6. The release: what starts at once</h2>
+  <p class="lede">The release is the hand-over from Step 1 to Step 2. Three things start together. In the published workflow all three belong to Step 2 (<code>S02</code>), because they fire on <code>step1_complete</code>; in the design they sit in the release fork of Step 1.</p>
+  <div class="grid g4">
+    <div class="card"><span class="tag t-live">Built</span><div class="big">The invitation</div><div class="small">The runner calls the invitation service for the primary contact. Sections 7 to 10.</div></div>
+    <div class="card"><span class="tag t-live">Built</span><div class="big">Assign the owner</div><div class="small">A task for the Team Lead with <code>auto_assign_owner</code>: the system picks an Onboarding Specialist (section 13). Nothing waits for it.</div></div>
+    <div class="card"><span class="tag t-note">Stub</span><div class="big">Shell account in SAP</div><div class="small">A task for MDM: create the shell account. Answer <i>Done</i> raises <code>shell_account.created</code>. How the account number gets back is an open item.</div></div>
+    <div class="card"><span class="tag t-gap">Not built</span><div class="big">Salesforce project</div><div class="small">Design: a Project and one Onboarding Account per site. No Salesforce client exists.</div></div>
+  </div>
+</section>
+
+<section id="step2">
+  <p class="part">Part B &middot; Step 2</p>
+  <h2>7. Step 2, start to finish</h2>
+  <p class="lede">Step 2 (<code>S02</code>, "Invitation") starts when Step 1 is complete and is done when the customer signs in. The invitation is valid for 72 hours. While the case waits, three things can happen: the customer signs in, 48 hours pass, or the email bounces. Every problem becomes a task for the Team Lead side; no email goes to the customer from the workflow in version 5.</p>
+  <div class="diagram"><pre class="mermaid">
+flowchart TD
+  S["Step 1 complete (case released)"] --> I["Executor: invite_user<br/>POST /invitationService"]
+  I -- "success" --> SENT["Event okta.invitation.sent<br/>48 h and 72 h timers scheduled"]
+  I -- "refused, or 5 tries used" --> FAIL["Event executor.call.failed"]
+  FAIL --> TF["Task: invitation call failed<br/>Retry or Terminate"]
+  TF -- Retry --> RS["Event invitation.resend_requested<br/>restart Step 2"]
+  TF -- Terminate --> T["Case cancelled"]
+  RS --> I
+  SENT --> W{"Waiting for the customer"}
+  W -- "E05 signs in" --> DONE["Step 2 done<br/>timers cancelled, Step 3 starts"]
+  W -- "48 h, no sign-in" --> T48["Task: reach out to the customer<br/>answer: Customer contacted"]
+  W -- "Okta: email bounced" --> TB["Task: correct the address,<br/>then send it again"]
+  W -- "72 h, no sign-in" --> T72["Task: link locked out<br/>Resend or Terminate"]
+  TB -- corrected --> RS
+  T72 -- Resend --> RS
+  T72 -- Terminate --> T
+  style DONE fill:#D1FAE5,stroke:#047857
+  style T fill:#FEE2E2,stroke:#B91C1C
+  </pre></div>
+  <div class="callout"><b>Who gets the Step 2 tasks.</b> All four are written for the Team Lead role with <code>assign_round_robin: onboarding.specialist</code>. The runner gives each task to one Onboarding Specialist in turn; the Team Lead is the fallback and may reassign. The design says "the case owner"; no Step 2 task is addressed to the owner.</div>
+</section>
+
+<section id="invite">
+  <h2>8. The invitation call</h2>
+  <p class="lede">The <code>invite_user</code> action is queued when Step 1 is complete, and again every time Step 2 restarts. The executor's sender decides which call to make from the status of the contact in user-service.</p>
+  <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant EX as Runner executor
+  participant US as user-service
+  participant IV as invitation-service
+  participant OK as Okta
+  EX->>US: read the tenant's primary contact
+  US-->>EX: email, name, status
+  alt status pending_approval (first invitation)
+    EX->>IV: POST /invitationService (Idempotency-Key)
+    IV->>US: add tenant if missing, POST /users/{id}/invite
+    US-->>IV: status now invited
+    IV->>OK: create staged user, activate, send email
+    IV-->>EX: 202 accepted
+  else status invited (a repeat)
+    EX->>IV: POST /invitationService/resend
+    IV->>OK: resend the activation email
+    IV-->>EX: 200
+  end
+  EX->>EX: raise okta.invitation.sent (dedupe key per row)
+  Note over EX: any other status, no contact, or an address that already has an account: permanent failure
+  </pre></div>
+  <div class="two">
+    <div class="card">
+      <h3 style="margin-top:0">Rules of the call</h3>
+      <ul class="tight small">
+        <li>The key is the outbox row's idempotency key (it starts with the case id and carries the run number) and travels as <code>Idempotency-Key</code>.</li>
+        <li>A retry of the <b>first</b> invitation repeats the first call, not a resend. A 409 <code>already_member</code> counts as already sent.</li>
+        <li>Header <code>X-Address-Had-Account: true</code> means the address already had an account and no email went out. That is a permanent failure and the sent event is <b>not</b> raised.</li>
+        <li>The default timeout is 20 s. Timeouts, transport errors and HTTP 408, 429, 500, 502, 503, 504 are retried; 401 and 403 are not.</li>
+        <li>The invitation service remembers keys in process memory for 24 h (at most 10,000), so a repeat is safe on one replica only.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Three modes of the sender</h3>
+      <ul class="tight small">
+        <li><b>Real call</b> when <code>INVITATION_SERVICE_URL</code> and <code>INVITATION_SERVICE_API_KEY</code> are set. Required outside local development.</li>
+        <li><b>Mock</b> when neither is set: the sender logs and raises <code>okta.invitation.sent</code> itself.</li>
+        <li><b>Manual</b> (<code>WORKER_ADAPTERS=manual</code>): a task for a person, "send the sign-in invitation". Approving it raises the sent event. <code>INVITATION_AUTO_APPROVE</code> skips that task (local, dev and qa only).</li>
+      </ul>
+      <p class="small">Status of the contact: <code>pending_approval</code> &rarr; <code>invited</code> (when the invitation service calls user-service) &rarr; <code>active</code> (when the customer finishes the Okta sign-up in bff-customer).</p>
+    </div>
+  </div>
+</section>
+
+<section id="timers">
+  <h2>9. Timers and tasks</h2>
+  <p class="lede">Both timers count from the moment the invitation was sent, not from each other. They are rows of <code>scheduled_event</code>, one durable Temporal timer each. The values (48 and 72 hours) are the <code>after</code> parameter of the actions, so a change goes through draft, approve and publish; the configurator also has a Step 2 settings page that checks reach-out &lt; lock-out.</p>
+  <table>
+    <tr><th>Trigger</th><th>Fact</th><th>Task title</th><th>Answers</th></tr>
+    <tr><td>Invitation sent</td><td><code>invitation_sent</code></td><td>(no task: two timers are scheduled, at +48 h and +72 h)</td><td>&ndash;</td></tr>
+    <tr><td>48 h, no sign-in</td><td><code>reminder_due</code> and not <code>customer_signed_in</code></td><td>48 hours, no sign-in: reach out to the customer</td><td><i>Customer contacted</i> (raises no event)</td></tr>
+    <tr><td>Call failed for good</td><td><code>invitation_failed</code> and not <code>invitation_sent</code></td><td>The invitation call failed: retry it, or terminate the case</td><td><i>Retry</i> &rarr; <code>invitation.resend_requested</code>. <i>Terminate</i> &rarr; <code>onboarding.cancelled</code> (note required).</td></tr>
+    <tr><td>Okta reports a bounce</td><td><code>invitation_bounced</code> and not <code>customer_signed_in</code></td><td>The invitation bounced: correct the address in Salesforce, then send it again</td><td><i>Address corrected</i> &rarr; <code>invitation.resend_requested</code></td></tr>
+    <tr><td>72 h, no sign-in</td><td><code>lockout_due</code> and not <code>customer_signed_in</code></td><td>72 hours: the invitation link is locked out. Resend it, or terminate the case</td><td><i>Resend</i> &rarr; <code>invitation.resend_requested</code>. <i>Terminate</i> &rarr; <code>onboarding.cancelled</code>.</td></tr>
+  </table>
+  <div class="grid g4" style="margin-top:14px">
+    <div class="card"><div class="big">Restart Step 2</div><div class="small"><code>invitation.resend_requested</code> runs the prerequisite action <code>restart_step</code>: the run number goes up, the old run's events (<code>okta.%</code>, <code>executor.%</code>, the s02 timers) are forgotten, its scheduled events and tasks are cancelled, and <code>invite_user</code> is queued again.</div></div>
+    <div class="card"><div class="big">While on hold</div><div class="small">A timer that comes due during a hold waits. The task is made after the resume. A held case is still found for a bounce; a cancelled one is not.</div></div>
+    <div class="card"><div class="big">On sign-in</div><div class="small">When Step 2 is done the runner cancels its own scheduled timers. A timer that still arrives makes no task, because every task is guarded by "not signed in".</div></div>
+    <div class="card"><div class="big">No customer email</div><div class="small">Releases v2_1 and v2_2 sent an <code>invitation_reminder</code> email at 48 h. From v2_3 the reminder is a task only. The template row still exists in v5 but no action uses it.</div></div>
+  </div>
+</section>
+
+<section id="bounce">
+  <h2>10. A bounced invitation</h2>
+  <p class="lede">The bounce comes from Okta, not from the workflow. It is recorded on the user first, so a lost message to the runner can be recovered.</p>
+  <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant OK as Okta event hook
+  participant BC as bff-customer
+  participant US as user-service
+  participant R as Runner
+  participant TL as Team Lead side
+  OK->>BC: system.email.delivery, outcome failure (bounce)
+  BC->>US: POST /users/invitation-bounces (record on the user)
+  BC->>R: POST /invitation-bounces (4 tries, backoff)
+  R->>R: find cases where this contact is primary and Step 2 is started
+  R->>R: raise okta.invitation.bounced (dedupe: okta event + case)
+  R->>TL: task: correct the address, then send again
+  TL->>R: Address corrected, invitation.resend_requested
+  R->>R: restart Step 2, invite again
+  Note over R,US: every 300 s a reconciler reads the recorded bounces and re-raises any that never arrived
+  Note over US: a later successful send clears the recorded bounce
+  </pre></div>
+  <ul class="tight small">
+    <li>Only cases whose Step 2 is <b>started</b> (customer not yet signed in) receive the bounce. A bounce older than the current run is ignored. A secondary user's bounce raises nothing.</li>
+    <li>The bounce door admits only the customer API's key. That key opens no other runner route, including the event door.</li>
+  </ul>
+</section>
+
+<section id="actions">
+  <p class="part">Part C &middot; Across both steps</p>
+  <h2>11. Case actions: hold, resume, cancel</h2>
+  <p class="lede">A person can stop a case at any point in Step 1 or Step 2. There is one door for this: <code>POST /cases/{id}/actions</code> on the runner, relayed by the staff API as <code>POST /workflow/cases/{id}/actions</code>. The runner takes the person from the actor header, not from the body. A refused action writes nothing. A case the caller may not open is a 404, the same as a case that does not exist.</p>
+  <table>
+    <tr><th>Action</th><th>Permission</th><th>Reason</th><th>Status change</th><th>What happens</th></tr>
+    <tr><td><code>hold</code></td><td><code>case.hold</code></td><td>Required: awaiting_customer, awaiting_hibcc, awaiting_manufacturer, awaiting_credit_information</td><td>active &rarr; on_hold</td><td>Task timers are paused with their remaining time. Nothing starts or finishes while held (each action chooses run, skip or wait).</td></tr>
+    <tr><td><code>resume</code></td><td><code>case.hold</code></td><td>None (a note is refused)</td><td>on_hold &rarr; active</td><td>Paused timers restart with the time they had left; task due dates are refreshed.</td></tr>
+    <tr><td><code>cancel</code></td><td><code>case.cancel</code></td><td>Required: chose_other_vendor, duplicate_request, customer_unresponsive, not_eligible, rejected, expired, credit_declined, document_limit_reached, terminated_by_person</td><td>active or on_hold &rarr; cancelled (final)</td><td>Open tasks, scheduled events and pending actions are cancelled, never deleted; finished work stays finished.</td></tr>
+    <tr><td><code>answer_task</code></td><td>one of <code>document.review</code>, <code>signoff.business_unit</code>, <code>task.reassign</code>, <code>validation.override</code></td><td>None</td><td>None directly</td><td>The same work as approving a task; refused on a cancelled or complete case.</td></tr>
+  </table>
+  <div class="two">
+    <div class="card">
+      <ul class="tight small">
+        <li>Each change writes a row to <code>onboarding_status_history</code> with the previous and new status, the reason, the actor and the note.</li>
+        <li>The case row is locked while the action is checked, and a pending status decision counts. A second click on the same action gets a 409.</li>
+        <li>Allowed moves are only active&harr;on_hold and either to cancelled. <b>Postponed</b> exists as a status but has no event, action or permission yet.</li>
+        <li>The Team Lead role gets <code>case.hold</code> and <code>case.cancel</code> from migration <code>PERM_0002</code>, and queue and reassign rights from <code>PERM_0003</code>. Both are marked "proposed, pending product confirmation".</li>
+      </ul>
+    </div>
+    <div class="diagram"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> active
+  active --> on_hold: hold, reason
+  on_hold --> active: resume
+  active --> cancelled: cancel, reason
+  on_hold --> cancelled: cancel, reason
+  active --> complete: workflow finished
+  cancelled --> [*]
+  complete --> [*]
+    </pre></div>
+  </div>
+  <div class="callout"><b>Dead letters.</b> An action that fails for good now raises a task for the Team Lead, "An action failed: ...", unless the workflow already models that failure (the Step 2 invitation task), the cause was a connection failure, the case is closed, or the sender owns the task. A sweep repairs any dead letter that has no task. Setup failures keep their task for the Onboarding Specialist.</div>
+</section>
+
+<section id="detail">
+  <h2>12. What staff see of a case</h2>
+  <p class="lede"><code>GET /cases/{id}/view</code> returns the case to staff. A Team Lead, an administrator, the super tenant and the case owner get the <b>full</b> view with a <code>detail</code> block, built fresh on every read. A department user gets the template of their role and no detail. If the detail cannot be built the view is still returned with <code>detail: null</code>.</p>
+  <table>
+    <tr><th>Detail field</th><th>What it says</th></tr>
+    <tr><td><code>status</code>, <code>status_reason</code>, <code>status_note</code></td><td>The case status, and the reason and note of the latest hold or cancel (only while held or cancelled, and only if the current decision asks for that same status).</td></tr>
+    <tr><td><code>owner_user_uid</code>, <code>released</code></td><td>Who owns the case; whether Step 1 released it.</td></tr>
+    <tr><td><code>readiness</code></td><td><code>missing_fields</code>, then <code>not_enriched</code>, then <code>ready</code> (lookups done and mandatory fields present), else <code>pending</code>.</td></tr>
+    <tr><td><code>missing_fields</code>, <code>conflicting_fields</code></td><td>Field <b>names</b> only: the mandatory fields with no value, and the fields on which lookups disagree.</td></tr>
+    <tr><td><code>hin</code>, <code>lookups</code></td><td>The customer's own HIN (verified one preferred). For NPI, HIBCC and LexisNexis: answered, not enriched, matched.</td></tr>
+    <tr><td><code>notes</code></td><td>Notes of completed tasks the viewer may see: task, outcome, note, by, when.</td></tr>
+  </table>
+  <div class="callout"><b>What it never returns.</b> No lookup result values, no data-field values, no contact email, no free-text "completed by" (only a user id or a system label), no notes of tasks the viewer may not see or that the runner closed itself. A test pins this. Known gap: the facts are evaluated with a stand-in for the rules engine (<code>TODO(rules-engine)</code>).</div>
+</section>
+
+<section id="assign">
+  <h2>13. How the owner is picked</h2>
+  <p class="lede">The owner is chosen by the runner itself, not through a console call. The assign task carries <code>auto_assign_owner</code>, so when the executor reaches it, it picks the person instead of asking. (Design: the Team Lead picks. Code: the system picks, and the Team Lead task is the fallback.)</p>
+  <div class="two">
+    <div class="card">
+      <ul class="tight small">
+        <li>Eligible people: active staff who hold <code>onboarding.specialist</code> <b>in the case's own tenant</b>.</li>
+        <li>Ranking: fewest open cases first (active, on hold, postponed), then the longest since their last assignment, then name.</li>
+        <li>A database lock per role means two cases at once go to two people.</li>
+        <li>The pick goes through the same <code>command_center.case.assigned</code> event a person's answer would use, so the same checks apply.</li>
+        <li>If nobody qualifies, or the owner is refused, a Team Lead task stays open and a person picks.</li>
+        <li>The Step 2 follow-up tasks use the same round robin (<code>assign_round_robin</code>), but they are tasks for a role, not the case owner.</li>
+      </ul>
+    </div>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant EX as Runner executor
+  participant US as user-service
+  participant DB as Runner tables
+  participant CS as case-service
+  EX->>EX: lock the role
+  EX->>US: members of the role in the case tenant
+  US-->>EX: eligible people
+  EX->>DB: open cases per person
+  EX->>EX: pick fewest open, oldest last case
+  EX->>US: may this person own the case?
+  US-->>EX: yes
+  EX->>CS: set the case owner
+  EX->>DB: task done, outcome auto_assigned
+  Note over EX: nobody or refused: Team Lead task instead
+    </pre></div>
+  </div>
+</section>
+
+<section id="answer">
+  <h2>14. When a person answers a task</h2>
+  <p class="lede">Every answer is checked twice: once for who the person is, and once for whether they may answer this task. This applies to every task in Step 1 and Step 2.</p>
+  <div class="two">
+    <div class="card">
+      <ul class="tight small">
+        <li>The staff API reads the person's permissions from the database on every request. A slow or failed lookup is a refusal (503), never an allow.</li>
+        <li>The runner checks that the task is theirs or their role's, and, when an owner is chosen, that the owner holds the role in the case's tenant.</li>
+        <li>The answer becomes a completion event and goes round the event loop.</li>
+        <li>Values typed into the answer boxes must match their data type. <span class="tag t-gap">Known gap</span> the console sends them as text, so numeric fields are refused.</li>
+      </ul>
+    </div>
+    <div class="diagram"><pre class="mermaid">
+sequenceDiagram
+  participant UI as Console
+  participant BFF as bff-internal
+  participant US as user-service
+  participant RUN as Runner
+  UI->>BFF: answer, session cookie
+  BFF->>US: access check
+  US-->>BFF: permissions
+  BFF->>RUN: approve task, service key + actor
+  RUN->>US: owner role and tenant check
+  US-->>RUN: ok
+  RUN->>RUN: completion event, task done
+  Note over RUN: the event loop continues
+    </pre></div>
+  </div>
+</section>
+
+<section id="mocks">
+  <h2>15. What is real and what is mocked</h2>
+  <table>
+    <tr><th>Part</th><th>Status</th><th>Note</th></tr>
+    <tr><td>Event loop, tasks, timers, owner assignment</td><td><span class="tag t-live">Real</span></td><td>Runs on the runner, Temporal and the shared database.</td></tr>
+    <tr><td>Tenant, case, roles</td><td><span class="tag t-live">Real</span></td><td>user-service and case-service.</td></tr>
+    <tr><td>NPI lookup</td><td><span class="tag t-info">Live option</span></td><td>Calls the public NPPES registry when started with <code>NPI_MODE=live</code>; needs internet and working DNS.</td></tr>
+    <tr><td>LexisNexis, HIBCC lookups</td><td><span class="tag t-note">Mock</span></td><td>Simulated answers, marked <code>simulated: true</code>. Timeout 60 s.</td></tr>
+    <tr><td>Contact email check</td><td><span class="tag t-live">Real</span></td><td>A rule on the address (well-formed, not a free provider).</td></tr>
+    <tr><td>Invitation (Step 2)</td><td><span class="tag t-live">Real call</span></td><td>Runner &rarr; invitation-service &rarr; user-service and Okta. Needs Okta credentials; without them the call fails and Step 2 raises its "invitation failed" task. The email is sent by Okta, not by McKesson code.</td></tr>
+    <tr><td>Okta bounce hook to the runner</td><td><span class="tag t-live">Real</span></td><td>bff-customer to runner, with a 300 s reconciler.</td></tr>
+    <tr><td>Customer sign-in event (E05)</td><td><span class="tag t-gap">No producer</span></td><td>The runner handles it, but nothing in the repository sends it.</td></tr>
+    <tr><td>SAP shell account</td><td><span class="tag t-note">Stub</span></td><td>A task standing in for MDM's work item.</td></tr>
+    <tr><td>MuleSoft and Kafka start events</td><td><span class="tag t-gap">Not wired locally</span></td><td>Only the Secure VOC event is mapped. The console sends the start event directly.</td></tr>
+    <tr><td>Salesforce, DocuSign, document AI</td><td><span class="tag t-gap">Not built</span></td><td>No real clients yet.</td></tr>
+  </table>
+  <div class="callout"><b>Invitation locally.</b> Three services take part: runner, invitation-service (port 8007, no database) and user-service. Needed: <code>ENVIRONMENT=local</code> and an <code>INTERNAL_API_KEY</code> on the invitation service; <code>USER_SERVICE_URL</code> plus a service key for <code>invitation-service</code> in user-service's <code>USER_SERVICE_TOKENS</code>; and Okta access for a test org. Then start the runner with the same key as <code>INVITATION_SERVICE_API_KEY</code>.</div>
+</section>
+
+<section id="data">
+  <h2>16. How the data is connected</h2>
+  <p class="lede">Read from the foreign keys of the database. Every runtime table carries <code>tenant_uid</code> and <code>onboarding_case_uid</code>, so one case can be traced across all of them. Audit columns and the configuration tables are left out, except where a runtime row points at them.</p>
+  <div class="diagram"><pre class="mermaid">
+erDiagram
+  TENANT ||--o{ USER_TENANT : has
+  USER ||--o{ USER_TENANT : belongs
+  USER_TENANT ||--o{ USER_GROUP : "role in tenant"
+  AUTH_GROUP ||--o{ USER_GROUP : "role"
+  AUTH_GROUP ||--o{ AUTH_GROUP_PERMISSION : grants
+  AUTH_PERMISSION ||--o{ AUTH_GROUP_PERMISSION : in
+  TENANT ||--o{ ONBOARDING_CASE : "owning and customer tenant"
+  USER ||--o{ ONBOARDING_CASE : "owner and primary contact"
+  WORKFLOW_VERSION ||--o{ ONBOARDING_CASE : runs
+  ONBOARDING_CASE ||--o{ ONBOARDING_CASE_ACCOUNT : "accounts and sites"
+  ONBOARDING_CASE ||--o{ EXTERNAL_REF : "NPI, Salesforce id"
+  ONBOARDING_CASE ||--o{ ONBOARDING_CASE_VALUE : "field values"
+  ONBOARDING_CASE ||--o{ ONBOARDING_STATUS_HISTORY : "status changes"
+  ONBOARDING_CASE ||--o{ EVENT_INBOX : receives
+  EVENT_INBOX ||--o{ EVALUATION_LOG : "evaluated as"
+  ONBOARDING_CASE ||--o{ WORKFLOW_STEP_INSTANCE : "S01, S02"
+  WORKFLOW_STEP_INSTANCE ||--o{ OUTBOX_ACTION : produces
+  WORKFLOW_STEP_INSTANCE ||--o{ TASK : opens
+  OUTBOX_ACTION ||--o| TASK : "create_task"
+  WORKFLOW_STEP_INSTANCE ||--o{ SCHEDULED_EVENT : "timers"
+  WORKFLOW_STEP_INSTANCE ||--o{ WORKFLOW_STEP_INPUT_RECORD : "inputs"
+  USER ||--o{ TASK : "assigned to"
+  QUEUE ||--o{ TASK : "waits in"
+  ONBOARDING_CASE ||--o{ EXCEPTION_INSTANCE : "problems"
+  ONBOARDING_CASE ||--o{ CHANGE_REQUEST : "changes"
+  TENANT { uuid uid  text status }
+  USER { uuid uid  text status  text user_type }
+  USER_TENANT { uuid user_uid  uuid tenant_uid }
+  USER_GROUP { uuid user_uid  uuid tenant_uid  uuid group_uid }
+  ONBOARDING_CASE { uuid uid  text status  uuid owner_user_uid  uuid primary_user_uid }
+  EVENT_INBOX { uuid uid  text status  text event_type }
+  WORKFLOW_STEP_INSTANCE { uuid uid  text status  text scope  int run_no }
+  OUTBOX_ACTION { uuid uid  text status  text action_type }
+  TASK { uuid uid  text status  text outcome  text for_role }
+  SCHEDULED_EVENT { uuid uid  text status  timestamptz due_at }
+  </pre></div>
+  <div class="callout"><b>Where each service writes.</b> user-service owns <code>onboard.*</code> (tenant, user, roles, recorded bounces). case-service owns the case, accounts, values and status history. The runner owns the run state: inbox, evaluation log, step instances, outbox, tasks and timers. The invitation service owns no data. All sit in one PostgreSQL database, in the schemas <code>onboard</code>, <code>runtime</code> and <code>config</code>.</div>
+</section>
+
+<section id="status">
+  <h2>17. Which status is kept where</h2>
+  <p class="lede">Allowed values are the database CHECK constraints. The last column says what moves the value in Step 1 and Step 2.</p>
+  <table>
+    <tr><th>Table.column</th><th>Allowed values</th><th>When it changes in Steps 1 and 2</th></tr>
+    <tr><td><code>onboarding_case.status</code></td><td>active, on_hold, postponed, cancelled, complete</td><td>active at start. on_hold and back by a hold and resume; cancelled by Sales (review), by a Team Lead terminate task or by the cancel action. Each change is also written to <code>onboarding_status_history</code>. <b>postponed</b> has no way in yet.</td></tr>
+    <tr><td><code>event_inbox.status</code></td><td>new, processed, ignored, failed</td><td>new when the event arrives; processed once the rules ran; ignored for a duplicate or a timer of a cancelled row.</td></tr>
+    <tr><td><code>workflow_step_instance.status</code></td><td>not_started, started, waiting, done, needs_attention</td><td>S01 started at the start event, done at the release. S02 started at the release, done at the customer's sign-in. A restart opens a new run (<code>run_no</code> + 1).</td></tr>
+    <tr><td><code>outbox_action.status</code></td><td>pending, processing, sent, done, failed, dead_letter, cancelled</td><td>pending when a rule asks for an action; done on success; failed is retried (five tries); dead_letter when retries run out or the failure is permanent; cancelled by a cancel or a restart.</td></tr>
+    <tr><td><code>task.status</code> and <code>outcome</code></td><td>open, in_progress, done, cancelled. Outcome only when done.</td><td>open when created; done with an outcome such as release, rerun, cancel, override, corrected, resend, terminate, auto_assigned; cancelled with the case or a restart.</td></tr>
+    <tr><td><code>scheduled_event.status</code></td><td>scheduled, delivered, cancelled, failed, paused</td><td>scheduled when the invitation is sent (+48 h and +72 h); delivered when due; paused during a hold; cancelled at sign-in, restart or cancel.</td></tr>
+    <tr><td><code>onboard.user.status</code></td><td>pending_approval, invited, active, disabled</td><td>pending_approval when the runner records the contact. invited when the invitation service calls user-service. active at the customer's sign-up. disabled by user-service.</td></tr>
+    <tr><td><code>onboard.tenant.status</code></td><td>active, disabled</td><td>active when created.</td></tr>
+    <tr><td><code>exception_instance</code>, <code>change_request</code></td><td>open, resolved; open, accepted, rejected</td><td>Not used by Step 1 or Step 2.</td></tr>
+  </table>
+  <div class="callout"><b>Reading it.</b> The case status says where the case stands overall; the step instance says which stage is open; the task and the outbox row say who or what is working now.</div>
+</section>
+
+
+</main>
+<footer>Onboarding workflow, Step 1 and Step 2 design &middot; draft for review</footer>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({ startOnLoad: true, theme: 'base', securityLevel: 'loose', flowchart: { useMaxWidth: true, htmlLabels: true },
+    themeVariables: { fontFamily: 'Segoe UI, Arial, sans-serif', fontSize: '13px', primaryColor: '#EEF2F7', primaryBorderColor: '#1E3A8A', lineColor: '#4B5563', primaryTextColor: '#111827' } });
+</script>
+</body>
+</html>
