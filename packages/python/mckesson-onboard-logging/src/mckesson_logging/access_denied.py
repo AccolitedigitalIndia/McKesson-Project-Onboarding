@@ -67,6 +67,7 @@ async def _handle(request: Request, exc: Exception) -> Response:
     state: dict[str, Any] = request.scope.get("state") or {}
     if not getattr(exc, "logged", False):
         route = request.scope.get("route")
+        # TODO(CM): also send this refusal to CM once that process is defined; the log stays.
         get_logger(__name__).bind(**state.get(LOG_CONTEXT_KEY, {})).warning(
             "access_denied",
             reason=_reason(exc),

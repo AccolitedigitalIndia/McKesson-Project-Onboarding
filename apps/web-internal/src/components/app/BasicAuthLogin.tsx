@@ -1,5 +1,4 @@
 import { Alert, Button, PasswordField, TextButton, TextField } from "@mckesson/ui";
-import { useNavigate } from "@tanstack/react-router";
 import { MIN_PASSWORD_LENGTH } from "@mckesson/api-types";
 import { useEffect, useRef, useState } from "react";
 import { PASSWORD_LOGIN } from "../../content/staffCopy";
@@ -28,7 +27,6 @@ const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LOOKUP_DELAY_MS = 400;
 
 export function BasicAuthLogin() {
-  const navigate = useNavigate();
   const status = usePasswordStatus();
   const login = usePasswordLogin();
   const setPasswordCall = useChoosePassword();
@@ -117,10 +115,6 @@ export function BasicAuthLogin() {
       // A full load, like the return from Okta: the app reads the new session from scratch.
       window.location.assign("/");
       return true;
-    }
-    if (result.rolePending) {
-      await navigate({ to: "/role-pending" });
-      return true; // the password is right; there is nothing more to do on this page
     }
     if (result.status === 401) {
       setError({ text: PASSWORD_LOGIN.wrong, reference: result.reference, fields: ["password"] });

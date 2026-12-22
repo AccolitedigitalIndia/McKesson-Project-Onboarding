@@ -158,22 +158,6 @@ describe("the dev/QA password page (/login/ba)", () => {
     expect((document.getElementById("password") as HTMLInputElement).value).toBe("");
   });
 
-  it("goes to the role-being-set-up page when the server says so (403 role_pending)", async () => {
-    server((url) =>
-      url === "/auth/password/status"
-        ? json(200, HAS_PASSWORD)
-        : url === "/auth/password/login"
-          ? json(403, { detail: "role_pending" })
-          : undefined,
-    );
-    const router = await renderAt("/login/ba");
-
-    await signIn("a@example.com", "correct horse battery");
-
-    expect(router.state.location.pathname).toBe("/role-pending");
-    expect(assign).not.toHaveBeenCalled();
-  });
-
   it("says it is not available where the server has no such route (404)", async () => {
     server(() => new Response("{}", { status: 404 }));
     await renderAt("/login/ba");

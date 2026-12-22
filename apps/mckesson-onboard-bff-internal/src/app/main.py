@@ -122,8 +122,9 @@ def create_app(
 
         log.warning("mock_signin_enabled", reason="SIGNIN_GATEWAY=mock (local only)")
         app.include_router(build_mock_federation_router())
-    # A sign-in refused for want of a role lands on the staff app's "role being set up" page.
-    app.include_router(build_auth_router(login_event="staff_login", role_pending_redirect=True))
+    # A staff member who holds no role is refused like any other failed sign-in (no session, the
+    # failure screen with a support reference): no special "role pending" page.
+    app.include_router(build_auth_router(login_event="staff_login"))
     # Dev and QA only (PASSWORD_LOGIN, ADR-0009): POST /auth/password/login for staff. The route
     # does not exist anywhere else, and the flag in another environment stops the boot here.
     password_login = password_login_router(only_user_type=UserType.INTERNAL.value)
@@ -144,11 +145,12 @@ def create_app(
     @app.get("/api/access")
     @authenticated
     async def access(staff: Staff) -> dict[str, object]:
-        """Which staff screen applies: Command Center or 1.7 (role being set up). Read from the
-        portal's own tables on every call; the interceptor already refused anyone who is not an
-        active, pre-provisioned staff member."""
+        """Which staff screen applies: Command Center or 1.7 (the role no longer gives access).
+        Read from the portal's own tables on every call; the interceptor already refused anyone
+        who is not an active, pre-provisioned staff member."""
         granted = bool(staff.permissions)
-        # No permission, no roles: the staff app shows the "role being set up" screen.
+        # No permission, no roles: someone already signed in whose role was taken away. A sign-in
+        # with no role gets no session at all; the staff app shows 1.7 for this one.
         roles = [*staff.groups, *([ADMIN_ROLE_LABEL] if staff.has(admin.ADMIN_PERMISSION) else [])]
         return {
             "status": "granted" if granted else "role_pending",

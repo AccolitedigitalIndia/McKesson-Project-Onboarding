@@ -50,6 +50,23 @@ def test_falls_back_to_client_host_when_xff_shorter_than_proxy_count(
     assert _client_ip(req) == "10.0.0.1"
 
 
+def test_a_second_xff_header_line_is_the_one_the_proxy_appended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The client sent its own X-Forwarded-For line; the proxy appended to the last one. Keying on
+    # the first line would let the client pick its own rate-limit bucket.
+    monkeypatch.setattr(limiter_module, "_proxy_count", 1)
+    scope: dict[str, object] = {
+        "type": "http",
+        "headers": [
+            (b"x-forwarded-for", b"6.6.6.6"),
+            (b"x-forwarded-for", b"9.10.11.12"),
+        ],
+        "client": ("10.0.0.1", 12345),
+    }
+    assert _client_ip(Request(scope)) == "9.10.11.12"  # type: ignore[arg-type]
+
+
 def test_falls_back_to_client_host_when_xff_absent() -> None:
     req = _request_with(None)
     assert _client_ip(req) == "10.0.0.1"

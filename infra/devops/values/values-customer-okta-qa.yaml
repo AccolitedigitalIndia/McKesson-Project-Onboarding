@@ -28,8 +28,8 @@
 #   - customer: ingress.singleHost, its TLS certificate, CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI,
 #     webInternal.customerAppUrl, bff-internal's LOGIN_FAILURE_URL, and Okta
 #   - staff: STAFF_APP_URL / STAFF_SIGNIN_URL, webCustomer.staffAppUrl, ingress.invitationService.host, and in
-#     values-staff-qa.yaml internalIngress.host, its TLS certificate, bff-internal's WEB_ORIGIN / OKTA_REDIRECT_URI /
-#     STAFF_PENDING_URL; and Okta
+#     values-staff-qa.yaml internalIngress.host, its TLS certificate, bff-internal's WEB_ORIGIN / OKTA_REDIRECT_URI;
+#     and Okta
 # Okta: QA's own customer app (integrator-9693938). The web images are built with the same issuer and client ID
 # (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID).
 global:

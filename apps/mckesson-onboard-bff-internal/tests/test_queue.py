@@ -238,7 +238,9 @@ def test_admin_has_no_queue() -> None:
 
 
 def test_no_role_is_refused_before_any_queue() -> None:
-    """No role, no permission: the interceptor refuses (the staff app shows "role being set up")."""
+    """No role, no permission: the interceptor refuses.
+
+    A person who lost their role mid-session sees the 1.7 screen."""
     assert client_for("pending.role@mckesson.example").get("/api/queue").status_code == 403
 
 
