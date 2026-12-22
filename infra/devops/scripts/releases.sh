@@ -513,10 +513,12 @@ case "$mode" in
         echo "::error::could not list the Temporal namespaces (admintools exec failed): ${listed//$'\n'/ }"; fail=1
       fi
     fi
-    # The runner takes a moment to connect after its rollout: look for up to a minute.
+    # The runner takes a moment to connect after its rollout: look for up to a minute. The whole log, not its last lines:
+    # the line is written two seconds after start-up, and the runner's request and retry lines (dev: ~1700 lines in four
+    # minutes while the configurator restarts) push it out of any fixed tail.
     started=false
     for _ in $(seq 1 12); do
-      runner_log=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --tail=1000 2>/dev/null || true)
+      runner_log=$(kubectl -n "$NAMESPACE" logs deploy/workflow-runner --tail=-1 2>/dev/null || true)
       if grep -q temporal_worker_started <<<"$runner_log"; then
         started=true; break
       fi
