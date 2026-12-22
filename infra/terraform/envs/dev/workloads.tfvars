@@ -34,13 +34,6 @@ workloads = {
     }
   }
 
-  # The case service: internal-only, called by the workflow runner. Part of the customer release (onboarding).
-  case-service = {
-    namespace       = "bounteous-mack-onboard-dev"
-    service_account = "case-service"
-    key_vault       = "secrets_user"
-  }
-
   # The configurator-service: owns the `config` schema; its own Helm release (onboarding-configurator). Reads the database URL, its
   # token map and its key at the user-service (secret values are set by hand).
   # WARNING (dev): the identity id-configurator-service-dev, its federated credential AND its "Key Vault Secrets User" role
