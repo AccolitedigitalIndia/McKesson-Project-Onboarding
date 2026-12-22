@@ -447,10 +447,11 @@ def stage(c: CaseRecord, role: StaffRole) -> CaseStage | None:
 
 def is_sales_rep(c: CaseRecord, me: StaffRecord) -> bool:
     """`me` is the case's sales rep. A case whose rep the source does not know (the database has no
-    opportunity owner yet) that waits for the Sales review is every Sales AE's of its tenant: the
-    caller's tenants are checked before any rule sees the case."""
+    opportunity owner yet) that waits for the Sales review, or has any other open Sales task, is
+    every Sales AE's of its tenant: the caller's tenants are checked before any rule sees the case.
+    """
     if c.sales_rep_id is None:
-        return c.awaiting_sales_review
+        return c.awaiting_sales_review or c.sales_task_open
     return c.sales_rep_id == me.id
 
 

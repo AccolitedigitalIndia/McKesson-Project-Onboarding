@@ -56,7 +56,7 @@ def _answer(email: str, role: StaffRole, case_id: str, task_id: str, **body: obj
 
 
 def _case(case_id: str) -> CaseRecord:
-    return next(c for c in asyncio.run(get_case_source().cases()) if c.id == case_id)
+    return next(c for c in asyncio.run(get_case_source().cases(EVERYTHING)) if c.id == case_id)
 
 
 def await_tasks(source: CaseSource, case_id: str) -> list[TaskRecord]:

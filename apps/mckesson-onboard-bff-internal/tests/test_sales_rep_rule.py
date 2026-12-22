@@ -30,7 +30,7 @@ def _me(uid: uuid.UUID = SALES_UID) -> StaffRecord:
     )[0]
 
 
-def _case(*, awaiting: bool, rep_known: bool = False) -> CaseRecord:
+def _case(*, awaiting: bool, rep_known: bool = False, sales_task: bool = False) -> CaseRecord:
     return to_case_record(
         {
             "uid": uuid.uuid4(),
@@ -43,6 +43,7 @@ def _case(*, awaiting: bool, rep_known: bool = False) -> CaseRecord:
             "practice": "Sales Test Pharmacy",
             "created_by_is_rep": rep_known,
             "awaiting_sales_review": awaiting,
+            "sales_task_open": sales_task,
         },
         TODAY,
     )
@@ -54,6 +55,13 @@ def test_a_case_with_no_known_rep_that_waits_for_the_review_is_every_sales_aes()
     assert is_sales_rep(case, _me())
     assert tab_cases(QueueTab.start_onboarding, [case], _me()) == [case]
     assert allowed_actions(case, StaffRole.bd_sales_ae, _me()) == [CaseAction.release]
+
+
+def test_a_case_with_another_open_sales_task_is_every_sales_aes_but_cannot_be_released() -> None:
+    # e.g. the mandatory-fields task: Sales opens it and answers; nothing to release yet
+    case = _case(awaiting=False, sales_task=True)
+    assert is_sales_rep(case, _me())
+    assert allowed_actions(case, StaffRole.bd_sales_ae, _me()) == []
 
 
 def test_a_case_that_does_not_wait_for_sales_is_nobodys() -> None:

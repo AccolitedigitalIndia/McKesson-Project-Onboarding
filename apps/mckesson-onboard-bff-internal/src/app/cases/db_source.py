@@ -36,12 +36,14 @@ from app.cases.records import (
 )
 from app.cases.runner_client import RunnerTasks
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
+from app.cases.tasks import RELEASE_EVENT
 from app.db.engine import get_sessionmaker
 from mckesson_db.access import TenantScope, tenant_scope
 from mckesson_db.models import AuthGroup, OnboardingCase, Task, Tenant, User, UserGroup
 from mckesson_logging import get_logger
 from shared_api import (
     CaseHealth,
+    CaseOutcome,
     CasePriority,
     CaseStatus,
     StaffRole,
@@ -84,7 +86,6 @@ def _holds_group_in_owning_tenant(user_uid: Any, group_name: str) -> Any:
 
 # The workflow's Sales review of Step 1 is a task for `bd.sales_ae` whose answers include the
 # release. While one is open the case waits for Sales ("Start Onboarding").
-RELEASE_EVENT = "command_center.case.released"
 _OPEN_TASK = ("open", "in_progress")
 
 # The current values of a case that Sales may review: from Salesforce (`sales`) and from the
@@ -189,6 +190,19 @@ _AWAITING_SALES_REVIEW = (
     .exists()
 )
 
+# The workflow has any open task for the Sales group (for example the mandatory-fields task): the
+# case is Sales' to act on even though it is not yet ready to release.
+_SALES_TASK_OPEN = (
+    select(Task.uid)
+    .where(
+        Task.onboarding_case_uid == OnboardingCase.uid,
+        Task.for_role == SALES_REP_GROUP,
+        Task.status.in_(_OPEN_TASK),
+    )
+    .correlate(OnboardingCase)
+    .exists()
+)
+
 # Who released the case: the person who answered the Sales review with its release. The database has
 # no opportunity owner, so after the release this is the Sales AE who keeps the case in "Active".
 _RELEASED_BY = (
@@ -224,6 +238,7 @@ _CASE_COLUMNS = (
         "created_by_is_rep"
     ),
     _AWAITING_SALES_REVIEW.label("awaiting_sales_review"),
+    _SALES_TASK_OPEN.label("sales_task_open"),
     _RELEASED_BY.label("released_by"),
 )
 
@@ -327,6 +342,9 @@ def to_case_record(r: Mapping[str, Any], today: date) -> CaseRecord:
         waiting_party=WaitingOnParty.nobody,
         tenant_uid=r["owning_tenant_uid"],
         awaiting_sales_review=awaiting and r["status"] == "active",
+        sales_task_open=bool(r.get("sales_task_open", False)) and r["status"] == "active",
+        # A case a person ended (the workflow's `cancelled`) shows how it ended, not as declined.
+        archived=CaseOutcome.cancelled if r["status"] == "cancelled" else None,
     )
 
 
