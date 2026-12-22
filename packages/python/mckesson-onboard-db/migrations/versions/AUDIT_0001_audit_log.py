@@ -24,13 +24,13 @@ who changed it (``actor_uid`` for a person, ``actor_service`` for the calling se
 Every statement can run again: the workflow-release retry job replays later migrations.
 
 Revision ID: AUDIT_0001
-Revises: SOFTDEL_0001
+Revises: SALES_0001
 """
 
 from alembic import op
 
 revision = "AUDIT_0001"
-down_revision = "SOFTDEL_0001"
+down_revision = "SALES_0001"
 branch_labels = None
 depends_on = None
 
