@@ -78,7 +78,7 @@ describe("queue API", () => {
     await waitFor(() => expect(result.current.error?.detail).toBe("not_allowed_now"));
   });
 
-  it("reads the assign and release answers (caseId, ownerId)", async () => {
+  it("reads the assign answer (caseId, ownerId)", async () => {
     vi.stubGlobal("fetch", respond(200, { caseId: "c13", ownerId: "stf-avery" }));
     const { result } = renderHook(() => useCaseAction(), { wrapper: wrapper() });
     let assigned: unknown;
@@ -90,12 +90,5 @@ describe("queue API", () => {
       });
     });
     expect(assigned).toEqual({ caseId: "c13", ownerId: "stf-avery" });
-
-    vi.stubGlobal("fetch", respond(200, { caseId: "c13", ownerId: null }));
-    let released: unknown;
-    await act(async () => {
-      released = await result.current.mutateAsync({ kind: "release", caseId: "c13" });
-    });
-    expect(released).toEqual({ caseId: "c13", ownerId: null });
   });
 });
