@@ -134,6 +134,34 @@ def tenant_scope(tenant_uids: Iterable[uuid.UUID]) -> TenantScope:
     return TenantScope(everything=SUPER_TENANT_UID in tenants, tenant_uids=tenants)
 
 
+def owner_pool_tenants(
+    case_tenant: uuid.UUID, assigner: TenantScope | None
+) -> frozenset[uuid.UUID]:
+    """The tenants whose Onboarding Specialists a Team Lead may pick as the owner of a case.
+
+    The rule, one copy for every service:
+
+    * a Team Lead of Provider Solutions or of SES: the specialists of the tenant that owns the case
+      (the case is in their own tenant, so these are their own tenant's);
+    * a Team Lead of McKesson (the super tenant): the specialists of the tenant that owns the case
+      and the specialists of the McKesson tenant.
+
+    ``assigner`` is the Team Lead's tenant scope; ``None`` (no assigner, as in a read of who could
+    be assigned) is the narrow rule. The role is checked by the caller: this says only WHERE it
+    may be held."""
+    if assigner is not None and assigner.everything:
+        return frozenset({case_tenant, SUPER_TENANT_UID})
+    return frozenset({case_tenant})
+
+
+def owner_qualifying_tenants(case_tenant: uuid.UUID) -> frozenset[uuid.UUID]:
+    """Where a person may belong to keep owning a case of ``case_tenant`` once they have it: the
+    case's own tenant or the McKesson tenant. Wider than ``owner_pool_tenants`` on purpose: the
+    check that gives a case back to the Team Lead when its owner loses access does not know who
+    assigned it, so it must accept everyone any Team Lead may have picked."""
+    return frozenset({case_tenant, SUPER_TENANT_UID})
+
+
 async def _matrix_codes(session: AsyncSession, group_names: set[str]) -> frozenset[str]:
     rows = await session.scalars(
         select(AuthPermission.code)

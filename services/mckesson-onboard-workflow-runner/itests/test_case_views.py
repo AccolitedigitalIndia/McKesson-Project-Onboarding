@@ -7,6 +7,7 @@ the test users of ``itests/db/006_staff_users.sql``; each test runs in a rolled-
 from __future__ import annotations
 
 import httpx
+from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from itests.helpers import (  # noqa: F401  (fixtures)
@@ -24,6 +25,7 @@ from itests.test_task_visibility import (
     ONBOARDING_LEAD,
     PEOPLE,
     PORTAL_ADMIN,
+    VIEW_ALL,
     owning_tenant,
 )
 from itests.test_tasks import make_task
@@ -41,6 +43,8 @@ async def seeded(db: AsyncConnection) -> None:  # noqa: F811
 def person(db: AsyncConnection, who: str, scope: str, manage: bool = False) -> httpx.AsyncClient:  # noqa: F811
     permissions = ALL_PERMISSIONS | {"task.reassign"}
     permissions = permissions | {MANAGE} if manage else permissions - {MANAGE}
+    if who in VIEW_ALL:  # the two people who hold the view-all permission (VIS_0001)
+        permissions = permissions | {VIEW_ALL_IN_TENANT}
     return build_client(
         db, actor=who, scope=scope, permissions=frozenset(permissions), also_permitted=PEOPLE
     )

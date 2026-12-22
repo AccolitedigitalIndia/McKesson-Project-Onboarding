@@ -36,6 +36,7 @@ from app.cases.records import CaseRecord, StaffRecord
 from app.cases.rules import (
     ACTION_PERMISSION,
     ACTION_ROLE,
+    REP_ROLES,
     TASK_TAB,
     allowed_actions,
     build_queue,
@@ -96,6 +97,29 @@ def in_scope(staff: StaffContext, records: Sequence[_T]) -> list[_T]:
     another tenant does not exist for the caller (404), whatever their role."""
     scope = staff.scope
     return [r for r in records if scope.allows(r.tenant_uid)]
+
+
+async def cases_for(
+    staff: StaffContext,
+    source: CaseSource,
+    roles: Sequence[StaffRole],
+    only: str | None = None,
+) -> dict[StaffRole, list[CaseRecord]]:
+    """The cases each of the caller's roles may work with, by role: the caller's tenants
+    (`in_scope`), then the runner's visible-case set (full view, owner, a task: the one rule the
+    task list and the case page use). The same set backs the queue, the notifications, the case
+    page and the actions, so a case hidden from the queue is not reachable by the side doors.
+    A role decided by the sales rep (`REP_ROLES`) and a source with no task rules (the mock: the
+    set is `None`) keep every case of their tenants. The runner is asked at most once; `only`
+    (a by-id path: the actions) asks it about that one case instead of paging the whole set."""
+    scoped = in_scope(staff, await source.cases(staff.scope))
+    visible = None
+    if any(r not in REP_ROLES for r in roles):
+        visible = await source.visible_case_ids(only)
+    return {
+        r: scoped if visible is None or r in REP_ROLES else [c for c in scoped if c.id in visible]
+        for r in roles
+    }
 
 
 def staff_in_scope(staff: StaffContext, people: Sequence[StaffRecord]) -> list[StaffRecord]:
@@ -163,10 +187,10 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
     started = time.perf_counter()
     me = await _me(source, role, staff)
     people = staff_in_scope(staff, await source.staff())
-    cases = in_scope(staff, await source.cases(staff.scope))
+    cases = (await cases_for(staff, source, [role]))[role]
     incoming = in_scope(staff, await source.incoming())
     synced = await source.last_synced_at()
-    # The Team Lead and MDM also find the cases that have an open task for them.
+    # The Team Lead, MDM, Credit and GPO also find the cases that have an open task for them.
     task_cases = await source.task_cases(role) if role in TASK_TAB else ()
     queue = build_queue(
         role=role,
@@ -177,6 +201,7 @@ async def role_queue(staff: Staff, source: Source, role: RoleParam = None) -> Ro
         last_synced_at=synced,
         permissions=staff.permissions,
         task_cases=task_cases,
+        assigner=staff.scope,
     )
     log.info(
         "staff_queue_viewed",
@@ -201,7 +226,7 @@ async def _checked_case(
     """The case, if the caller holds the action's role and the rules allow it right now."""
     role = queue_role(staff, ACTION_ROLE[action])
     me = await _me(source, role, staff)
-    cases = in_scope(staff, await source.cases(staff.scope))
+    cases = (await cases_for(staff, source, [role], only=case_id))[role]
     # Only cases of the caller's tenants, in a tab the caller may see, exist for them: anything
     # else is a 404, so a role cannot probe for other people's case ids.
     visible = visible_cases(role, cases, me, staff.permissions)
@@ -259,7 +284,7 @@ async def assign_owner(
     case, me = await _checked_case(action, case_id, staff, source)
     started = time.perf_counter()
     try:
-        await source.assign_owner(case.id, body.owner_id, actor_id=me.id)
+        await source.assign_owner(case.id, body.owner_id, actor_id=me.id, assigner=staff.scope)
     except (CaseNotFoundError, CaseActionRefusedError) as exc:
         raise _refused(staff, action, case_id, exc) from None
     log.info(
@@ -309,7 +334,7 @@ async def notifications(
         role=role,
         me=me,
         staff=staff_in_scope(staff, await source.staff()),
-        cases=in_scope(staff, await source.cases(staff.scope)),
+        cases=(await cases_for(staff, source, [role]))[role],
         permissions=staff.permissions,
         read_ids=reads.read_ids(str(staff.user_uid)),
     )

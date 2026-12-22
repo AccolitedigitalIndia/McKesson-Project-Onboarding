@@ -81,11 +81,14 @@ class CaseSource(Protocol):
     # conditional update), and raise `CaseActionRefusedError(reason)` when they no longer hold or
     # `CaseNotFoundError` when the case is gone. The route turns those into 409 and 404.
 
-    async def assign_owner(self, case_id: str, owner_id: str, *, actor_id: str) -> CaseRecord:
+    async def assign_owner(
+        self, case_id: str, owner_id: str, *, actor_id: str, assigner: TenantScope | None = None
+    ) -> CaseRecord:
         """Team Lead: set or change the owner.
 
         Preconditions: the case is live (open and in onboarding), else `not_live`; `owner_id`
-        is an Onboarding Specialist in the tenant that owns the case, else `unknown_assignee`."""
+        is an Onboarding Specialist in the tenant that owns the case (a McKesson-tenant assigner may
+        also pick one from the McKesson tenant), else `unknown_assignee`."""
         ...
 
     async def release(self, case_id: str, *, actor_id: str) -> CaseRecord:
@@ -104,6 +107,14 @@ class CaseSource(Protocol):
     async def task_cases(self, role: StaffRole) -> Collection[str]:
         """The ids of the open cases that have an open task for `role`: what the dashboard lists
         beyond the role's own tabs. A source with no tasks returns none."""
+        ...
+
+    async def visible_case_ids(self, case_id: str | None = None) -> Collection[str] | None:
+        """The ids of the cases the signed-in person may see under the task rules (the runner's
+        `app/visibility.py`: a full-view role, the owner, a task for them, now or once). `None`: the
+        source has no task rules (the mock), so the queue keeps every case of the caller's tenants.
+        An empty collection means no case, never "no filter". `case_id` asks about that one case
+        (a by-id path needs no more)."""
         ...
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
