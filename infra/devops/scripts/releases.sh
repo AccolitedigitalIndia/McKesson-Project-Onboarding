@@ -12,6 +12,10 @@
 #                                      create them again from Key Vault's current keys AND values (REFRESH_DRY_RUN=true only
 #                                      prints). Run BEFORE the helm upgrades. Needs NAMESPACE, a kubeconfig, yq and jq.
 #                                      Why: see the mode below
+#   releases.sh <env> apply-secret-providers
+#                                      kubectl apply the SecretProviderClasses (that already exist in the cluster) of every
+#                                      release, rendered at the deploy's tag, BEFORE the helm upgrades. Needs NAMESPACE, REGISTRY,
+#                                      TAG, a kubeconfig, helm, yq and jq. Why: see the mode below
 #   releases.sh <env> repair-synced-secrets
 #                                      a synced env secret that still lacks a key after the releases rolled out (the CSI driver
 #                                      re-creates a deleted secret for a pod that is still running, from what that pod mounted):
@@ -239,6 +243,39 @@ case "$mode" in
         kubectl -n "$NAMESPACE" delete secret "$secret" --wait=true || status=1
       fi
     done
+    exit $status
+    ;;
+
+  apply-secret-providers)
+    # Helm applies a custom resource (the SecretProviderClass) after the Deployments, so a pod of this deploy can be created
+    # and mount its Key Vault secrets against the OLD secret list: the file of a newly added secret is missing, the synced
+    # secret is never created and the container stays in CreateContainerConfigError (dev run 50980777169: the workflow runner
+    # after INVITATION_SERVICE_API_KEY was added). So update the SecretProviderClasses first. Only those that exist: on a first
+    # install Helm must create (and own) them, and a class made here would make Helm refuse to adopt it. Helm's later upgrade
+    # finds the object already as it renders it.
+    : "${NAMESPACE:?}" "${REGISTRY:?}" "${TAG:?}"
+    status=0
+    while read -r name files; do
+      # shellcheck disable=SC2086
+      mapfile -t flags < <(file_flags $files)
+      if ! docs=$(helm template "$name" "$chart" -n "$NAMESPACE" "${flags[@]}" \
+        --set global.registry="$REGISTRY" --set-string global.imageTag="$TAG" </dev/null |
+        yq -o=json -I=0 'select(.kind == "SecretProviderClass")'); then
+        echo "::error::release $name: the SecretProviderClasses could not be rendered"
+        status=1
+        continue
+      fi
+      while IFS= read -r doc; do
+        [ -n "$doc" ] || continue
+        spc=$(jq -r '.metadata.name' <<<"$doc")
+        if ! kubectl -n "$NAMESPACE" get secretproviderclass "$spc" >/dev/null 2>&1; then
+          echo "ok: SecretProviderClass $spc does not exist yet (the release creates it)"
+          continue
+        fi
+        echo "::notice::updating SecretProviderClass $spc before the release rolls its pods"
+        kubectl -n "$NAMESPACE" apply -f - <<<"$doc" || status=1
+      done <<<"$docs"
+    done < <(releases)
     exit $status
     ;;
 
