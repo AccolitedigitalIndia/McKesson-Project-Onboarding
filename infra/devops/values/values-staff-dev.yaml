@@ -30,6 +30,7 @@ internalIngress:
   enabled: true
   wfRunner: true # /wfr goes to bff-internal, not to the web app
   temporalUi: true # /temporal (the Temporal web UI, read only) goes to bff-internal too
+  publicDocs: true # /public-docs (docs/public, no sign-in) goes to bff-internal too
   host: mck.dev-bounteous.com # the staff host; the customer app is on mck-customer.dev-bounteous.com (values-customer-okta-dev.yaml)
   tls:
     enabled: true
@@ -84,6 +85,8 @@ services:
       # web service (values-temporal-server-dev.yaml sets its public path to /temporal); needs internalIngress.temporalUi.
       TEMPORAL_UI_PROXY: "true"
       TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
+      # The docs/public folder, browsable without a sign-in at /public-docs; needs internalIngress.publicDocs.
+      PUBLIC_DOCS: "true"
       WORKFLOW_RUNNER_URL: http://workflow-runner:8004
       # The Configurator (the workflow definition: /wfr/configurator and /workflow/configurator) is the configurator-service's. Both paths reach
       # bff-internal through internalIngress (/wfr needs wfRunner; /workflow is always routed, also for the case views and task assign).

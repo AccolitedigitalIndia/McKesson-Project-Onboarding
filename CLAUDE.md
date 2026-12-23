@@ -129,7 +129,7 @@ apps/
   web-customer/   -- React 19 + Vite frontend (sign-in, onboarding, chat, execution hub, /internal views, /dev previews)
   web-internal/   -- React 19 + Vite frontend (internal experience; scaffold, no pages yet)
   mckesson-onboard-bff-customer/ -- FastAPI backend (onboarding, Okta IDX sign-in/activation/recovery, Okta event hook, legal, LLM tool loop, workflow engine in `workflows/`)
-  mckesson-onboard-bff-internal/ -- FastAPI backend (internal experience; admin and `me` routes, staff access, health)
+  mckesson-onboard-bff-internal/ -- FastAPI backend (internal experience; admin and `me` routes, staff access, health; `/public-docs`, the `docs/public` folder browsable without a sign-in, dev and QA only: `PUBLIC_DOCS`)
 services/
   mckesson-onboard-timer-listener/ -- Internal service: receives the timer messages the workflow runner scheduled on Azure Service Bus and posts each, when due, to the runner's `POST /timer-events` (no database; Service Bus carrier only, not the Temporal path)
   mckesson-onboard-user-service/ -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
@@ -168,7 +168,7 @@ scripts/
   db-migrate.js      -- Migration runner
   preflight.sh       -- Preflight checks
   mypy-per-package.py -- Per-package mypy runner
-docs/             -- Okta setup, change requests, email templates, audit, traceability, CI notes
+docs/             -- Okta setup, change requests, email templates, audit, traceability, CI notes; `docs/public/` is the published set (designs, component diagram), served at `/public-docs` in dev and QA
 knowledge/        -- ADRs, context notes, ER diagram
 ```
 

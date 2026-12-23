@@ -60,7 +60,7 @@ The `react-code-quality` and `python-code-quality` skills hold the language chec
 - Trace the claim to a real caller or input, and write the concrete input and the wrong output into the finding. Open the callee
   or caller and read it; never infer behaviour from a name. If no caller can reach the bad state, drop the finding or mark it a nit.
   If you cannot substantiate it either way, drop it, or keep it with `"confidence": "uncertain"` and say what is missing.
-- Do not report formatting, import order, naming taste, or anything a linter already catches.
+- Do not report formatting, import order, naming taste, or anything a linter already catches (the file-naming rule for `docs/public/` in check K is a project rule, not taste: report it).
 - A bug the change did not touch is dropped, unless the change relies on it; then set `"pre_existing": true`.
 
 ## What a round returns
