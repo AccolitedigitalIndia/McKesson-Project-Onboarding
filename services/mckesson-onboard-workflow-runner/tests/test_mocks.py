@@ -28,6 +28,8 @@ SEED = Path(__file__).resolve().parents[1] / "itests" / "db" / "v2" / "100_workf
         "value_sources.check_value",
         "salesforce.request_account_number",
         "salesforce.complete_account",
+        "technology.send_setup_info",
+        "customer_success.send_setup_info",
         "docusign.send_prefilled_form",
         "docusign.send_declarations",
         "docusign.check_signature",
@@ -77,9 +79,11 @@ def test_a_task_people_really_do_is_not_a_mock_and_a_stand_in_task_is() -> None:
     assert mock_reason("create_task", "Launch the onboarding") is None
     assert mock_reason("create_task", "Approve the primary contact") is None
     assert mock_reason("create_task", "Record the credit decision") is None
-    assert "stands in for" in (
-        mock_reason("create_task", "Create the shell account (stub values) in SAP") or ""
-    )
+    # no stand-in task is left in flow v2.3: a title is one only while STAND_IN_TASKS names it
+    assert mock_reason("create_task", "Create the shell account (stub values) in SAP") is None
+    with pytest.MonkeyPatch.context() as m:
+        m.setitem(STAND_IN_TASKS, "A stand-in", "stands in for an outside work item")
+        assert "stands in for" in (mock_reason("create_task", "A stand-in") or "")
 
 
 def test_every_stand_in_task_is_a_task_the_seed_really_creates() -> None:
@@ -103,19 +107,15 @@ def test_a_step_lists_what_in_its_configured_actions_involves_a_mock_once_each()
         name="Account number request",
         actions=[
             action("call_adapter", adapter_operation="salesforce.request_account_number"),
-            action(
-                "create_task",
-                queue="master_data",
-                params={"title": "Create the shell account (stub values) in SAP"},
-            ),
             action("create_task", queue="sales_ops", params={"title": "Launch the onboarding"}),
+            action("call_adapter", adapter_operation="technology.send_setup_info"),
             action("call_adapter", adapter_operation="salesforce.request_account_number"),
         ],
     )
     found = step_mocks(step)
     assert len(found) == 2
     assert found[0].startswith("salesforce.request_account_number: ")
-    assert found[1].startswith("Create the shell account")
+    assert found[1].startswith("technology.send_setup_info: ")
 
 
 def test_a_step_with_only_real_actions_has_no_mocks() -> None:

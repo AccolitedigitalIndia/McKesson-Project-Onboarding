@@ -19,6 +19,7 @@
                                             TEMPORAL_ADDRESS (localhost:7233): run `temporal server start-dev`
     WORKER_ADAPTERS              manual      each lookup and check raises a task for you to answer (simulated: answers itself; off: none)
     WORKER_RULES                 mock        a few rules answer from a mock, see README (off: none)
+    NPI_MODE                     live        the NPI registry lookup calls the public registry in every environment (like dev and QA); needs outbound HTTPS
 
   Use -NoTemporal to serve only the HTTP side (no workflows run, nothing is evaluated or sent). The output goes to
   logs/worker-dev.log (git-ignored); the script waits until the worker answers /ready.
@@ -68,6 +69,8 @@ if ($NoTemporal) {
 
 if (-not $env:WORKER_ADAPTERS) { $env:WORKER_ADAPTERS = 'manual' }
 if (-not $env:WORKER_RULES) { $env:WORKER_RULES = 'mock' }
+# The NPI registry is public and needs no credentials: it is live everywhere, local included (dev and QA set it in their values files).
+if (-not $env:NPI_MODE) { $env:NPI_MODE = 'live' }
 # The system answers the invitation itself (no task to approve); the lookups stay manual.
 if (-not $env:INVITATION_AUTO_APPROVE) { $env:INVITATION_AUTO_APPROVE = 'true' }
 

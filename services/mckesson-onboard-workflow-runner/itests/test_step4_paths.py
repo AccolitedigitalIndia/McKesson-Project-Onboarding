@@ -1,4 +1,4 @@
-"""Step 4 of flow v2.2: the paths around the happy one (a Credit decline that Sales overrides, the
+"""Step 4 of flow v2.3: the paths around the happy one (a Credit decline that Sales overrides, the
 signing packets that are sent once, who gets a signing task, the handoff milestones).
 
 Uses the helpers of ``test_workflow_v2`` and ``test_step5_6_first_order``, and runs everything in
@@ -31,7 +31,7 @@ from itests.test_workflow_v2 import (  # noqa: F401  (fixtures)
     GPO_SIGN,
     LIC_ROLE,
     answer,
-    both_teams_approved,
+    both_teams_done,
     case_status,
     credit_reviewed,
     doc_state,
@@ -40,24 +40,12 @@ from itests.test_workflow_v2 import (  # noqa: F401  (fixtures)
     outbox_calls,
     rows,
     run_no,
+    signing_roles,
     titled,
     upload,
 )
 
 DECLINED = "Credit declined: Sales is told and decides"
-
-
-async def signing_roles(db: AsyncConnection, case: str, title: str) -> list[str]:  # noqa: F811
-    """The roles of the open tasks with this title (``open_tasks`` keeps one row for each title)."""
-    found = await db.execute(
-        text(
-            "SELECT for_role FROM runtime.task "
-            "WHERE onboarding_case_uid = :case AND title = :title "
-            "AND status IN ('open', 'in_progress') ORDER BY for_role"
-        ),
-        {"case": uuid.UUID(case), "title": title},
-    )
-    return [str(r[0]) for r in found]
 
 
 async def to_gpo_signed(client: httpx.AsyncClient, db: AsyncConnection, case: str) -> None:  # noqa: F811
@@ -82,7 +70,7 @@ async def test_a_credit_decline_that_sales_overrides_lets_the_case_complete(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    case = await both_teams_approved(client, db, "f4-override-1")
+    case = await both_teams_done(client, db, "f4-override-1")
     assert (await answer(client, db, case, CREDIT_REVIEW, "declined")).status_code == 200
     await settle(db, case)
     assert titled(await open_tasks(db, case), DECLINED)
@@ -126,7 +114,7 @@ async def test_a_late_credit_review_answer_after_an_override_does_not_block_the_
     (already done) stays done, no Credit packet is sent, and Customer Center access is still
     requested once GPO is signed (``credit_paper_done`` does not wait for a signature that nobody
     can give)."""
-    case = await both_teams_approved(client, db, "f4-override-late-1")
+    case = await both_teams_done(client, db, "f4-override-late-1")
     assert (await answer(client, db, case, CREDIT_REVIEW, "declined")).status_code == 200
     await settle(db, case)
     assert (await answer(client, db, case, DECLINED, "continue")).status_code == 200
@@ -151,7 +139,7 @@ async def test_an_override_then_a_late_failure_a_retry_and_a_review_does_not_blo
     by the override and the engine never re-opens a done step, so forgetting the override would
     leave ``credit_paper_done`` false with nothing left to sign and Customer Center access would
     never be requested."""
-    case = await both_teams_approved(client, db, "f4-override-retry-1")
+    case = await both_teams_done(client, db, "f4-override-retry-1")
     assert (await answer(client, db, case, CREDIT_REVIEW, "declined")).status_code == 200
     await settle(db, case)
     assert (await answer(client, db, case, DECLINED, "continue")).status_code == 200
@@ -177,7 +165,7 @@ async def test_a_review_answer_and_an_override_seen_in_one_pass_queue_no_signing
     """``credit.reviewed`` and the override reach the controller together, before S42 ever starts:
     S42 is done at once (``credit_paper_done``), so its actions (packet, customer tasks) must not
     fire on the ``credit_reviewed`` fact."""
-    case = await both_teams_approved(client, db, "f4-override-same-pass-1")
+    case = await both_teams_done(client, db, "f4-override-same-pass-1")
     assert (await answer(client, db, case, CREDIT_REVIEW, "declined")).status_code == 200
     await settle(db, case)
     assert (  # no settle between the two: both are pending in the same pass
@@ -208,12 +196,14 @@ async def test_a_failed_signature_check_does_not_send_the_signing_packets_again(
     case = await credit_reviewed(client, db, "f4-resend-1")
     assert (await outbox_calls(db, case)).count("docusign.send_prefilled_form") == 1
     with monkeypatch.context() as m:
-        m.setattr("app.adapters.signatures.SimulatedSignatureClient.check", invalid("ach_form"))
+        m.setattr(
+            "app.adapters.signatures.SimulatedSignatureClient.check", invalid("personal_guarantee")
+        )
         await upload(client, db, case, "credit_application")
-        await upload(client, db, case, "ach_form")
+        await upload(client, db, case, "personal_guarantee")
     assert await run_no(db, case, "S42") == 2, "the step restarted to check the signature again"
     assert (await outbox_calls(db, case)).count("docusign.send_prefilled_form") == 1
-    await upload(client, db, case, "ach_form")
+    await upload(client, db, case, "personal_guarantee")
     assert (await step_status(db, case))["S42"] == "done"
 
     await to_gpo_signed_with_one_failure(client, db, case, monkeypatch)
@@ -250,15 +240,17 @@ async def to_gpo_signed_with_one_failure(
 
 
 # ---------------------------------------------------------------- who gets a signing task
-async def test_the_primary_user_who_answers_for_the_teams_gets_the_signing_tasks(
+async def test_each_signer_persona_with_a_role_gets_the_same_signing_task(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
+    """Flow v2.3 (Q11): any one of the listed signers can sign. The primary user and the team's
+    own role each get the task (same title); the first to finish closes it for the others."""
     case = await credit_reviewed(client, db, "f4-sign-1")
-    assert await signing_roles(db, case, CREDIT_SIGN) == ["primary"]
+    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
     await to_gpo_signed_up_to_the_task(client, db, case)
-    assert await signing_roles(db, case, GPO_SIGN) == ["primary"]
+    assert await signing_roles(db, case, GPO_SIGN) == [LIC_ROLE, "primary"]
 
 
 async def to_gpo_signed_up_to_the_task(
@@ -266,7 +258,7 @@ async def to_gpo_signed_up_to_the_task(
     db: AsyncConnection,  # noqa: F811
     case: str,
 ) -> None:
-    for doc in ("credit_application", "ach_form"):
+    for doc in ("credit_application", "personal_guarantee"):
         await upload(client, db, case, doc)
     await send(
         client,
@@ -278,17 +270,6 @@ async def to_gpo_signed_up_to_the_task(
     )
     assert (await answer(client, db, case, "GPO enrollment review", "reviewed")).status_code == 200
     await settle(db, case)
-
-
-async def test_a_named_member_gets_the_signing_task_of_their_team_and_the_primary_user_none(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-    hibcc_has_a_hin: None,  # noqa: F811
-) -> None:
-    case = await credit_reviewed(client, db, "f4-sign-2", member=True)
-    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE]
-    await to_gpo_signed_up_to_the_task(client, db, case)
-    assert await signing_roles(db, case, GPO_SIGN) == [LIC_ROLE]
 
 
 async def titles_seen(db: AsyncConnection, case: str, viewer: Viewer) -> set[str]:  # noqa: F811
@@ -329,7 +310,7 @@ async def test_the_signing_task_is_one_a_primary_user_can_list_and_other_roles_c
     assert CREDIT_SIGN in await titles_seen(db, case, person("primary"))
     assert CREDIT_SIGN not in await titles_seen(db, case, person("secondary"))
     assert CREDIT_SIGN not in await titles_seen(db, case, person("credit.specialist"))
-    assert CREDIT_SIGN not in await titles_seen(db, case, person("external.accounts_payable"))
+    assert CREDIT_SIGN in await titles_seen(db, case, person("external.accounts_payable"))
 
 
 async def test_a_user_of_another_tenant_or_of_none_does_not_see_the_signing_task(
@@ -376,7 +357,7 @@ async def test_the_handoff_milestones_follow_the_facts_of_the_case(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    case = await both_teams_approved(client, db, "f4-milestones-1")
+    case = await both_teams_done(client, db, "f4-milestones-1")
     found = await milestones(client, case)
     credit = found["credit"]
     assert credit["intake_complete"] and credit["credit_documents_received"]
@@ -387,7 +368,7 @@ async def test_the_handoff_milestones_follow_the_facts_of_the_case(
     await settle(db, case)
     credit = (await milestones(client, case))["credit"]
     assert credit["credit_review_in_progress"] and not credit["credit_decision_complete"]
-    for doc in ("credit_application", "ach_form"):
+    for doc in ("credit_application", "personal_guarantee"):
         await upload(client, db, case, doc)
     assert (await milestones(client, case))["credit"]["credit_decision_complete"]
 
@@ -425,7 +406,7 @@ async def test_an_overridden_decline_completes_the_credit_decision_milestone(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    case = await both_teams_approved(client, db, "f4-milestones-2")
+    case = await both_teams_done(client, db, "f4-milestones-2")
     assert (await answer(client, db, case, CREDIT_REVIEW, "declined")).status_code == 200
     await settle(db, case)
     credit = (await milestones(client, case))["credit"]
@@ -462,3 +443,30 @@ async def test_a_signature_check_answered_with_error_is_refused_and_changes_noth
     assert await doc_state(db, case, "credit_application") == ("passed", True)
     assert (await step_status(db, case))["S42"] == "started"
     assert CREDIT_SIGN in await open_tasks(db, case)
+
+
+# ------------------------------------------------------------ Technology and Customer Success send
+async def test_customer_success_gets_a_send_after_the_customer_asks_for_access_and_no_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """Flow v2.3: the customer's request for Customer Center access stays a task; after it the
+    system sends the setup and training information (a mock, once) and the step is done. There is
+    no Customer Success task and no failure task."""
+    case = await credit_reviewed(client, db, "v23-cs-1")
+    for doc in ("credit_application", "personal_guarantee"):
+        await upload(client, db, case, doc)
+    await to_gpo_signed(client, db, case)
+    assert "customer_success.send_setup_info" not in await outbox_calls(db, case)
+    assert (
+        await answer(client, db, case, "Request Customer Center access", "requested")
+    ).status_code == 200
+    await settle(db, case)
+    calls = await outbox_calls(db, case)
+    assert calls.count("customer_success.send_setup_info") == 1
+    assert calls.count("technology.send_setup_info") == 1  # sent when the intake was classified
+    status = await step_status(db, case)
+    assert status["S47"] == "done" and status["S48"] == "done"
+    tasks = await open_tasks(db, case)
+    assert not titled(tasks, "Activate the customer") and not titled(tasks, "Technology")

@@ -11,6 +11,10 @@ and ``params``. ``params`` says how to fill the payload from the onboarding, as 
 ``{"optional": "f"}``       a field's value, or nothing (a task's context; never holds)
 ``{"missing": ["f", ...]}``  the listed fields with no value, as text, or nothing (a task)
 
+A ``create_task`` may also describe its task as one object, ``task`` (``title``, ``role``,
+``user_type``, ``raised_when``, ``context_shown`` and more: see ``snapshot/task_shape.py``); it is
+read as the loose keys below when the snapshot is loaded.
+
 ========================  ===========================================  ==========================
 action type               params                                       payload
 ========================  ===========================================  ==========================
@@ -95,6 +99,7 @@ from workflow_engine.clock import IntervalError, due_at, find_calendar, parse_in
 from workflow_engine.condition_eval import EvalContext
 from workflow_engine.snapshot.conditions import shape_problems
 from workflow_engine.snapshot.models import Action, Calendar, Step
+from workflow_engine.snapshot.task_shape import task_problems
 
 CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_type")
 _MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
@@ -119,6 +124,7 @@ def current_role(role: str) -> str:
 _ALLOWED = {
     "call_adapter": {"inputs", "only_if", "when", "fields", "generation_of", "once"},
     "create_task": {
+        "task",
         "title",
         "context",
         "on_complete",
@@ -249,6 +255,7 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
             "for a task"
         )
     if action.action_type == "create_task":
+        problems += task_problems(action.params)
         problems += _task_audience_problems(action.params)
         priority = action.params.get("priority")
         if priority is not None and (

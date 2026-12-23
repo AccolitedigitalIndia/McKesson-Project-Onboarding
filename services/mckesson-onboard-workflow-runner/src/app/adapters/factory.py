@@ -150,8 +150,10 @@ def default_adapters(
         from app.adapters.requests import (
             CompleteAccount,
             RequestAccountNumber,
+            SendCustomerSuccessSetup,
             SendDeclarations,
             SendPrefilledForm,
+            SendTechnologySetup,
             SimulatedRequestClient,
             UnlockAccount,
         )
@@ -180,6 +182,8 @@ def default_adapters(
             UnlockAccount,
             SendPrefilledForm,
             SendDeclarations,
+            SendTechnologySetup,
+            SendCustomerSuccessSetup,
         ):
             factory.register(request, SimulatedRequestClient())
     return factory

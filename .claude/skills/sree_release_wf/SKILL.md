@@ -1,0 +1,99 @@
+---
+name: sree_release_wf
+description: Release a flow version of the onboarding workflow (the version is an argument, for example v2.3) to the database. Reads that version's tab in the playback page and fails if the page has none, finds what the draft workflow SQL lacks, edits the draft SQL and reference data, freezes it as the next Alembic release, checks it without running tests, then resets the local database and starts the Workflow Test Console. Use when the user says "sree_release_wf v2.3", "release workflow v2.4", "release the new version of the workflow".
+when_to_use: Trigger on "/sree_release_wf v2.3", "/sree_release_wf v2.4 --replaces 5", "release the v2.4 workflow".
+argument-hint: "<flow version, e.g. v2.3> [--replaces <database version>|none] [--note \"...\"]  (the flow version is required; --replaces is asked when not given)"
+allowed-tools: Skill, Read, Write, Edit, Grep, Glob, AskUserQuestion, Bash(python -I .claude/skills/sree_release_wf/scripts/extract_flow_tab.py:*), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git branch:*), Bash(git ls-files:*), Bash(poetry run python -m mckesson_db.workflow_release:*), Bash(python -I:*)
+---
+
+# sree_release_wf
+
+Argument: the **flow version** (`v2.3`, `v2.4`, ...), required. Without it, stop and ask for it. Turns that flow version's tab of `docs/public/3.Workflow_Engine/0.Step_By_Step_Playback_For_All_Teams.html` into a **database release** of the
+workflow `onboarding_v2`, then loads it locally. Steps 1-5 change files; step 6 and 7 run two existing skills.
+
+## Rules
+
+- **Two counters.** The playback flow version (the argument) is the documentation version. The database version is a different number: take the
+  highest `_VERSION_NO` in `packages/python/mckesson-onboard-db/migrations/versions/WFR_*.py` and add 1 (at the time of writing:
+  version 5, `WFR_0006`, so the next release is **version 6**, `onboarding_v2_6`, `WFR_0007`). Say the number you chose.
+- **Work on the current branch** (one branch per task; if it is `dev`, stop and ask for a new branch with `new-branch-from-dev`).
+  Never commit or push: the user does that (or asks for `create-pr`). Say which files changed.
+- **No tests, no itests, no migrations against a shared database.** The PR build runs them. Allowed: reading, editing, the
+  generator of step 4, `ruff` if installed, and the two skills of steps 6 and 7.
+- The **draft** SQL (`services/mckesson-onboard-workflow-runner/itests/db/`) is edited; a **frozen** folder
+  (`packages/python/mckesson-onboard-db/migrations/releases/onboarding_v2_N/`) and an applied or committed revision never are. A frozen
+  folder this run created, not yet committed, may be deleted and generated again when the draft changes after step 4.
+- Reference data is **insert-only** in a release; an `UPDATE`/`DELETE` must be limited to the draft version or to rows the system
+  user wrote (the generator refuses any other, see `itests/db/README.md`, "Rules of a release"). Never use `--allow-updates`
+  without asking.
+- **A changed existing reference row needs its own `UPDATE`.** Event definitions, event actions (`event_prerequisite_action`), adapters and
+  document types are global, not per version, and the freeze turns every `ON CONFLICT DO UPDATE` into `DO NOTHING`. A row that an earlier release
+  already inserted keeps its old content on dev and QA unless the draft has an explicit `UPDATE ... WHERE updated_by = <system user>` for it (see
+  the DocuSign rows in `100_workflow_v2.sql`). Facts, steps, actions and milestones belong to the version and need nothing. Say in the report
+  which global rows changed: a case still running an older version shares them.
+- A step that must show a fact keeps working only if every fact it names still exists: after removing facts, grep the draft for each removed key.
+- Also change `v2/190_publish_v2.sql` (it names the version) and the itests that read the draft (`itests/test_workflow_v2.py`, `test_step4_paths.py`, ...).
+- Follow CLAUDE.md for anything new in code: logging (ADR-0005), third-party integrations (ADR-0011: one connector and one
+  parser per vendor, an `adapter_operation` row), `@audited` on a route that changes a value. This skill mostly writes SQL.
+- The tab, its change log and its open items are the specification. Where the tab is silent or an open item (`Qn`) is still open, do
+  not invent a rule: list it for the user and keep the current behaviour.
+
+## 1. Read the tab (fails here if the version is not in the page)
+
+```bash
+python -I .claude/skills/sree_release_wf/scripts/extract_flow_tab.py "docs/public/3.Workflow_Engine/0.Step_By_Step_Playback_For_All_Teams.html" <flow version> <scratchpad>/tab
+```
+
+**If it exits with 2 ("FAIL: the playback page has no tab for flow version ..."), the whole process stops here**: print its message
+(it lists the tabs the page has), change nothing, do not go on to step 2, and tell the user to add the version to the playback page first.
+Otherwise it writes the decoded flow page, its flow definition (`<tab>_nodes.js`: roles, nodes, who does what, what each step waits for),
+`<tab>_open_items.txt` and `<tab>_change_log.txt`. Read the **change log of the tab first** (newest entries on top: what changed
+against the tab before it, row by row), then the nodes of every step. Also extract the tab before it (for v2.4, v2.3) to compare.
+
+## 2. Gap analysis against the draft
+
+Read `services/mckesson-onboard-workflow-runner/itests/db/v2/100_workflow_v2.sql` (the steps, tasks, dependencies, actions, rules,
+roles) and the reference scripts next to it (`040_data_fields`, `045_document_types`, `052_adapters`, `054_notifications`,
+`056_events`, `071_onboarding_entities`). The draft is not plain v2.2: it also holds later changes, so compare it with the tab, not
+with the old tab. For each change-log row and each node write one line: **already in the draft / change needed (file, step) /
+needs new reference data (event, adapter operation, notification, data field, document type) / open item, left as is**.
+Show the table to the user and wait for a yes before editing (the user may drop a row).
+
+## 3. Edit the draft
+
+Edit the draft SQL and reference scripts for every "change needed" row. Keep each statement safe to run again (`ON CONFLICT`)
+and inside the rules above. Keep the file's header comment true (the list of what each step does). A role or permission the new
+tasks need is a separate Alembic revision, not part of the release: list it for the user. A new outbound call follows ADR-0011.
+
+## 4. Freeze the release
+
+If `--replaces` was not given, ask: *replace version N (a fix in the same sprint, retires N) or keep it published (a new sprint)?*
+
+```bash
+cd packages/python/mckesson-onboard-db
+poetry run python -m mckesson_db.workflow_release --workflow onboarding_v2 --version <N> --name onboarding_v2_<N> [--replaces <K>] --note "<note>"
+```
+
+`100_workflow_v2.sql` must build the version you release. The command writes `migrations/releases/onboarding_v2_<N>/` and the
+revision `WFR_000x`; read the revision docstring (the list of statements that change existing rows) and its `down_revision`.
+
+## 5. Check without tests
+
+- Exactly **one** Alembic head after the change (list every `revision` / `down_revision` in `migrations/versions`; the new
+  revision revises the head of `dev`, not a stale one). If the head is not the one on `origin/dev`, fix the generated revision's `down_revision`.
+- The frozen folder equals the draft with `DO UPDATE` turned into `DO NOTHING` (diff them; nothing else may differ).
+- `ruff check` and `ruff format --check` on the changed Python files, if `ruff` is installed (`poetry run ruff` in the runner project).
+- Docs that name the version or the flow (`itests/db/README.md` "Releases so far", `CLAUDE.md` where it names the release) still hold;
+  update the lines this release makes false.
+- Print a short report: files changed, the version and revision, the rows left open, and what the user must still decide.
+
+## 6. Reset the local database
+
+Call the Skill tool: skill `reset-local-db`. It drops and rebuilds `mckasson_dev` and publishes the **draft** (a laptop does not
+apply the frozen release: `APPLY_WORKFLOW_RELEASES` is off). Tell the user to stop a running worker first.
+
+## 7. Start the Workflow Test Console
+
+Call the Skill tool: skill `start-wfc`. Print the URLs it gives and the path to walk: the same steps as the tab, in order, with the
+rows of the change log as the checklist (each row is a thing to see in the console). A change that needs fixing means going back to
+step 3 (and 4, deleting the uncommitted frozen folder first), then step 6 again.

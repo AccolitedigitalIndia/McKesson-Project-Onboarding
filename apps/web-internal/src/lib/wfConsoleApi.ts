@@ -415,7 +415,7 @@ export interface ApproveInput {
   taskId: string;
   answer?: string;
   identifiers?: Record<string, string>;
-  values?: Record<string, string>;
+  values?: Record<string, unknown>;
   ownerUserUid?: string;
   note?: string;
 }
