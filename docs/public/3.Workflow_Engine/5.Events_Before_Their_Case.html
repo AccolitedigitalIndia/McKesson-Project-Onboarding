@@ -30,12 +30,12 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <span class="cur">5 Events before their case</span>
 <a class="up" href="../README.md">All pages</a></nav>
 <header><h1>Events that arrive before their case</h1>
-<p>Status: <b>proposed design, for review</b>. Nothing described under "Proposed" is built yet. Salesforce, MuleSoft and Kafka do not promise that events about different things arrive in the order they happened. This page says what the runner does today when an event comes before the event that starts its case, and what we propose to change.</p></header>
+<p>Status: <b>proposed design, for review</b>. Nothing described under "Proposed" is built yet. Salesforce, MuleSoft and Kafka do not promise that events about different things arrive in the order they happened. This page says what the runner does today when an event comes before the event that starts its case, and what we propose to change. Section 5 adds a second proposal: let the event type's configuration say what makes an event a duplicate.</p></header>
 <main>
 
 <h2>1. Summary</h2>
 <ul>
-<li><b>Duplicates</b> are solved: the inbox keeps each <code>dedupe_key</code> once.</li>
+<li><b>Duplicates</b> are solved only as far as the sender gets the key right: the inbox keeps each <code>dedupe_key</code> once, but what makes two events &quot;the same&quot; is decided in code by whoever builds the key (section 5). We propose to make that a configuration of the event type.</li>
 <li><b>Order inside one case</b> is solved: one evaluation per case at a time, events read in the order they were received.</li>
 <li><b>Order across events</b> is not. An event that names a case that does not exist yet is, for one kind of event, stored and then never picked up.</li>
 <li>Two smaller problems sit next to it: a stored event with no case wakes a workflow with the case id <code>"None"</code> (section 3), and a case that never gets its start event is only a log line.</li>
@@ -144,7 +144,64 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <li>A start event that is itself ignored (an existing customer) links nothing.</li>
 </ul>
 
-<h2>5. Decisions for review</h2>
+<h2>5. What makes an event a duplicate: a rule in configuration (proposed)</h2>
+<h3>Today</h3>
+<ul>
+<li>The inbox has a unique <code>dedupe_key</code> and does <code>ON CONFLICT (dedupe_key) DO NOTHING</code> (<code>repository/intake.py</code>). A repeat gets 200 and changes nothing.</li>
+<li>The <b>sender</b> decides what the key is. The Kafka ingest builds it in code, in <code>ingest/mapper.py</code> (<code>_RULES</code>: source, event type and opportunity id for the start event). Runner-made events build their own (<code>adapter:&lt;row&gt;:response</code>, <code>invite:&lt;row&gt;:sent</code>, <code>owner:&lt;row&gt;</code>). A caller of <code>POST /events</code> invents its own.</li>
+<li>The rule is not visible, not the same for every sender, and changing it is a code change. The mapper's own comment names the consequence: a corrected message for the same opportunity is "the same event, whatever it carries" and never reaches the case.</li>
+</ul>
+<h3>Proposed</h3>
+<p>The event type says what decides a duplicate. A new column <code>dedupe_rule</code> (jsonb, null = today's behaviour) on <code>config.event_definition</code>, edited in the Configurator with the rest of the event definition (draft, approve, publish):</p>
+<table>
+<tr><th>Setting</th><th>Meaning</th><th>Example</th></tr>
+<tr><td class="k"><code>parts</code></td><td>The fields of the envelope that together make the key, in order. Allowed: <code>event_type</code>, <code>source</code>, <code>status</code>, <code>subject.system</code>, <code>subject.ident</code>, <code>occurred_at</code>, and <code>values.&lt;data field key&gt;</code> of a data field that is not personal data.</td><td>start event: <code>["event_type","subject.ident"]</code><br>credit decision: <code>["event_type","subject.ident","status"]</code></td></tr>
+<tr><td class="k"><code>on_duplicate</code></td><td><code>ignore</code> (today: 200, the first is kept) or <code>accept_as_correction</code> (the later event is stored and processed as a new version; only for event types whose actions are idempotent).</td><td><code>ignore</code></td></tr>
+<tr><td class="k"><code>window_seconds</code> (optional)</td><td>Two events with the same parts count as one only if they arrive within this time. Without it, never.</td><td>a reminder that may legitimately repeat: 86400</td></tr>
+</table>
+<div class="card">
+<svg viewBox="0 0 960 150" role="img" aria-label="The runner builds the key from the event type's rule">
+<defs><marker id="c" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4a5568"/></marker></defs>
+<rect x="20" y="40" width="170" height="60" rx="9" fill="#fff" stroke="#4a5568"/><text x="105" y="66" text-anchor="middle" font-size="13" font-weight="700">Event arrives</text><text x="105" y="84" text-anchor="middle" font-size="12">any sender</text>
+<line x1="190" y1="70" x2="250" y2="70" stroke="#4a5568" stroke-width="2" marker-end="url(#c)"/>
+<rect x="250" y="40" width="210" height="60" rx="9" fill="#e9d8fd" stroke="#6b46c1"/><text x="355" y="62" text-anchor="middle" font-size="13" font-weight="700">Read the event type's rule</text><text x="355" y="82" text-anchor="middle" font-size="12">config.event_definition.dedupe_rule</text>
+<line x1="460" y1="70" x2="520" y2="70" stroke="#4a5568" stroke-width="2" marker-end="url(#c)"/>
+<rect x="520" y="40" width="190" height="60" rx="9" fill="#fff" stroke="#4a5568"/><text x="615" y="62" text-anchor="middle" font-size="13" font-weight="700">Build the key</text><text x="615" y="82" text-anchor="middle" font-size="12">parts joined, then hashed</text>
+<line x1="710" y1="70" x2="770" y2="70" stroke="#4a5568" stroke-width="2" marker-end="url(#c)"/>
+<rect x="770" y="30" width="170" height="80" rx="9" fill="#c6f6d5" stroke="#2f855a"/><text x="855" y="56" text-anchor="middle" font-size="13" font-weight="700">Inbox, unique key</text><text x="855" y="76" text-anchor="middle" font-size="12">new: stored</text><text x="855" y="94" text-anchor="middle" font-size="12">repeat: on_duplicate</text>
+</svg></div>
+<ul>
+<li><b>No rule (null): nothing changes.</b> The key the sender gave is used. Runner-made events and every event type that exists today keep working with no migration of data.</li>
+<li><b>With a rule, the runner builds the key</b>, so every sender (Kafka ingest, <code>POST /events</code>, MuleSoft) gets the same answer, and the sender's own <code>dedupe_key</code> is kept only as a trace. The ingest's per-type key function can then be removed.</li>
+<li><b>A missing part is refused</b> with 422 <code>dedupe_field_missing</code> (the path only, never the value). The runner never guesses a key.</li>
+<li><b>The key is a hash.</b> The parts are joined and hashed (SHA-256), so a value that is a business id never sits in the <code>dedupe_key</code> column or in a log line. Logs carry the event type, the part names and the hash prefix, never the values (ADR-0005).</li>
+<li><b>A personal-data field cannot be a part</b>, by the same rule that keeps it out of the case view: the Configurator refuses it when the rule is saved.</li>
+<li><b>Changing a rule applies to events from then on.</b> An event stored under the old rule is not matched against the new one. The Configurator shows this when the rule is published.</li>
+<li><b>The window</b> is checked against <code>received_at</code> of the earlier row with the same key. Because the key stays unique in the table, a repeat after the window gets the key with a numeric suffix (<code>#2</code>, <code>#3</code>), so the table constraint stays as it is.</li>
+</ul>
+<h3>What it changes in the code</h3>
+<table>
+<tr><th>Where</th><th>Change</th></tr>
+<tr><td class="k">Database</td><td>Migration: <code>config.event_definition.dedupe_rule jsonb</code> (null = sender's key) with a check on its shape. The configurator-service owns the table.</td></tr>
+<tr><td class="k"><code>configurator-service</code></td><td>The event definition read and edit routes carry <code>dedupe_rule</code>; validation of <code>parts</code> against the allowed list and the personal-data check; part of the existing approve and publish flow. The <code>@audited</code> routes stay audited.</td></tr>
+<tr><td class="k"><code>app/runtime/dedupe.py</code> (new)</td><td>A pure function: envelope and rule in, key out. Unit tests with no database.</td></tr>
+<tr><td class="k"><code>runtime/intake.py</code></td><td>After the definition is found and before <code>insert_inbox</code>, the effective key is built from the rule. The rest of <code>accept_event</code> is unchanged.</td></tr>
+<tr><td class="k"><code>ingest/mapper.py</code></td><td>The per-type <code>key</code> function is removed once the event type has a rule (E01: <code>["event_type","subject.ident"]</code>).</td></tr>
+<tr><td class="k">Console</td><td>The event type's rule is shown next to its prerequisite actions. A duplicate shows as ignored with its reason.</td></tr>
+<tr><td class="k">Docs</td><td>The runner README (POST /events, step 3), <a href="2.How_A_Case_Runs.html">How a case runs</a>, the ingest README.</td></tr>
+</table>
+<h3>Tests that would prove it</h3>
+<ul>
+<li>Two events with the same parts and different senders' keys: one is stored, the second is a duplicate.</li>
+<li>Same parts but a different <code>status</code> when <code>status</code> is a part: both are stored.</li>
+<li>A part missing in the envelope: 422 <code>dedupe_field_missing</code>, nothing stored.</li>
+<li>A personal-data field as a part: the Configurator refuses to save the rule.</li>
+<li>With <code>window_seconds</code>: a repeat inside the window is a duplicate, one after it is stored.</li>
+<li>No rule: exactly today's behaviour (the sender's key).</li>
+</ul>
+<div class="q2"><b>Scope.</b> This is independent of the out-of-order fix in section 4. It can be built before it, after it or alone. We suggest a separate change, because it touches the configurator-service and the database, and the out-of-order fix touches only the runner.</div>
+
+<h2>6. Decisions for review</h2>
 <table>
 <tr><th>#</th><th>Question</th><th>Suggested</th><th>Who decides</th></tr>
 <tr><td>1</td><td>How long to wait for a start event before giving up?</td><td>24 hours</td><td>Product, with the runner's authors</td></tr>
@@ -152,14 +209,19 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <tr><td>3</td><td>Which event types may park? Types with prerequisite actions stay refused with 409.</td><td>Keep the rule as it is</td><td>Runner's authors</td></tr>
 <tr><td>4</td><td>Link by <code>external_system</code> and <code>external_id</code> only, or also by an opportunity id on the payload?</td><td>The columns only, they are what every event of that subject carries</td><td>Runner's authors</td></tr>
 <tr><td>5</td><td>Replay in <code>occurred_at</code> or <code>received_at</code> order?</td><td><code>received_at</code> (today's order)</td><td>Runner's authors</td></tr>
+<tr><td>6</td><td>Duplicate rule: is it enough to say which fields make the key, or must a rule also say what to do with a repeat (<code>on_duplicate</code>)?</td><td>Fields plus <code>on_duplicate</code>, with <code>ignore</code> as the default</td><td>Product, with the runner's authors</td></tr>
+<tr><td>7</td><td>Should a corrected re-publish from Salesforce count as a correction (a new version) or still be dropped as a duplicate?</td><td>Per event type, in its rule. Start event: <code>ignore</code> (one case per opportunity).</td><td>Product</td></tr>
+<tr><td>8</td><td>Is a time <code>window</code> needed, or is "same fields, same event, for ever" enough?</td><td>Leave the window out of the first version</td><td>Runner's authors</td></tr>
+<tr><td>9</td><td>Does the runner's key replace the sender's, or is the sender's key still stored?</td><td>The runner's replaces it; the sender's is a trace in the payload</td><td>Runner's authors</td></tr>
 </table>
 <div class="q2"><b>Not decided here.</b> A case that never gets its start event stays a log line. If Product wants a task for it, that is a separate change, because a case with no start event has no tenant to route it by.</div>
 
-<h2>6. Done when</h2>
+<h2>7. Done when</h2>
 <ul>
 <li>An event sent before its start event is linked to the case and processed once the start event arrives, in received order, with a test that sends them in the wrong order.</li>
 <li>An event whose start event never arrives is expired after the configured time, logged at ERROR and visible in the console; none is left unlinked for ever.</li>
 <li>The bridge never starts a workflow for a missing case.</li>
+<li>An event type can say, in its definition, which fields make two events the same; two senders giving the same fields get the same answer; an event type with no rule behaves as before.</li>
 <li>The behaviour is on the "How a case runs" page and in the runner README.</li>
 </ul>
 <p class="note">Written from reading the README and the code (<code>runtime/intake.py</code>, <code>runtime/prerequisites.py</code>, <code>temporal/bridge.py</code>, <code>runtime/scheduled.py</code>, <code>ingest/processor.py</code>). Nothing was run to confirm the "wakes <code>case-None</code>" finding: a test comes first when the work starts.</p>
