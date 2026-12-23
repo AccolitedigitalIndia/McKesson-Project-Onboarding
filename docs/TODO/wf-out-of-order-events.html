@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workflow runner: events that arrive before their case (out of order)</title>
+<style>
+  body{font:15px/1.5 system-ui,Segoe UI,sans-serif;max-width:980px;margin:2rem auto;padding:0 1rem;color:#1b1f24}
+  h1{font-size:1.6rem} h2{margin-top:2rem;border-bottom:1px solid #d0d7de;padding-bottom:.2rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0}
+  th,td{border:1px solid #d0d7de;padding:.45rem .6rem;text-align:left;vertical-align:top}
+  th{background:#f6f8fa}
+  code{font-family:Consolas,monospace;font-size:.92em}
+  .ok{background:#dafbe1}.gap{background:#ffebe9}.open{background:#fff8c5}
+  .note{border-left:4px solid #0969da;background:#ddf4ff;padding:.6rem 1rem;margin:1rem 0}
+  .warn{border-left:4px solid #cf222e;background:#ffebe9;padding:.6rem 1rem;margin:1rem 0}
+</style>
+</head>
+<body>
+<h1>Workflow runner: events that arrive before their case</h1>
+<p><strong>Status:</strong> open, not started. <strong>Raised:</strong> 2026-12-23, from the question McKesson's architect asked in the 22 December 2026 code walkthrough
+(&ldquo;the event could come out in the wrong order&rdquo;). <strong>Area:</strong> <code>services/mckesson-onboard-workflow-runner</code>
+(<code>POST /events</code>, the inbox, the ingest from Kafka).</p>
+
+<h2>1. Summary</h2>
+<ul>
+  <li><strong>Duplicates are solved</strong> (the inbox keeps each <code>dedupe_key</code> once). <strong>Order inside one case is solved</strong> (one evaluation per case at a time, events read in the order they were received).</li>
+  <li><strong>Order across events is not.</strong> When an event for a case arrives <em>before</em> the event that creates the case (for example a credit decision before the start event of the same opportunity), the outcome depends on the event type, and for one kind of event the event is stored and then <strong>never picked up again</strong>.</li>
+  <li>How long to wait for a start event, and what to do when it never comes, is <strong>not decided</strong>.</li>
+</ul>
+
+<h2>2. What happens today</h2>
+<table>
+<tr><th>Event type</th><th>What the runner does when the case does not exist yet</th><th>Result</th></tr>
+<tr class="ok"><td>Event whose prerequisite actions need a case</td>
+  <td>Refused with <strong>409</strong> <code>onboarding_not_found</code> (&ldquo;The event names no onboarding that exists yet&rdquo;), so the sender is told to try again. Code: <code>app/runtime/actions/base.py</code>.</td>
+  <td>Works only if the start event comes soon. The Kafka ingest retries a 409 or a 404 <code>onboarding_not_found</code> 5 times (delays of 1, 2, 4 and 8 seconds, about 15 seconds in all), then <strong>dead-letters</strong> the message (<code>retries_exhausted_&lt;code&gt;</code>). It is kept on the dead-letter topic and can be replayed (<code>python -m app.ingest.replay</code>), but only by a person. The ingest README says an event type that can arrive early needs a longer budget when it is mapped. Today only E01 is mapped, and E01 creates its own case.</td></tr>
+<tr class="gap"><td>Event type with <strong>no</strong> prerequisite actions</td>
+  <td>Stored in <code>runtime.event_inbox</code> with <code>onboarding_case_uid = null</code>, &ldquo;for the consumer to try again&rdquo; (runner README, <code>POST /events</code>, step 4). Code: <code>app/runtime/intake.py</code>.</td>
+  <td><strong>Nothing retries it.</strong> The consumer the README means was removed when the runner moved to Temporal, and the Temporal bridge wakes only cases that already have a new event. The event stays unlinked.</td></tr>
+<tr class="open"><td>The opposite case: a case that never gets its start event</td>
+  <td>A warning <code>onboarding_cases_without_start_event</code> (count and age of the oldest) after <code>ORPHAN_CASE_AGE_SECONDS</code> (default 3600). Code: <code>app/runtime/scheduled.py</code>.</td>
+  <td>Detected and logged only. Nobody is given a task.</td></tr>
+</table>
+<p class="note">The runner README itself lists this under <em>Open points</em>: &ldquo;An event with no onboarding yet is stored, but nothing retries it: the consumer is not written, and how long to wait before giving up is not decided (the parameter <code>inbox_max_attempts</code> limits attempts after a failure, not the wait for a start event).&rdquo;
+It was written before the move to Temporal, so check it still describes the code before acting on it.</p>
+
+<h2>3. Why it matters</h2>
+<ul>
+  <li>Salesforce, MuleSoft and Kafka do not guarantee that events for different things arrive in the order they happened.</li>
+  <li>A parked event that is never replayed is a <strong>silent loss</strong>: the customer data or decision it carried never reaches the case, and nothing shows it.</li>
+  <li>It is a question the customer's architect asked directly. We can answer duplicates and concurrency; we cannot yet answer this one.</li>
+</ul>
+
+<h2>4. Proposed approach (to confirm with the runner's authors)</h2>
+<ol>
+  <li><strong>Park, do not drop.</strong> An event with no case stays in the inbox as <code>pending</code> (not <code>new</code>), keyed by its subject (the opportunity id).</li>
+  <li><strong>Replay on arrival of the start event.</strong> When a case is created, link every pending event with that subject, in <code>occurred_at</code> order (fall back to <code>received_at</code>), and wake the case once. This needs no polling.</li>
+  <li><strong>Give up visibly.</strong> After a configured time (a new parameter, for example <code>pending_event_max_age</code>), mark the event <code>expired</code>, log it at ERROR and raise a task for the team lead (retry, or ignore with a reason). This reuses the failure pattern the lookups already use.</li>
+  <li><strong>Replace the 15-second budget.</strong> A message dead-lettered after about 15 seconds is lost to the case until someone replays it. Either park it in the inbox (step 1) or give that event type a longer retry budget at the ingest. Note that a long retry holds up the topic behind it, by design (order, no loss).</li>
+</ol>
+
+<h2>5. Open decisions</h2>
+<table>
+<tr><th>#</th><th>Question</th><th>Who decides</th></tr>
+<tr><td>1</td><td>How long do we wait for a start event before giving up (minutes, hours, days)?</td><td>Product, with the runner's authors</td></tr>
+<tr><td>2</td><td>Replay in <code>occurred_at</code> order or <code>received_at</code> order? (<code>occurred_at</code> is optional on the envelope.)</td><td>Runner's authors</td></tr>
+<tr><td>3</td><td>Which event types may be parked, and which must stay refused with 409?</td><td>Runner's authors</td></tr>
+<tr><td>4</td><td>Who gets the task when an event expires (team lead of which department)?</td><td>Product</td></tr>
+<tr><td>5</td><td>Park in the inbox, or give early-arriving event types a longer retry at the ingest? Parking avoids holding up the topic.</td><td>Runner's authors</td></tr>
+</table>
+
+<h2>6. Done when</h2>
+<ul>
+  <li>An event sent before its start event is linked to the case and processed once the start event arrives, in a stated order, with a test that sends them in the wrong order.</li>
+  <li>An event whose start event never arrives is expired after the configured time, logged and shown as a task; none is silently left unlinked.</li>
+  <li>The behaviour is written on the &ldquo;How a case runs&rdquo; page and in the runner README (replace the open point).</li>
+  <li>The README open point and this item are removed together.</li>
+</ul>
+
+<h2>7. Where to look</h2>
+<ul>
+  <li><code>services/mckesson-onboard-workflow-runner/README.md</code>: <em>The event listener: POST /events</em> (step 4) and <em>Open points</em> in <em>The ingest process</em>.</li>
+  <li><code>app/runtime/intake.py</code> and <code>app/routes/events.py</code>: how an event is stored and linked.</li>
+  <li><code>app/runtime/actions/base.py</code>: the 409 <code>onboarding_not_found</code>.</li>
+  <li><code>app/runtime/scheduled.py</code>: <code>alert_orphan_cases</code>.</li>
+  <li><code>packages/python/mckesson-onboard-kafka</code> and <code>app/ingest/</code>: the Kafka ingest.</li>
+</ul>
+<p class="warn">Not verified by running anything: this item comes from reading the README and the code paths named above. Confirm the &ldquo;nothing retries it&rdquo; finding with a test (send an event with no actions for an opportunity that has no case, then create the case) before work starts.</p>
+</body>
+</html>

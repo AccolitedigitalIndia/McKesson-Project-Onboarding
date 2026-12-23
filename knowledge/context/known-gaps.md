@@ -24,7 +24,7 @@ TODO / FIXME / XXX / HACK, "pending product / sign-off / confirmation", "not yet
 | `apps/mckesson-onboard-bff-internal/src/app/cases/detail.py` | 628 | state = HandoffStepState.todo |
 | `apps/mckesson-onboard-bff-internal/src/app/cases/detail.py` | 636 | state = HandoffStepState.todo |
 | `apps/mckesson-onboard-bff-internal/src/app/cases/tasks.py` | 52 | # the engine agree on who may act. Pending product confirmation, as there. |
-| `apps/mckesson-onboard-bff-internal/src/app/main.py` | 169 | """Placeholder for Admin settings: staff who may manage roles only (else 1.8).""" |
+| `apps/mckesson-onboard-bff-internal/src/app/main.py` | 175 | """Placeholder for Admin settings: staff who may manage roles only (else 1.8).""" |
 | `apps/mckesson-onboard-bff-internal/src/app/routes/wf_runner.py` | 47 | # TODO: route /cases via mckesson-onboard-case-service once it is ready (PR 106 introduces that |
 | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py` | 7 | call by the interceptor, ADR-0007). The pairings are proposed, pending product confirmation. |
 | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py` | 53 | # Who may read the task queues, and who may act on a task or an action (pending confirmation). |
