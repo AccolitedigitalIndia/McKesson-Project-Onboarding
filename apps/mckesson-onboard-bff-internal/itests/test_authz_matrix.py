@@ -308,7 +308,7 @@ async def test_a_staff_member_who_lost_every_role_is_not_treated_as_having_permi
                 continue
             outcome = await _call(client, call.method, call.path)
             assert outcome.status == 403 and outcome.reasons == ("missing_permission",), call
-        # They are still signed in: the screens that say "your role is being set up" work.
+        # They are still signed in: the screen for a role that no longer gives access works.
         access = (await client.get("/api/access")).json()
         assert access["status"] == "role_pending" and access["roles"] == []
         assert access["groups"] == [] and access["permissions"] == []

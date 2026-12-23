@@ -38,3 +38,32 @@ def test_no_tenants_means_nothing_never_no_filter() -> None:
 def test_a_repeated_tenant_counts_once() -> None:
     scope = tenant_scope([SES_TENANT_UID, SES_TENANT_UID])
     assert scope.tenant_uids == frozenset({SES_TENANT_UID})
+
+
+# ---------------------------------------------------- who a Team Lead may pick as case owner
+def test_a_ps_or_ses_lead_picks_only_from_the_case_tenant() -> None:
+    from mckesson_db.access import TenantScope, owner_pool_tenants
+    from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SES_TENANT_UID
+
+    ps_lead = TenantScope(everything=False, tenant_uids=frozenset({PROVIDER_SOLUTIONS_TENANT_UID}))
+    ses_lead = TenantScope(everything=False, tenant_uids=frozenset({SES_TENANT_UID}))
+    assert owner_pool_tenants(PROVIDER_SOLUTIONS_TENANT_UID, ps_lead) == {
+        PROVIDER_SOLUTIONS_TENANT_UID
+    }
+    assert owner_pool_tenants(SES_TENANT_UID, ses_lead) == {SES_TENANT_UID}
+    assert owner_pool_tenants(SES_TENANT_UID, None) == {SES_TENANT_UID}
+
+
+def test_a_mckesson_lead_picks_from_the_case_tenant_and_mckesson() -> None:
+    from mckesson_db.access import TenantScope, owner_pool_tenants, owner_qualifying_tenants
+    from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SUPER_TENANT_UID
+
+    everything = TenantScope(everything=True, tenant_uids=frozenset())
+    assert owner_pool_tenants(PROVIDER_SOLUTIONS_TENANT_UID, everything) == {
+        PROVIDER_SOLUTIONS_TENANT_UID,
+        SUPER_TENANT_UID,
+    }
+    assert owner_qualifying_tenants(PROVIDER_SOLUTIONS_TENANT_UID) == {
+        PROVIDER_SOLUTIONS_TENANT_UID,
+        SUPER_TENANT_UID,
+    }

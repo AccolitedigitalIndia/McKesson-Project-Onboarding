@@ -61,10 +61,22 @@ _COOKIE_REASONS = {401: "session_invalid", 403: "session_refused", 503: "store_u
 
 def _deny(reason: str, path: str, method: str, status: int = 403) -> None:
     """The one line of a refusal (the interceptor does not log resolver ones): ``access_denied``
-    for a 403 (authenticated, not allowed), ``auth_refused`` for a 401 or 503 (no usable
-    identity, or the store is down). Ids only: never the cookie, a token or an email."""
+    for a 403 (authenticated, not allowed), ``auth_refused`` for a 401 or a 5xx (no usable
+    identity, or the store or the token check is down). Any 5xx is an outage, not a refused
+    caller: it is logged at error with outcome failure. Ids only: never the cookie, a token or an
+    email."""
     event = "access_denied" if status == 403 else "auth_refused"
-    log.warning(event, reason=reason, route=path, method=method)
+    # The caller's address is on this line through the request context (`client_ip`). A 401 has no
+    # user to link it to; a 403 is a signed-in user, whose id the context adds once resolved.
+    # TODO(CM): also send this refusal to CM once that process is defined; the log line stays.
+    # A 5xx means the store or the bearer check failed: processing cannot go on, so it is an
+    # error, not a denial.
+    if status >= 500:
+        log.error(
+            event, category="security", outcome="failure", reason=reason, route=path, method=method
+        )
+        return
+    log.info(event, category="security", outcome="denied", reason=reason, route=path, method=method)
 
 
 def _route(request: Request) -> str:
@@ -118,7 +130,12 @@ class SessionCookieResolver:
         if trusted_only:
             # A BFF holds no service credential: a cookie or a user's token never opens one.
             log.error(
-                "access_denied", reason="trusted_service_unconfigured", route=path, method=method
+                "access_denied",
+                category="security",
+                outcome="failure",
+                reason="trusted_service_unconfigured",
+                route=path,
+                method=method,
             )
             raise _forbidden()
 

@@ -15,20 +15,24 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+from mckesson_db.access import owner_qualifying_tenants
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SYSTEM_USER_UID
 from mckesson_logging import get_logger
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels import INBOX_CHANNEL
 from app.config_client import current as current_catalog
 from app.errors import ApiError
-from app.identity import IdentityUnavailable, UserDirectory, UserExists
+from app.identity import IdentityUnavailable, UserDirectory
 from app.identity import current as current_identity
 
 log = get_logger(__name__)
 
 SYSTEM = str(SYSTEM_USER_UID)
+# How long a second start event for the same opportunity waits for the first (see lock_opportunity)
+OPPORTUNITY_LOCK_WAIT_MS = 10_000
 
 
 def contact_link_refused(**fields: Any) -> ApiError:
@@ -70,6 +74,15 @@ OWNER_CHECK_MAX_CONSECUTIVE_FAILURES = 3
 OWNER_CHECK_BUDGET_SECONDS = 20.0
 
 
+async def _qualifies(identity: UserDirectory, owner: uuid.UUID, tenant: uuid.UUID) -> bool:
+    """Whether ``owner`` may own a case of ``tenant``: staff of that tenant, or of the McKesson
+    tenant (whose Team Leads pick owners from both). Stops at the first yes."""
+    for candidate in sorted(owner_qualifying_tenants(tenant), key=lambda t: t != tenant):
+        if await identity.is_staff_of_tenant(owner, candidate):
+            return True
+    return False
+
+
 async def unqualified_pairs(
     identity: UserDirectory,
     pairs: Sequence[tuple[uuid.UUID, uuid.UUID]],
@@ -97,7 +110,7 @@ async def unqualified_pairs(
             stopped = "budget_spent"
             break
         try:
-            if not await identity.is_staff_of_tenant(owner, tenant):
+            if not await _qualifies(identity, owner, tenant):
                 lost.append((owner, tenant))
             answered += 1
             failures_in_a_row = 0
@@ -228,22 +241,6 @@ class IntakeRepository:
         if found is None:
             return []
         return [ConfiguredAction(a.position, a.action_type, a.params) for a in found.actions]
-
-    async def customer_type_uid(self, key: str) -> uuid.UUID | None:
-        return await current_catalog().customer_type_uid(key)
-
-    async def current_version_uid(
-        self, customer_type_uid: uuid.UUID, *, for_child: bool = False
-    ) -> uuid.UUID | None:
-        """The published version a new onboarding of this customer type starts on.
-
-        The assignment for the type itself wins over the default (no customer type); only an
-        approved or published assignment that is valid now counts, and only a published version.
-        ``for_child`` picks the assignments for child onboardings (child-only workflows): a root
-        onboarding is never given one, and a child never gets a parent workflow.
-        """
-        # asked every time, never kept: a publish moves it
-        return await current_catalog().current_version_uid(customer_type_uid, for_child=for_child)
 
     async def data_fields(self, keys: list[str]) -> dict[str, DataField]:
         if not keys:
@@ -401,6 +398,29 @@ class IntakeRepository:
             {r[0] for r in rows if r[1] in steps and steps[r[1]].code == INVITATION_STEP_CODE}
         )
 
+    async def mark_inbox_ignored(self, inbox_uid: uuid.UUID, reason: str) -> None:
+        """The event is kept but nothing will be done for it: the consumer claims only ``new``."""
+        await self.session.execute(
+            text(
+                "UPDATE runtime.event_inbox SET status = 'ignored', last_error = :r, "
+                "processed_at = now(), updated_by = :sys WHERE uid = :i"
+            ),
+            {"r": reason, "i": inbox_uid, "sys": SYSTEM},
+        )
+
+    async def has_start_event(self, case_uid: uuid.UUID, event_type: str) -> bool:
+        """Whether a start event of this type was accepted for the case (an ignored one does not
+        count): the case then belongs to an onboarding this runner started."""
+        return (
+            await self.session.execute(
+                text(
+                    "SELECT 1 FROM runtime.event_inbox WHERE onboarding_case_uid = :c "
+                    "AND event_type = :t AND status <> 'ignored' LIMIT 1"
+                ),
+                {"c": case_uid, "t": event_type},
+            )
+        ).first() is not None
+
     async def notify(self, inbox_uid: uuid.UUID) -> None:
         """Wake the consumer. Delivered at commit, so never for an event that was rolled back."""
         await self.session.execute(
@@ -408,119 +428,29 @@ class IntakeRepository:
         )
 
     # ------------------------------------------------------------------ the tenant and the contact
-    async def create_tenant(self, code: str, name: str) -> tuple[uuid.UUID, bool]:
-        """The customer tenant with this code, and whether this call created it.
 
-        The user-service makes it (``POST /tenants``): a customer tenant is always external, and a
-        code that is an internal tenant's is refused (409 ``tenant_code_taken``). The code comes
-        from the opportunity, so the same event sent again finds the tenant it made.
-        """
-        return await self.identity.create_tenant(code, name)
+    # ------------------------------------------------------------------ the primary user
 
-    async def lock_tenant_code(self, code: str) -> None:
-        """Serialise the events that work on one tenant code until this transaction ends, so two
-        events cannot both see "no case yet" and both take the same tenant. ``hashtext`` is 32 bits:
-        two unrelated codes may share a lock, which only makes them wait for each other."""
-        await self.session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:c))"), {"c": f"tenant_code:{code}"}
-        )
+    async def lock_opportunity(self, opportunity_id: str) -> None:
+        """Serialise the start events of one opportunity until the transaction ends, so the second
+        sees the first's case and is ignored instead of being attached to it.
 
-    async def remember_tenant(self, tenant_uid: uuid.UUID, salesforce_account_id: str) -> None:
-        """Record, in a transaction of its own that COMMITS AT ONCE, that this Salesforce Account
-        is this tenant. The user-service committed the tenant already, so this marker must outlive a
-        rollback of the event: a retry of the same event then finds its own tenant (and a tenant
-        without the marker is never taken for it). Raises the database error of a Salesforce
-        Account that another tenant holds (``tenant_id_salesforce_account_uk``)."""
-        from app.repository.identifiers import TenantIdRepository
-
-        async with AsyncSession(bind=self.session.bind, expire_on_commit=False) as own:
-            await TenantIdRepository(own).record(
-                tenant_uid,
-                None,
-                "salesforce_account",
-                salesforce_account_id,
-                "salesforce",
-                "verified",
+        The wait is bounded (``OPPORTUNITY_LOCK_WAIT_MS``): the holder calls other services while
+        it holds the lock, so a slow service must not pile up events that all wait on it and fill
+        the intake slots. A wait that runs out is a 503 ``runner_busy``: the sender tries again."""
+        await self.session.execute(text(f"SET LOCAL lock_timeout = '{OPPORTUNITY_LOCK_WAIT_MS}ms'"))
+        try:
+            await self.session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:o, 1))"),
+                {"o": opportunity_id},
             )
-            await own.commit()
-
-    async def case_opportunities(self, tenant_uid: uuid.UUID) -> list[str]:
-        """The opportunities of the onboardings that are in this tenant (none for a tenant that is
-        not a customer's onboarding)."""
-        rows = await self.session.execute(
-            text("SELECT opportunity_id FROM runtime.onboarding_case WHERE tenant_uid = :t"),
-            {"t": tenant_uid},
-        )
-        return [r[0] for r in rows]
-
-    async def create_user(
-        self,
-        tenant_uid: uuid.UUID,
-        email: str,
-        display_name: str,
-        is_primary: bool,
-        status: str,
-        *,
-        allow_link: bool,
-        caller_kind: CallerKind = "system",
-        event_ref: str | None = None,
-    ) -> tuple[uuid.UUID, bool]:
-        """The external user for this email in the tenant, and whether this call created the user.
-
-        There is one external user per email (a user-service rule), so a person who is already a
-        user, for another customer, is not made again: they are added to this tenant. A new user
-        gets the given status, with no invitation sent: the invitation is the workflow's step.
-        The user-service does the writes and commits each at once; every call is repeat-safe, so an
-        event that comes again finds what an earlier try made.
-
-        Linking an existing contact to a tenant is a power only a system event or a member of the
-        super tenant has (``allow_link``): with it False a contact that has tenants, none of them
-        this one, is refused (409 ``contact_exists_elsewhere``, no email and no other tenant in the
-        message) before anything is written. A contact with no tenant yet (an earlier try of this
-        very event made it) is not a link, nor is a contact already in this tenant. Each link is
-        logged (``tenant_member_linked``: ids only, with the ``caller_kind``).
-        """
-        directory = self.identity
-        contact = await directory.find_external_user(email)
-        if contact is None:
-            try:
-                return (
-                    await directory.create_external_user(
-                        tenant_uid, email, display_name, is_primary, status
-                    ),
-                    True,
-                )
-            except UserExists:
-                # Another call made the user between our look and our create: use theirs.
-                contact = await directory.find_external_user(email)
-                if contact is None:  # cannot be: the user-service said it exists
-                    raise IdentityUnavailable("the contact is neither found nor created") from None
-        if tenant_uid not in contact.tenant_uids:
-            if not allow_link and contact.tenant_uids:
-                raise contact_link_refused(
-                    reason="scoped_person", tenant_uid=str(tenant_uid), user_uid=str(contact.uid)
-                )
-            if contact.status == "disabled":
-                # CLAUDE.md: a disabled user is left alone. Never given one more tenant.
-                log.warning(
-                    "contact_disabled_refused",
-                    tenant_uid=str(tenant_uid),
-                    user_uid=str(contact.uid),
-                )
-                raise ApiError(
-                    422,
-                    "contact_disabled",
-                    "This contact's account is disabled: it cannot be added to a new customer",
-                )
-            await directory.add_user_to_tenant(contact.uid, tenant_uid)
-            log.info(
-                "tenant_member_linked",
-                user_uid=str(contact.uid),
-                tenant_uid=str(tenant_uid),
-                caller_kind=caller_kind,
-                event_ref=event_ref,
-            )
-        return contact.uid, False
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "55P03":  # lock_not_available
+                raise
+            log.warning("opportunity_lock_timed_out", wait_ms=OPPORTUNITY_LOCK_WAIT_MS)
+            raise ApiError(503, "runner_busy", "The runner is busy; try again shortly") from None
+        # the timeout was for this wait only: the rest of the transaction waits as usual
+        await self.session.execute(text("SET LOCAL lock_timeout = 0"))
 
     # ------------------------------------------------------------------ the onboarding
     async def case_by_opportunity(self, opportunity_id: str) -> CaseRef | None:
@@ -543,7 +473,7 @@ class IntakeRepository:
         ).first()
         return CaseRef(row[0], row[1]) if row else None
 
-    async def case_owner(self, case_uid: uuid.UUID) -> uuid.UUID | None:
+    async def owning_tenant_uid(self, case_uid: uuid.UUID) -> uuid.UUID | None:
         """The internal tenant that owns the case (ADR-0008)."""
         return (
             await self.session.execute(
@@ -563,46 +493,6 @@ class IntakeRepository:
             )
         ).first()
         return CaseRef(row[0], row[1]) if row else None
-
-    async def create_case(
-        self,
-        tenant_uid: uuid.UUID,
-        opportunity_id: str,
-        customer_type_uid: uuid.UUID,
-        version_uid: uuid.UUID,
-    ) -> tuple[CaseRef, bool]:
-        """The onboarding for this opportunity, and whether this call created it."""
-        created = (
-            await self.session.execute(
-                text(
-                    "INSERT INTO runtime.onboarding_case (created_by, updated_by, tenant_uid, "
-                    "owning_tenant_uid, opportunity_id, customer_type_uid, workflow_version_uid) "
-                    "VALUES (:sys, :sys, :t, :own, :o, :ct, :v) "
-                    "ON CONFLICT (opportunity_id) DO NOTHING RETURNING uid"
-                ),
-                {
-                    "sys": SYSTEM,
-                    "t": tenant_uid,
-                    "own": OWNING_TENANT,
-                    "o": opportunity_id,
-                    "ct": customer_type_uid,
-                    "v": version_uid,
-                },
-            )
-        ).scalar_one_or_none()
-        if created is None:
-            existing = await self.case_by_opportunity(opportunity_id)
-            assert existing is not None  # the conflict proves it exists
-            return existing, False
-        await self.session.execute(
-            text(
-                "INSERT INTO runtime.onboarding_status_history "
-                "(created_by, tenant_uid, onboarding_case_uid, from_status, to_status, changed_by) "
-                "VALUES (:sys, :t, :c, NULL, 'active', 'system')"
-            ),
-            {"sys": SYSTEM, "t": tenant_uid, "c": created},
-        )
-        return CaseRef(created, tenant_uid), True
 
     async def restart_step(self, case: CaseRef, step_code: str) -> bool:
         """A new run of the step: its one instance (the database allows one for each scope) goes
@@ -674,39 +564,6 @@ class IntakeRepository:
         )
         return len(cleared.all())
 
-    async def assign_owner(self, case: CaseRef, user_uid: uuid.UUID) -> uuid.UUID | None:
-        """Make this internal user the owner of the case. Returns the earlier owner, if any.
-
-        Only an active internal user with a role who belongs to the case's own internal tenant
-        (``owning_tenant_uid``) can own it (422 ``owner_not_allowed`` otherwise): the user-service's
-        staff check, the rule ``release_unqualified_owners`` keeps.
-        """
-        row = (
-            await self.session.execute(
-                text(
-                    "SELECT owning_tenant_uid, owner_user_uid FROM runtime.onboarding_case "
-                    "WHERE uid = :c"
-                ),
-                {"c": case.uid},
-            )
-        ).first()
-        # the user-service decides who is active staff with a role in the case's own tenant
-        if row is None or not await self.identity.is_staff_of_tenant(user_uid, row[0]):
-            raise ApiError(
-                422,
-                "owner_not_allowed",
-                "The owner must be an active internal user with a role in the case's tenant",
-            )
-        previous: uuid.UUID | None = row[1]
-        await self.session.execute(
-            text(
-                "UPDATE runtime.onboarding_case SET owner_user_uid = :u, updated_by = :sys, "
-                "updated_at = now() WHERE uid = :c"
-            ),
-            {"u": user_uid, "sys": SYSTEM, "c": case.uid},
-        )
-        return previous
-
     async def owner_case_pairs(self) -> list[tuple[uuid.UUID, uuid.UUID]]:
         """The distinct (owner, tenant) pairs of the open cases that have an owner."""
         found = await self.session.execute(
@@ -750,85 +607,6 @@ class IntakeRepository:
         pairs = await self.owner_case_pairs()
         return await self.release_owners(await unqualified_pairs(self.identity, pairs))
 
-    async def add_external_ref(
-        self,
-        case: CaseRef,
-        system: str,
-        external_id: str,
-        account_uid: uuid.UUID | None = None,
-    ) -> None:
-        """Record an id of another system against the onboarding (or one of its accounts), so
-        later events can find it."""
-        await self.session.execute(
-            text(
-                "INSERT INTO runtime.external_ref (created_by, updated_by, tenant_uid, "
-                "onboarding_case_uid, onboarding_case_account_uid, system, external_id) "
-                "VALUES (:sys, :sys, :t, :c, :a, :s, :e) "
-                "ON CONFLICT (system, external_id) DO NOTHING"
-            ),
-            {
-                "sys": SYSTEM,
-                "t": case.tenant_uid,
-                "c": case.uid,
-                "a": account_uid,
-                "s": system,
-                "e": external_id,
-            },
-        )
-
-    async def salesforce_id_owner(self, external_id: str) -> uuid.UUID | None:
-        """The onboarding that already holds this Salesforce id against one of its accounts."""
-        return (
-            await self.session.execute(
-                text(
-                    "SELECT onboarding_case_uid FROM runtime.external_ref "
-                    "WHERE system = 'salesforce' AND external_id = :e"
-                ),
-                {"e": external_id},
-            )
-        ).scalar_one_or_none()
-
-    async def create_account(
-        self,
-        case: CaseRef,
-        key: str,
-        name: str,
-        parent_uid: uuid.UUID | None,
-    ) -> tuple[uuid.UUID, bool]:
-        """An account of the onboarding, and whether this call created it. The same key again
-        finds the account it made."""
-        created = (
-            await self.session.execute(
-                text(
-                    "INSERT INTO runtime.onboarding_case_account (created_by, updated_by, "
-                    "tenant_uid, "
-                    "onboarding_case_uid, account_key, name, parent_account_uid) "
-                    "VALUES (:sys, :sys, :t, :c, :k, :n, :p) "
-                    "ON CONFLICT (onboarding_case_uid, account_key) DO NOTHING RETURNING uid"
-                ),
-                {
-                    "sys": SYSTEM,
-                    "t": case.tenant_uid,
-                    "c": case.uid,
-                    "k": key,
-                    "n": name,
-                    "p": parent_uid,
-                },
-            )
-        ).scalar_one_or_none()
-        if created is not None:
-            return created, True
-        existing = (
-            await self.session.execute(
-                text(
-                    "SELECT uid FROM runtime.onboarding_case_account "
-                    "WHERE onboarding_case_uid = :c AND account_key = :k"
-                ),
-                {"c": case.uid, "k": key},
-            )
-        ).scalar_one()
-        return existing, False
-
     async def record_value(
         self,
         case: CaseRef,
@@ -838,8 +616,12 @@ class IntakeRepository:
         source: str,
         source_system: str,
         account_uid: uuid.UUID | None = None,
+        only_if_absent: bool = False,
     ) -> bool:
         """Record a value of the onboarding as a new version. False if it is the current value.
+
+        ``only_if_absent``: a baseline write. A field that already has a current value is left
+        alone, so a late or repeated write of the start values never supersedes a newer value.
 
         ``account_uid``: the value is of that account (a child site), not of the onboarding.
 
@@ -858,7 +640,7 @@ class IntakeRepository:
                 {"c": case.uid, "f": field.uid, "v": value, "a": account_uid},
             )
         ).first()
-        if current is not None and current[2]:
+        if current is not None and (current[2] or only_if_absent):
             return False
         if current is not None:
             await self.session.execute(

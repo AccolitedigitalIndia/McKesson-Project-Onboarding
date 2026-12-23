@@ -2,33 +2,49 @@
 
 A team lead completes a task and names an Onboarding Specialist; the completion event carries the
 user in ``data.owner_user_uid`` and this action sets it on the case. Only an active internal user
-can own a case. A later assignment replaces the earlier one (the log line tells the change).
+with a role in the case's tenant can own a case. The runner asks user-service about the user and
+decides from the answer, and case-service writes the owner: the runner writes nothing of the case
+itself. A later assignment replaces the earlier one (case-service logs the change).
+
+The write is case-service's own transaction, committed before the runner's: if the runner then
+fails, the event is retried and the same owner again changes nothing, so the retry is safe. The
+earlier owner is only reported by case-service's log line, not kept here.
 """
 
 from __future__ import annotations
 
 import uuid
 
-from mckesson_db.access import TenantScope
+from mckesson_db.access import owner_qualifying_tenants
 from mckesson_db.workflow_constants import EventActionType
 from mckesson_logging import get_logger
 
+from app.clients.user_service import StaffInTenant, staff_in_pool
 from app.errors import ApiError
-from app.repository.staff import StaffRepository
 from app.runtime.actions.base import ActionExecutor, Context, NoParams
 
 log = get_logger(__name__)
 
 
-async def _holds(ctx: Context, owner: uuid.UUID, role: str) -> bool:
-    """Whether ``owner`` holds ``role`` inside the tenant that works the case."""
-    tenant = await ctx.repo.case_owner(ctx.require_onboarding().uid)
+async def _staff(ctx: Context, owner: uuid.UUID, role: str | None = None) -> StaffInTenant | None:
+    """What user-service says about ``owner`` in the tenants a case's owner may come from: the
+    tenant that works the case, then the McKesson tenant (a McKesson Team Lead may pick from it;
+    the event does not say who assigned, so everyone any Team Lead may pick is accepted).
+    ``None``: no such user, or the case has no such tenant."""
+    tenant = await ctx.repo.owning_tenant_uid(ctx.require_onboarding().uid)
     if tenant is None:
-        return False
-    scope = TenantScope(everything=False, tenant_uids=frozenset({tenant}))
-    # fresh: who may own a case is decided here, so a role just removed stops counting at once and a
-    # person just given it counts at once (the round robin picked from the live list)
-    return await StaffRepository(ctx.repo.identity).holds(owner, role, scope, fresh=True)
+        return None
+    pool = sorted(owner_qualifying_tenants(tenant), key=lambda t: t != tenant)
+    return await staff_in_pool(ctx.require_clients().users, pool, owner, role)
+
+
+def _refused(case_uid: uuid.UUID, owner: uuid.UUID, reason: str) -> None:
+    log.warning(
+        "case_owner_refused",
+        onboarding_case_uid=str(case_uid),
+        owner_user_uid=str(owner),
+        reason=reason,
+    )
 
 
 class AssignOwner(ActionExecutor):
@@ -48,14 +64,22 @@ class AssignOwner(ActionExecutor):
         # The role comes from the task that raised the event (its answer options are workflow
         # configuration, and ``approve_task`` puts the role in the event itself). It is checked
         # before anything is written. An ``/events`` caller (an administrator) who leaves it out
-        # gets only the general check in ``assign_owner``: an active internal user with a role in
-        # the case's tenant.
-        role = ctx.event.data.get("owner_role")
-        if role and not await _holds(ctx, owner, str(role)):
+        # gets only the general check: an active internal user with a role in the case's tenant.
+        role = str(ctx.event.data["owner_role"]) if ctx.event.data.get("owner_role") else None
+        staff = await _staff(ctx, owner, role)
+        if role and not (staff and staff.may_own(role)):
+            _refused(case.uid, owner, "role_not_held")
             raise ApiError(422, "owner_not_allowed", f"The owner must hold the role {role}")
-        previous = await ctx.repo.assign_owner(case, owner)
+        if not (staff and staff.may_own()):
+            _refused(case.uid, owner, "not_active_staff_with_role")
+            raise ApiError(
+                422,
+                "owner_not_allowed",
+                "The owner must be an active internal user with a role in the case's tenant",
+            )
+        previous = await ctx.require_clients().case.set_owner(case.uid, owner)
         log.info(
-            "case_owner_assigned",
+            "case_owner_assignment_sent",
             onboarding_case_uid=str(case.uid),
             owner_user_uid=str(owner),
             previous_owner_user_uid=str(previous) if previous else None,

@@ -15,14 +15,16 @@ from datetime import UTC, datetime
 from mckesson_db.constants import SUPER_TENANT_UID, UserStatus, UserType
 from mckesson_db.models import Tenant, User
 from mckesson_logging import get_logger
+from sqlalchemy.exc import IntegrityError
 
 from app.audit import Stopwatch, changed_fields
-from app.errors import InactiveDaysRequiredError
+from app.errors import InactiveDaysRequiredError, actor_not_found_error, map_integrity_error
 from app.repository import (
     BouncedInvitation,
     BounceOutcome,
     ContactMembership,
     OktaEventResult,
+    StaffInTenant,
     UserRepository,
 )
 from app.schemas import InactiveUserReport, InactiveUserReportItem, UserCreate, UserOut
@@ -130,7 +132,7 @@ class UserService:
         """The customer tenants with this name (case and edge spaces ignored)."""
         watch = Stopwatch()
         tenants = await self._repo.external_tenants_named(name)
-        log.info("tenants_searched_by_name", returned=len(tenants), duration_ms=watch.ms)
+        log.debug("tenants_searched_by_name", returned=len(tenants), duration_ms=watch.ms)
         return tenants
 
     async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:
@@ -168,6 +170,66 @@ class UserService:
                 duration_ms=watch.ms,
             )
         return tenant_uid
+
+    async def create_customer_tenant(
+        self, tenant_code: str, name: str, salesforce_account_id: str, actor: uuid.UUID | None
+    ) -> tuple[uuid.UUID, bool]:
+        watch = Stopwatch()
+        tenant_uid, created = await self._repo.create_customer_tenant(
+            tenant_code, name, salesforce_account_id, actor
+        )
+        log.info(
+            "customer_tenant_created" if created else "customer_tenant_found",
+            tenant_uid=tenant_uid,
+            duration_ms=watch.ms,
+        )
+        return tenant_uid, created
+
+    async def put_primary_contact(
+        self,
+        tenant_uid: uuid.UUID,
+        *,
+        email: str,
+        display_name: str,
+        current_user_uid: uuid.UUID | None,
+        actor: uuid.UUID | None,
+    ) -> tuple[uuid.UUID, str, bool]:
+        watch = Stopwatch()
+        for attempt in (1, 2):
+            try:
+                user_uid, outcome, is_primary = await self._repo.put_primary_contact(
+                    tenant_uid,
+                    email=email,
+                    display_name=display_name,
+                    current_user_uid=current_user_uid,
+                    actor=actor,
+                )
+                break
+            except IntegrityError as exc:
+                # the same address was made by a request for another tenant a moment ago (the
+                # lock is per tenant): the second look finds that user and links it
+                await self._repo.rollback()
+                actor_error = actor_not_found_error(exc)
+                if actor_error is not None:
+                    raise actor_error from exc  # retrying cannot make the actor exist
+                if attempt == 2:
+                    raise map_integrity_error(exc) from exc
+
+        log.info(
+            "primary_contact_put",
+            tenant_uid=tenant_uid,
+            user_uid=user_uid,
+            outcome=outcome,
+            is_primary=is_primary,
+            duration_ms=watch.ms,
+        )
+        return user_uid, outcome, is_primary
+
+    async def primary_users_of_tenant(self, tenant_uid: uuid.UUID) -> tuple[list[uuid.UUID], int]:
+        return await self._repo.primary_users_of_tenant(tenant_uid)
+
+    async def staff_in_tenant(self, uid: uuid.UUID, tenant_uid: uuid.UUID) -> StaffInTenant | None:
+        return await self._repo.staff_in_tenant(uid, tenant_uid)
 
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None

@@ -3,7 +3,7 @@
 Parked on 2026-12-14 so another agent can pick it up. Branch: `wf-engine/impl`. The role page itself is committed and pushed; the later
 changes (Runner role, review fixes) are listed under "Changes since" below and were committed after this file was
 written. The author is returning to the event-driven design document
-(`designdocs/wf/Event_Driven_Architecture_Deployment.html`).
+(`docs/public/3.Workflow_Engine/Z_Workflow_Engine_Full_Design_Reference.html`).
 
 ## What was asked
 
@@ -51,7 +51,7 @@ Staff sign-in is Okta-only when `ENVIRONMENT=local`, and the email + password si
 
 1. A throwaway Postgres database, migrated to head with `ENVIRONMENT=dev` (`python -m alembic -c alembic.ini upgrade head` in `packages/python/mckesson-onboard-db`). `PWLOGIN_0002` gives `portal.admin` its permissions but creates no person: the first administrator comes from step 2 (a CSV row for a staff member with the `portal.admin` role, loaded with `python -m session_login.import_cli`).
 2. Test people from a CSV (columns as in `apps/web-internal/public/templates/user-import-template.csv`; staff rows need a role) with `python -m session_login.import_cli users.csv` (run inside the bff-internal Poetry environment with the package `src` folders on `PYTHONPATH`, as in that package's `pyproject.toml` `pythonpath`). Delete the CSV afterwards: it holds the answers in clear text.
-3. user-service on 8003 (`USER_SERVICE_TOKENS='{"bff-internal":"<throwaway, 32+ chars>"}'`), bff-internal on 8001 with `ENVIRONMENT=dev`, `PASSWORD_LOGIN=true`, a Fernet key in `SESSION_REFRESH_TOKEN_KEYS`, an EC P-256 PEM in `SERVICE_TOKEN_PRIVATE_KEY_PEM` (RSA is refused), `SERVICE_TOKEN_KID`, `WEB_ORIGIN=http://localhost:5174`, `USER_SERVICE_URL`/`USER_SERVICE_TOKEN`, and https placeholder URLs for the `OKTA_*`, `OIDC_*`, `LOGIN_FAILURE_URL` and `STAFF_PENDING_URL` settings (outside local they must be https; password sign-in does not use them).
+3. user-service on 8003 (`USER_SERVICE_TOKENS='{"bff-internal":"<throwaway, 32+ chars>"}'`), bff-internal on 8001 with `ENVIRONMENT=dev`, `PASSWORD_LOGIN=true`, a Fernet key in `SESSION_REFRESH_TOKEN_KEYS`, an EC P-256 PEM in `SERVICE_TOKEN_PRIVATE_KEY_PEM` (RSA is refused), `SERVICE_TOKEN_KID`, `WEB_ORIGIN=http://localhost:5174`, `USER_SERVICE_URL`/`USER_SERVICE_TOKEN`, and https placeholder URLs for the `OKTA_*`, `OIDC_*` and `LOGIN_FAILURE_URL` settings (outside local they must be https; password sign-in does not use them).
 4. web-internal: `npx vite --port 5174` in `apps/web-internal`. Sign in at `/login/ba` (first time: date of birth and two answers from the CSV, then choose a password), then open `/internal/admin`.
 
 State left on the author's machine (all local, throwaway; stop or drop when no longer needed): user-service on 8003, bff-internal on 8001, Vite on 5174, and the database `roles_local` in the Docker container `wfr-test-db` (port 5463), plus the test databases `bff_internal_test` and `us_test` in the same container. Nothing there is shared with anyone. The user's own databases were not touched.
@@ -59,7 +59,7 @@ State left on the author's machine (all local, throwaway; stop or drop when no l
 ## Not part of this work
 
 - Nothing was deployed. No Azure or Terraform change was made (the ingress needed none).
-- The earlier uncommitted-design-document thread is separate: see `designdocs/wf/Event_Driven_Architecture_Deployment.html`.
+- The earlier uncommitted-design-document thread is separate: see `docs/public/3.Workflow_Engine/Z_Workflow_Engine_Full_Design_Reference.html`.
 
 ## Changes since this note was written
 

@@ -74,7 +74,16 @@ What happens, in one transaction:
    (**422** `invalid_status` or `status_not_allowed`).
 2. The event goes into `runtime.event_inbox` (`status = new`) once, as the whole envelope. A repeated
    `dedupe_key` changes nothing.
-3. The event type's **prerequisite actions** run, in order (next section). For E01 they create the onboarding
+3. The event type's **prerequisite actions** run, in order (next section). **E01 runs three** (the cut-over, MPL-1061):
+   `check_start_event` (the shape: **422** `tenant_required`, `salesforce_account_id_required`, `contact_required`;
+   and the gate: an opportunity that already has an onboarding is an *existing customer*, so the event is kept in
+   the inbox as `ignored` (`last_error = existing_customer`) and the answer is **202** `{"status": "ignored",
+   "reason": "existing_customer"}` with no case uid; `TODO(salesforce-payload)` in `start_check.py`),
+   `create_tenant` and `create_onboarding`, all in one transaction. Everything else about the customer (the
+   contact's user, the accounts, the values, the numbers, the outside ids) is made by **S01's `onboard.*`
+   operations**, which fail as a staff task, not as a 422 (the old rows stay at positions 13 to 17, disabled).
+   A tenant has **one primary user**, the first onboarding's contact (`runtime.onboarding_case.primary_user_uid`);
+   a restart corrects a never-invited user's email in place. For reference, the old E01 rows created the onboarding
    (`subject` must be an `opportunity_id`, **422** `subject_not_allowed`; `customer_type` is needed, **422**
    `customer_type_required`, `unknown_customer_type`; pinned to the current published workflow version of the
    customer type, **409** `no_workflow` if none), record `values` (**422** `invalid_values`, naming keys but never
@@ -107,12 +116,17 @@ controller sets. They never arrive here.
 | `CONFIGURATOR_SERVICE_URL`, `CONFIGURATOR_SERVICE_TOKEN` | required: the configurator-service and the runner's own key there (the `"workflow-runner"` entry of its `CONFIGURATOR_SERVICE_TOKENS`; see "Config goes through the configurator-service") |
 | `CONFIGURATOR_SERVICE_TIMEOUT_SECONDS` | default 5 |
 | `WORKFLOW_RUNNER_TOKENS` | required: a JSON object of calling service to its own key, each at least 24 characters and all different, for example `{"bff-internal": "...", "event-source": "...", "timer-listener": "...", "bff-customer": "..."}`. A caller sends its key as `X-Service-Token`; the key says who is calling and each route admits only the callers it names (`bff-internal` the staff routes, `timer-listener` only `POST /timer-events`; `event-source` only `POST /events`: Salesforce, Okta, adapters; `bff-customer` only `POST /invitation-bounces`; anything else is a 403). The service has no sign-in of its own and refuses to start without it. The old single `WORKFLOW_RUNNER_TOKEN` is no longer read here (the staff BFF still calls it that: it is its own key) |
+| `CASE_SERVICE_URL`, `CASE_SERVICE_TOKEN` | required: where case-service is and the runner's key in its `CASE_SERVICE_TOKENS` (`{"workflow-runner": "<key>"}`). The runner no longer writes the case, accounts, values, identifiers or external refs itself: it calls case-service. A 5xx, a timeout, or a 401/403/404 without a service error body is a 503 at intake (and a retry in S01); a 409/422 is the sender's refusal (a dead letter in S01) |
+| `USER_SERVICE_URL`, `USER_SERVICE_TOKEN` | required: where user-service is and the runner's key in its `USER_SERVICE_TOKENS` (the caller name is `workflow-runner`). The tenant (`POST /tenant`) and the primary contact are made there |
 | `WORKER_ENABLE_DOCS` | `true` serves FastAPI's `/docs`, `/redoc` and `/openapi.json` (open to anyone, so off by default) |
-| `DB_POOL_SIZE` | default 5 |
+| `DB_POOL_SIZE` | default 5 (plus 5 overflow) |
+| `ORPHAN_CASE_AGE_SECONDS` | default 3600 (N): a case with no start event in the inbox after this long is logged as the warning `onboarding_cases_without_start_event` (count, age of the oldest, a sample of ids), on the scheduler's alert clock (`SCHEDULER_ALERT_SECONDS`, 15 minutes). Nothing is deleted: a corrected re-send of the start event completes the case. The scheduler must be on (`WORKER_SCHEDULER_ENABLED`, on in every deployed environment). Alert on that event name; whoever owns the runner's alerts decides what to do with the cases |
+| `SERVICE_TIMEOUT_SECONDS` | default 5: how long one call to case-service or user-service may take. Intake makes the calls while it holds a database connection, so a service that never answers holds one for this long per call; the result is a 503 and nothing is kept |
+| `INTAKE_CONCURRENCY`, `INTAKE_WAIT_SECONDS` | default the pool size, and 5: how many `POST /events` work at once, and how long one more waits for a slot before a 503 `runner_busy` (the sender and the Kafka ingest retry). Keeps `/ready`, the consumer and the executor from waiting for a connection behind slow services |
 | `MAX_PAYLOAD_BYTES` | default 1000000 |
 
 ```bash
-DATABASE_URL=... WORKFLOW_RUNNER_TOKENS=... USER_SERVICE_URL=... USER_SERVICE_TOKEN=... poetry run uvicorn app.main:create_app --factory --port 8004
+DATABASE_URL=... WORKFLOW_RUNNER_TOKENS=... USER_SERVICE_URL=... USER_SERVICE_TOKEN=... CASE_SERVICE_URL=... CASE_SERVICE_TOKEN=... poetry run uvicorn app.main:create_app --factory --port 8004
 ```
 
 ### What happens first is configuration: `config.event_prerequisite_action`
@@ -152,7 +166,8 @@ stub `create_account` is refused by the default app and runs in one built with i
 
 | `action_type` | Does | `params` | |
 |---|---|---|---|
-| `create_tenant` | the customer's new **external tenant** (`onboard.tenant`), its code made from the opportunity id, or the optional `tenant.code` the event names, used as it is (no format check in the worker). Needs `tenant.name`. A code that already belongs to another tenant is refused (**409** `tenant_code_taken`), so a chosen code can never put two onboardings in one tenant | none | written |
+| `check_start_event` | the start event's shape (**422**) and the existing-customer gate (the event is kept as `ignored`, nothing more happens) | none | written |
+| `create_tenant` | the customer's **external tenant** (`onboard.tenant`), found or made by user-service (`POST /tenant`) from the event's Salesforce Account: a returning customer (the same Account) gets its existing tenant, whatever code is sent; a new customer gets the code the event names or one made from the opportunity id. Needs `tenant.name`. A code that belongs to a tenant with another Salesforce number is refused (**409** `tenant_code_taken`) | none | written |
 | `create_onboarding` | the onboarding for the subject's opportunity, **in that tenant**, on the published workflow of the customer type. Needs `create_tenant` before it, or an onboarding that exists | none | written |
 | `record_values` | the envelope's `values`, each a new **version** of the value (the old one stops being current). The same value again changes nothing | `{"source": "sales"}`: who it came from (`customer`, `sales`, `system`, `employee`, `lookup`, `document_ai`). Optional `"fields": [...]`: the only data fields the event type may set; any other refuses the event (**422** `values_not_allowed`) | written |
 | `add_external_ref` | the subject's id against the onboarding, so later events find it | `{"system": "docusign"}`, optional: defaults to the event's source system | written |
@@ -171,8 +186,8 @@ stub `create_account` is refused by the default app and runs in one built with i
   actions (B20).
 - **Checked before anything is written.** An unknown type or bad `params` is a configuration error: **500**
   `definition_invalid`, logged with the event type and position, never with the event.
-- **Seeded:** E01 (`create_tenant`, `create_onboarding`, `record_values` from `sales`, `add_external_ref`,
-  `create_user`) and `command_center.contact.decided` (`record_decision` of kind `contact_approval`, its outcome the
+- **Seeded:** E01 (`check_start_event`, `create_tenant`, `create_onboarding`; the five creation rows are
+  disabled, S01 makes those records) and `command_center.contact.decided` (`record_decision` of kind `contact_approval`, its outcome the
   status). Also `record_decision` for E17, E19, E20, E24, E25 and E26 (`master_data_unblock`, `launch`,
   `credit_decision`, `customer_center_activation`, `tech_setup`, `test_order`), and `record_values` for E04
   (`pricing_approved`) and E11 (the three lookup results), each limited to its `fields`. Others (E06 values, E07 and
@@ -395,6 +410,9 @@ owner of a case) is kept 15 seconds for each (role, tenants) and shared by calle
 a role an administrator removes may still count for up to 15 seconds when an owner is assigned by an action. The
 approval of a task (`POST /tasks/{id}/approve`) always reads it fresh. `GET /staff` for a role of customer
 contacts needs `tenant_uid` for a caller who may see every tenant (422 `tenant_required_for_external_role`).
+`GET /staff?role=` lists only roles in `LISTABLE_ROLES` (`app/roles.py`: the onboarding, department, sales and customer roles); any other role (for
+example `portal.admin` or a `system.*` role) is 422 `role_not_listable`, logged as `staff_role_not_listable`. A task created for a role
+not in `KNOWN_TASK_ROLES` is still created, with a `task_role_unknown` warning.
 
 **An outage is not an attempt.** A 503 `config_unavailable` or `identity_unavailable` says nothing about
 the event or the action: the inbox event stays `new` and the outbox row waits (30 seconds, doubling), and neither
@@ -527,6 +545,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
 | `WORKER_CONSOLE_API` | default `false`. `true` serves the console APIs (`/cases`, `/inbox` and so on, see below) for the Workflow Test Console in web-internal; the service refuses to start unless `ENVIRONMENT` is `local`, `dev` or `qa`. It replaces `WORKER_TEST_UI` (the page is gone; a leftover `WORKER_TEST_UI=true` stops the start-up with a message) |
 | `WORKER_ENGINE` | `temporal` starts the workflows, the bridge and the activities in this process (unset: HTTP only; `WORKER_TEMPORAL_ENABLED=true` does the same). `legacy` and the old loop flags are refused. `TEMPORAL_ADDRESS` (`localhost:7233`), `TEMPORAL_NAMESPACE` (`default`), `TEMPORAL_TASK_QUEUE` (`onboarding`), `TEMPORAL_UI_URL` (link on the runner page), `TEMPORAL_TLS` with `TEMPORAL_TLS_CA_FILE`, `TEMPORAL_TLS_CERT_FILE`, `TEMPORAL_TLS_KEY_FILE` (mutual TLS) or `TEMPORAL_API_KEY` (Cloud), `TEMPORAL_ADOPT_ON_START` (default true: wake every open case at start). `EXECUTOR_SEND_TIMEOUT_SECONDS` (60) bounds one send. Retry limit and back-off come from `outbox_max_attempts` and `outbox_retry_base_seconds`. Local server: `temporal server start-dev`. See `infra/devops/docs/temporal-operations.md` |
+| `LOOKUP_TIMEOUT_SECONDS` / `EXECUTOR_SEND_TIMEOUT_SECONDS` | default 60 / 150. One try of a lookup (LexisNexis, HIBCC, NPI) is cut off after the first; it is tried twice, and a lookup that still does not answer ends as `{"not_enriched": true}`: the case goes on to the Sales review, marked not enriched (flow v2.1, MPL-1061 AC12). The send timeout must be more than twice the lookup timeout (refused at start-up otherwise); the send timeout is also capped (see `EXECUTE_TIMEOUT_SECONDS` in `app/temporal/models.py`, 330 s: a send may take at most 150 s) |
 | `BOUNCE_RECONCILE_SECONDS` | default `300`; `0` switches it off. Every this many seconds (and once at start-up) the runner passes on invitation bounces that are on record but never reached their case. The customer BFF records a bounce on the contact (`onboard.user_addon_info.invitation_bounced_at` and the Okta event id) and then calls `POST /invitation-bounces` with a few quick tries; if the runner was down for that moment the call is lost and Okta never sends the bounce again. The reconciler reads the record, finds the cases that still wait on that contact's invitation (Step 2 started, the run not newer than the bounce) and gives each the event with the same key as the route (`<Okta event id>:<case>`), so a bounce that was passed on is counted once. A contact who was sent a new invitation since (the record is cleared) is skipped (`runtime/bounces.py`) |
 | `WORKER_TIMER_CARRIER` | `none` (default) or `servicebus`. What holds a scheduled event (`schedule_event`: the 48 and 72 hour timers of Step 2) until it is due. `none`: the row in `runtime.scheduled_event` is the only record and the Temporal workflow's timers deliver it (ADR-0010). `servicebus`: the sender also publishes one scheduled Azure Service Bus message per timer (`app/carriers/servicebus.py`; `message_id` is the dedupe key, body `{"event_type", "onboarding_id", "dedupe_key"}`, no names or emails), and the **timer-listener** service (`services/mckesson-onboard-timer-listener`) posts it to `POST /timer-events` when the message is due (that door delivers only a timer the runner recorded: 409 `timer_not_recorded` otherwise, and the listener tries again; the `timer-listener` key opens that route and no other). The queue should have duplicate detection on. With Temporal driving the runner the carrier is **optional and redundant**: its timers and the workflow's arrive as the same event with the same key, and the door counts it once. Needs `WORKER_SERVICEBUS_QUEUE` and `WORKER_SERVICEBUS_NAMESPACE` (the runner signs in with its managed identity); `WORKER_SERVICEBUS_CONNECTION_STRING` is accepted only with `ENVIRONMENT=local`. **Cut-over:** rows saved while the carrier was `none` were never published and nothing re-publishes them. Start once with `WORKER_TIMER_REPUBLISH_ON_START=true` (every row still `scheduled` is published; repeating is harmless: the key is the message id and the door counts it once), then switch it off again. A `due_at` without a timezone is refused. The Service Bus message of a cancelled timer is not cancelled (its sequence number is not kept): it still arrives and is answered `ignored` |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
@@ -707,7 +726,7 @@ set with an exponential backoff: `outbox_retry_base_seconds` (30), doubling each
 queue that does not exist), the row is `dead_letter` and an **`executor.call.failed`** event is put in the inbox
 (and signalled), so the controller sees it. Both numbers are in `config.config_parameter`, read when a row fails.
 
-Logged (ADR-0005): `action_sent`, `action_send_failed` (with the outcome), `outbox_scanned`; ids, counts and the
+Logged (ADR-0005): `action_sent`, `action_send_failed` (`outcome` is `retry` or `failure`; the row's result is `row_status`), `outbox_scanned`; ids, counts and the
 exception type only.
 
 **Not yet:** a real `send_notice` (it is a mock), `flag_change`, and a `failed` event that does more than
@@ -854,7 +873,7 @@ controller queued it.
 
 | API | What it does |
 | --- | --- |
-| `GET /tasks?onboarding_id=&status=` | tasks, highest priority first; `status` is `open` (open or in progress, the default), `in_progress`, `done` or `cancelled` |
+| `GET /tasks?onboarding_id=&status=&limit=&offset=` | tasks, highest priority first, one page: `limit` 1 to 500 (default 100), `offset` from 0; a full page means there may be more (log `task_list_page_full`); `status` is `open` (open or in progress, the default), `in_progress`, `done` or `cancelled` |
 | `POST /tasks/{task_id}/approve` | body `{"actor": "...", "note": "..."}` (note optional). Completes the task with the outcome `approved`; if the task names a completion event, raises it through the same door as every event (`accept_event`): that event type, `status = approved`, the onboarding as subject, the person as `actor`, `dedupe_key = task:{id}:approved`. The task and the event are saved together or not at all |
 
 Errors: **404** `task_not_found`; **409** `task_not_open` (it is already done or cancelled, so a second approval raises
@@ -1165,6 +1184,6 @@ A start event can carry the accounts of the onboarding, and name the customer's 
 - An `on_event` action keeps the payload it was first sent with: its idempotency key is its trigger (the `when` condition), not the payload, so a corrected input does not send it again.
 - A step whose action lacks an input waits in `needs_attention` (it does not finish). The case cannot complete, and the SLA clock keeps running, until the input arrives or a person overrides it.
 - `/events` for a person (BFF key): an empty scope is a 403; the case an event lands in (a start event, or the one a repeated `dedupe_key` names) must belong to a tenant the scope allows, or nothing is kept and the answer is 404.
-- The case owner must be an active internal user with a role who belongs to the tenant that works the case; approving a task checks the role inside that tenant.
+- The case owner must be an active internal user with a role who belongs to the tenant that works the case (a McKesson Team Lead may also pick a member of the McKesson tenant: `owner_pool_tenants`); approving a task checks the role inside that tenant.
 - WFE_0008's downgrade turns `failed` scheduled events back to `scheduled`: after a rollback they fire again (a customer reminder can be sent twice). Do not roll back with failed rows without looking at them.
 

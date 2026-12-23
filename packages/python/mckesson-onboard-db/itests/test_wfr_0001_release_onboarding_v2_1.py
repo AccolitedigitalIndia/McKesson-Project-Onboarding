@@ -322,12 +322,13 @@ async def _release_v2(
     engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, replaces: int | None
 ) -> list[tuple[object, ...]]:
     # The schema the local scripts need: the draft is the newest flow (it uses `complete_tasks`, which
-    # WFV22_0001 adds to the action check), so go to the last revision before the releases that
-    # follow WFR_0001. The flag is off meanwhile, so the later release revisions load nothing; the
-    # generated release below is the only one that does.
+    # WFV22_0001 adds to the action check, and the start event gate of WFE_0011), so go to WFE_0011, the
+    # last revision before the releases that follow. The flag is off meanwhile, so WFR_0002 to WFR_0006
+    # load nothing; the generated release below is the only one that does.
     monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
-    alembic("upgrade", "WFV22_0001")
+    alembic("upgrade", "WFE_0011")
     monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
+
     migrations = tmp_path / "migrations"
     (migrations / "versions").mkdir(parents=True)
     _, revision_file = wr.generate(

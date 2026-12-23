@@ -49,18 +49,36 @@ class ServiceTokenResolver:
         route = getattr(request.scope.get("route"), "path_format", None) or "unmatched"
         if not trusted_only:
             # No route of this service is for a user (nothing declares @requires): never an allow.
-            log.error("access_denied", reason="user_route_not_supported", route=route)
+            log.error(
+                "access_denied",
+                category="security",
+                outcome="failure",
+                reason="user_route_not_supported",
+                route=route,
+            )
             raise AccessDenied(logged=True)
         oidc: EventSourceOidc | None = getattr(request.app.state, "event_source_oidc", None)
         authorization = request.headers.get("authorization", "")
         if oidc is not None and authorization[:7].lower() == "bearer ":
             if await is_event_source_token(oidc, authorization[7:].strip()):
                 return replace(TRUSTED_CALLER, service_name=EVENT_SOURCE)
-            log.warning("auth_refused", reason="access_token_rejected", route=route)
+            log.info(
+                "auth_refused",
+                category="security",
+                outcome="denied",
+                reason="access_token_rejected",
+                route=route,
+            )
             raise ApiError(401, "unauthorized", "A valid service token is required")
         expected: dict[str, str] = request.app.state.service_tokens
         if not expected:
-            log.error("auth_refused", reason="service_token_unconfigured", route=route)
+            log.error(
+                "auth_refused",
+                category="security",
+                outcome="failure",
+                reason="service_token_unconfigured",
+                route=route,
+            )
             raise ApiError(401, "unauthorized", "A valid service token is required")
         presented = request.headers.get("x-service-token")
         # Every key is compared, with no early exit, so the time says nothing about which was close.
@@ -69,8 +87,10 @@ class ServiceTokenResolver:
             if presented is not None and hmac.compare_digest(presented.encode(), key.encode()):
                 caller = name
         if caller is None:
-            log.warning(
+            log.info(
                 "auth_refused",
+                category="security",
+                outcome="denied",
                 reason="service_token_missing" if presented is None else "service_token_rejected",
                 route=route,
                 method=request.method,

@@ -14,7 +14,7 @@ import asyncio
 import os
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -48,6 +48,24 @@ async def required_scope(
     """The scope of a call made for a person. Without the header it is EMPTY: a caller that forgets
     it gets nothing, never everything."""
     return parse_scope(x_tenant_scope) if x_tenant_scope is not None else tenant_scope([])
+
+
+async def intake_slot(request: Request) -> AsyncIterator[None]:
+    """One of the few places in the event door's queue. Taken before the request touches the
+    database, so a request that waits holds no connection; at most ``intake_slots`` events work at
+    once (each may hold a connection through calls to the services), and the rest are turned away
+    after ``intake_wait_seconds`` with a 503 the sender retries. A route that declares this must
+    list it before ``get_session``."""
+    slots: asyncio.Semaphore = request.app.state.intake_slots
+    try:
+        await asyncio.wait_for(slots.acquire(), request.app.state.intake_wait_seconds)
+    except TimeoutError:
+        log.warning("event_turned_away", reason="runner_busy")
+        raise ApiError(503, "runner_busy", "The runner is busy; try again shortly") from None
+    try:
+        yield
+    finally:
+        slots.release()
 
 
 async def event_scope(
@@ -150,8 +168,10 @@ def needs_any(*codes: str) -> Callable[..., Awaitable[Actor | None]]:
             )
             raise ApiError(503, "permission_lookup_failed", "Service unavailable") from exc
         if not granted.intersection(codes):
-            log.warning(
+            log.info(
                 "access_denied",
+                category="security",
+                outcome="denied",
                 reason="missing_permission",
                 needs="any",
                 required=sorted(codes),

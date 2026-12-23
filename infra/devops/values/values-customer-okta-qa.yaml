@@ -28,8 +28,8 @@
 #   - customer: ingress.singleHost, its TLS certificate, CORS_ORIGINS / WEB_APP_URL / WEB_ORIGIN / OKTA_REDIRECT_URI,
 #     webInternal.customerAppUrl, bff-internal's LOGIN_FAILURE_URL, and Okta
 #   - staff: STAFF_APP_URL / STAFF_SIGNIN_URL, webCustomer.staffAppUrl, ingress.invitationService.host, and in
-#     values-staff-qa.yaml internalIngress.host, its TLS certificate, bff-internal's WEB_ORIGIN / OKTA_REDIRECT_URI /
-#     STAFF_PENDING_URL; and Okta
+#     values-staff-qa.yaml internalIngress.host, its TLS certificate, bff-internal's WEB_ORIGIN / OKTA_REDIRECT_URI;
+#     and Okta
 # Okta: QA's own customer app (integrator-9693938). The web images are built with the same issuer and client ID
 # (VITE_OKTA_ISSUER, VITE_OKTA_CLIENT_ID).
 global:
@@ -148,6 +148,17 @@ services:
       - { objectName: qa-database-url, envName: DATABASE_URL }
       # One key per caller, JSON: {"bff-customer": <qa-user-service-token>, "invitation-service": <qa-invitation-user-service-token>, "workflow-runner": <qa-workflow-runner-user-service-token>, "configurator-service": <qa-configurator-service-user-service-token>}
       - { objectName: qa-user-service-tokens, envName: USER_SERVICE_TOKENS }
+  # The case service: cases and their records. Only the workflow runner calls it (QA has the runner release, values-workflow-qa.yaml).
+  # ON. The deploy step "Case-service secrets" writes its two vault secrets before the releases (infra/devops/jobs/case-service-secrets.yaml,
+  # once SECRETS_WRITER_CLIENT_ID is set in environments/qa.conf).
+  # Order and commands: infra/devops/docs/case-service-wiring.md.
+  case-service:
+    enabled: true
+    workloadIdentityClientId: 6983e94b-f87f-4ee3-bfa6-5804ab6f106c # id-case-service-qa
+    secrets:
+      - { objectName: qa-database-url, envName: DATABASE_URL }
+      # One key per caller, JSON: {"workflow-runner": <qa-workflow-runner-case-service-token>}, 24+ characters
+      - { objectName: qa-case-service-tokens, envName: CASE_SERVICE_TOKENS }
   invitation-service:
     enabled: true
     workloadIdentityClientId: c2254b24-ab32-45fa-9602-121bf46fc9d0 # id-invitation-service-qa
@@ -196,5 +207,3 @@ webInternal:
   # UNUSED while customerRoutes is true: the web-internal build then takes the customer URL from https://<singleHost>.
   # Kept equal to it, so parking the customer app again (customerRoutes: false) needs no extra edit.
   customerAppUrl: https://mck-customer.staging-bounteous.com
-  # Serve the design documents at /docs/ without sign-in (dev and QA only; the build refuses it elsewhere).
-  designDocs: true

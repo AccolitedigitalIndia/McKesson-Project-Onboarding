@@ -21,6 +21,7 @@ from mckesson_db.workflow_constants import EventActionType
 from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict
 
+from app.clients import ServiceClients
 from app.errors import ApiError
 from app.repository.intake import CallerKind, CaseRef, Definition, IntakeRepository
 from app.schemas import EventIn
@@ -35,6 +36,9 @@ class Context:
     repo: IntakeRepository
     event: EventIn
     definition: Definition
+    # the services that own the tenant, the case and its records (None: an action that needs
+    # them is a wiring mistake, 500)
+    clients: ServiceClients | None = None
     case_uid: uuid.UUID | None = None
     tenant_uid: uuid.UUID | None = None
     created: bool = False  # this event created the onboarding
@@ -43,6 +47,8 @@ class Context:
     values_recorded: int = 0
     identifiers_recorded: int = 0
     accounts_created: int = 0
+    # set by ``check_start_event``: the event is stored but nothing more happens for it
+    ignored_reason: str | None = None
     # who posted the event: "system" (Salesforce, the executor's own re-run, a schedule),
     # "super_tenant" (a person who sees every tenant) or "scoped_person" (a signed-in person whose
     # scope is LIMITED, forwarded by a BFF): only the last may not link a contact to a tenant.
@@ -57,6 +63,11 @@ class Context:
         if self.case_uid is None or self.tenant_uid is None:
             return None
         return CaseRef(self.case_uid, self.tenant_uid)
+
+    def require_clients(self) -> ServiceClients:
+        if self.clients is None:
+            raise ApiError(500, "services_not_configured", "The runner has no service clients")
+        return self.clients
 
     def require_tenant(self, action: EventActionType) -> uuid.UUID:
         """The tenant the action works in: ``create_tenant``'s, or the onboarding's own.

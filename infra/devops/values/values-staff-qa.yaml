@@ -22,7 +22,7 @@
 # Shape (same as dev): ONE hostname for the staff web app and its API, so the session cookie is same-origin. The
 # staff app has mck.staging-bounteous.com (certificate onboarding-tls); the customer app has
 # mck-customer.staging-bounteous.com (values-customer-okta-qa.yaml). The host appears in several places and they
-# must all match: internalIngress.host, the TLS certificate, WEB_ORIGIN / OKTA_REDIRECT_URI / STAFF_PENDING_URL
+# must all match: internalIngress.host, the TLS certificate, WEB_ORIGIN / OKTA_REDIRECT_URI
 # below, STAFF_APP_URL / STAFF_SIGNIN_URL / webCustomer.staffAppUrl in values-customer-okta-qa.yaml, and Okta.
 # The web-internal image bakes in the CUSTOMER app's URL, not this one (deploy.yml reads it from
 # values-customer-okta-qa.yaml).
@@ -31,6 +31,7 @@ internalIngress:
   enabled: true
   wfRunner: true # /wfr goes to bff-internal, not to the web app
   temporalUi: true # /temporal (the Temporal web UI, read only) goes to bff-internal too
+  publicDocs: true # /public-docs (docs/public, no sign-in) goes to bff-internal too
   className: onboarding-static # QA's own controller on the static IP (infra/devops/cluster/qa-ingress-static-ip.yaml)
   host: mck.staging-bounteous.com # the staff host; the customer app is on mck-customer.staging-bounteous.com
   tls:
@@ -58,10 +59,9 @@ services:
       OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
       OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
       OIDC_AUDIENCE: api://default
-      # A failed sign-in lands on the failure screen in the CUSTOMER app; a staff member with no role yet lands on
-      # web-internal's "role being set up" page.
+      # A failed sign-in lands on the failure screen in the CUSTOMER app, and so does a staff member with no role
+      # yet (with a support reference): STAFF_PENDING_URL is no longer used.
       LOGIN_FAILURE_URL: https://mck-customer.staging-bounteous.com/login/error?who=staff
-      STAFF_PENDING_URL: https://mck.staging-bounteous.com/role-pending
       # Dev/QA-only email + password sign-in at /login/ba (ADR-0009).
       PASSWORD_LOGIN: "true"
       USER_SERVICE_URL: http://user-service:8003
@@ -72,6 +72,8 @@ services:
       # (values-temporal-server-qa.yaml sets its public path to /temporal); needs internalIngress.temporalUi.
       TEMPORAL_UI_PROXY: "true"
       TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
+      # The docs/public folder, browsable without a sign-in at /public-docs; needs internalIngress.publicDocs.
+      PUBLIC_DOCS: "true"
       WORKFLOW_RUNNER_URL: http://workflow-runner:8004
       # The Configurator (/wfr/configurator and /workflow/configurator) is the configurator-service's.
       CONFIGURATOR_SERVICE_URL: http://configurator-service:8010

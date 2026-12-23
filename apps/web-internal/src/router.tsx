@@ -65,9 +65,10 @@ import { QUEUE_ROLES } from "./features/queue/roles";
 import { parseQueueSearch } from "./features/queue/search";
 import { START_ONBOARDING_PLACEHOLDER } from "./content/queueCopy";
 
-// Reachable without a session. A staff member with no role gets no session (the
-// BFF refuses the sign-in and sends the browser to /role-pending), so that
-// screen is static: no access call, no session needed.
+// Reachable without a session, so the screens that never need one stay static: no access call.
+// A sign-in with no role never reaches /role-pending: it gets no session and is refused at the
+// failure screen with a reference. /role-pending is for someone already signed in whose role was
+// taken away (the access call answers `role_pending`).
 const PUBLIC_PATHS = ["/login", "/login/ba", "/auth/callback", "/role-pending"];
 
 // Where each access status belongs.

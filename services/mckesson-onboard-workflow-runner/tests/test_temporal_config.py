@@ -52,3 +52,22 @@ def test_an_empty_temporal_setting_is_refused(monkeypatch: pytest.MonkeyPatch, n
     monkeypatch.setenv(name, "  ")
     with pytest.raises(RuntimeError, match=name):
         get_settings()
+
+
+def test_service_addresses_and_keys_are_checked_at_start_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A typo, plain http to a public host and a short key fail at start-up, not at the first call
+    (PR 92 review, item 12)."""
+    monkeypatch.setenv("CASE_SERVICE_URL", "htp://case-service:8006")
+    with pytest.raises(RuntimeError, match="CASE_SERVICE_URL must be an http or https URL"):
+        get_settings()
+    monkeypatch.setenv("CASE_SERVICE_URL", "http://case.example.com")
+    with pytest.raises(RuntimeError, match="CASE_SERVICE_URL must be https"):
+        get_settings()
+    monkeypatch.setenv("CASE_SERVICE_URL", "http://case-service:8006")
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "short")
+    with pytest.raises(RuntimeError, match="USER_SERVICE_TOKEN is required"):
+        get_settings()
+    monkeypatch.setenv("USER_SERVICE_TOKEN", "user-service-key-0123456789-abcdef")
+    assert get_settings().case_service_url == "http://case-service:8006"

@@ -14,6 +14,8 @@ mckesson-onboard-db = {path = "../../packages/python/mckesson-onboard-db", devel
 # The service-token resolver (who is calling) and the shared interceptor (what they may do).
 mckesson-onboard-session-core = {path = "../../packages/python/mckesson-onboard-session-core", develop = true}
 mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
+# The @audited route decorator and the append-only audit store (MPL-1184).
+mckesson-onboard-audit-core = {path = "../../packages/python/mckesson-onboard-audit-core", develop = true}
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

@@ -144,8 +144,9 @@ class ScheduleEventSender(ActionSender):
             raise
         log.info(
             "event_published",
+            category="domain_event",
+            outcome="success",
             event_type=self.payload.event_type,
             onboarding_case_uid=str(ctx.item.onboarding_case_uid),
             duration_ms=round((time.perf_counter() - started) * 1000, 2),
-            outcome="ok",
         )

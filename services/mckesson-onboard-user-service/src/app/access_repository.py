@@ -23,7 +23,7 @@ from mckesson_db.models import (
 from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import ApiError
+from app.errors import ApiError, RoleHasNoPermissionsError
 
 RowT = TypeVar("RowT", AuthGroup, AuthPermission)
 
@@ -327,10 +327,20 @@ class AccessRepository:
         mismatch (a contact with an internal role, staff with a customer-contact role) is a 422. An
         unknown user or role keeps the defaults, so the database reports it as before
         (``not_staff`` / ``role_not_found``). The database still rejects a tenant the user does not
-        belong to and an active repeat. An assignment that was revoked earlier is switched back on."""
+        belong to and an active repeat. An assignment that was revoked earlier is switched back on.
+
+        A staff role that carries no active permission is refused too
+        (``RoleHasNoPermissionsError``), after those checks and before the commit, switching back
+        on included: the person would hold a role that grants nothing, and could not sign in. A
+        customer-contact (external) role is exempt: contacts do not sign in to the staff app, and
+        their team roles carry no permission."""
         user_type = await self._session.scalar(select(User.user_type).where(User.uid == user_uid))
+        # The role row is locked FIRST, before anything else is touched. Every transaction that
+        # changes a role and then its mappings takes the role's lock first too, so a wait is always
+        # for a transaction that holds only the role: never a cycle (a lock-order deadlock between
+        # this assignment and such an edit). Keep this the first lock this method takes.
         role_type = await self._session.scalar(
-            select(AuthGroup.role_type).where(AuthGroup.uid == group_uid)
+            select(AuthGroup.role_type).where(AuthGroup.uid == group_uid).with_for_update(read=True)
         )
         if user_type is not None and role_type is not None and user_type != role_type:
             if user_type == UserType.EXTERNAL:
@@ -342,6 +352,7 @@ class AccessRepository:
                 "role_not_for_staff",
                 "That role is for customer contacts and cannot be given to staff",
             )
+        staff_role = role_type == RoleType.INTERNAL  # an unknown role is left to the database
         earlier = await self._session.scalar(
             select(UserGroup)
             .where(
@@ -357,6 +368,9 @@ class AccessRepository:
             if actor is not None:
                 earlier.updated_by = actor
             await self._session.flush()
+            if staff_role and not await self.group_holds_active_permission(group_uid):
+                await self._session.rollback()
+                raise RoleHasNoPermissionsError
             await self._session.commit()
             await self._session.refresh(earlier)
             return earlier
@@ -372,8 +386,39 @@ class AccessRepository:
             row.role_type = RoleType.EXTERNAL
         self._session.add(row)
         await self._session.flush()
+        if staff_role and not await self.group_holds_active_permission(group_uid):
+            await self._session.rollback()
+            raise RoleHasNoPermissionsError
         await self._session.commit()
         return row
+
+    async def group_holds_active_permission(self, group_uid: uuid.UUID) -> bool:
+        """True if the role is active and mapped to at least one active permission. A deactivated
+        role, an inactive permission, or a mapping that was removed (deactivated, not deleted)
+        grants nothing, so it does not count: sign-in reads permissions only through active roles,
+        mappings and permissions (``mckesson_db.access``), and this must agree with it.
+
+        The row found is locked ``FOR SHARE`` (the role, the mapping and its permission) until the
+        caller's transaction ends. A plain read would see the last committed state, so an edit
+        committing between this check and the caller's commit (the last mapping removed, the
+        permission or the role deactivated) would leave a role that grants nothing assigned. With
+        the lock, an edit that is already under way makes this wait for it and see the result, and
+        one that comes later waits for the assignment to commit. Call it inside the transaction
+        that saves the assignment, as ``assign`` does."""
+        found = await self._session.scalar(
+            select(AuthGroupPermission.group_uid)
+            .join(AuthPermission, AuthPermission.uid == AuthGroupPermission.permission_uid)
+            .join(AuthGroup, AuthGroup.uid == AuthGroupPermission.group_uid)
+            .where(
+                AuthGroupPermission.group_uid == group_uid,
+                AuthGroupPermission.is_active.is_(True),
+                AuthPermission.is_active.is_(True),
+                AuthGroup.is_active.is_(True),
+            )
+            .limit(1)
+            .with_for_update(read=True, of=(AuthGroupPermission, AuthPermission, AuthGroup))
+        )
+        return found is not None
 
     async def get_assignment(self, uid: uuid.UUID) -> UserGroup | None:
         return await self._session.scalar(

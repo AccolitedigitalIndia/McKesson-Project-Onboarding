@@ -1,9 +1,9 @@
 """``GET /staff?role=``: the active internal users who hold a role, to pick from.
 
 For a task that asks the person to name a user (the owner of a case). It gives the id and the
-display name, never an email. 422: no role named. ``tenant_uid`` narrows the list to one tenant; a
-caller who may see every tenant must pass it for a role of customer contacts (422
-``tenant_required_for_external_role``, the user-service's rule).
+display name, never an email. 422: no role named, or a role that is not listable (``listable``).
+``tenant_uid`` narrows the list to one tenant; a caller who may see every tenant must pass it for a
+role of customer contacts (422 ``tenant_required_for_external_role``, the user-service's rule).
 """
 
 from __future__ import annotations
@@ -19,8 +19,10 @@ from pydantic import BaseModel
 
 from app.callers import BFF_INTERNAL
 from app.deps import needs_any, required_scope
+from app.errors import ApiError
 from app.permissions import VIEW
 from app.repository.staff import StaffRepository
+from app.roles import listable
 
 log = get_logger(__name__)
 router = APIRouter(tags=["staff"])
@@ -39,6 +41,9 @@ async def list_staff(
     scope: Annotated[TenantScope, Depends(required_scope)],
     tenant_uid: Annotated[uuid.UUID | None, Query()] = None,
 ) -> list[StaffOut]:
+    if not listable(role):
+        log.warning("staff_role_not_listable", role=role)
+        raise ApiError(422, "role_not_listable", "This role's members cannot be listed")
     if tenant_uid is not None:
         # one tenant: the caller's scope allows it or the answer is nobody (a tenant the caller
         # cannot see looks absent). A role of customer contacts is listed for a named tenant only.

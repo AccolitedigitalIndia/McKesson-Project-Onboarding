@@ -1,7 +1,7 @@
 // Author: Mehzabeen Malik
 //
 // Tabs (Figma UI – Dashboard "Simple Tabs", 2237:36602): 32px apart, M Navy · 100, Semibold
-// with a 3px Link Blue underline when selected, and an optional count tag, "My Queue [8]". Follows the WAI-ARIA tabs pattern: one tab stop, arrow keys,
+// with a 3px Link Blue underline when selected (the line and a Blue · 5 wash on a tab you point at run 4px past the text on each side; the first tab starts at the page grid, so its text sits 4px in), and an optional count tag, "My Queue [8]". Follows the WAI-ARIA tabs pattern: one tab stop, arrow keys,
 // Home and End move between tabs (and select them). The caller renders the panel and gives it
 // `id={panelId}` and `aria-labelledby={tabId(selected)}`. Values from the --tabs-* tokens.
 
@@ -93,9 +93,8 @@ export function Tabs<T extends string>({
             onClick={() => onChange(item.id)}
             onKeyDown={(e) => onKeyDown(e, index)}
             className={cx(
-              // Hover: a Blue · 5 background; focus: a 1px Navy box (DS Simple Tabs, 7501:393).
-              "text-(--tabs-fg) rounded-t-(--control-hover-radius) -mx-2 -mb-[1.5px] inline-flex cursor-pointer items-center gap-2 border-b-[3px] px-2 pb-2 text-sm leading-6",
-              "hover:bg-(--control-hover-bg) focus-visible:rounded-(--link-focus-radius) focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-(--control-focus-ring) focus-visible:outline-offset-2",
+              "text-(--tabs-fg) hover:before:bg-(--tabs-hover-bg) not-first:-ml-1 relative isolate -mb-[1.5px] -mr-1 inline-flex cursor-pointer items-center gap-2 border-b-[3px] px-1 pb-2 text-sm leading-6 before:absolute before:inset-x-0 before:-top-2 before:bottom-0 before:-z-10 before:rounded-t-lg before:transition-colors",
+              "focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-(--link-focus-ring) focus-visible:outline-offset-2",
               selected
                 ? "border-(--tabs-indicator) font-semibold"
                 : "border-transparent font-normal",

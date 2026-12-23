@@ -21,8 +21,9 @@ USER, GROUP, TENANT = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
 def repository(user_type: str | None, role_type: str | None) -> tuple[AccessRepository, MagicMock]:
     session = MagicMock()
-    # the user's type, the role's type, then an earlier revoked assignment (none)
-    session.scalar = AsyncMock(side_effect=[user_type, role_type, None])
+    # the user's type, the role's type, an earlier revoked assignment (none), then the role's
+    # permission (the role holds one)
+    session.scalar = AsyncMock(side_effect=[user_type, role_type, None, GROUP])
     session.flush = AsyncMock()
     session.commit = AsyncMock()
     return AccessRepository(session), session
@@ -33,6 +34,14 @@ async def test_a_contact_gets_an_external_role_with_both_types_external() -> Non
     row = await repo.assign(USER, GROUP, TENANT, None)
     assert (row.user_type, row.role_type) == (UserType.EXTERNAL, RoleType.EXTERNAL)
     session.add.assert_called_once_with(row)
+
+
+async def test_a_customer_contact_role_needs_no_permission() -> None:
+    """The permission rule (AC6) is for staff roles: external team roles carry none."""
+    repo, session = repository(UserType.EXTERNAL, RoleType.EXTERNAL)
+    session.scalar = AsyncMock(side_effect=[UserType.EXTERNAL, RoleType.EXTERNAL, None, None])
+    await repo.assign(USER, GROUP, TENANT, None)  # no RoleHasNoPermissionsError
+    session.commit.assert_awaited_once()
 
 
 async def test_staff_get_an_internal_role_with_the_default_types() -> None:

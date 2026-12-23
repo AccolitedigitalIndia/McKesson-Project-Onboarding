@@ -12,8 +12,9 @@ The staff (internal) BFF: the sign-in for McKesson staff and the routes the staf
   `OIDC_AUDIENCE` (the access token is verified at sign-in); the BFF refuses to start without them.
 - **Staff are pre-provisioned.** An administrator creates the person (an internal `onboard.user`
   row) and gives them a role; this BFF never creates one. A sign-in that matches no single existing
-  internal user is refused; one with no role yet gets no session and lands on
-  `STAFF_PENDING_URL` (default `<WEB_ORIGIN>/role-pending`).
+  internal user is refused; one with no role yet gets no session and is refused like any other
+  failure: they land on the failure page with a reference (`MCK-AUTH-R01-nnnnn`, the `R01` tag
+  marks a no-role refusal in the log). `STAFF_PENDING_URL` is no longer used for this.
 - **Every route declares what it needs** (`@public`, `@authenticated`, `@requires(...)` from
   `authz_core`); one shared interceptor reads the person's permissions from the database on every
   call, so a role an administrator removes stops working at once. The service does not start with
@@ -43,6 +44,22 @@ or a person with `wf_runner.access` uses the Workflow Test Console in `web-inter
 its calls go through `/wfr/**` on this service (no token to paste; your tenants are added here). A
 dev and demo tool: off by default, the routes do not exist without the flag. This service serves no page.
 
+## Published documents (`/public-docs`)
+
+With `PUBLIC_DOCS=true` this service serves the `docs/public` folder of the repository at `/public-docs/`, with
+**no sign-in**, so the team and the customer's architects can browse the design documents in a browser. Folders
+are listed, Markdown is shown as a page, and HTML, images, PDF, text, CSV and JSON open as they are (HTML opens in a
+new tab from the listing); any other file type, a hidden file, a path that leaves the folder and a symlink out of it are
+a 404. Pages carry a restrictive Content-Security-Policy (no outbound calls).
+
+- **Dev, QA and local only**: the boot refuses `PUBLIC_DOCS=true` anywhere else (`env_guard`), and stops when the folder is missing.
+  Set in `values-staff-dev.yaml` / `values-staff-qa.yaml`; the staff ingress sends `/public-docs` here only with
+  `internalIngress.publicDocs: true`.
+- **Downloads**: `?download=1` sends a file as an attachment and a folder as a zip (the listing shows the links; the root is `docs.zip`). The zip has the same filter as the listing (no hidden names, no symlinks, only the served types) and a folder over 200 MB is a 413. On wherever `PUBLIC_DOCS` is on.
+- `PUBLIC_DOCS_DIR` moves the folder (default `docs/public`: `/app/docs/public` in the image, which `COPY`s it).
+- Everything in `docs/public` is public to anyone who can reach the staff host: put nothing confidential in it.
+- A change under `docs/` alone does not start the dev pipeline (`paths-ignore`): it reaches dev with the next build.
+
 ## Local development
 
 Staff sign in through Okta (the server-side flow in `auth-core`); there is no local stand-in for it.
@@ -65,8 +82,8 @@ SELECT u.uid, g.uid, '00000000-0000-0000-0000-000000010000'
  WHERE u.email = 'admin@mckesson.example' AND g.group_name = 'portal.admin';
 ```
 
-A person with a row and no role sees the "role being set up" screen; one with no row is refused
-(403) and never created. The tests need no Okta: they create sessions directly (in memory, or in the
+A person with a row and no role gets no session and the plain failure page with a reference; one
+with no row is refused (403) and never created. The tests need no Okta: they create sessions directly (in memory, or in the
 database through a fake Okta), see `testing/support.py` and `testing/db_fixtures.py`.
 
 ### Command Center case data
@@ -107,7 +124,7 @@ placeholder does for the client id and secret: the mock sign-in never calls Okta
 | `mdm.specialist`            | MDM Specialist                   | `/internal/dashboard/mdm-specialist`        |
 | `lead.and.specialist`       | Team Lead and Specialist         | first role, with the role switch            |
 | `admin`                     | Portal administrator             | `/internal/admin`                           |
-| `pending.role`              | no role yet                      | "Your role is being set up"                 |
+| `pending.role`              | no role                          | refused at sign-in (failure screen, `R01`)  |
 
 ## Tests
 
