@@ -72,9 +72,9 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 
 | Method | Path | Authz | Audited | Handler |
 |---|---|---|---|---|
-| GET | `/api/access` | `authenticated` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:147` |
+| GET | `/api/access` | `authenticated` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:153` |
 | POST | `/api/admin/password-users/import` | `requires(roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/password_users.py:35` |
-| GET | `/api/admin/settings` | `requires(admin.roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:168` |
+| GET | `/api/admin/settings` | `requires(admin.roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:174` |
 | GET | `/api/cases/{case_id}` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:227` |
 | POST | `/api/cases/{case_id}/assign` | `requires(REASSIGN)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:280` |
 | POST | `/api/cases/{case_id}/release` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:304` |
@@ -86,7 +86,7 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | POST | `/api/notifications/read` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:354` |
 | GET | `/api/queue` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:185` |
 | GET | `/auth/login` | no decorator: declared in `apps/mckesson-onboard-bff-internal/src/app/authz_wiring.py` / `main.py` (check there) |  | `apps/mckesson-onboard-bff-internal/src/app/mock/federation.py:43` |
-| GET | `/health` | `public` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:174` |
+| GET | `/health` | `public` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:180` |
 | GET | `/me/access` | `authenticated` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/me.py:29` |
 | GET | `/workflow/case-views` | `requires(roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py:288` |
 | GET | `/workflow/case-views/{code}` | `requires(roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py:297` |

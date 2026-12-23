@@ -117,6 +117,9 @@ internalIngress:
   # Also send /temporal (the Temporal web UI, read only) to bff-internal, which checks the staff session and the runner
   # permission before it passes the request on. Only with bff-internal TEMPORAL_UI_PROXY=true.
   temporalUi: false
+  # Also send /public-docs (the docs/public folder, no sign-in) to bff-internal. Only with bff-internal PUBLIC_DOCS=true:
+  # dev and qa only.
+  publicDocs: false
   tls:
     enabled: false
     secretName: ""

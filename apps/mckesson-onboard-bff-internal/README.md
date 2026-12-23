@@ -44,6 +44,21 @@ or a person with `wf_runner.access` uses the Workflow Test Console in `web-inter
 its calls go through `/wfr/**` on this service (no token to paste; your tenants are added here). A
 dev and demo tool: off by default, the routes do not exist without the flag. This service serves no page.
 
+## Published documents (`/public-docs`)
+
+With `PUBLIC_DOCS=true` this service serves the `docs/public` folder of the repository at `/public-docs/`, with
+**no sign-in**, so the team and the customer's architects can browse the design documents in a browser. Folders
+are listed, Markdown is shown as a page, and HTML, images, PDF, text, CSV and JSON open as they are (HTML opens in a
+new tab from the listing); any other file type, a hidden file, a path that leaves the folder and a symlink out of it are
+a 404. Pages carry a restrictive Content-Security-Policy (no outbound calls).
+
+- **Dev, QA and local only**: the boot refuses `PUBLIC_DOCS=true` anywhere else (`env_guard`), and stops when the folder is missing.
+  Set in `values-staff-dev.yaml` / `values-staff-qa.yaml`; the staff ingress sends `/public-docs` here only with
+  `internalIngress.publicDocs: true`.
+- `PUBLIC_DOCS_DIR` moves the folder (default `docs/public`: `/app/docs/public` in the image, which `COPY`s it).
+- Everything in `docs/public` is public to anyone who can reach the staff host: put nothing confidential in it.
+- A change under `docs/` alone does not start the dev pipeline (`paths-ignore`): it reaches dev with the next build.
+
 ## Local development
 
 Staff sign in through Okta (the server-side flow in `auth-core`); there is no local stand-in for it.

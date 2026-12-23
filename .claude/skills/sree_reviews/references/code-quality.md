@@ -26,6 +26,17 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
   finding (quote it with its file and line); an MD file that states the new behaviour wrongly or not at all in a place that
   should is one too.
 
+- **The published docs (`docs/public/`)**: the pages there (component diagrams, user flows, the workflow engine pages, the ER diagram
+  and data model, `README.md`) are what clients, product, dev and QA read to agree on how the system works. Decide, for every
+  change, whether one of them describes what the change touches: a service, route, role or permission, a screen or sign-in step, a
+  workflow step, rule, fact or task type, a table, column or schema, the deployment. Then check the PR edits that page too. A PR that
+  changes that behaviour and leaves the page unchanged is a finding (name the page and the sentence, diagram box or table row that is now wrong or
+  missing, and say it must change in the same PR); a PR that adds a service, table or user-visible flow no page covers is a finding
+  when a page of that family exists (`1.Overall` for components, `2.User_Flows`, `3.Workflow_Engine`, `4.Database_&_Models`). Use
+  the "Markdown lines" part of the Facts, which also lists `docs/public` HTML lines, as the starting point and `grep -n` the
+  rest by hand (a page is often one very long line: use `grep -o` with context). A change that touches only tests, comments or
+  internals no page mentions needs no page edit: say nothing.
+
 ### C. Edge-case bugs
 For every changed function, route and query, walk these and report the ones that can really happen:
 - Off-by-one and boundary errors (`<` vs `<=`, a slice or page end, an inclusive range), a wrong operator
@@ -81,6 +92,15 @@ For every changed function, route and query, walk these and report the ones that
   `.terraform.lock.hcl`), commented-out code and leftover debug code mixed into the change.
 - One logical change per PR; a migration or release that other branches depend on is called out; a doc, ADR or CLAUDE.md the
   change makes stale is updated in the same PR.
+- **Published docs naming** (`docs/public/`, served at `/public-docs`): every folder and every `.html` file name uses `_` between
+  words, never a space, a hyphen or camelCase (`Invitation_And_Login_Flow.html`, not `InvitationAndLoginFlow.html`,
+  `Password-reset-and-account-recovery.html` or `dev-qa-password-login-design.html`); each word starts with an upper-case letter
+  (`Roles_And_Permissions.html`); a numeric prefix is `<n>.` (`3.Workflow_Engine`, `2.How_A_Case_Runs.html`); acronyms stay upper case
+  (`WFC_Docs.html`). A new or renamed file that breaks this is a finding. A rename must also update every link to it
+  (`docs/public/README.md`, sibling pages, tests of the public-docs route); a stale link is a finding.
+- **Published docs content**: a page in `docs/public/` has no tab, link or text that points at a tab or page that is not there
+  (a removed tab leaves no button, panel, hash handler or "see the X tab" sentence behind); an item parked for later goes to
+  `docs/TODO/`, not into the published set.
 
 ### L. UI quality
 - Accessibility: every control reachable and usable by keyboard, a visible focus state, labels and `aria` on inputs and icon

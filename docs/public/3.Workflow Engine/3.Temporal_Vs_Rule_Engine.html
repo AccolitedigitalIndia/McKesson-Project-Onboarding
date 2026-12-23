@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>McKesson Customer Onboarding: Temporal and the rule engine</title>
+<style>
+body{font:15px/1.55 system-ui,sans-serif;margin:0;color:#1a202c;background:#f7fafc}
+header{background:#1a2238;color:#fff;padding:1.4rem 2rem} header h1{margin:0;font-size:1.5rem} header p{margin:.3rem 0 0;color:#cbd5e0;max-width:62rem}
+header a{color:#90cdf4}
+main{max-width:1240px;margin:0 auto;padding:1.5rem 2rem 3rem}
+h2{margin:2.2rem 0 .5rem;font-size:1.25rem;border-bottom:1px solid #e2e8f0;padding-bottom:.25rem}
+p{max-width:62rem}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:1rem;margin:1rem 0;overflow-x:auto}
+.card svg{width:100%;height:auto;min-width:980px}
+table{border-collapse:collapse;width:100%;background:#fff;margin:.6rem 0;font-size:14px} th,td{border:1px solid #e2e8f0;padding:.45rem .65rem;text-align:left;vertical-align:top} th{background:#edf2f7}
+td.k{font-weight:600;background:#f7fafc;width:13%}
+th.t{background:#fefcbf} th.r{background:#e6fffa}
+code{background:#edf2f7;border-radius:4px;padding:.05em .3em;font-size:13px}
+ul{margin:.3rem 0;padding-left:1.3rem} li{margin:.25rem 0}
+a{color:#0b5cad}
+.tag{display:inline-block;font-size:12px;border-radius:10px;padding:.05rem .6rem;white-space:nowrap}
+.b{background:#c6f6d5} .p{background:#feebc8} .m{background:#e9d8fd} .o{background:#fed7d7}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin:1rem 0} @media(max-width:900px){.three{grid-template-columns:1fr}}
+.three .c{background:#fff;border:1.5px solid #cbd5e0;border-radius:10px;padding:.8rem 1rem}
+.three .c h3{margin:0 0 .2rem;font-size:1.05rem} .three .q{font-size:1.15rem;font-weight:700;margin:.2rem 0}
+.c.t1{border-color:#b7791f;background:#fffff0} .c.t2{border-color:#2b6cb0;background:#ebf8ff} .c.t3{border-color:#2c7a7b;background:#e6fffa}
+.ctl{display:flex;gap:.6rem;align-items:center;margin:.4rem 0}
+button{font:inherit;padding:.4rem .9rem;border:1px solid #2b6cb0;background:#2b6cb0;color:#fff;border-radius:8px;cursor:pointer} button.sec{background:#fff;color:#2b6cb0} button:disabled{opacity:.4;cursor:default}
+.say{background:#ebf8ff;border-left:4px solid #2b6cb0;padding:.7rem 1rem;border-radius:0 8px 8px 0;min-height:3.6rem}
+.say.pl{background:#fffaf0;border-left-color:#dd6b20}
+.lg{font-size:13px;color:#4a5568;margin:.3rem 0}
+svg text{font-family:system-ui,sans-serif}
+.lh{font:600 12px system-ui;fill:#1a202c} .ls{font:11px system-ui;fill:#4a5568} .ml{font:11.5px system-ui;fill:#1a202c}
+.msg{cursor:pointer} .msg.dim{opacity:.35} .msg.on path.l{stroke-width:2.6} .msg.on text{font-weight:700}
+.q2{border-left:4px solid #d69e2e;background:#fffff0;padding:.6rem 1rem;margin:.6rem 0;border-radius:0 8px 8px 0;max-width:62rem}
+.q2 b.h{display:block}
+nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;display:flex;gap:.3rem 1.1rem;flex-wrap:wrap;align-items:center} nav.pages b{color:#a0aec0;font-weight:600} nav.pages a{color:#90cdf4;text-decoration:none} nav.pages a:hover{text-decoration:underline} nav.pages span.cur{color:#fff;font-weight:700} nav.pages a.up{margin-left:auto}
+</style></head><body>
+<header><h1>Temporal and the rule engine</h1>
+<p>Two different jobs that are easy to mix up. Temporal decides <b>when</b> things run. The rule engine decides whether <b>a business rule is true</b> for a case. They do not call each other: the workflow engine sits between them. See also <a href="2.How_A_Case_Runs.html">How a case runs</a>, <a href="4.Facts_Steps_And_Rules.html">Facts, steps and rules</a> and the <a href="1.WF_Engine_Component_Diagram.html">workflow engine components</a>.</p></header>
+<nav class="pages"><b>Workflow engine:</b> <a href="1.WF_Engine_Component_Diagram.html">Components</a><a href="2.How_A_Case_Runs.html">How a case runs</a><span class="cur">Temporal vs rule engine</span><a href="4.Facts_Steps_And_Rules.html">Facts, steps and rules</a><a href="Z_Workflow_Engine_Full_Design_(Reference).html">Architecture and deployment</a><a href="0_Step_By_Step_Playback_For_All_Teams.html">Animated walkthrough</a><a href="5.Workflow_Test_Console.html">Test console docs</a> <a class="up" href="../1.Overall/1.Solution_Component_Diagram.html">Whole solution</a></nav>
+<main>
+
+<h2>1. Three things, three questions</h2>
+<div class="three">
+<div class="c t1"><h3>Temporal</h3><div class="q">When does it run?</div>Keeps one long-lived workflow for every case. Wakes it on a new event or a timer, retries what fails, and carries on after a restart. It knows nothing about steps, facts or rules.</div>
+<div class="c t2"><h3>Workflow engine</h3><div class="q">What happens next?</div>A pure library. Given the workflow, the case state and its new events, it works out which steps start or finish and which actions to queue. When a fact needs a rule, it asks a rule provider.</div>
+<div class="c t3"><h3>Rule engine</h3><div class="q">Is this rule true for this case?</div>Reads the approved plain-English rule, checks it against the case&rsquo;s data and returns the outcome and which statement decided it. It knows nothing about steps or timing.</div>
+</div>
+
+<h2>2. How they fit together</h2>
+<p><b>Click a box.</b> Solid lines are how it works today. The dashed orange lines are the planned connection, which is not built yet.</p>
+<div class="card"><svg id="map" viewBox="0 0 1180 400" role="img" aria-label="How Temporal, the workflow engine and the rule engine fit together"></svg>
+<div class="lg">Yellow: Temporal &nbsp;·&nbsp; blue: the runner&rsquo;s own code &nbsp;·&nbsp; green: rule engine side &nbsp;·&nbsp; purple: stand-in used today &nbsp;·&nbsp; dashed orange: planned</div>
+<div class="say" id="mapsay">Click a box to see what it does.</div></div>
+
+<h2>3. Side by side</h2>
+<table>
+<tr><th></th><th class="t">Temporal</th><th class="r">Rule engine</th></tr>
+<tr><td class="k">Job</td><td>Runs the case&rsquo;s workflow over days and weeks: wake-ups, timers, retries, restarts.</td><td>Evaluates one business rule against a case&rsquo;s data.</td></tr>
+<tr><td class="k">Question it answers</td><td>&ldquo;When should this run, and what if it fails?&rdquo;</td><td>&ldquo;Is this rule satisfied, which documents does it ask for, which statement decided?&rdquo;</td></tr>
+<tr><td class="k">Input</td><td>Only the case id, a wake-up signal and timers. No customer data goes into Temporal.</td><td>The rule text (an approved version) and the facts of the case.</td></tr>
+<tr><td class="k">Output</td><td>Calls the activities in order and keeps the history of what ran.</td><td>The outcome, the deciding statement and a status (for example <code>decided_without_all_facts</code>, with the missing facts listed).</td></tr>
+<tr><td class="k">Holds state?</td><td>Yes. It keeps each running workflow. PostgreSQL stays the record of the case itself.</td><td>No. It rebuilds its rule set from the rules service on every call.</td></tr>
+<tr><td class="k">Who changes it</td><td>Developers (workflow code, activities).</td><td>Business owners write rules in plain English through the rule editor; a second person approves.</td></tr>
+<tr><td class="k">How it decides</td><td>It does not decide business outcomes.</td><td>Reads each statement through the data catalog into a CEL condition and evaluates it. First statement that applies wins for a decision rule; every statement counts for a data requirement. No AI model is involved.</td></tr>
+<tr><td class="k">Where it runs</td><td>A Temporal server hosted for us, plus a worker inside the workflow runner.</td><td>A library and a small service (<code>rule-engine/</code>), used today by the MCP server for Claude&rsquo;s rule tools.</td></tr>
+<tr><td class="k">Status</td><td><span class="tag b">built, drives the cases</span> (the dev and QA hosting is part of the open Temporal work)</td><td><span class="tag p">built, not connected to the runner</span></td></tr>
+<tr><td class="k">Code</td><td><a href="https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding/tree/dev/services/mckesson-onboard-workflow-runner/src/app/temporal" target="_blank" rel="noopener"><code>workflow-runner/src/app/temporal</code></a></td><td><a href="https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding/tree/dev/rule-engine" target="_blank" rel="noopener"><code>rule-engine</code></a>, rules in <a href="https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding/tree/dev/services/mckesson-onboard-rules" target="_blank" rel="noopener"><code>services/mckesson-onboard-rules</code></a></td></tr>
+</table>
+
+<h2>4. One evaluation, message by message</h2>
+<p>What happens when an event arrives and one rule fact has to be decided. Use <b>Next</b>, or click a message. Orange dashed messages are the planned path; the purple self-message is what happens instead today.</p>
+<div class="card"><div class="ctl"><button id="prev" class="sec">Back</button><button id="next">Next</button><span id="pos"></span></div>
+<svg id="seq" viewBox="0 0 1180 560" role="img" aria-label="Sequence of one evaluation"></svg>
+<div class="say" id="seqsay"></div></div>
+
+<h2>5. Why they are kept apart</h2>
+<table>
+<tr><th>If we&hellip;</th><th>&hellip;we would lose</th></tr>
+<tr><td>put the rules inside the Temporal workflow code</td><td>Business owners could no longer change a rule without a developer, and a rule change would need a code release while cases are running. Today rules are text with an approval trail, and the workflow itself is configuration pinned to each case.</td></tr>
+<tr><td>let the rule engine drive the workflow</td><td>A rule engine only answers a question. It has no timers, no retries, no memory of a case over weeks and no way to survive a restart.</td></tr>
+<tr><td>let Temporal call the rule engine directly from workflow code</td><td>Workflow code has to give the same answer when replayed. A rule that changes between two runs would break that. The call is made inside an activity, from the evaluation, where the answer is recorded.</td></tr>
+</table>
+<p style="color:#4a5568;font-size:13px">The ADR that chose Temporal (ADR-0010) says plainly that the rule engine is out of its scope: &ldquo;what a workflow is (steps, facts, rules and SLAs stay data in the Configurator&hellip;), the rule engine, and the UI&rdquo;. The third row is the design intent, not something built yet.</p>
+
+<h2>6. Not decided yet</h2>
+<div class="q2"><b class="h">How the case&rsquo;s data becomes the rule&rsquo;s facts.</b>The rule engine works on facts such as &ldquo;annual spend&rdquo; or &ldquo;is a health system&rdquo;. The runner holds the case as values, identifiers, decisions and documents. The translation between them is not written.</div>
+<div class="q2"><b class="h">Which version of a rule a case uses.</b>The workflow pins its own version to each case, and the runner&rsquo;s code comment says the rule version is pinned too. The rule engine today loads the newest approved version on each call. Those two need to agree.</div>
+<div class="q2"><b class="h">How many calls, and how fast.</b>About 32 rules are named by workflow facts, and the facts are worked out on every evaluation. The rule engine makes one request for the list of rules plus one for each rule on each call. Calling it as it is for every fact on every evaluation would be slow; it needs a cache or a batch call.</div>
+<div class="q2"><b class="h">What happens when the rule engine is down.</b>A step that depends on the answer should wait, not fail and not assume yes. The Temporal activity retry would cover it, but the rule is not written down anywhere yet.</div>
+<div class="q2"><b class="h">Where the rules that are asked for come from.</b>Of the rules the runner asks for, only <i>required documents</i> has a rule in the rules service as far as I found. The business owners still have to write the rest.</div>
+<p style="color:#4a5568;font-size:13px">Sources: <code>rule-engine/README.md</code>, <code>packages/python/mckesson-onboard-workflow-engine/src/workflow_engine/rules.py</code>, <code>services/mckesson-onboard-workflow-runner/src/app/runtime/evaluation.py</code> and <code>app/rules/mock.py</code>, <code>app/temporal/</code>, ADR-0010. Written 2026-12-23; the &ldquo;not decided&rdquo; points are my reading of the code, not decisions the team has taken.</p>
+</main>
+<script>
+var NS='http://www.w3.org/2000/svg';
+function mk(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);(p||document.getElementById('x')).appendChild(e);return e}
+// ---- map
+(function(){
+ var svg=document.getElementById('map');
+ function el(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e}
+ var d=el('defs',{});d.innerHTML='<marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#2b6cb0"/></marker><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#dd6b20"/></marker>';
+ var N={
+  tw:{x:20,y:60,w:200,h:70,t:'Temporal workflow',s:'one for each case',f:'#fefcbf',st:'#b7791f',say:'<b>Temporal workflow.</b> The long-lived loop of one case. It sleeps until an event or a timer wakes it, then asks the evaluation what to do. It holds no business logic and no customer data, only the case id.'},
+  ts:{x:20,y:250,w:200,h:70,t:'Temporal server',s:'hosted, keeps the history',f:'#fefcbf',st:'#b7791f',say:'<b>Temporal server.</b> Stores each running workflow, its timers and its retries. If the runner restarts, the case carries on from where it was.'},
+  act:{x:290,y:60,w:200,h:70,t:'Evaluate activity',s:'evaluate_and_apply',f:'#ebf8ff',st:'#2b6cb0',say:'<b>Evaluate activity.</b> Runs inside the runner, under a lock on the case. It loads the pinned workflow and the case state, calls the workflow engine and saves its Decision in one transaction.'},
+  we:{x:560,y:60,w:210,h:70,t:'Workflow engine',s:'pure library, no I/O',f:'#ebf8ff',st:'#2b6cb0',say:'<b>Workflow engine.</b> Works out which steps start or finish and which actions to queue. It never reads the database or the network. For a fact that names a rule it asks the rule provider.'},
+  rp:{x:560,y:200,w:210,h:70,t:'Rule provider',s:'satisfied(rule, state)',f:'#ebf8ff',st:'#2b6cb0',say:'<b>Rule provider.</b> The one question the workflow engine can ask about a rule: <i>is this rule satisfied for this case?</i> It is a small interface, so what stands behind it can be swapped.'},
+  st:{x:870,y:200,w:210,h:70,t:'Stand-in (today)',s:'NoRules / MockRules',f:'#e9d8fd',st:'#6b46c1',say:'<b>Stand-in, today.</b> <code>NoRules</code> answers false for every rule. <code>MockRules</code> answers yes for eight rules, from a fixed table for two (required documents, intake requirements), and false for the rest. Used in development and QA.'},
+  re:{x:560,y:330,w:210,h:70,t:'Rule engine',s:'CEL conditions',f:'#e6fffa',st:'#2c7a7b',dash:1,say:'<b>Rule engine (planned for the runner).</b> Reads the approved rule text, turns each statement into a condition, checks it against the facts and returns the outcome. Built and used by the MCP tools; not called by the runner yet.'},
+  rs:{x:870,y:330,w:210,h:70,t:'Rules service',s:'approved rule versions',f:'#e6fffa',st:'#2c7a7b',say:'<b>Rules service.</b> Stores the rules as plain-English text with versions, approvals and an audit trail. The engine reads approved versions only, never drafts.'}
+ };
+ var E=[['tw','act',[[220,95],[290,95]],'c','run'],['tw','ts',[[120,130],[120,250]],'c','history, timers'],['act','we',[[490,95],[560,95]],'c','evaluate'],['we','rp',[[665,130],[665,200]],'c','rule fact'],['rp','st',[[770,235],[870,235]],'c','today'],['rp','re',[[665,270],[665,330]],'a','planned'],['re','rs',[[770,365],[870,365]],'c','approved rules']];
+ var nodes={},edges=[];
+ E.forEach(function(e){var p=el('path',{d:'M'+e[2].map(function(q){return q.join(',')}).join(' L'),fill:'none',stroke:e[3]==='a'?'#dd6b20':'#2b6cb0','stroke-width':1.8,'stroke-dasharray':e[3]==='a'?'4 3':'0','marker-end':e[3]==='a'?'url(#m2)':'url(#m1)'});
+  var m=e[2][0],n=e[2][1];var t=el('text',{x:(m[0]+n[0])/2+(m[0]===n[0]?6:0),y:(m[1]+n[1])/2-5,'text-anchor':m[0]===n[0]?'start':'middle',class:'ls'});t.textContent=e[4];edges.push({a:e[0],b:e[1],p:p,t:t})});
+ Object.keys(N).forEach(function(k){var n=N[k],g=el('g',{style:'cursor:pointer'});
+  el('rect',{x:n.x,y:n.y,width:n.w,height:n.h,rx:10,fill:n.f,stroke:n.st,'stroke-width':1.8,'stroke-dasharray':n.dash?'5 3':'0'},g);
+  var a=el('text',{x:n.x+n.w/2,y:n.y+n.h/2-2,'text-anchor':'middle',class:'lh'},g);a.textContent=n.t;var b=el('text',{x:n.x+n.w/2,y:n.y+n.h/2+15,'text-anchor':'middle',class:'ls'},g);b.textContent=n.s;
+  g.addEventListener('click',function(){pick(k)});nodes[k]=g});
+ function pick(k){Object.keys(nodes).forEach(function(i){var linked=i===k||edges.some(function(e){return (e.a===k&&e.b===i)||(e.b===k&&e.a===i)});nodes[i].style.opacity=linked?1:.3});
+  edges.forEach(function(e){var on=e.a===k||e.b===k;e.p.style.opacity=on?1:.2;e.t.style.opacity=on?1:.2});
+  var s=document.getElementById('mapsay');s.innerHTML=N[k].say;}
+ svg.addEventListener('click',function(ev){if(ev.target===svg){Object.keys(nodes).forEach(function(i){nodes[i].style.opacity=1});edges.forEach(function(e){e.p.style.opacity=1;e.t.style.opacity=1});document.getElementById('mapsay').textContent='Click a box to see what it does.'}});
+})();
+// ---- sequence
+(function(){
+ var svg=document.getElementById('seq');
+ function el(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e}
+ var d=el('defs',{});d.innerHTML='<marker id="s1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0L10,5L0,10z" fill="#2b6cb0"/></marker><marker id="s2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0L10,5L0,10z" fill="#dd6b20"/></marker><marker id="s3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0L10,5L0,10z" fill="#6b46c1"/></marker>';
+ var L=[['db','PostgreSQL','inbox and decisions'],['tw','Temporal workflow','one per case'],['act','Evaluate activity','in the runner'],['we','Workflow engine','pure library'],['rp','Rule provider','stand-in or engine'],['re','Rule engine','planned'],['rs','Rules service','approved rules']];
+ var X={},step=170;L.forEach(function(l,i){X[l[0]]=90+i*step});
+ L.forEach(function(l){var x=X[l[0]];el('rect',{x:x-70,y:10,width:140,height:46,rx:8,fill:l[0]==='re'||l[0]==='rs'?'#e6fffa':l[0]==='tw'?'#fefcbf':l[0]==='db'?'#edf2f7':'#ebf8ff',stroke:'#718096','stroke-width':1.4});
+  el('text',{x:x,y:30,'text-anchor':'middle',class:'lh'}).textContent=l[1];el('text',{x:x,y:46,'text-anchor':'middle',class:'ls'}).textContent=l[2];
+  el('line',{x1:x,y1:56,x2:x,y2:545,stroke:'#cbd5e0','stroke-dasharray':'4 4'})});
+ var M=[
+  ['db','tw','An event is saved and the database signals the case (NOTIFY, backed by a scan every 30 seconds). A bridge wakes that case&rsquo;s workflow.','event saved, wake-up','c'],
+  ['tw','act','The workflow starts the evaluate activity. Only the case id crosses: no customer data goes into Temporal.','evaluate(case id)','c'],
+  ['act','db','The activity locks the case (one evaluation at a time) and loads the pinned workflow, the case state and its new events.','lock, load state','c'],
+  ['act','we','It calls the workflow engine with the workflow, the state and a rule provider.','evaluate(workflow, state, rules)','c'],
+  ['we','rp','While working out the facts it meets a fact that names a rule, for example <i>required documents</i>, and asks the rule provider.','satisfied(rule, state)','c'],
+  ['rp','rp','<b>Today:</b> the stand-in answers on its own. <code>NoRules</code> says false; <code>MockRules</code> answers from a fixed table. The rule engine is not asked.','NoRules: false / MockRules: table','m'],
+  ['rp','re','<b>Planned:</b> the rule provider asks the rule engine whether the rule is satisfied for this case&rsquo;s facts. The case&rsquo;s values would first be turned into the facts the rule uses (not written yet).','is rule X satisfied for these facts?','p'],
+  ['re','rs','<b>Planned:</b> the rule engine reads the approved version of the rule from the rules service.','get approved rule text','p'],
+  ['re','rp','<b>Planned:</b> it checks each statement, first match wins, and answers yes or no with the deciding statement.','yes / no, deciding statement','p'],
+  ['we','act','The engine returns its Decision: steps to start or finish, actions to queue, and the reasons.','Decision','c'],
+  ['act','db','The activity saves the Decision in one transaction (step states, action rows, an evaluation log) and releases the lock.','save Decision','c'],
+  ['act','tw','It returns the ids of the actions to send. The workflow runs one send per action, with Temporal&rsquo;s retries, then goes back to sleep.','action ids','c']
+ ];
+ var y0=90,dy=37,gs=[];
+ M.forEach(function(m,i){var y=y0+i*dy,x1=X[m[0]],x2=X[m[1]],g=el('g',{class:'msg'}),col=m[4]==='p'?'#dd6b20':m[4]==='m'?'#6b46c1':'#2b6cb0',mk=m[4]==='p'?'s2':m[4]==='m'?'s3':'s1';
+  el('rect',{x:Math.min(x1,x2)-5,y:y-17,width:Math.abs(x2-x1)+10+(x1===x2?190:0),height:26,fill:'transparent'},g);
+  if(x1===x2){el('path',{class:'l',d:'M'+x1+','+(y-6)+' h60 v16 h-60',fill:'none',stroke:col,'stroke-width':1.8,'marker-end':'url(#'+mk+')'},g);el('text',{x:x1+68,y:y+3,class:'ml'},g).textContent=m[3]}
+  else{el('path',{class:'l',d:'M'+x1+','+y+' L'+x2+','+y,fill:'none',stroke:col,'stroke-width':1.8,'stroke-dasharray':m[4]==='p'?'5 3':'0','marker-end':'url(#'+mk+')'},g);
+   el('text',{x:(x1+x2)/2,y:y-5,'text-anchor':'middle',class:'ml'},g).textContent=(i+1)+'. '+m[3]}
+  if(x1===x2){el('text',{x:x1-8,y:y+3,'text-anchor':'end',class:'ml'},g).textContent=(i+1)+'.'}
+  g.addEventListener('click',function(){go(i)});gs.push(g)});
+ var cur=0;
+ function go(i){cur=i;gs.forEach(function(g,k){g.classList.toggle('on',k===i);g.classList.toggle('dim',k!==i)});
+  var s=document.getElementById('seqsay');s.innerHTML='<b>'+(i+1)+' of '+M.length+'.</b> '+M[i][2];s.className='say'+(M[i][4]==='p'?' pl':'');
+  document.getElementById('pos').textContent='Message '+(i+1)+' of '+M.length;document.getElementById('prev').disabled=i===0;document.getElementById('next').textContent=i===M.length-1?'Start again':'Next'}
+ document.getElementById('prev').onclick=function(){go(Math.max(0,cur-1))};
+ document.getElementById('next').onclick=function(){go(cur===M.length-1?0:cur+1)};
+ go(0);
+})();
+</script></body></html>

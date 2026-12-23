@@ -9,7 +9,7 @@ exits 3 with a message when either is missing. Read-only: git reads only.
 Prints markdown: Alembic heads of the base and of the PR, the revisions the PR adds, the heads dev
 would have after the merge (only the code on dev counts, not other open PRs), whether the PR's first
 revision revises dev's head, and markdown files outside the diff that name a changed file.
-Also: markdown lines (CLAUDE.md included) that mention a concept the diff adds or removes (a permission or
+Also: markdown lines and docs/public HTML lines (CLAUDE.md included) that mention a concept the diff adds or removes (a permission or
 role code, a route path, a CONSTANT, a function name), and the changed functions no test file mentions.
 `--known` lists the signed-in user's earlier review comments on the PR and whether each thread is resolved
 or answered; the orchestrator uses it at the merge step and never passes it to a round.
@@ -125,14 +125,15 @@ def concept_hits(n: str, ids: set[str], changed: list[str], top: int = 30) -> No
     generic to mean anything (`DATABASE_URL`) and are dropped."""
     print(
         "\n## Markdown lines that mention a concept this diff adds or removes "
-        "(CLAUDE.md included; does each still hold?)"
+        "(CLAUDE.md and the published pages of docs/public included; does each still hold?)"
     )
     rows: list[tuple[str, int, str, set[str]]] = []
     for chunk in [sorted(ids)[i : i + 60] for i in range(0, len(ids), 60)]:
         args = ["git", "grep", "-n", "-I", "-F"]
         for ident in chunk:
             args += ["-e", ident]
-        for line in run(*args, BASE, "--", "*.md").splitlines():
+        # the published pages (docs/public/**/*.html) are the project's shared understanding: searched like the markdown
+        for line in run(*args, BASE, "--", "*.md", "docs/public/**/*.html").splitlines():
             _, _, rest = line.partition(":")
             path, _, rest = rest.partition(":")
             num, _, text = rest.partition(":")

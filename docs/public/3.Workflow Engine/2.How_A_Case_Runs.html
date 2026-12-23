@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>McKesson Customer Onboarding: how a case runs</title>
+<style>
+body{font:15px/1.55 system-ui,sans-serif;margin:0;color:#1a202c;background:#f7fafc}
+header{background:#1a2238;color:#fff;padding:1.4rem 2rem} header h1{margin:0;font-size:1.5rem} header p{margin:.3rem 0 0;color:#cbd5e0;max-width:60rem}
+header a{color:#90cdf4}
+main{max-width:1200px;margin:0 auto;padding:1.5rem 2rem 3rem}
+h2{margin:2rem 0 .5rem;font-size:1.25rem;border-bottom:1px solid #e2e8f0;padding-bottom:.25rem} h3{font-size:1.05rem;margin:1rem 0 .3rem}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:1rem;margin-bottom:1.2rem;overflow-x:auto}
+.card svg{width:100%;height:auto;min-width:900px}
+table{border-collapse:collapse;width:100%;background:#fff;margin:.6rem 0} th,td{border:1px solid #e2e8f0;padding:.45rem .65rem;text-align:left;vertical-align:top} th{background:#edf2f7}
+code{background:#edf2f7;border-radius:4px;padding:.05em .3em;font-size:13px}
+ul,ol{margin:.3rem 0;padding-left:1.3rem} li{margin:.25rem 0}
+.box{fill:#fff;stroke:#718096;stroke-width:1.6;cursor:pointer} .box.on{fill:#fefcbf;stroke:#dd6b20;stroke-width:3}
+.bx{cursor:pointer} .bt{font:600 13px system-ui,sans-serif;fill:#1a202c;pointer-events:none} .bs{font:11px system-ui,sans-serif;fill:#4a5568;pointer-events:none}
+.ar{fill:none;stroke:#2b6cb0;stroke-width:1.8} .rt{fill:none;stroke:#dd6b20;stroke-width:1.8;stroke-dasharray:5 3}
+.lb{font:11px system-ui,sans-serif;fill:#c05621}
+.ctl{display:flex;gap:.6rem;align-items:center;margin:.4rem 0 .8rem;flex-wrap:wrap}
+button{font:inherit;padding:.4rem .9rem;border:1px solid #2b6cb0;background:#2b6cb0;color:#fff;border-radius:8px;cursor:pointer} button.sec{background:#fff;color:#2b6cb0}
+button:disabled{opacity:.4;cursor:default}
+.say{background:#ebf8ff;border-left:4px solid #2b6cb0;padding:.7rem 1rem;border-radius:0 8px 8px 0;min-height:4.5rem}
+.say b.n{display:inline-block;background:#2b6cb0;color:#fff;border-radius:50%;width:1.6rem;height:1.6rem;text-align:center;line-height:1.6rem;margin-right:.4rem}
+.b{background:#c6f6d5} .p{background:#feebc8} .o{background:#fed7d7} .m{background:#e9d8fd}
+.tag{display:inline-block;font-size:12px;border-radius:10px;padding:.05rem .6rem;white-space:nowrap}
+.note{border-left:4px solid #d69e2e;background:#fffff0;padding:.6rem 1rem;margin:1rem 0;border-radius:0 8px 8px 0}
+.q{font-weight:600}
+nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;display:flex;gap:.3rem 1.1rem;flex-wrap:wrap;align-items:center} nav.pages b{color:#a0aec0;font-weight:600} nav.pages a{color:#90cdf4;text-decoration:none} nav.pages a:hover{text-decoration:underline} nav.pages span.cur{color:#fff;font-weight:700} nav.pages a.up{margin-left:auto}
+</style></head><body>
+<header><h1>How a case runs</h1>
+<p>One customer onboarding, from the sales event that starts it to the action that goes out. Step through the picture, then read the answers to the questions people ask most: duplicates, order, queues, hold and resume, and what &ldquo;the runner&rdquo; is. Back to the <a href="../1.Overall/1.Solution_Component_Diagram.html">whole solution</a>.</p></header>
+<nav class="pages"><b>Workflow engine:</b> <a href="1.WF_Engine_Component_Diagram.html">Components</a><span class="cur">How a case runs</span><a href="3.Temporal_Vs_Rule_Engine.html">Temporal vs rule engine</a><a href="4.Facts_Steps_And_Rules.html">Facts, steps and rules</a><a href="Z_Workflow_Engine_Full_Design_(Reference).html">Architecture and deployment</a><a href="0_Step_By_Step_Playback_For_All_Teams.html">Animated walkthrough</a><a href="5.Workflow_Test_Console.html">Test console docs</a> <a class="up" href="../1.Overall/1.Solution_Component_Diagram.html">Whole solution</a></nav>
+<main>
+
+<h2>1. The path of one event</h2>
+<p>Click <b>Next</b>, or click any box. The orange dashed line is the way back: what the runner does produces new events, and they take the same path.</p>
+<div class="card">
+<div class="ctl"><button id="prev" class="sec">Back</button><button id="next">Next</button><span id="pos"></span></div>
+<svg id="svg" viewBox="0 0 1100 330" role="img" aria-label="The path of one event through the runner"></svg>
+<div class="say" id="say"></div>
+</div>
+
+<h2>2. What &ldquo;the runner&rdquo; is</h2>
+<p>The <b>workflow runner</b> is one of our services. It is the part that remembers every case and decides what happens next. Four things live in it:</p>
+<table>
+<tr><th>Part</th><th>What it does</th><th>Where</th></tr>
+<tr><td>The door</td><td>An HTTP endpoint, <code>POST /events</code>. It checks an event, stores it once, and starts the case when the event is a start event.</td><td><code>app/routes/events.py</code>, <code>app/runtime/intake.py</code></td></tr>
+<tr><td>The controller</td><td>The decision logic. It is a plain library with no database and no network: it is given the workflow, the case's state and its new events, and returns a <b>Decision</b> (steps to start or finish, actions to queue). Because it is pure, the same input always gives the same answer.</td><td><code>packages/python/mckesson-onboard-workflow-engine</code></td></tr>
+<tr><td>Temporal</td><td>The engine that runs it. There is <b>one Temporal workflow for each case</b>. It wakes when the case has a new event or a timer is due, runs the evaluation, and sends the actions. If the service restarts, the case carries on from where it was.</td><td><code>app/temporal/</code> (ADR-0010)</td></tr>
+<tr><td>The senders</td><td>Code that does one kind of action: make a task, call an outside system, invite a user, send a notice.</td><td><code>app/runtime/executor/</code></td></tr>
+</table>
+<p>The case's workflow is <b>not</b> code. It is configuration (steps, what each step depends on, when it is done, what it does), edited in the Configurator and <b>pinned</b> to the case when it starts: a case keeps the version it began on.</p>
+
+<h2>3. Questions people ask</h2>
+
+<h3 class="q">Can the same event arrive twice?</h3>
+<p>Yes, and it is harmless. Every event carries a <code>dedupe_key</code> built from business facts (for the start event: the source, the event type and the opportunity id), <b>never</b> from a Kafka offset or a sender's own id. The inbox keeps each key once. A repeat is answered <b>200</b> and changes nothing, so a MuleSoft retry, a redelivery or a flow that fires twice all count as one event. Timers use the same rule. Every action sent out also has an idempotency key, so even a repeated send does no harm.</p>
+
+<h3 class="q">What if events arrive in the wrong order?</h3>
+<p><b>Inside one case</b> the order is kept: events are read oldest first (by the time we received them), and only one evaluation of a case runs at a time.</p>
+<p><b>Across events</b> it depends on the event, and part of this is not solved yet:</p>
+<table>
+<tr><th>Event arrives before its case exists</th><th>What happens</th><th>State</th></tr>
+<tr><td>The event needs the case for its checks</td><td>Refused with 409 <code>onboarding_not_found</code>. The Kafka reader tries again (5 tries over about 15 seconds), then puts the message on a dead-letter topic that can be replayed on purpose.</td><td><span class="tag b">works, short wait</span></td></tr>
+<tr><td>The event has no checks of its own</td><td>Stored with no case and left there. Nothing picks it up again when the case appears.</td><td><span class="tag o">gap</span></td></tr>
+<tr><td>A case that never gets its start event</td><td>A warning is logged after an hour. Nobody is given a task.</td><td><span class="tag p">logged only</span></td></tr>
+</table>
+<p>The gap is written up as an item in the team's TODO list, with a proposed fix: keep the event, link it when the start event creates the case, and give up visibly after a set time.</p>
+
+<h3 class="q">Where is the queue?</h3>
+<p>There are four, and they are different things:</p>
+<table>
+<tr><th>Queue</th><th>Holds</th><th>Kept in</th></tr>
+<tr><td>The Kafka topic</td><td>Messages from Salesforce, through MuleSoft, waiting for the ingest process. Read one at a time, in order, and committed only after the runner has answered. A message that can never be accepted goes to the dead-letter topic.</td><td>Kafka</td></tr>
+<tr><td>The inbox</td><td>Every event the runner accepted, with a status: <code>new</code>, <code>processed</code>, <code>ignored</code>, <code>failed</code>.</td><td>Table <code>runtime.event_inbox</code></td></tr>
+<tr><td>The outbox</td><td>Actions the controller decided on and the senders have not yet finished. A failed one is tried again with a growing delay, five times, then marked <code>dead_letter</code>, and the controller is told with a new event.</td><td>Table <code>runtime.outbox_action</code></td></tr>
+<tr><td>Staff task queues</td><td>The work for people (Credit, MDM, GPO and so on). A department task goes first to the team lead, who assigns it to a specialist.</td><td>Tasks of the case</td></tr>
+</table>
+<p>Nothing is lost if the service is down: the inbox is a table, and the wake-up signal only saves time. A scan every 30 seconds finds whatever a missed signal left behind.</p>
+
+<h3 class="q">What if two things happen to a case at once?</h3>
+<p>The evaluation of a case takes a lock on the case's row for the length of one transaction. A second evaluation does not wait; it works on another case, or finds nothing to do. If an event arrives while the case is being evaluated, the controller sends the wake-up again when it finishes. If an evaluation fails, everything it wrote is rolled back and the failure is counted on the event. After five tries the event is marked <code>failed</code> and is left for a person.</p>
+
+<h3 class="q">How do hold and resume work?</h3>
+<p>A case that is not <code>active</code> still <b>records</b> its events but <b>starts nothing</b>. So a held case does not lose what arrives; it acts on it only after it is resumed. How a staff member's hold, resume and cancel reach the controller is an <b>open design point</b>: the intent is that they arrive as events, so the controller is the only thing that changes a case's state, but that is not yet built that way.</p>
+
+<h3 class="q">What is a step, a fact and a rule?</h3>
+<ul>
+<li>A <b>step</b> is a unit of the workflow (for example, check the customer's records). It <b>starts</b> when every dependency is true and is <b>done</b> when its done condition is true as well. It cannot finish before it could have started.</li>
+<li>A <b>fact</b> is a true or false statement about the case (&ldquo;the NPI check came back found&rdquo;). Dependencies and done conditions are made of facts.</li>
+<li>A <b>rule</b> is a fact that needs a decision from the rule engine (for example, which documents this customer type must provide). The runner is meant to ask the rule engine; today it does not (see section 5).</li>
+<li>A step whose action still lacks a value is marked <b>needs attention</b>, and its action waits until the value arrives.</li>
+<li><b>Time is an event.</b> Nothing fires on a timer by itself. A step asks for an event to arrive later (a reminder after 48 hours, an expiry after 72); when it is due it enters through the same door as any other event.</li>
+</ul>
+
+<h2>4. A worked example: the start of a case</h2>
+<table>
+<tr><th>#</th><th>What happens</th><th>Where it is recorded</th></tr>
+<tr><td>1</td><td>A salesperson moves an opportunity to the start stage in Salesforce. MuleSoft publishes a message; the ingest process reads it and turns it into the runner's one event format.</td><td>Kafka, then the event envelope</td></tr>
+<tr><td>2</td><td>The door stores it once. Its checks run: the shape is right, and the opportunity has no case yet (otherwise it is an existing customer, kept as <code>ignored</code>). A tenant and the case are created, pinned to the current published workflow of the customer type.</td><td><code>event_inbox</code>, tenant, <code>onboarding_case</code></td></tr>
+<tr><td>3</td><td>The signal wakes the case's workflow. The controller sees the start event. Step 1, which creates the customer's records (contact, accounts, values, outside ids) and checks them, has no unmet dependency, so it starts.</td><td>Step instance, one <code>evaluation_log</code> row</td></tr>
+<tr><td>4</td><td>Step 1 queues its actions. The executor sends them. If a send fails for good, the step does not stop: a task is raised for the team lead (retry or ignore).</td><td><code>outbox_action</code>, task</td></tr>
+<tr><td>5</td><td>When Step 1's done condition is true, the next evaluation starts the steps that depended on it: the lookups of the organisation (NPI, LexisNexis, HIBCC), then the invitation to the primary contact, with a 48-hour reminder and a 72-hour expiry as scheduled events.</td><td>Step instances, <code>scheduled_event</code></td></tr>
+<tr><td>6</td><td>Each answer (a lookup result, a bounce, a task finished) is raised as a new event and goes round again from the signal.</td><td><code>event_inbox</code></td></tr>
+</table>
+<div class="note">Step numbers and names belong to the workflow version, which is configuration. The sequence above is the shape of the first steps; check the exact ids against the published workflow before quoting them.</div>
+
+<h2>5. What is built, planned and open</h2>
+<table>
+<tr><th>Area</th><th>State</th><th>Detail</th></tr>
+<tr><td>Event door, duplicates, start event</td><td><span class="tag b">built</span></td><td>One input format, checks, one-time storage, case creation.</td></tr>
+<tr><td>Kafka ingest</td><td><span class="tag p">built, not deployed</span></td><td>Only the start event (E01) is mapped so far. The Salesforce field names are provisional. It is switched off in the dev deployment and not in QA, and the Kafka broker address is still to come from the Kafka platform team.</td></tr>
+<tr><td>Temporal, one workflow per case, row lock</td><td><span class="tag b">built</span></td><td>Evaluation, outbox, timers, failure counting and dead letters.</td></tr>
+<tr><td>Task senders and staff tasks</td><td><span class="tag b">built</span></td><td>Team-lead assignment, department views.</td></tr>
+<tr><td>Rule engine at run time</td><td><span class="tag p">planned</span></td><td>The runner answers rules with <code>NoRules</code> (always false) or <code>MockRules</code> (a fixed table). A step that depends on a rule stays waiting until the real engine is connected.</td></tr>
+<tr><td>Event for a case that does not exist yet (no checks)</td><td><span class="tag o">open</span></td><td>Stored, never retried; the wait before giving up is undecided.</td></tr>
+<tr><td>Staff hold, resume, cancel as events</td><td><span class="tag o">open</span></td><td>Designed, not built that way.</td></tr>
+<tr><td>Other source events (documents, credit decision, signature)</td><td><span class="tag p">planned</span></td><td>Each needs its own mapping at the ingest.</td></tr>
+</table>
+
+<h2>6. Real or mocked today</h2>
+<table>
+<tr><th>Connection</th><th>Today</th></tr>
+<tr><td>Salesforce to MuleSoft to Kafka</td><td><span class="tag m">mocked</span> Kafka is fed by a mock of MuleSoft.</td></tr>
+<tr><td>NPI registry lookup</td><td><span class="tag b">live</span> a public service with no credentials.</td></tr>
+<tr><td>LexisNexis, HIBCC</td><td><span class="tag m">simulated</span></td></tr>
+<tr><td>SAP shell account</td><td><span class="tag m">simulated</span></td></tr>
+<tr><td>Invitation to the customer</td><td><span class="tag b">real</span> when the invitation service address is set; otherwise a mock that sends nothing.</td></tr>
+<tr><td>Notices and credit package or application</td><td><span class="tag m">mocked</span> they send or create nothing yet.</td></tr>
+<tr><td>Rule engine</td><td><span class="tag m">stub</span> (section 5).</td></tr>
+</table>
+<p style="color:#4a5568;font-size:13px">Source: the workflow runner's README and code. Behaviour since the move to Temporal is the part most worth confirming with the runner's authors.</p>
+</main>
+<script>
+const NS='http://www.w3.org/2000/svg';
+const B=[
+ {id:'sf',x:20,y:40,t:'Salesforce',s:'opportunity stage change',n:'A salesperson moves an opportunity to the start stage. That is the first thing that happens.'},
+ {id:'mule',x:190,y:40,t:'MuleSoft',s:'integration layer (mocked)',n:'MuleSoft turns the Salesforce change into a message and publishes it to Kafka. Today a mock does this.'},
+ {id:'kafka',x:360,y:40,t:'Kafka topic',s:'ordered messages',n:'The message waits on the topic. It is read one at a time, in order, and removed only after the runner has answered.'},
+ {id:'ingest',x:530,y:40,t:'Ingest process',s:'parse, map, forward',n:'A separate process reads the message, checks it, and maps it to the runner\'s one event format. The <code>dedupe_key</code> is built here from business facts. A message that can never be accepted goes to the dead-letter topic.'},
+ {id:'door',x:700,y:40,t:'POST /events',s:'the door',n:'The runner checks the event once and stores it once. A repeat of the same <code>dedupe_key</code> gets 200 and changes nothing. A start event also creates the tenant and the case.'},
+ {id:'inbox',x:880,y:40,t:'Event inbox',s:'runtime.event_inbox',n:'The event is saved with status <code>new</code>. This table is the real queue: if everything stops, the event is still here.'},
+ {id:'wake',x:880,y:190,t:'Signal + scan',s:'NOTIFY, backup every 30 s',n:'Saving the event sends a Postgres NOTIFY. A bridge wakes the case. If the signal is lost, a scan every 30 seconds finds the event anyway.'},
+ {id:'wf',x:700,y:190,t:'Temporal workflow',s:'one for each case',n:'The case\'s own workflow wakes up. If the service had restarted, it would carry on from where it was.'},
+ {id:'eval',x:530,y:190,t:'Evaluate',s:'lock, controller, save',n:'Under a row lock on the case, the controller reads the pinned workflow, the case state and the new events oldest first, and returns a Decision: steps to start or finish, actions to queue. The result and the reason are saved in one transaction.'},
+ {id:'outbox',x:360,y:190,t:'Outbox',s:'runtime.outbox_action',n:'Each action to take is saved as a row with an idempotency key, so a repeat does no harm.'},
+ {id:'exec',x:190,y:190,t:'Senders',s:'task, adapter, invite, notice',n:'One sender per kind of action. A failed send is tried again with a growing delay; after five tries the row is dead-lettered and the controller is told.'},
+ {id:'out',x:20,y:190,t:'Outside world',s:'staff tasks, Okta, lookups',n:'A task appears in a staff queue, a lookup is made, an invitation goes out. The answer comes back as a new event, and the path starts again at the door.'}
+];
+const W=150,H=64,svg=document.getElementById('svg'),els={};
+function mk(n,a){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e}
+const defs=mk('defs',{});defs.innerHTML='<marker id="h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#2b6cb0"/></marker><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#dd6b20"/></marker>';svg.appendChild(defs);
+for(let i=0;i<5;i++){const a=B[i],b=B[i+1];svg.appendChild(mk('path',{class:'ar',d:`M${a.x+W},${a.y+H/2}H${b.x}`,'marker-end':'url(#h)'}))}
+svg.appendChild(mk('path',{class:'ar',d:`M${B[5].x+W/2},${B[5].y+H}V${B[6].y}`,'marker-end':'url(#h)'}));
+for(let i=6;i<11;i++){const a=B[i],b=B[i+1];svg.appendChild(mk('path',{class:'ar',d:`M${a.x},${a.y+H/2}H${b.x+W}`,'marker-end':'url(#h)'}))}
+svg.appendChild(mk('path',{class:'rt',d:`M${B[11].x+W/2},${B[11].y}V140H${B[4].x+W/2}V${B[4].y+H}`,'marker-end':'url(#o)'}));
+const lb=mk('text',{class:'lb',x:300,y:132});lb.textContent='the answer comes back as a new event';svg.appendChild(lb);
+B.forEach((b,i)=>{
+ const g=mk('g',{class:'bx'});
+ const r=mk('rect',{class:'box',x:b.x,y:b.y,width:W,height:H,rx:9});
+ const t=mk('text',{class:'bt',x:b.x+W/2,y:b.y+26,'text-anchor':'middle'});t.textContent=(i+1)+'. '+b.t;
+ const s=mk('text',{class:'bs',x:b.x+W/2,y:b.y+44,'text-anchor':'middle'});s.textContent=b.s;
+ g.append(r,t,s);g.addEventListener('click',()=>go(i));svg.appendChild(g);els[i]=r;
+});
+let cur=0;
+function go(i){
+ cur=i;B.forEach((_,k)=>els[k].classList.toggle('on',k===i));
+ document.getElementById('say').innerHTML='<b class="n">'+(i+1)+'</b><b>'+B[i].t+'.</b> '+B[i].n;
+ document.getElementById('pos').textContent='Step '+(i+1)+' of '+B.length;
+ document.getElementById('prev').disabled=i===0;
+ document.getElementById('next').textContent=i===B.length-1?'Start again':'Next';
+}
+document.getElementById('prev').onclick=()=>go(Math.max(0,cur-1));
+document.getElementById('next').onclick=()=>go(cur===B.length-1?0:cur+1);
+go(0);
+</script></body></html>

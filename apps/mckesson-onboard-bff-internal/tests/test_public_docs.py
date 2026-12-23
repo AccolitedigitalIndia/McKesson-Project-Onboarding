@@ -1,0 +1,112 @@
+"""/public-docs: docs/public is browsable without a sign-in; only listed types, only that folder."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from app.routes import public_docs
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    root = tmp_path / "public"
+    (root / "guides").mkdir(parents=True)
+    (root / "README.md").write_text("# Welcome\n\n| a | b |\n|---|---|\n| 1 | 2 |\n")
+    (root / "guides" / "setup.md").write_text("# Setup\n")
+    (root / "page.html").write_text("<h1>raw</h1>")
+    (root / "secret.py").write_text("x = 1")
+    (root / ".hidden.md").write_text("# hidden")
+    (tmp_path / "outside.md").write_text("# outside the folder")
+    monkeypatch.setenv("PUBLIC_DOCS_DIR", str(root))
+    app = FastAPI()
+    app.include_router(public_docs.router)
+    return TestClient(app)
+
+
+def test_the_root_lists_folders_and_allowed_files_only(client: TestClient) -> None:
+    body = client.get("/public-docs/").text
+    assert "guides/" in body and "README.md" in body and "page.html" in body
+    assert "secret.py" not in body and ".hidden" not in body
+    assert client.get("/public-docs").status_code == 200
+
+
+def test_html_links_open_in_a_new_tab_and_the_others_do_not(client: TestClient) -> None:
+    body = client.get("/public-docs/").text
+    assert 'href="/public-docs/page.html" target="_blank" rel="noopener"' in body
+    assert 'href="/public-docs/README.md">' in body
+
+
+def test_markdown_is_rendered(client: TestClient) -> None:
+    response = client.get("/public-docs/README.md")
+    assert response.status_code == 200
+    assert "<h1" in response.text and "<table>" in response.text
+    assert "content-security-policy" in response.headers
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_a_subfolder_and_a_file_in_it(client: TestClient) -> None:
+    assert "setup.md" in client.get("/public-docs/guides/").text
+    assert "<h1" in client.get("/public-docs/guides/setup.md").text
+
+
+def test_html_is_served_as_html_with_a_policy(client: TestClient) -> None:
+    response = client.get("/public-docs/page.html")
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "connect-src 'none'" in response.headers["content-security-policy"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "secret.py",
+        ".hidden.md",
+        "missing.md",
+        "../outside.md",
+        "%2e%2e/outside.md",
+        "guides/../../outside.md",
+        "..%2foutside.md",
+    ],
+)
+def test_everything_else_is_a_404(client: TestClient, path: str) -> None:
+    assert client.get(f"/public-docs/{path}").status_code == 404
+
+
+def test_the_switch_is_refused_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("PUBLIC_DOCS", "true")
+    with pytest.raises(RuntimeError, match="PUBLIC_DOCS"):
+        public_docs.enabled()
+
+
+def test_a_missing_folder_stops_the_boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PUBLIC_DOCS_DIR", str(tmp_path / "nope"))
+    with pytest.raises(RuntimeError, match="PUBLIC_DOCS_DIR"):
+        public_docs.docs_root()
+
+
+def test_listing_offers_downloads_in_every_environment_and_a_file_is_an_attachment(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for env in ("local", "dev", "qa"):
+        monkeypatch.setenv("ENVIRONMENT", env)
+        body = client.get("/public-docs/").text
+        assert "/public-docs/page.html?download=1" in body
+        assert "/public-docs/guides?download=1" in body
+    response = client.get("/public-docs/page.html?download=1")
+    assert response.status_code == 200
+    assert "attachment" in response.headers["content-disposition"]
+
+
+def test_folder_downloads_as_a_zip_of_allowed_files_only(client: TestClient) -> None:
+    import io
+    import zipfile
+
+    response = client.get("/public-docs/?download=1")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    names = set(zipfile.ZipFile(io.BytesIO(response.content)).namelist())
+    assert names == {"README.md", "page.html", "guides/setup.md"}
