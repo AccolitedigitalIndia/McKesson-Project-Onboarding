@@ -36,6 +36,7 @@ from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.repository.intake import IntakeRepository
 from app.repository.staff import StaffRepository
 from app.repository.tasks import TaskRepository
+from app.roles import known_task_role
 from app.runtime.intake import accept_event
 from app.schemas import EventIn, Subject
 
@@ -115,6 +116,9 @@ class CreateTaskSender(ActionSender):
                     onboarding_case_uid=str(ctx.item.onboarding_case_uid),
                 )
         try:
+            if not known_task_role(self.payload.role):
+                # a typo in a published workflow: only the full-view roles would ever see the task
+                log.warning("task_role_unknown", role=self.payload.role)
             task_uid = await repo.create(
                 ctx.item.onboarding_case_uid,
                 self.payload.title,

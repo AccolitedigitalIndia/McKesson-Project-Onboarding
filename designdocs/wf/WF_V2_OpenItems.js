@@ -1,4 +1,4 @@
-/* The single list of open items for the Workflow v2 flow pages (WF_V2_Flow.html and WF_V2_Flow_v2_1.html).
+/* The single list of open items for the Workflow v2 flow pages (the playback page docs/public/3.Workflow_Engine/0.Step_By_Step_Playback_For_All_Teams.html and WF_V2_Flow_v2_1.html).
    Edit it here only. An item that is decided or no longer relevant is removed. nodes = the flow nodes that show a TBD marker. */
 window.WF_OQ=[
  {id:'Q1',step:'Step 4 (starts at release)',q:'How does the approved pricing (E04) reach OnBoard: does Salesforce send an event, or does OnBoard read the pricing from Salesforce and SAP? The event catalog says OnBoard reads it; the design says it arrives as an event from Salesforce.',owner:'Carlos de la Fuente',nodes:['x_price']},

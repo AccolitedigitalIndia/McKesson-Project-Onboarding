@@ -19,10 +19,10 @@ other paths go to the worker. Each first segment is served with its own methods 
 
 from __future__ import annotations
 
-import os
 import re
 
 from app.deps import Staff
+from app.env_guard import switch_is_on
 from app.routes.workflow import CONFIGURATOR_PERMISSION, Client, _call
 from authz_core import requires_any
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -72,7 +72,7 @@ def _case_route_exists(method: str, segments: list[str]) -> bool:
 
 
 def enabled() -> bool:
-    return (os.getenv("WF_RUNNER_UI") or "").strip().lower() == "true"
+    return switch_is_on("WF_RUNNER_UI")  # refuses to boot outside local, dev and qa
 
 
 @router.api_route(_BASE + "/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])

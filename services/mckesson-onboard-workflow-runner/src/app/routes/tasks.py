@@ -19,7 +19,7 @@ from typing import Annotated, Any
 from audit_core import audited
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
-from mckesson_db.access import TenantScope
+from mckesson_db.access import TenantScope, owner_pool_tenants
 from mckesson_db.departments import department_of, specialist_role, team_lead_role
 from mckesson_logging import AccessDenied, get_logger
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,6 +30,7 @@ from app.adapters.base import ADAPTER_ROLE, AdapterContext
 from app.adapters.factory import default_adapters
 from app.callers import BFF_INTERNAL
 from app.clients import ServiceClients, ServiceUnavailable
+from app.clients.user_service import StaffInTenant, staff_in_pool
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
@@ -280,14 +281,23 @@ async def list_tasks(
     onboarding_id: Annotated[uuid.UUID | None, Query()] = None,
     status: Annotated[str | None, Query(pattern="^(open|in_progress|done|cancelled)$")] = "open",
     assigned_to: Annotated[uuid.UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[TaskOut]:
-    """Tasks, highest priority first. ``status`` is ``open`` (open or in progress) by default.
+    """Tasks, highest priority first, one page of ``limit`` (default 100, at most 500) from
+    ``offset``: a full page means there may be more, so ask for the next one. ``status`` is
+    ``open`` (open or in progress) by default.
     ``assigned_to`` keeps only the tasks given to that person (round robin, or the department's
     team lead, gives a task to one person: ``TaskOut.assigned_to``). Only the tasks of cases the
     caller's tenants own (``X-Tenant-Scope``, ADR-0008; no scope, none), narrowed by the caller's
     roles: see ``app.visibility`` (a department specialist sees only the tasks given to them, the
     department's team lead all of the department's tasks)."""
     viewer = await build_viewer(session, person, scope)
+    found = await TaskRepository(session).find(
+        onboarding_id, status, viewer, limit=limit, assigned_to=assigned_to, offset=offset
+    )
+    if len(found) == limit:
+        log.info("task_list_page_full", limit=limit, offset=offset)
     return [
         _out(
             t,
@@ -295,9 +305,7 @@ async def list_tasks(
             await _asks_values(session, t.completion_event_type),
             await _options(session, t),
         )
-        for t in await TaskRepository(session).find(
-            onboarding_id, status, viewer, assigned_to=assigned_to
-        )
+        for t in found
     ]
 
 
@@ -322,6 +330,20 @@ def _check_assignee(task: TaskRow, person: Actor | None) -> None:
         user_id=str(person.uid),
     )
     raise AccessDenied(reason="task_assigned_to_someone_else", logged=True)
+
+
+async def owner_in_pool(
+    users: Any,
+    case_tenant: uuid.UUID,
+    assigner: TenantScope,
+    owner: uuid.UUID,
+    role: str,
+) -> StaffInTenant | None:
+    """What user-service says about ``owner`` in the pool the assigner may pick from: the case's
+    own tenant first, then (a McKesson assigner only) the McKesson tenant. A Provider Solutions or
+    SES lead never reaches a McKesson-tenant specialist (``owner_pool_tenants``)."""
+    pool = sorted(owner_pool_tenants(case_tenant, assigner), key=lambda t: t != case_tenant)
+    return await staff_in_pool(users, pool, owner, role)
 
 
 @router.post("/tasks/{task_id}/approve", response_model=Approved)
@@ -380,13 +402,20 @@ async def approve_task(
         if chosen.get("ask_owner") and body.owner_user_uid is None:
             raise ApiError(422, "owner_required", "This answer needs the user who owns the case")
         if chosen.get("ask_owner") and chosen.get("owner_role"):
-            # the owner works the case, so belongs to the case's own tenant (not just any tenant);
-            # user-service answers, the same as when the assignment itself runs
+            # the owner works the case, so belongs to the case's own tenant (a McKesson-tenant
+            # assigner may also pick from the McKesson tenant: ``owner_pool_tenants``); user-service
+            # answers, the same as when the assignment itself runs
             clients: ServiceClients = request.app.state.service_clients
             owner_uid = body.owner_user_uid
             try:
                 staff = (
-                    await clients.users.staff_in_tenant(task.owning_tenant_uid, owner_uid)
+                    await owner_in_pool(
+                        clients.users,
+                        task.owning_tenant_uid,
+                        scope,
+                        owner_uid,
+                        str(chosen["owner_role"]),
+                    )
                     if owner_uid is not None
                     else None
                 )

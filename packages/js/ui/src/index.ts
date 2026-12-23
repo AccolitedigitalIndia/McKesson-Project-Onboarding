@@ -146,6 +146,7 @@ export {
   DraftGlyph,
   EventNoteGlyph,
   FilterGlyph,
+  EditGlyph,
   HomeStorageGlyph,
   InfoGlyph,
   ListAltGlyph,

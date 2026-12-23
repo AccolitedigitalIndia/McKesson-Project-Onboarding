@@ -59,7 +59,7 @@ export function NotificationsPanel({
           type="button"
           aria-label={closeLabel}
           onClick={onClose}
-          className="text-(--icon-button-fg) focus-visible:outline-(--link-focus-ring) inline-flex size-6 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2"
+          className="text-(--icon-button-fg) hover:bg-(--icon-button-hover-tint-on-blue) focus-visible:outline-(--link-focus-ring) -my-0.5 -mr-1.5 inline-flex size-9 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:outline-2"
         >
           <CloseGlyph />
         </button>
@@ -106,7 +106,7 @@ export function NotificationCard({
           <span aria-hidden="true" className="inline-flex size-6 items-center justify-center">
             <span
               className={cx(
-                "size-2 rounded-full",
+                "size-2.5 rounded-full",
                 unread ? "bg-(--notice-unread-dot)" : "bg-transparent",
               )}
             />

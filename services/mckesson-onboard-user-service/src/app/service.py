@@ -132,7 +132,7 @@ class UserService:
         """The customer tenants with this name (case and edge spaces ignored)."""
         watch = Stopwatch()
         tenants = await self._repo.external_tenants_named(name)
-        log.info("tenants_searched_by_name", returned=len(tenants), duration_ms=watch.ms)
+        log.debug("tenants_searched_by_name", returned=len(tenants), duration_ms=watch.ms)
         return tenants
 
     async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> User | None:

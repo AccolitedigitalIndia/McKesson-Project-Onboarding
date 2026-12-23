@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>McKesson Customer Onboarding: facts, steps and rules</title>
+<style>
+body{font:15px/1.55 system-ui,sans-serif;margin:0;color:#1a202c;background:#f7fafc}
+header{background:#1a2238;color:#fff;padding:1.4rem 2rem} header h1{margin:0;font-size:1.5rem} header p{margin:.3rem 0 0;color:#cbd5e0;max-width:62rem}
+header a{color:#90cdf4}
+main{max-width:1200px;margin:0 auto;padding:1.5rem 2rem 3rem}
+h2{margin:2.2rem 0 .5rem;font-size:1.25rem;border-bottom:1px solid #e2e8f0;padding-bottom:.25rem} h3{font-size:1.05rem;margin:1.2rem 0 .3rem}
+p{max-width:62rem}
+table{border-collapse:collapse;width:100%;background:#fff;margin:.6rem 0;font-size:14px} th,td{border:1px solid #e2e8f0;padding:.45rem .65rem;text-align:left;vertical-align:top} th{background:#edf2f7}
+code{background:#edf2f7;border-radius:4px;padding:.05em .3em;font-size:13px}
+ul,ol{margin:.3rem 0;padding-left:1.3rem} li{margin:.25rem 0}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}
+.card h3{margin-top:0}
+.tag{display:inline-block;font-size:12px;border-radius:10px;padding:.05rem .6rem;white-space:nowrap}
+.b{background:#c6f6d5} .p{background:#feebc8} .m{background:#e9d8fd} .o{background:#fed7d7} .g{background:#edf2f7;color:#4a5568}
+.note{border-left:4px solid #d69e2e;background:#fffff0;padding:.6rem 1rem;margin:1rem 0;border-radius:0 8px 8px 0;max-width:62rem}
+.strip{display:flex;align-items:stretch;gap:.4rem;flex-wrap:wrap;margin:1rem 0}
+.strip div.s{flex:1 1 150px;background:#ebf8ff;border:1.5px solid #2b6cb0;border-radius:10px;padding:.6rem .8rem}
+.strip div.s b{display:block}
+.strip div.a{align-self:center;color:#2b6cb0;font-size:1.4rem}
+.tree ul{list-style:none;margin:.2rem 0 .2rem .4rem;padding-left:1.2rem;border-left:2px solid #cbd5e0}
+.tree>ul{border-left:none;padding-left:0;margin-left:0}
+.tree li{margin:.35rem 0;position:relative}
+.tree .f{display:inline-block;background:#fff;border:1.5px solid #2b6cb0;border-radius:8px;padding:.15rem .6rem}
+.tree .e{display:inline-block;background:#fefcbf;border:1.5px solid #b7791f;border-radius:8px;padding:.15rem .6rem}
+.tree .op{display:inline-block;font-size:12px;font-weight:700;color:#4a5568;background:#edf2f7;border-radius:6px;padding:0 .4rem;margin-right:.3rem}
+.tree .why{color:#4a5568;font-size:13px;margin-left:.4rem}
+.rulegrid{display:grid;grid-template-columns:1fr 1fr;gap:1rem} @media(max-width:900px){.rulegrid{grid-template-columns:1fr}}
+.rule ol{padding-left:1.4rem} .rule .meta{color:#4a5568;font-size:13px}
+svg text{font-family:system-ui,sans-serif}
+.dg{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:.8rem;margin:1rem 0;overflow-x:auto}
+.dg svg{width:100%;height:auto}
+.sn{cursor:pointer} .sn rect{fill:#ebf8ff;stroke:#2b6cb0;stroke-width:1.6} .sn.cust rect{fill:#fefcbf;stroke:#b7791f} .sn.sys rect{fill:#edf2f7;stroke:#718096}
+.sn text{pointer-events:none} .sn .c{font:700 12px system-ui} .sn .n{font:11px system-ui;fill:#4a5568}
+.sn.sel rect{stroke:#dd6b20;stroke-width:3.4} .sn.up rect{stroke:#38a169;stroke-width:3} .sn.down rect{stroke:#805ad5;stroke-width:3} .sn.dim{opacity:.25}
+.se{fill:none;stroke:#a0aec0;stroke-width:1.5} .se.up{stroke:#38a169;stroke-width:2.6} .se.down{stroke:#805ad5;stroke-width:2.6} .se.dim{opacity:.15}
+.info{background:#f7fafc;border:1px solid #e2e8f0;border-radius:8px;padding:.6rem .9rem;margin-top:.6rem;min-height:5.5rem}
+.lg{font-size:13px;color:#4a5568;margin:.3rem 0}
+.fq{fill:#fff;stroke:#2b6cb0;stroke-width:1.6} .fa{fill:#c6f6d5;stroke:#2f855a;stroke-width:1.6} .fe{fill:#fefcbf;stroke:#b7791f;stroke-width:1.6}
+.ft{font:600 12px system-ui;fill:#1a202c} .fl{font:11px system-ui;fill:#4a5568} .fk{stroke:#2b6cb0;stroke-width:1.6;fill:none}
+.try{background:#f0fff4;border:1px solid #9ae6b4;border-radius:8px;padding:.6rem .8rem;margin-top:.6rem}
+.try label{margin-right:1rem;white-space:nowrap} .try input[type=number],.try select{font:inherit;padding:.2rem .4rem;width:9rem}
+.try .out{margin-top:.4rem;font-weight:600}
+nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;display:flex;gap:.3rem 1.1rem;flex-wrap:wrap;align-items:center} nav.pages b{color:#a0aec0;font-weight:600} nav.pages a{color:#90cdf4;text-decoration:none} nav.pages a:hover{text-decoration:underline} nav.pages span.cur{color:#fff;font-weight:700} nav.pages a.up{margin-left:auto}
+</style></head><body>
+<header><h1>Facts, steps and rules</h1>
+<p>How the workflow decides what happens next, in plain language. Every example on this page is taken from the real workflow definition or the rules service. The picture of how an event travels is on <a href="2.How_A_Case_Runs.html">How a case runs</a>; the parts that do the work are on the <a href="1.WF_Engine_Component_Diagram.html">workflow engine components</a> page.</p></header>
+<nav class="pages"><b>Workflow engine:</b> <a href="1.WF_Engine_Component_Diagram.html">Components</a><a href="2.How_A_Case_Runs.html">How a case runs</a><a href="3.Temporal_Vs_Rule_Engine.html">Temporal vs rule engine</a><span class="cur">Facts, steps and rules</span><a href="Z_Workflow_Engine_Full_Design_Reference.html">Architecture and deployment</a><a href="0.Step_By_Step_Playback_For_All_Teams.html">Animated walkthrough</a> <a class="up" href="../1.Overall/1.Solution_Component_Diagram.html">Whole solution</a></nav>
+<main>
+
+<h2>1. The idea in one minute</h2>
+<p>Nobody tells the workflow &ldquo;now do step 3&rdquo;. Instead, things <b>happen</b> (events), the workflow keeps a list of <b>true or false statements</b> about the case (facts), and each <b>step</b> says in advance when it may start and when it counts as done, using those facts. Some facts cannot be worked out from what has happened so far; they need a <b>decision</b>, and that decision is a <b>rule</b>.</p>
+<div class="strip">
+<div class="s"><b>Event</b>Something happened: Sales released the case.</div><div class="a">&rarr;</div>
+<div class="s"><b>Fact</b>&ldquo;Sales released the case&rdquo; is now true.</div><div class="a">&rarr;</div>
+<div class="s"><b>Step</b>Step 2 may start, because Step 1 is complete.</div><div class="a">&rarr;</div>
+<div class="s"><b>Action</b>The invitation is sent to the customer.</div>
+</div>
+<table>
+<tr><th>Word</th><th>Plain meaning</th><th>Real example</th><th>Who writes it</th></tr>
+<tr><td><b>Event</b></td><td>A message that something happened, from a person, a system or a timer.</td><td><code>command_center.case.released</code>: Sales answered &ldquo;Release&rdquo;.</td><td>Registered in configuration (<code>config.event_definition</code>)</td></tr>
+<tr><td><b>Fact</b></td><td>A statement about the case that is either true or false right now. Facts are built from events, values and other facts.</td><td>&ldquo;The lookups are done&rdquo;</td><td>Configurator (<code>config.fact_definition</code>)</td></tr>
+<tr><td><b>Step</b></td><td>A unit of work with a start condition and a done condition, both made of facts, and the people who work on it.</td><td>S02 &ldquo;Step 2: Invitation&rdquo;</td><td>Configurator</td></tr>
+<tr><td><b>Rule</b></td><td>A decision written in plain English by the business owner: numbered statements plus examples. A fact that needs a decision points to a rule.</td><td>&ldquo;Which documents does this customer have to provide?&rdquo;</td><td>Business owners, through the rule editor</td></tr>
+<tr><td><b>Action</b></td><td>What a step does: make a task, ask an outside system, invite a user, send a notice, set a timer.</td><td>&ldquo;Invite the primary contact&rdquo;</td><td>Configurator</td></tr>
+</table>
+
+<h2>2. Facts</h2>
+<p>A fact has a plain-English name and a condition. The condition is put together from a few building blocks:</p>
+<table>
+<tr><th>Building block</th><th>Means</th></tr>
+<tr><td><code>event_seen</code></td><td>this event has arrived for the case</td></tr>
+<tr><td><code>value_present</code>, <code>value_equals</code>, <code>identifier_present</code></td><td>a value, or a number such as the HIN, is recorded (or has a given content)</td></tr>
+<tr><td><code>case_exists</code></td><td>the case has been created</td></tr>
+<tr><td><code>fact</code></td><td>another fact is true</td></tr>
+<tr><td><code>all</code> / <code>any</code> / <code>not</code></td><td>and / or / not, to combine the above</td></tr>
+<tr><td>a rule</td><td>the rule engine says the rule is satisfied for this case (see section 5)</td></tr>
+</table>
+<h3>Real facts from Step 1</h3>
+<table>
+<tr><th>Fact (as the team sees it)</th><th>In plain words</th><th>Built from</th></tr>
+<tr><td>The mandatory opportunity fields are all present</td><td>The case has a legal name, an address, a contact email, a specialty and a number of locations.</td><td>five &ldquo;value present&rdquo; checks, all of them</td></tr>
+<tr><td>A mandatory field is missing</td><td>The workflow has started, a field is missing, and Sales has not chosen to go on without it. The lookups wait and Sales is asked.</td><td>started, <i>and not</i> present, <i>and not</i> overridden</td></tr>
+<tr><td>HIBCC has answered</td><td>HIBCC&rsquo;s answer (found or not found) is recorded.</td><td>one value present</td></tr>
+<tr><td>The case is not enriched</td><td>At least one lookup did not answer in time, even on the second try. The case still goes to Sales, marked not enriched.</td><td>any of three &ldquo;did not answer&rdquo; facts</td></tr>
+<tr><td>A HIN has to be requested</td><td>HIBCC answered, and the customer has no HIN.</td><td>answered, <i>and not</i> not-enriched, <i>and not</i> has a HIN</td></tr>
+<tr><td>The lookups are done</td><td>LexisNexis, HIBCC and the NPI registry have each answered or failed. The case then always goes to Sales review, whatever they returned.</td><td>three &ldquo;answered or failed&rdquo; pairs, all of them</td></tr>
+<tr><td>The contact email stopped the release</td><td>Sales asked to release, and the contact email is missing, not an email address, or at a free provider.</td><td>released requested, <i>and</i> (no email <i>or</i> check failed)</td></tr>
+<tr><td>Sales released the case</td><td>Sales asked to release and the contact email passed the check.</td><td>release requested, <i>and</i> email valid</td></tr>
+</table>
+
+<h2>3. Steps</h2>
+<p>A step <b>starts</b> when its start condition is true and is <b>done</b> when its done condition is true. A step cannot finish before it could have started. Each step also lists who works on it. These are the steps of the onboarding workflow (<code>onboarding_v2</code>) as it is defined today.</p>
+<div class="dg"><svg id="stepsvg" viewBox="0 0 1440 400" role="img" aria-label="The steps of the onboarding workflow and what each waits for"></svg>
+<div class="lg">An arrow means &ldquo;the step on the right waits for the step on the left&rdquo;. <b>Click a step</b>: green is what it waits for, purple is what waits for it. Yellow steps are worked by the customer, grey by the system.</div>
+<div class="info" id="stepinfo">Click a step to see when it starts, when it is done and who works on it.</div></div>
+<details><summary>The same information as a table</summary><table>
+<tr><th>Step</th><th>Starts when</th><th>Done when</th><th>Works on it</th></tr>
+<tr><td><b>S01</b> ON SVOC</td><td>The onboarding exists (Sales moved the opportunity to Secure VOC)</td><td>Sales released the case</td><td>system, sales</td></tr>
+<tr><td><b>S02</b> Step 2: Invitation</td><td>Step 1 is complete</td><td>The customer signed in</td><td>system, onboarding specialist</td></tr>
+<tr><td><b>S03</b> Step 3: Customer setup</td><td>The customer signed in</td><td>Every external team&rsquo;s intake is approved</td><td>customer, sales</td></tr>
+<tr><td><b>S31 / S32</b> Intake: Licensing and compliance; Accounts payable</td><td>The customer signed in</td><td>The primary user approved the team&rsquo;s intake</td><td>customer</td></tr>
+<tr><td><b>S41</b> Credit review</td><td>The Accounts payable intake is approved</td><td>Credit reviewed and the customer signed the credit forms, or Sales overrode a decline</td><td>credit specialist</td></tr>
+<tr><td><b>S43</b> MDM account</td><td>Credit green, GPO enrollment done, pricing loaded, intake classified</td><td>MDM created the SAP account</td><td>MDM specialist</td></tr>
+<tr><td><b>S44</b> GPO enrollment review</td><td>The SAP account number and the HIN are in, and Licensing and compliance is approved</td><td>GPO reviewed and the customer signed the GPO packet</td><td>GPO specialist</td></tr>
+<tr><td><b>S47</b> Technology setup</td><td>The intake is classified</td><td>Technology passed</td><td>technology specialist</td></tr>
+<tr><td><b>S05</b> Order block</td><td>The gate is open: Credit and MDM green, pricing loaded</td><td>The test order was placed after the order block was lifted</td><td>MDM specialist</td></tr>
+<tr><td><b>S06</b> First order and close</td><td>Step 5 is done</td><td>Sales and Account Management acknowledged the hand-over</td><td>system</td></tr>
+</table></details>
+<p style="color:#4a5568;font-size:13px">Source: <code>services/mckesson-onboard-workflow-runner/itests/db/v2/100_workflow_v2.sql</code> (version 4 of the workflow). Steps S42, S45, S46 and S48 are left out of the table for space. A published version of the workflow is configuration and can differ from this file; the Configurator shows the live one.</p>
+
+<h2>4. A worked example: from &ldquo;Sales clicks Release&rdquo; to &ldquo;Step 2 starts&rdquo;</h2>
+<p>Read it from the top: each line is true when everything under it is true. Yellow boxes are events that arrived; blue boxes are facts.</p>
+<div class="card tree">
+<ul><li><span class="f">Step 2 starts</span> <span class="why">its start condition is <i>Step 1 is complete</i></span>
+ <ul><li><span class="f">Step 1 is complete</span>
+  <ul><li><span class="f">Sales released the case</span> <span class="why">all of:</span>
+   <ul>
+    <li><span class="f">Sales asked to release the case</span>
+      <ul><li><span class="e">event: command_center.case.released</span> <span class="why">Sales answered &ldquo;Release&rdquo; on the review task</span></li></ul></li>
+    <li><span class="f">The contact email passed the check</span> <span class="why">a well-formed business email, not a free provider</span></li>
+   </ul></li></ul></li></ul></li></ul>
+</div>
+<p>The review task itself appears because another fact became true: <b>The case waits for Sales review</b> is true once <b>The lookups are done</b> and Sales has not asked to release yet. Those lookups started because <b>The mandatory fields are settled</b> was true, and that fact is true when the fields are present <i>or</i> Sales chose to go on without them. Each arrow of the chain is a fact; none of them is a line of code.</p>
+
+<h2>5. Rules</h2>
+<p>Most facts can be worked out from what has already happened. Some cannot: &ldquo;which documents does this customer have to provide?&rdquo; is a <b>decision</b>, and it belongs to a business owner, not a developer. That decision is a rule.</p>
+<h3>How a rule is written</h3>
+<ul>
+<li>One markdown file: a short header (name, owner, which facts it uses, which outcome it produces), a sentence on what it does, <b>numbered plain-English statements</b>, and an <b>examples table</b>.</li>
+<li>In a <b>decision rule</b> the <b>first statement that applies wins</b>. In a <b>data requirement</b> <b>every</b> statement that applies counts.</li>
+<li>The examples are the tests: at least three rows, and the checks read every row and compare the answer. A rule with two examples that disagree cannot be approved.</li>
+<li>Business users never see the file. The rule editor (an agent) writes it, and a second person approves it. An approved version never changes; a change makes a new version.</li>
+</ul>
+<h3>Four real rules</h3>
+<p>These are the rules seeded in the rules service (<code>services/mckesson-onboard-rules/src/onboard_rules/seed/rules</code>), shown as a reader would see them.</p>
+<div class="rulegrid">
+
+<div class="card rule"><h3>Monitored path for large accounts</h3><div class="meta">Decision rule · owner Sales Ops · first match wins</div>
+<p>Decides whether a case follows the monitored path (a specialist watches each step) or the automated path.</p>
+<ol><li>If the customer is a health system, use the monitored path.</li><li>If annual spend is more than $20,000,000, use the monitored path.</li><li>Otherwise, use the automated path.</li></ol>
+<table><tr><th>Example</th><th>Health system</th><th>Annual spend</th><th>Path</th></tr>
+<tr><td>Small clinic</td><td>No</td><td>$2,000,000</td><td>Automated</td></tr>
+<tr><td>Small health system</td><td>Yes</td><td>$5,000,000</td><td>Monitored</td></tr>
+<tr><td>Just over the line</td><td>No</td><td>$20,000,001</td><td>Monitored</td></tr>
+<tr><td>Exactly on the line</td><td>No</td><td>$20,000,000</td><td>Automated</td></tr></table>
+<p class="meta">The rule file notes that the threshold is a placeholder to be confirmed.</p>
+<div class="dg"><svg id="fl_m" viewBox="0 0 470 260"></svg></div>
+<div class="try"><b>Try it</b><br><label><input type="checkbox" id="m_hs"> Health system</label><label>Annual spend ($) <input type="number" id="m_sp" value="2000000"></label><div class="out" id="m_out"></div></div>
+</div>
+
+<div class="card rule"><h3>Credit application by number of owners</h3><div class="meta">Decision rule · owner Credit · first match wins</div>
+<p>Decides which credit application a customer completes.</p>
+<ol><li>If the customer is an existing customer with more than 1 owner, ask for a Full application.</li><li>If the customer is an existing customer, ask for None.</li><li>If the number of owners is 1, ask for a Short form.</li><li>Otherwise, ask for a Full application.</li></ol>
+<table><tr><th>Example</th><th>Existing</th><th>Owners</th><th>Application</th></tr>
+<tr><td>Existing, one owner</td><td>Yes</td><td>1</td><td>None</td></tr>
+<tr><td>Existing, two owners</td><td>Yes</td><td>2</td><td>Full application</td></tr>
+<tr><td>New, one owner</td><td>No</td><td>1</td><td>Short form</td></tr>
+<tr><td>New, three owners</td><td>No</td><td>3</td><td>Full application</td></tr></table>
+<p class="meta">The owner bands and application names are placeholders.</p>
+<div class="dg"><svg id="fl_c" viewBox="0 0 470 340"></svg></div>
+<div class="try"><b>Try it</b><br><label><input type="checkbox" id="c_ex"> Existing customer</label><label>Owners <input type="number" id="c_ow" value="1" min="1"></label><div class="out" id="c_out"></div></div>
+</div>
+
+<div class="card rule"><h3>Required documents</h3><div class="meta">Data requirement · owner Onboarding · every statement that applies counts</div>
+<p>Decides which documents a customer is asked to provide.</p>
+<ol><li>Always ask for the documents listed for the customer&rsquo;s type in the list <i>Documents per customer type</i>.</li><li>For every license state, ask for a state license copy.</li></ol>
+<table><tr><th>Customer type</th><th>From the list</th></tr>
+<tr><td>Healthcare network</td><td>W-9, Credit application</td></tr>
+<tr><td>GPO</td><td>W-9</td></tr>
+<tr><td>Independent pharmacy</td><td>W-9, Bank statement</td></tr>
+<tr><td>LTC facility</td><td>W-9, Bank statement, Credit application</td></tr>
+<tr><td>Other</td><td>W-9</td></tr></table>
+<p><b>Example:</b> an independent pharmacy in Texas is asked for the W-9, a bank statement and a state license copy.</p>
+<p class="meta">Document names are placeholders. The rule does not yet ask Ohio customers for the TDDD license.</p></div>
+
+<div class="card rule"><h3>Acceptable license types</h3><div class="meta">Decision rule · first match wins</div>
+<p>Decides whether a license type is acceptable in the license state.</p>
+<ol><li>An MD or DO license is acceptable in any of the 50 states and DC.</li><li>In Florida, a nurse practitioner is acceptable if they have autonomous practice (APRN).</li><li>In Florida, a nurse practitioner is acceptable if there is a collaborative-practice agreement at the same location.</li><li>In Florida, any other nurse practitioner is not acceptable.</li><li>In Montana or Ohio, an APRN is acceptable; an RN or LPN is not.</li></ol>
+<table><tr><th>Example</th><th>Acceptable</th></tr>
+<tr><td>MD in Texas</td><td>Yes</td></tr><tr><td>Florida nurse practitioner, autonomous practice</td><td>Yes</td></tr><tr><td>Florida nurse practitioner, neither</td><td>No</td></tr><tr><td>LPN in Ohio</td><td>No</td></tr></table>
+<p class="meta">Statement 4 only applies when 2 and 3 did not: that is what &ldquo;first match wins&rdquo; means.</p></div>
+</div>
+<p>The rules service also holds rules for DBA name against HIBCC, license address checks, DEA registration, controlled-substance limits, bank statement matching, same license holder and the Ohio TDDD license. They are written the same way.</p>
+
+<h3>How a rule meets a fact</h3>
+<p>A fact can name a rule instead of a condition. It is then true when the rule engine says the rule is satisfied for this case&rsquo;s data. In the workflow definition these are the &ldquo;rule facts&rdquo;, for example <code>credit_requirements</code> (Step 4 credit: the information and documents credit needs are in) and <code>intake_requirements</code> (Step 3 intake: every required answer, document and signed form is in).</p>
+
+<h2>6. What works today</h2>
+<div class="note">The rules service, the rule editor and the written rules are real. <b>The link between the workflow and the rule engine is not built yet.</b> The runner does not call the rule engine; it answers every rule fact itself with a stand-in.</div>
+<div class="dg"><svg viewBox="0 0 1100 170" role="img" aria-label="How a rule fact is answered today and how it is meant to be answered">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#2b6cb0"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#dd6b20"/></marker></defs>
+<rect x="10" y="50" width="190" height="60" rx="9" class="fq"/><text x="105" y="76" text-anchor="middle" class="ft">A step waits for a</text><text x="105" y="92" text-anchor="middle" class="ft">rule fact</text>
+<rect x="290" y="50" width="220" height="60" rx="9" fill="#e9d8fd" stroke="#6b46c1" stroke-width="1.6"/><text x="400" y="74" text-anchor="middle" class="ft">The runner&rsquo;s stand-in</text><text x="400" y="91" text-anchor="middle" class="fl">always false, or a fixed table</text>
+<rect x="600" y="50" width="200" height="60" rx="9" fill="#fff" stroke="#dd6b20" stroke-width="1.6" stroke-dasharray="5 3"/><text x="700" y="74" text-anchor="middle" class="ft">Rule engine</text><text x="700" y="91" text-anchor="middle" class="fl">evaluates the rule (planned)</text>
+<rect x="890" y="50" width="200" height="60" rx="9" class="fa"/><text x="990" y="74" text-anchor="middle" class="ft">Rules service</text><text x="990" y="91" text-anchor="middle" class="fl">approved rule versions (built)</text>
+<path d="M200,80 H290" class="fk" marker-end="url(#ah)"/><text x="245" y="72" text-anchor="middle" class="fl">asks</text>
+<path d="M510,80 H600" stroke="#dd6b20" stroke-width="1.6" stroke-dasharray="5 3" fill="none" marker-end="url(#ao)"/><text x="555" y="72" text-anchor="middle" class="fl" fill="#c05621">not connected</text>
+<path d="M800,80 H890" class="fk" marker-end="url(#ah)"/><text x="845" y="72" text-anchor="middle" class="fl">reads</text>
+<text x="105" y="150" text-anchor="middle" class="fl">Today</text><text x="400" y="150" text-anchor="middle" class="fl">answers every rule fact itself</text><text x="845" y="150" text-anchor="middle" class="fl">the future path</text>
+</svg></div>
+<table>
+<tr><th>Rule fact the workflow asks</th><th>What the runner answers today</th><th>State</th></tr>
+<tr><td><code>required_documents</code></td><td>From a fixed table by customer type, the same lists as the rule above, plus a state license copy for every customer.</td><td><span class="tag m">mock</span></td></tr>
+<tr><td><code>intake_requirements</code></td><td>True when every required document is uploaded, scanned and checked. The required answers and signed forms are not checked yet.</td><td><span class="tag m">mock</span></td></tr>
+<tr><td><code>declarations_required</code>, <code>declaration_form_requirements</code>, <code>gpo_enrollment_needed</code>, <code>gpo_form_requirements</code>, <code>credit_requirements</code>, <code>sap_account_requirements</code>, <code>customer_center_requirements</code>, <code>tech_setup_requirements</code></td><td>Always yes, for every case, so the steps that depend on them can run end to end.</td><td><span class="tag m">mock: always yes</span></td></tr>
+<tr><td>Every other rule fact (about 32 rules, for example <code>queue_priority</code>, <code>sla_due_date</code>)</td><td>Always false. A step that waits on one never starts.</td><td><span class="tag o">not answered</span></td></tr>
+</table>
+<p>Of the rules the runner asks for, only <b>required documents</b> has a matching rule in the rules service as far as I found; the others (credit requirements, intake requirements and so on) are not written as rule files yet. Connecting them means two things: a rule evaluator in the runner that loads the rule version pinned to the case and evaluates it, and the business owners writing the missing rules. The code comment that marks the place is <code>TODO(rules-engine)</code>.</p>
+
+<h2>7. Where each piece is kept and edited</h2>
+<table>
+<tr><th>Piece</th><th>Kept in</th><th>Edited by</th><th>Code base</th></tr>
+<tr><td>Events, facts, steps, actions</td><td>Database schema <code>config</code>, per workflow version</td><td>Configurator (draft, approve, publish; the approver cannot be an editor of the draft)</td><td><a href="https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding/tree/dev/services/mckesson-onboard-configurator-service" target="_blank" rel="noopener"><code>services/mckesson-onboard-configurator-service</code></a></td></tr>
+<tr><td>Rules and lists</td><td>Rules service: drafts, immutable versions, approval and audit trail</td><td>Business owners, through the rule editor</td><td><a href="https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding/tree/dev/services/mckesson-onboard-rules" target="_blank" rel="noopener"><code>services/mckesson-onboard-rules</code></a></td></tr>
+<tr><td>Evaluating rules</td><td>Rule engine (CEL conditions), not yet called by the runner</td><td>Developers</td><td><a href="https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding/tree/dev/rule-engine" target="_blank" rel="noopener"><code>rule-engine</code></a></td></tr>
+<tr><td>Deciding what starts and finishes</td><td>The workflow engine library, a pure function of the workflow, the case state and its new events</td><td>Developers</td><td><a href="https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding/tree/dev/packages/python/mckesson-onboard-workflow-engine" target="_blank" rel="noopener"><code>packages/python/mckesson-onboard-workflow-engine</code></a></td></tr>
+</table>
+<p style="color:#4a5568;font-size:13px">Sources: the workflow definition <code>itests/db/v2/100_workflow_v2.sql</code>, the rule files in the rules service, <code>app/rules/mock.py</code> and <code>workflow_engine/rules.py</code> in the runner. The &ldquo;Try it&rdquo; boxes above only repeat the two sample rules in this page; they are not connected to the rule engine.</p>
+</main>
+<script>
+function money(n){return '$'+Number(n).toLocaleString('en-US')}
+function mon(){var hs=document.getElementById('m_hs').checked,sp=Number(document.getElementById('m_sp').value||0);
+ var out,why;
+ if(hs){out='Monitored path';why='statement 1: the customer is a health system'}
+ else if(sp>20000000){out='Monitored path';why='statement 2: annual spend '+money(sp)+' is more than $20,000,000'}
+ else{out='Automated path';why='statement 3: neither of the first two applies'}
+ document.getElementById('m_out').textContent=out+' ('+why+')'}
+function cre(){var ex=document.getElementById('c_ex').checked,ow=Number(document.getElementById('c_ow').value||0);
+ var out,why;
+ if(ex&&ow>1){out='Full application';why='statement 1: existing customer with more than 1 owner'}
+ else if(ex){out='None';why='statement 2: existing customer'}
+ else if(ow===1){out='Short form';why='statement 3: one owner'}
+ else{out='Full application';why='statement 4: otherwise'}
+ document.getElementById('c_out').textContent=out+' ('+why+')'}
+['m_hs','m_sp'].forEach(function(i){document.getElementById(i).addEventListener('input',mon)});
+['c_ex','c_ow'].forEach(function(i){document.getElementById(i).addEventListener('input',cre)});
+mon();cre();
+// flowcharts
+function flow(id,qs,last){
+ var svg=document.getElementById(id),NS='http://www.w3.org/2000/svg',h='<defs><marker id="'+id+'a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#2b6cb0"/></marker></defs>';
+ qs.forEach(function(q,i){var y=10+i*80;
+  h+='<rect x="10" y="'+y+'" width="250" height="50" rx="9" class="fq"/><text x="20" y="'+(y+16)+'" class="fl">statement '+(i+1)+'</text><text x="20" y="'+(y+36)+'" class="ft">'+q[0]+'</text>';
+  h+='<path d="M260,'+(y+25)+' H330" class="fk" marker-end="url(#'+id+'a)"/><text x="295" y="'+(y+19)+'" text-anchor="middle" class="fl">yes</text>';
+  h+='<rect x="330" y="'+y+'" width="130" height="50" rx="9" class="fa"/><text x="395" y="'+(y+30)+'" text-anchor="middle" class="ft">'+q[1]+'</text>';
+  h+='<path d="M135,'+(y+50)+' V'+(y+80)+'" class="fk" marker-end="url(#'+id+'a)"/><text x="145" y="'+(y+70)+'" class="fl">no</text>';});
+ var y=10+qs.length*80;
+ h+='<rect x="10" y="'+y+'" width="250" height="50" rx="9" class="fe"/><text x="20" y="'+(y+16)+'" class="fl">statement '+(qs.length+1)+' (otherwise)</text><text x="20" y="'+(y+36)+'" class="ft">'+last+'</text>';
+ svg.innerHTML=h; svg.setAttribute('viewBox','0 0 470 '+(y+60));}
+flow('fl_m',[['The customer is a health system','Monitored path'],['Annual spend is more than $20,000,000','Monitored path']],'Automated path');
+flow('fl_c',[['Existing customer, more than 1 owner','Full application'],['Existing customer','None'],['The number of owners is 1','Short form']],'Full application');
+
+// step graph
+var ST={
+ S01:{n:'ON SVOC',x:10,y:170,k:'sys',st:'The onboarding exists (Sales moved the opportunity to Secure VOC).',dn:'Sales released the case.',who:'system, sales',tx:'Creates the onboarding&rsquo;s records, checks the mandatory fields, asks NPI, HIBCC and LexisNexis at the same time, then always asks Sales to review.'},
+ S02:{n:'Invitation',x:190,y:170,k:'sys',st:'Step 1 is complete.',dn:'The customer signed in.',who:'system, onboarding specialist',tx:'Invites the primary contact. A failed call gives a task. After 48 hours without sign-in the team lead reaches out; after 72 hours the link is locked out (resend or terminate).'},
+ S03:{n:'Customer setup',x:370,y:20,k:'cust',st:'The customer signed in.',dn:'Every external team&rsquo;s intake is approved and the answers are classified.',who:'customer, sales',tx:'The primary user may add secondary users, which Sales approves. When every team is approved the answers are classified.'},
+ S31:{n:'Intake: Licensing',x:370,y:95,k:'cust',st:'The customer signed in.',dn:'The primary user approved this team&rsquo;s intake.',who:'customer',tx:'One intake task for Licensing and compliance. The primary user assigns it to a team member or answers it; a document is uploaded and checked.'},
+ S32:{n:'Intake: Accounts payable',x:370,y:245,k:'cust',st:'The customer signed in.',dn:'The primary user approved this team&rsquo;s intake.',who:'customer',tx:'The same as S31 for the Accounts payable team.'},
+ S47:{n:'Technology setup',x:550,y:20,k:'',st:'The intake is classified.',dn:'Technology passed.',who:'technology specialist',tx:'Does not block the order block. A failure goes to the team lead (retry or terminate).'},
+ S44:{n:'GPO enrollment',x:550,y:95,k:'',st:'The SAP account number and the HIN are in, and Licensing and compliance is approved.',dn:'GPO reviewed the data and the customer signed the GPO packet.',who:'GPO specialist',tx:'The account number comes from the shell account MDM creates at the release (Step 2); the HIN from the lookups of Step 1. Those two inputs are not drawn as arrows.'},
+ S41:{n:'Credit review',x:550,y:245,k:'',st:'The Accounts payable intake is approved.',dn:'Credit reviewed and the customer signed the credit forms, or Sales overrode a decline.',who:'credit specialist',tx:'A decline goes to Sales (continue or terminate).'},
+ S45:{n:'GPO signing',x:730,y:95,k:'cust',st:'GPO reviewed the customer&rsquo;s data.',dn:'Every document of the packet is signed and DocuSign confirmed each signature.',who:'customer',tx:'The packet is built and pre-filled (a DocuSign mock).'},
+ S42:{n:'Credit signing',x:730,y:245,k:'cust',st:'Credit reviewed the data, or Sales overrode a decline.',dn:'Every document of the packet is signed and confirmed, or Sales overrode.',who:'customer',tx:'After a Sales override of a decline the step has nothing to sign and is done at once.'},
+ S43:{n:'MDM account',x:910,y:170,k:'',st:'Credit green, GPO enrollment done, pricing loaded and the intake classified.',dn:'MDM created the SAP account.',who:'MDM specialist',tx:'MDM is the last function. A failure goes to the team lead (retry or terminate).'},
+ S46:{n:'GPO declaration',x:910,y:95,k:'',st:'The customer signed the GPO packet.',dn:'GPO passed the manufacturer declarations.',who:'GPO specialist',tx:'The packet holds the manufacturer declarations.'},
+ S48:{n:'Customer Success',x:910,y:320,k:'cust',st:'The Credit and the GPO packets are signed.',dn:'Customer Success activated the Customer Center.',who:'customer, customer success specialist',tx:'The access is held until the paperwork is signed.'},
+ S05:{n:'Order block',x:1090,y:170,k:'',st:'The gate is open: Credit and MDM are green and pricing is loaded.',dn:'The test order was placed after the order block was lifted.',who:'MDM specialist',tx:'MDM confirms the lift; the server check refuses it, with a task each time, and lists what is missing.'},
+ S06:{n:'First order and close',x:1270,y:170,k:'sys',st:'Step 5 is done.',dn:'Sales and Account Management acknowledged the hand-over.',who:'system',tx:'The first order starts the 10 day support period.'}
+};
+var SE=[['S01','S02'],['S02','S03'],['S02','S31'],['S02','S32'],['S03','S47'],['S32','S41'],['S31','S44'],['S41','S42'],['S44','S45'],['S45','S46'],['S42','S48'],['S45','S48'],['S41','S43'],['S44','S43'],['S03','S43'],['S41','S05'],['S43','S05'],['S05','S06']];
+(function(){
+ var svg=document.getElementById('stepsvg'),NS='http://www.w3.org/2000/svg',W=150,H=46,els={},eds=[];
+ function mk(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e}
+ var d=mk('defs',{});d.innerHTML='<marker id="sm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#718096"/></marker>';
+ SE.forEach(function(e){var a=ST[e[0]],b=ST[e[1]],x1=a.x+W,y1=a.y+H/2,x2=b.x,y2=b.y+H/2,mx=(x1+x2)/2;
+  var p=mk('path',{class:'se',d:'M'+x1+','+y1+' C'+mx+','+y1+' '+mx+','+y2+' '+x2+','+y2,'marker-end':'url(#sm)'});eds.push({a:e[0],b:e[1],p:p})});
+ Object.keys(ST).forEach(function(k){var n=ST[k],g=mk('g',{class:'sn '+n.k});mk('rect',{x:n.x,y:n.y,width:W,height:H,rx:9},g);
+  mk('text',{class:'c',x:n.x+W/2,y:n.y+19,'text-anchor':'middle'},g).textContent=k;mk('text',{class:'n',x:n.x+W/2,y:n.y+35,'text-anchor':'middle'},g).textContent=n.n;
+  g.addEventListener('click',function(ev){ev.stopPropagation();pick(k)});els[k]=g});
+ function reach(k,dir){var seen={},q=[k];while(q.length){var c=q.pop();eds.forEach(function(e){var from=dir?e.b:e.a,to=dir?e.a:e.b;if(from===c&&!seen[to]){seen[to]=1;q.push(to)}})}return seen}
+ function pick(k){var up=reach(k,true),dn=reach(k,false);
+  Object.keys(ST).forEach(function(i){var c=els[i].classList;c.remove('sel','up','down','dim');if(i===k)c.add('sel');else if(up[i])c.add('up');else if(dn[i])c.add('down');else c.add('dim')});
+  eds.forEach(function(e){var c=e.p.classList;c.remove('up','down','dim');var inUp=(e.b===k||up[e.b])&&up[e.a],inDn=(e.a===k||dn[e.a])&&dn[e.b];
+   if((e.b===k||up[e.b])&&(e.a in up)){c.add('up')}else if((e.a===k||dn[e.a])&&(e.b in dn)){c.add('down')}else c.add('dim')});
+  var n=ST[k];document.getElementById('stepinfo').innerHTML='<b>'+k+' &middot; '+n.n+'</b><br><b>Starts when:</b> '+n.st+'<br><b>Done when:</b> '+n.dn+'<br><b>Works on it:</b> '+n.who+'<br>'+n.tx}
+ svg.addEventListener('click',function(){Object.keys(ST).forEach(function(i){els[i].classList.remove('sel','up','down','dim')});eds.forEach(function(e){e.p.classList.remove('up','down','dim')});document.getElementById('stepinfo').textContent='Click a step to see when it starts, when it is done and who works on it.'});
+})();
+</script></body></html>

@@ -34,6 +34,7 @@ from app.cases.rules import (
     TEAM_LABELS,
     is_live,
 )
+from mckesson_db.access import TenantScope
 from shared_api import (
     STAFF_ROLE_LABELS,
     CaseAction,
@@ -170,7 +171,10 @@ def to_case_task(
 
 
 def specialists(
-    case: CaseRecord, staff: Sequence[StaffRecord], cases: Sequence[CaseRecord]
+    case: CaseRecord,
+    staff: Sequence[StaffRecord],
+    cases: Sequence[CaseRecord],
+    assigner: TenantScope | None = None,
 ) -> list[QueueStaffMember]:
     """The Onboarding Specialists of the case's tenant, with how many live cases each owns."""
     load: dict[str, int] = {}
@@ -180,7 +184,7 @@ def specialists(
     return [
         QueueStaffMember(id=s.id, name=s.name, open_cases=load.get(s.id, 0))
         for s in staff
-        if StaffRole.onboarding_specialist in s.roles and s.assignable_in(case.tenant_uid)
+        if StaffRole.onboarding_specialist in s.roles and s.assignable_in(case.tenant_uid, assigner)
     ]
 
 
@@ -193,6 +197,7 @@ def build_case_tasks(
     cases: Sequence[CaseRecord],
     locked: bool,
     permissions: Collection[str],
+    assigner: TenantScope | None = None,
 ) -> CaseTasksResponse:
     shown = [
         to_case_task(t, role=role, locked=locked, permissions=permissions)
@@ -212,5 +217,5 @@ def build_case_tasks(
         function=ROLE_FUNCTION.get(role),
         open=open_,
         completed=done,
-        assignees=specialists(case, staff, cases) if needs_people else [],
+        assignees=specialists(case, staff, cases, assigner) if needs_people else [],
     )

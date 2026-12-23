@@ -14,10 +14,10 @@
 // Values from the --icon-button-*, --search-* and --segmented-* tokens.
 
 import { createLink } from "@tanstack/react-router";
-import type { ComponentPropsWithRef, ComponentType, ReactNode } from "react";
+import { useState, type ComponentPropsWithRef, type ComponentType, type ReactNode } from "react";
 import { cx } from "./cx";
 import { CloseGlyph, SearchGlyph } from "./glyphs";
-import { CloseIcon, type IconProps } from "./icons";
+import { type IconProps } from "./icons";
 
 const FOCUS =
   "focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-2 focus-visible:outline-(--control-focus-ring)";
@@ -26,9 +26,10 @@ export interface IconButtonProps extends Omit<ComponentPropsWithRef<"button">, "
   icon: ComponentType<IconProps>;
   /** Required: the button has no visible text. */
   label: string;
-  /** "round" (default) outlined 28px; "square" the row toggle (no background, Blue · 5 on hover,
-   * 8px corners); "squareLight" the same toggle in white (on an open row); "more" the 32px round
-   * More button (white, Link Blue outline); "onDark" white outline on the hero. */
+  /** "round" (default) outlined 28px, "square" the row toggle (Blue · 10, 8px corners),
+   * "squareLight" the same toggle on an open row (no container until hover, then white),
+   * "more" the 32px round More button (white, Link Blue outline),
+   * "onDark" white outline on the hero. */
   shape?: "round" | "square" | "squareLight" | "more" | "onDark";
 }
 
@@ -49,11 +50,10 @@ export function IconButton({
         "inline-flex shrink-0 cursor-pointer items-center justify-center transition-colors disabled:cursor-not-allowed disabled:opacity-35",
         FOCUS,
         shape === "square" &&
-          "size-(--icon-button-square-size) bg-(--icon-button-square-bg) text-(--icon-button-fg) rounded-(--control-hover-radius) hover:bg-(--control-hover-bg)",
+          "size-(--icon-button-square-size) hover:bg-(--icon-button-square-bg) text-(--icon-button-fg) rounded-lg",
         shape === "squareLight" &&
-          "size-(--icon-button-square-size) bg-(--table-expanded-toggle-bg) text-(--icon-button-fg) rounded-(--control-hover-radius) hover:bg-(--control-hover-bg)",
-        shape === "more" &&
-          "size-(--icon-button-square-size) border-(--icon-button-border) bg-(--icon-button-bg) text-(--icon-button-fg) not-disabled:hover:bg-(--icon-button-hover-bg) not-disabled:hover:text-(--icon-button-hover-fg) not-disabled:hover:border-(--icon-button-hover-bg) rounded-full border",
+          "size-(--icon-button-square-size) hover:bg-(--table-expanded-toggle-bg) text-(--icon-button-fg) rounded-lg",
+        "size-(--icon-button-square-size) border-(--icon-button-border) bg-(--icon-button-bg) text-(--icon-button-fg) not-disabled:hover:bg-(--icon-button-hover-bg) not-disabled:hover:text-(--icon-button-hover-fg) not-disabled:hover:border-(--icon-button-hover-bg) rounded-full border",
         shape === "round" &&
           "size-(--icon-button-size) border-(--icon-button-border) bg-(--icon-button-bg) text-(--icon-button-fg) not-disabled:hover:bg-(--icon-button-hover-bg) not-disabled:hover:text-(--icon-button-hover-fg) not-disabled:hover:border-(--icon-button-hover-bg) rounded-full border",
         shape === "onDark" &&
@@ -120,12 +120,23 @@ export const RowLink = createLink(RowLinkAnchor);
 export interface SearchFieldProps extends Omit<ComponentPropsWithRef<"input">, "type"> {
   /** The field's name for screen readers (it has no visible label). */
   label: string;
-  /** Empties the field. With a value, the Filled state shows a Link Blue clear button. */
+  /** Shows a clear (x) button while the field has text, and calls this when it is pressed. */
   onClear?: () => void;
-  /** The clear button's name for screen readers, e.g. "Clear search". */
+  /** The clear button's name for screen readers. */
   clearLabel?: string;
 }
 
+/**
+ * Search field (design system "Search", 7110:5364). Four states:
+ *   Default  a hairline Light Blue · 40 border, the placeholder in Navy · 80;
+ *   Filled   the same border once there is text, in Navy · 100, with a clear (x) at the end;
+ *   Active   the field is being used (clicked into, or typed in): a 1.5px Navy · 100 border
+ *            (7618:3588);
+ *   Focus    reached with the keyboard and still empty: a 1px Gray · 60 border inside a 2px
+ *            Navy · 100 ring, 3px out.
+ * A text field matches :focus-visible however it is focused, so the field tells a click from a Tab
+ * itself.
+ */
 export function SearchField({
   label,
   onClear,
@@ -133,41 +144,62 @@ export function SearchField({
   className,
   ...rest
 }: SearchFieldProps) {
-  const filled = rest.value !== undefined && String(rest.value) !== "";
+  // Filled follows `value` when the field is controlled, and what has been typed when it is not.
+  const controlled = rest.value !== undefined;
+  const [typed, setTyped] = useState(String(rest.defaultValue ?? "") !== "");
+  const filled = controlled ? String(rest.value) !== "" : typed;
+  const [focused, setFocused] = useState(false);
+  // State, not a ref: a click on a field that already has keyboard focus must re-render it as active.
+  const [pointer, setPointer] = useState(false);
+  const state = !focused ? "idle" : pointer || filled ? "active" : "focus";
   return (
-    <div
+    <label
+      data-filled={filled}
+      data-state={state}
+      onPointerDownCapture={() => setPointer(true)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => {
+        setPointer(false);
+        setFocused(false);
+      }}
       className={cx(
-        "border-(--search-border) w-(--search-width) h-(--search-height) relative inline-flex max-w-full items-center gap-2 rounded-3xl border-[0.5px] bg-white pl-4 pr-2",
-        // Active (typing): a 1.5px Navy border. Keyboard focus: a 2px Navy ring with a 3px gap.
-        "focus-within:border-(--search-border-active) focus-within:inset-ring focus-within:inset-ring-(--search-border-active)",
-        "has-[input:focus-visible]:outline-(length:--field-focus-ring-width) has-[input:focus-visible]:outline-offset-(--field-focus-ring-offset) has-[input:focus-visible]:outline-(--control-focus-ring)",
+        "border-(--search-border) w-(--search-width) h-(--search-height) inline-flex max-w-full items-center gap-2 rounded-3xl border-[0.5px] bg-white pl-4 pr-2",
+        "data-[state=focus]:border-(--search-focus-border) data-[state=focus]:shadow-[inset_0_0_0_0.5px_var(--search-focus-border)]",
+        "data-[state=focus]:outline-(--search-focus-ring) data-[state=focus]:outline-2 data-[state=focus]:outline-offset-[3px]",
+        "data-[state=active]:border-(--search-active-border) data-[state=active]:shadow-[inset_0_0_0_1px_var(--search-active-border)]",
         className,
       )}
     >
-      <span className="text-(--search-icon)">
+      <span className="text-(--search-icon) flex shrink-0 items-center">
         <SearchGlyph />
       </span>
       <input
         type="search"
         aria-label={label}
-        className="text-(--search-fg) placeholder:text-(--search-placeholder) min-w-0 flex-1 bg-transparent text-sm leading-6 outline-none [&::-webkit-search-cancel-button]:appearance-none"
+        className="text-(--search-text) placeholder:text-(--search-placeholder) min-w-0 flex-1 bg-transparent text-sm leading-6 outline-none [&::-webkit-search-cancel-button]:hidden"
         {...rest}
+        onChange={(e) => {
+          setTyped(e.target.value !== "");
+          rest.onChange?.(e);
+        }}
       />
       {filled && onClear && (
         <button
           type="button"
           aria-label={clearLabel}
-          title={clearLabel}
-          onClick={onClear}
-          className={cx(
-            "text-(--search-icon) inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full",
-            FOCUS,
-          )}
+          onClick={(e) => {
+            const input = e.currentTarget.closest("label")?.querySelector("input");
+            onClear();
+            // An uncontrolled field is emptied by its owner; read it back once that has happened.
+            if (!controlled) queueMicrotask(() => setTyped((input?.value ?? "") !== ""));
+            input?.focus();
+          }}
+          className="text-(--search-icon) focus-visible:outline-(--link-focus-ring) flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2"
         >
-          <CloseIcon size={20} />
+          <CloseGlyph size={12} />
         </button>
       )}
-    </div>
+    </label>
   );
 }
 
@@ -230,7 +262,7 @@ export function SegmentedControl<T extends string>({
                 "bg-(--segmented-on-dark-selected-bg) text-(--segmented-on-dark-selected-fg) font-semibold",
               !on &&
                 !dark &&
-                "text-(--segmented-fg) hover:bg-(--control-hover-bg) bg-transparent font-medium",
+                "text-(--segmented-fg) hover:bg-(--segmented-hover-bg) bg-transparent transition-colors",
               !on && dark && "text-(--segmented-on-dark-fg) bg-transparent hover:underline",
             )}
           >

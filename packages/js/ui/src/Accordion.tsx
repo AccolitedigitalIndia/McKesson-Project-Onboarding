@@ -1,8 +1,8 @@
 // Author: Mehzabeen Malik
 //
 // Filter sections (Figma "UI – Dashboard" Filters, 2237:39893) and their check boxes:
-//   AccordionSection  an M Semibold title, an optional count tag (choices made), and a 24px
-//                     toggle on the Light Blue tint; a 0.5px Blue · 20 rule under it
+//   AccordionSection  an M Semibold title, an optional count tag (choices made), and a 16px
+//                     chevron (in a 32px toggle: Light Blue tint on hover, 1px Navy outline on focus); a 0.5px Blue · 20 rule under it
 //   CheckboxGroup     Field/Check box rows (2153:104093): a 20px box, checked Link Blue with a
 //                     white tick, M Regular Navy · 100 labels, 8px apart
 // The toggle is a button with aria-expanded and aria-controls (WAI-ARIA accordion). Native
@@ -40,7 +40,7 @@ export function AccordionSection({
           aria-expanded={open}
           aria-controls={panelId}
           onClick={onToggle}
-          className="text-(--table-fg) focus-visible:outline-(--link-focus-ring) group flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm text-left text-sm font-semibold leading-6 focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="text-(--table-fg) group flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm text-left text-sm font-semibold leading-6 focus-visible:outline-none"
         >
           <span className="flex items-center gap-2">
             {title}
@@ -53,10 +53,10 @@ export function AccordionSection({
           </span>
           <span
             aria-hidden="true"
-            className="bg-(--accordion-toggle-bg) text-(--accordion-toggle-fg) rounded-(--accordion-toggle-radius) inline-flex size-6 items-center justify-center"
+            className="group-hover:bg-(--accordion-toggle-bg) group-focus-visible:outline-(--accordion-toggle-focus) text-(--accordion-toggle-fg) rounded-(--accordion-toggle-radius) -my-1 -mr-1 inline-flex size-8 items-center justify-center transition-colors group-focus-visible:outline-1"
           >
             <ChevronDownGlyph
-              size={12}
+              size={16}
               className={cx("transition-transform", open && "rotate-180")}
             />
           </span>
@@ -120,41 +120,44 @@ export function Checkbox({
   label,
   checked,
   onChange,
+  error = false,
   disabled = false,
 }: {
   label: ReactNode;
   checked: boolean;
   onChange: () => void;
+  /** Error Red outline and label. */
+  error?: boolean;
   disabled?: boolean;
 }) {
   return (
     <label
       className={cx(
-        "group flex min-w-[150px] items-start gap-3 text-sm leading-6",
+        "flex min-w-[150px] items-start gap-3 text-sm leading-6",
         disabled
-          ? "text-(--checkbox-disabled) cursor-not-allowed"
-          : "text-(--table-fg) cursor-pointer",
+          ? "text-(--field-disabled) cursor-not-allowed"
+          : error
+            ? "text-(--field-error) cursor-pointer"
+            : "text-(--table-fg) cursor-pointer",
       )}
     >
-      <span
-        className={cx(
-          "rounded-(--checkbox-radius) relative inline-flex size-6 shrink-0 items-center justify-center",
-          !disabled && "group-hover:bg-(--control-hover-bg-strong)",
-        )}
-      >
+      <span className="relative mt-0.5 inline-flex shrink-0">
         <input
           type="checkbox"
           checked={checked}
           disabled={disabled}
           onChange={onChange}
+          aria-invalid={error || undefined}
           className={cx(
-            "size-(--checkbox-size) rounded-(--checkbox-radius) border-(--checkbox-border) peer m-0 cursor-pointer appearance-none border-[0.5px] bg-white",
+            "size-(--checkbox-size) rounded-(--checkbox-radius) border-(--checkbox-border) peer m-0 cursor-pointer appearance-none border-[0.5px] bg-white transition-shadow",
+            "enabled:not-checked:not-aria-invalid:hover:border-(--field-control-border-hover) enabled:hover:shadow-[0_0_0_3px_var(--field-hover-halo)]",
             "checked:bg-(--checkbox-checked-bg) checked:border-(--checkbox-checked-bg) checked:border",
-            "disabled:border-(--checkbox-disabled) disabled:checked:bg-(--checkbox-disabled) disabled:cursor-not-allowed",
-            "focus-visible:outline-(--control-focus-ring) focus-visible:outline-1 focus-visible:outline-offset-2",
+            "aria-invalid:border-(--field-error) aria-invalid:border",
+            "disabled:border-(--field-disabled) disabled:cursor-not-allowed",
+            "focus-visible:outline-(--field-focus) focus-visible:outline-1 focus-visible:outline-offset-1",
           )}
         />
-        <span className="text-(--checkbox-check) pointer-events-none absolute inset-0 hidden items-center justify-center peer-checked:flex">
+        <span className="text-(--checkbox-check) pointer-events-none absolute inset-0 hidden items-center justify-center peer-checked:flex peer-disabled:opacity-35">
           <CheckGlyph />
         </span>
       </span>

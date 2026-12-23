@@ -27,10 +27,11 @@ from datetime import datetime
 
 from mckesson_logging import get_logger, log_context
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.carriers import ScheduledTimer, TimerCarrier
-from app.errors import ApiError
+from app.errors import ApiError, is_outage
 from app.repository.intake import IntakeRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.inbox import Sessions
@@ -115,9 +116,26 @@ async def deliver_due(
             )
 
 
+def is_transient(exc: BaseException) -> bool:
+    """True for a failure that a later try can cure: an outage of the user-service or the
+    configurator-service, a database connection that dropped or timed out, or a network timeout.
+    Anything else (a refused event, bad data, a bug) is permanent for this event."""
+    if isinstance(exc, DBAPIError) and exc.connection_invalidated:
+        return True
+    if isinstance(exc, OperationalError):
+        # Only a connection-class failure (SQLSTATE 08 connection, 57P server shutdown) is a
+        # blip: a statement or lock timeout of the event's own SQL would fail again for good.
+        state = str(getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", "") or "")
+        return state[:2] == "08" or state.startswith("57P") or not state
+    return is_outage(exc) or isinstance(exc, (InterfaceError, TimeoutError, ConnectionError))
+
+
 async def deliver_one(sessions: Sessions, factory: ActionFactory, uid: uuid.UUID) -> float:
     """Raise one scheduled event if it is due (for a timer that Temporal kept). Returns the seconds
-    still to wait: 0 when it was delivered now, or is gone (delivered, cancelled, failed)."""
+    still to wait: 0 when it was delivered now, or is gone (delivered, cancelled, failed).
+
+    A service that is away or a transient failure (``_service_away``) leaves the event ``scheduled``
+    and returns ``DEFER_SECONDS``, so a reminder or expiry due during an outage is not lost."""
     async with sessions() as session, AsyncExitStack() as scope:
         row = (
             await session.execute(
@@ -181,9 +199,10 @@ DEFER_SECONDS = 30.0
 
 
 def _service_away(exc: Exception) -> bool:
-    """A 503: ``accept_event`` turns a service that is unavailable into one. Only a refusal (4xx) or
-    a bug is set aside as ``failed``: an outage must not lose a reminder or an expiry."""
-    return isinstance(exc, ApiError) and exc.status_code == 503
+    """A 503 (``accept_event`` turns a service that is unavailable into one) or another transient
+    failure (``is_transient``: a dropped database connection, a timeout). Only a refusal (4xx) or a
+    bug is set aside as ``failed``: an outage must not lose a reminder or an expiry."""
+    return (isinstance(exc, ApiError) and exc.status_code == 503) or is_transient(exc)
 
 
 def _log_deferred(uid: uuid.UUID, event_type: str, case: uuid.UUID) -> None:

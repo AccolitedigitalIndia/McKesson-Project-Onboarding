@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workflow engine: security review (moved from the Event-Driven Architecture page)</title>
+<style>
+body{font:15px/1.5 system-ui,Segoe UI,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#1b1f24}
+code{font-family:Consolas,monospace;font-size:.92em}
+.warn{padding:10px 14px;border-left:4px solid #c47a00;background:#fff8ea;border-radius:0 8px 8px 0;font-size:13.5px}
+table{border-collapse:collapse;width:100%}
+.warn{background:#fff7e3;border-left:4px solid #e0a220;border-radius:8px;padding:12px 18px}
+.warn ul{margin:0;padding-left:18px}
+.rdm .lead{margin:0 0 8px;font-size:15px}
+.rdm h2{margin:26px 0 8px}
+.rdm .box{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:10px 16px;margin:0 0 14px}
+.rdm .box h3{margin:2px 0 6px;font-size:14.5px;color:#0e1f3d}
+.rdm .box ul{margin:4px 0 6px;padding-left:20px}
+.rdm table.rt{border-collapse:collapse;width:100%;background:#fff;border:1px solid #dbe3f0;font-size:13.5px;margin:6px 0 14px}
+.rdm table.rt th{background:#f1f4fa;text-align:left;padding:8px 10px;border-bottom:1px solid #dbe3f0;font-size:12.5px;color:#33415c}
+.rdm table.rt td{padding:8px 10px;border-bottom:1px solid #eef1f7;vertical-align:top}
+.rdm table.rt td.c{font-weight:600;color:#0e1f3d;white-space:nowrap}
+.rdm .nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:8px 0 14px}
+.rdm .num{background:#fff;border:1px solid #dbe3f0;border-radius:12px;padding:10px 14px}
+.rdm .num b{display:block;font-size:22px;color:#2457d6}
+.rdm .num span{font-size:12.5px;color:#5b6a85}
+.rdm .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:8px 0 14px}
+.rdm .cols .box{margin:0}
+.rdm .src{font-size:12.5px;color:#5b6a85}
+.rdm code{background:#f1f4fa;border-radius:4px;padding:0 4px;font-size:12.5px}
+.rdm .tabgo{background:none;border:0;padding:0;color:#2457d6;font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.rdm .tabgo:hover{text-decoration:underline}
+</style>
+</head>
+<body>
+<div class="page rdm secp"><style>.secp .sv{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:2px 9px;white-space:nowrap}.secp .sv.h{background:#fde8ea;color:#9b2222}.secp .sv.m{background:#fff2dc;color:#8a5200}.secp .sv.l{background:#eef1f7;color:#33415c}.secp table.rt td.f{min-width:210px}.secp .num.h b{color:#9b2222}.secp .num.m b{color:#8a5200}.secp .num.l b{color:#33415c}</style>
+<div class="warn" style="margin:10px 0 14px"><b>Security.</b> A review of how the services talk to each other, read from this page, the repository and the PR 34 code review. It is a review of the design and the code, not of the running cluster.</div>
+<p class="lead">The internal services (<code>user-service</code>, <code>invitation-service</code>, <code>workflow-runner</code>, <code>onboard-rules</code>, <code>onboard-mcp</code>) are not on the internet, but nothing in the design stops a compromised pod from reaching them. They trust a static key, and trust the caller for who the user is. These are the holes, most serious first.</p>
+
+<div class="nums">
+<div class="num h"><b>4</b><span>High</span></div>
+<div class="num m"><b>4</b><span>Medium</span></div>
+<div class="num l"><b>3</b><span>Lower</span></div>
+</div>
+
+<h2>Findings</h2>
+<table class="rt">
+<tr><th>#</th><th>Severity</th><th>Finding</th><th>Why it matters</th><th>Fix</th></tr>
+<tr><td class="c">1</td><td><span class="sv h">High</span></td><td class="f"><b>Nothing enforces who can reach whom inside the cluster</b></td><td>The internal pods are <code>ClusterIP</code>-only, which stops the internet but not another pod. The page says to add a NetworkPolicy &ldquo;if the cluster enforces policies&rdquo;. If it does not, a compromised <code>web-customer</code> or <code>bff-customer</code> pod can call every internal service, and only a static key stands in the way.</td><td>Turn on a network policy engine in AKS. Default deny, then allow each caller to each service by name (for example <code>bff-customer</code> to <code>user-service</code> and <code>invitation-service</code>).</td></tr>
+<tr><td class="c">2</td><td><span class="sv h">High</span></td><td class="f"><b>One database, one blast radius</b></td><td><code>user-service</code>, <code>bff-customer</code>, <code>onboard-rules</code> and <code>workflow-runner</code> connect with <code>DATABASE_URL</code> to the same database and the <code>onboard</code>, <code>config</code> and <code>runtime</code> schemas. &ldquo;<code>user-service</code> owns writes to <code>onboard.user*</code>&rdquo; is only a convention. One compromised service can read and write users, roles, workflow definitions and case state.</td><td>One database role per service, with schema and table grants that match what it needs (the worker writes <code>runtime</code> and only reads <code>config</code>). <code>db-migrate</code> is the only owner role.</td></tr>
+<tr><td class="c">3</td><td><span class="sv h">High</span></td><td class="f"><b>Identity travels in plain headers over unencrypted HTTP</b></td><td>A caller proves itself with a static per-service key. Who the user is and which tenants they may see arrive in <code>X-Actor-Uid</code> and <code>X-Tenant-Scope</code>, which the receiver trusts. Anything that holds a key can claim to be any user in any tenant, and traffic inside the cluster is neither encrypted nor mutually authenticated, so a key can be sniffed or replayed. On <code>/events</code> the <code>event-source</code> key skips the tenant scope altogether.</td><td><code>session-core</code> already mints short-lived signed service tokens that carry the user, the session and the user&rsquo;s tenants. Use them between services instead of a static key plus headers. Add mutual TLS (a service mesh or AKS workload identity), so a service is identified by who it is and not by a string.</td></tr>
+<tr><td class="c">4</td><td><span class="sv h">High</span></td><td class="f"><b>Event authenticity at the event door</b></td><td>Events decide case state (signed in, validation passed, credit approved), and one key covers every source and every event type. The dedupe key is the only replay protection and the sender picks it: send a legitimate event&rsquo;s expected <code>dedupe_key</code> first and the real event is silently dropped.</td><td>Bind each source to the event types it may raise. Include the source in the dedupe key. Add a signed timestamp to reject replays. The Kafka ingest (built, not deployed) can call the runner with its own OAuth client-credentials token (optional <code>EVENT_SOURCE_OIDC_*</code> settings on the runner), but the other callers still share one key, so per-source binding is still open. Do this before the ingest is deployed.</td></tr>
+<tr><td class="c">5</td><td><span class="sv m">Medium</span></td><td class="f"><b>Workflow Runner and the worker token</b></td><td>The Workflow Test Console fires events and moves time. It reaches the runner through <code>bff-internal</code>&rsquo;s <code>/wfr</code> proxy, which keeps the service token on the server (the old <code>/wf-runner</code> page that kept it in <code>sessionStorage</code> is gone). The runner serves the console APIs only when <code>ENVIRONMENT</code> is <code>local</code>, <code>dev</code> or <code>qa</code>.</td><td>Do not enable the console in any environment that holds real customer data. Confirm the permission on the proxy (<code>roles.manage</code> or <code>wf_runner.access</code>).</td></tr>
+<tr><td class="c">6</td><td><span class="sv m">Medium</span></td><td class="f"><b>No egress restriction</b></td><td>Pods may call out freely (Okta, the Claude API, Supabase, partner APIs). A compromised pod can send data anywhere.</td><td>An egress policy or Azure Firewall rules that allow only the known hosts.</td></tr>
+<tr><td class="c">7</td><td><span class="sv m">Medium</span></td><td class="f"><b>Static keys, no rotation</b></td><td>Keys come from Key Vault, but nothing says how they are rotated or when they expire. A leaked key stays valid.</td><td>Accept two active keys per caller, so a key can be rotated without downtime. Move to the signed tokens of finding 3.</td></tr>
+<tr><td class="c">8</td><td><span class="sv m">Medium</span></td><td class="f"><b>The Okta event hook is public</b></td><td><code>/api/webhooks/okta/events</code> is on the public ingress and can change a user&rsquo;s status. How it checks that a request really comes from Okta (the one-time verification and a shared-secret header) was not confirmed in this review.</td><td>Confirm the check, and reject anything that fails it. Log refusals.</td></tr>
+<tr><td class="c">9</td><td><span class="sv l">Lower</span></td><td class="f"><b><code>NOTIFY</code> channels are open to any database client</b></td><td>Any client can send on <code>workflow_inbox</code> and <code>workflow_outbox</code>. The message carries no data and is ignored, so the worst case is a flood of wake-ups.</td><td>Covered by finding 2 (a role per service).</td></tr>
+<tr><td class="c">10</td><td><span class="sv l">Lower</span></td><td class="f"><b>Outbound adapters</b></td><td><code>call_adapter</code> and <code>invite_user</code> call out from inside the cluster. If a destination ever comes from event data, that is a server-side request forgery risk.</td><td>Keep destinations in configuration, never in an event.</td></tr>
+<tr><td class="c">11</td><td><span class="sv l">Lower</span></td><td class="f"><b>Per-person credentials exist in one place only</b></td><td><code>onboard-mcp</code> binds the acting user to a per-person credential. The worker and the rules service still take the user from a header.</td><td>Use the same signed token everywhere (finding 3).</td></tr>
+</table>
+
+<div class="cols">
+<div class="box"><h3>Do these three first</h3>
+<ul>
+<li><b>Network policy:</b> default deny, then allow each named caller to each service (finding 1).</li>
+<li><b>One database role per service</b>, with schema grants (finding 2).</li>
+<li><b>Signed per-request service tokens and mutual TLS</b> between services (finding 3).</li>
+</ul>
+<p class="src">Together they remove most of what an attacker gets from one compromised pod.</p></div>
+<div class="box"><h3>To confirm before relying on this</h3>
+<ul>
+<li>Does the AKS cluster enforce NetworkPolicy, and is there an egress policy?</li>
+<li>Which database user does each service connect as, and what can it write?</li>
+<li>Is the service-to-service traffic encrypted (mesh, mTLS), or plain HTTP?</li>
+<li>How does the Okta hook verify its caller?</li>
+<li>Is the Workflow Test Console meant for Dev and QA, or local only? (The code allows local, dev and QA.)</li>
+</ul></div>
+</div>
+
+<p class="src">Source: this page, the repository (ADR-0007 on authorization, <code>session-core</code> service tokens, the worker and rules services) and the PR 34 code review. Not a penetration test.</p>
+</div>
+</div>
+<!-- simple:panel:start -->
+</body>
+</html>

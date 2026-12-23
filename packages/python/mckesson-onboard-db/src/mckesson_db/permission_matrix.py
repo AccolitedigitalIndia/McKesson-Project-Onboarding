@@ -153,3 +153,23 @@ EXTERNAL_ROLES: frozenset[str] = frozenset({"primary", "secondary"})
 def role_type_of(role: str) -> str:
     """``auth_group.role_type`` for a role of this matrix (``external`` or ``internal``)."""
     return "external" if role in EXTERNAL_ROLES else "internal"
+
+
+# ── visibility codes (migration VIS_0001) ─────────────────────────────────────────────────────
+# Outside ACTIONS and ROLES on purpose: those are the product document's grid (the grid tests
+# compare them exactly), like the codes of PERM_0001. The workflow runner's `app.visibility` reads
+# this code from the caller's permissions instead of a list of role names.
+#
+# Not `case.view_cross_team` or `queue.view_team`: Sales, Technology, Customer Success and every
+# department team lead hold those, and none of them sees every case.
+VIEW_ALL_IN_TENANT = "case.view_all_in_tenant"
+
+VISIBILITY_ACTIONS: dict[str, str] = {
+    VIEW_ALL_IN_TENANT: "View every case and task of the tenants you belong to",
+}
+
+# role -> the visibility codes it holds: what `FULL_VIEW_ROLES` (departments.py) said before.
+VISIBILITY_ROLES: dict[str, frozenset[str]] = {
+    "onboarding.team_lead": frozenset({VIEW_ALL_IN_TENANT}),
+    "portal.admin": frozenset({VIEW_ALL_IN_TENANT}),
+}

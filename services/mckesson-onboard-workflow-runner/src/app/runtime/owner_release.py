@@ -1,9 +1,11 @@
 """Give the cases of a staff member who lost access back to the Team Lead (AC8).
 
-An open case whose owner is disabled, or no longer staff of the case's tenant (no role, or not
-a member), loses its owner. A case with no owner is the Onboarding Team Lead's, who names a new
-one (the assign task). The rule for who may own a case is the repository's
-(``IntakeRepository.release_unqualified_owners``), the one ``assign_owner`` enforces.
+An open case whose owner is disabled, or no longer staff of the case's tenant or of the McKesson
+tenant (no role, or not a member), loses its owner. A McKesson-tenant owner is kept: a McKesson
+Team Lead may assign from that pool (``owner_pool_tenants``). A case with no owner is the
+Onboarding Team Lead's, who names a new one (the assign task). The rule for who may own a
+case is the repository's (``IntakeRepository.release_unqualified_owners``), the one
+``assign_owner`` enforces.
 The inbox bridge (``temporal/bridge.py``) calls this on each pass: when an event arrives
 and every ``SCAN_FALLBACK_SECONDS``, so every way access can be removed (user-service, Okta,
 the role and tenant admin) is covered without any service calling this one, and a pass with

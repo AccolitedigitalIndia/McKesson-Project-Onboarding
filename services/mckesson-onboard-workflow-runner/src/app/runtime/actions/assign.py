@@ -15,23 +15,27 @@ from __future__ import annotations
 
 import uuid
 
+from mckesson_db.access import owner_qualifying_tenants
 from mckesson_db.workflow_constants import EventActionType
 from mckesson_logging import get_logger
 
-from app.clients.user_service import StaffInTenant
+from app.clients.user_service import StaffInTenant, staff_in_pool
 from app.errors import ApiError
 from app.runtime.actions.base import ActionExecutor, Context, NoParams
 
 log = get_logger(__name__)
 
 
-async def _staff(ctx: Context, owner: uuid.UUID) -> StaffInTenant | None:
-    """What user-service says about ``owner`` in the tenant that works the case (``None``: no such
-    user, or the case has no such tenant)."""
+async def _staff(ctx: Context, owner: uuid.UUID, role: str | None = None) -> StaffInTenant | None:
+    """What user-service says about ``owner`` in the tenants a case's owner may come from: the
+    tenant that works the case, then the McKesson tenant (a McKesson Team Lead may pick from it;
+    the event does not say who assigned, so everyone any Team Lead may pick is accepted).
+    ``None``: no such user, or the case has no such tenant."""
     tenant = await ctx.repo.owning_tenant_uid(ctx.require_onboarding().uid)
     if tenant is None:
         return None
-    return await ctx.require_clients().users.staff_in_tenant(tenant, owner)
+    pool = sorted(owner_qualifying_tenants(tenant), key=lambda t: t != tenant)
+    return await staff_in_pool(ctx.require_clients().users, pool, owner, role)
 
 
 def _refused(case_uid: uuid.UUID, owner: uuid.UUID, reason: str) -> None:
@@ -62,7 +66,7 @@ class AssignOwner(ActionExecutor):
         # before anything is written. An ``/events`` caller (an administrator) who leaves it out
         # gets only the general check: an active internal user with a role in the case's tenant.
         role = str(ctx.event.data["owner_role"]) if ctx.event.data.get("owner_role") else None
-        staff = await _staff(ctx, owner)
+        staff = await _staff(ctx, owner, role)
         if role and not (staff and staff.may_own(role)):
             _refused(case.uid, owner, "role_not_held")
             raise ApiError(422, "owner_not_allowed", f"The owner must hold the role {role}")
