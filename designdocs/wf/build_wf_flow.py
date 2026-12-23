@@ -1,4 +1,9 @@
-"""Builds WF_V2_Flow.html: ONE self-contained file with the tabs  Flow v2 | Flow v2.1 | Flow v2.2 | Open Items | Change log.
+"""NOTE: the published page is docs/public/3.Workflow_Engine/0.Step_By_Step_Playback_For_All_Teams.html. It was
+generated from here up to flow v2.2 and then edited by hand (the Flow v2.3 tab has no source here), so it is now
+maintained directly. Running this script writes an older v2.2 copy next to it, designdocs/wf/WF_V2_Flow.html: do not
+copy that over the published page.
+
+Builds WF_V2_Flow.html: ONE self-contained file with the tabs  Flow v2 | Flow v2.1 | Flow v2.2 | Open Items | Change log.
 
 Sources (edit these, then run  python build_wf_flow.py):
   src/WF_V2_Flow_v2_2.src.html   the latest flow (a copy of v2.1, then edited)

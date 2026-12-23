@@ -141,7 +141,7 @@ def test_the_real_app_has_the_route_only_when_the_switch_is_on(
     root.mkdir()
     (root / "page.html").write_text("<h1>raw</h1>")
     monkeypatch.setenv("PUBLIC_DOCS_DIR", str(root))
-    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("ENVIRONMENT", "local")  # the suite uses in-process sessions: local only
 
     monkeypatch.delenv("PUBLIC_DOCS", raising=False)
     off = TestClient(create_app(settings=settings(), store=InMemorySessionStore()))
@@ -150,3 +150,34 @@ def test_the_real_app_has_the_route_only_when_the_switch_is_on(
     monkeypatch.setenv("PUBLIC_DOCS", "true")
     on = TestClient(create_app(settings=settings(), store=InMemorySessionStore()))
     assert on.get("/public-docs/page.html").status_code == 200
+
+
+def test_zip_over_the_size_limit_is_a_413_and_leaves_no_temp_file(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import tempfile
+
+    monkeypatch.setattr(public_docs, "_MAX_ZIP_BYTES", 5)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    assert client.get("/public-docs/?download=1").status_code == 413
+    assert list((tmp_path / "tmp").glob("*.zip")) == []
+
+
+def test_zip_leaves_out_hidden_and_symlinked_folders(client: TestClient, tmp_path: Path) -> None:
+    import io
+    import zipfile
+
+    root = tmp_path / "public"
+    (root / ".private").mkdir()
+    (root / ".private" / "secret.md").write_text("# secret")
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    (outside / "leak.md").write_text("# leak")
+    try:
+        (root / "linked").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks cannot be created here")
+    names = zipfile.ZipFile(io.BytesIO(client.get("/public-docs/?download=1").content)).namelist()
+    assert not any(n.startswith((".private", "linked")) for n in names)
+    assert "/public-docs/linked/" not in client.get("/public-docs/").text

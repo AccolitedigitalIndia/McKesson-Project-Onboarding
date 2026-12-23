@@ -55,6 +55,7 @@ a 404. Pages carry a restrictive Content-Security-Policy (no outbound calls).
 - **Dev, QA and local only**: the boot refuses `PUBLIC_DOCS=true` anywhere else (`env_guard`), and stops when the folder is missing.
   Set in `values-staff-dev.yaml` / `values-staff-qa.yaml`; the staff ingress sends `/public-docs` here only with
   `internalIngress.publicDocs: true`.
+- **Downloads**: `?download=1` sends a file as an attachment and a folder as a zip (the listing shows the links; the root is `docs.zip`). The zip has the same filter as the listing (no hidden names, no symlinks, only the served types) and a folder over 200 MB is a 413. On wherever `PUBLIC_DOCS` is on.
 - `PUBLIC_DOCS_DIR` moves the folder (default `docs/public`: `/app/docs/public` in the image, which `COPY`s it).
 - Everything in `docs/public` is public to anyone who can reach the staff host: put nothing confidential in it.
 - A change under `docs/` alone does not start the dev pipeline (`paths-ignore`): it reaches dev with the next build.
