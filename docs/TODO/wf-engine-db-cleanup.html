@@ -56,9 +56,9 @@ Source of truth for the decisions: ADR-0010 (Temporal keeps <code>outbox_action<
   <td><code>temporal/models.py</code>, <code>runner_activities.py</code>, <code>workflows.py</code>, the screens.</td>
   <td><strong>Keep.</strong></td></tr>
 <tr class="risk"><td><code>runtime.event_inbox.last_error</code> and unused <code>status</code> values</td>
-  <td>Written by the old consumer loop.</td>
-  <td>Not verified in this review.</td>
-  <td>Grep first; decide separately.</td></tr>
+  <td>Looked like the old consumer loop only.</td>
+  <td>Checked (grep of <code>services/</code>, <code>apps/</code>, <code>packages/</code>). <code>last_error</code>: written by <code>runtime/inbox.py</code> (outage note, error type) and <code>repository/intake.py</code> (the reason an event was ignored); read by <code>runtime/claim.py</code> (outage back-off), <code>repository/view.py</code> and the console (<code>console/service.py</code>, <code>LogTabs.tsx</code>). <code>status</code>: all four values of <code>event_inbox_status_ck</code> are written (<code>new</code>, <code>processed</code> in <code>runtime/evaluation.py</code>, <code>ignored</code> in <code>intake.py</code>, <code>failed</code> in <code>runtime/inbox.py</code>), and <code>new</code> is what <code>temporal/bridge.py</code> sweeps.</td>
+  <td><strong>Keep. Nothing is unused.</strong> Checked on 2026-12-23.</td></tr>
 </table>
 
 <h2>3. Safe order</h2>
