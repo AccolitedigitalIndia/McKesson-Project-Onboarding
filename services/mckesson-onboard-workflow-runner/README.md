@@ -101,9 +101,19 @@ What happens, in one transaction:
    values) and record the opportunity id as an external ref. An opportunity that already has an onboarding does not
    start a second one.
 4. An event type with **no** actions just has its onboarding looked up from the `subject`. **No match is not an
-   error**: the event may have arrived before its start event, so it is stored with `onboarding_case_uid: null`
-   for the consumer to try again. (An event whose actions need an onboarding that is not there is refused with
-   **409** `onboarding_not_found` instead, so the sender tries again.)
+   error**: the event may have arrived before its start event, so it is **parked**: stored with
+   `onboarding_case_uid: null`, and the bridge does not wake a case for it. The event that **creates** the case
+   links every parked event of the same subject (`external_system`, `external_id`) to it in the same transaction
+   (`parked_events_linked`), and the case is woken once; they are read in the order they were received. A parked
+   event whose case never comes is expired after `pending_event_max_age_seconds` (`runtime/no_case.py`): `ignored`
+   with `last_error = no_case_expired`, an ERROR line `pending_event_expired` (id and type only) and visible in the
+   console inbox. A case with no start event is still logged (`onboarding_cases_without_start_event`); with
+   `orphan_case_action = task` it also gets one task for `orphan_case_task_role` (default `onboarding.team_lead`).
+   The four settings are foundation-scope `config.config_parameter` rows, read on every pass:
+   `pending_event_max_age_seconds` (default 86400), `orphan_case_age_seconds` (default `ORPHAN_CASE_AGE_SECONDS`,
+   3600), `orphan_case_action` (`log` or `task`, default `log`), `orphan_case_task_role`. (An event whose actions
+   need an onboarding that is not there is refused with **409** `onboarding_not_found` instead, so the sender tries
+   again.)
 5. `pg_notify('workflow_inbox', <inbox uid>)` wakes the consumer when the transaction commits.
 
 Responses: **202** accepted (`inbox_uid`, `status`, `onboarding_case_uid`, `started`), **200** duplicate,
@@ -309,9 +319,6 @@ against a real broker (`KAFKA_TEST_BOOTSTRAP=localhost:9092`, skipped without it
 
 ### Open points
 
-- **Out-of-order events.** An event with no onboarding yet is stored, but nothing retries it: the consumer is
-  not written, and how long to wait before giving up is not decided (the parameter `inbox_max_attempts` limits
-  attempts after a failure, not the wait for a start event).
 - **Who may send.** One shared token for every caller. Per-source credentials (a DocuSign webhook signature)
   belong to the transformer's edge, not here.
 - **Values after the start.** An event type records its `values` only if it has a `record_values` row (E01, E04

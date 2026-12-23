@@ -311,6 +311,30 @@ class IntakeRepository:
         ).one()
         return row[0], row[1], row[2]
 
+    async def link_parked_events(
+        self, case: CaseRef, system: str, ident: str, *, except_uid: uuid.UUID
+    ) -> int:
+        """Give the case to the events that came before the event that created it: the ``new``
+        inbox rows with no case and the same subject (``external_system``, ``external_id``). The
+        database wants the case and the tenant together. Returns how many were linked; they are
+        read, in the order they were received, with the rest of the case's events."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.event_inbox SET onboarding_case_uid = :c, tenant_uid = :t, "
+                "updated_by = :sys WHERE status = 'new' AND onboarding_case_uid IS NULL "
+                "AND external_system = :s AND external_id = :i AND uid <> :u"
+            ),
+            {
+                "c": case.uid,
+                "t": case.tenant_uid,
+                "sys": SYSTEM,
+                "s": system,
+                "i": ident,
+                "u": except_uid,
+            },
+        )
+        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
     async def count_keys(self, base_key: str) -> int:
         """How many events were stored under this key or its ``#n`` corrections."""
         return int(

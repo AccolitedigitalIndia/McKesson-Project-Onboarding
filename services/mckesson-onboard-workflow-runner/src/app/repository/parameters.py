@@ -19,6 +19,51 @@ from app.config_client import current as current_catalog
 log = get_logger(__name__)
 
 
+async def foundation_number(key: str, default: float) -> float:
+    """A foundation-scope setting that is a number above 0, for the checks that belong to no case.
+
+    ``default`` is used when there is no such parameter, its value is not usable or the
+    configurator-service cannot answer (a warning names the key, never the value): a check that
+    runs on a timer must not stop because a setting is missing."""
+    found = await _foundation(key)
+    if found is None:
+        return default
+    try:
+        value = float(found)
+    except ValueError:
+        value = 0.0
+    if value <= 0:
+        log.warning("config_parameter_invalid", param_key=key, used_default=default)
+        return default
+    return value
+
+
+async def foundation_choice(key: str, allowed: tuple[str, ...], default: str) -> str:
+    """A foundation-scope setting that is one of ``allowed``; otherwise ``default`` (a warning)."""
+    found = await _foundation(key)
+    if found is None:
+        return default
+    value = found.strip()
+    if value not in allowed:
+        log.warning("config_parameter_invalid", param_key=key, used_default=default)
+        return default
+    return value
+
+
+async def foundation_text(key: str, default: str) -> str:
+    """A foundation-scope setting that is a non-empty text; otherwise ``default``."""
+    found = await _foundation(key)
+    return found.strip() if found and found.strip() else default
+
+
+async def _foundation(key: str) -> str | None:
+    try:
+        return await current_catalog().parameter(key, None)
+    except ConfigUnavailable:
+        log.warning("config_parameter_unavailable", param_key=key)
+        return None
+
+
 async def whole_number(
     session: AsyncSession,
     key: str,

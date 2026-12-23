@@ -16,8 +16,10 @@ layer. An event is accepted in one transaction:
    They are rows of
    ``config.event_prerequisite_action``, so what happens for an event is configuration, changed
    without a deployment. An event type with no rows just has its onboarding looked up from the
-   subject: if there is none yet it is still stored, because it may have arrived before its start
-   event, and the consumer tries again;
+   subject: if there is none yet it is still stored, parked with no case, because it may have
+   arrived before its start event. The event that creates the case links every parked event of the
+   same subject to it, in the same transaction (``link_parked_events``), and one that never finds
+   its case expires (``runtime/no_case.py``);
 5. the consumer is woken.
 
 The listener decides nothing about the workflow: no step starts here. It records what happened and
@@ -227,6 +229,22 @@ async def accept_event(
         return Accepted(inbox_uid, False, None, False, None, ctx.ignored_reason)
     if ctx.case is not None:
         await repo.attach_case(inbox_uid, ctx.case)
+        if ctx.created:
+            # events about this subject that came before the event that made the case
+            linked = await repo.link_parked_events(
+                ctx.case,
+                event.subject.system,
+                event.subject.ident,
+                except_uid=inbox_uid,
+            )
+            if linked:
+                log.info(
+                    "parked_events_linked",
+                    category="domain_event",
+                    outcome="success",
+                    onboarding_case_uid=str(ctx.case.uid),
+                    count=linked,
+                )
     scheduled_delivered = await repo.mark_scheduled_delivered(
         event.dedupe_key, ctx.case_uid, event.event_type
     )
