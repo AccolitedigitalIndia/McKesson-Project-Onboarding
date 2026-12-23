@@ -440,7 +440,7 @@ sequenceDiagram
         <li>Each change writes a row to <code>onboarding_status_history</code> with the previous and new status, the reason, the actor and the note.</li>
         <li>The case row is locked while the action is checked, and a pending status decision counts. A second click on the same action gets a 409.</li>
         <li>Allowed moves are only active&harr;on_hold and either to cancelled. <b>Postponed</b> exists as a status but has no event, action or permission yet.</li>
-        <li>The Team Lead role gets <code>case.hold</code> and <code>case.cancel</code> from migration <code>PERM_0002</code>, and queue and reassign rights from <code>PERM_0003</code>. Both are marked "proposed, pending product confirmation".</li>
+        <li>The Team Lead role gets <code>case.hold</code> and <code>case.cancel</code> from migration <code>PERM_0002</code>. Its queue and task-reassign rights come from the permission matrix in migration <code>0011</code>. Both are marked "proposed, pending product confirmation".</li>
       </ul>
     </div>
     <div class="diagram"><pre class="mermaid">
