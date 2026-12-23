@@ -1,4 +1,4 @@
-"""Steps 5 and 6 of flow v2.2: lift the order block, the test order, the first order.
+"""Steps 5 and 6 of flow v2.3: lift the order block, the test order, the first order.
 
 Step 5 (the order block) starts at the gate of Step 4: Credit and MDM green and the approved pricing
 loaded. MDM confirms the lift and the account is unlocked once; the specialist places the test
@@ -38,7 +38,7 @@ async def send(client: httpx.AsyncClient, db: AsyncConnection, case: str, *args,
 async def at_step_5(client: httpx.AsyncClient, db: AsyncConnection, opp: str) -> str:  # noqa: F811
     """A case at the order block: every function of Step 4 is done and the pricing is loaded."""
     case = await credit_reviewed(client, db, opp)
-    for doc in ("credit_application", "ach_form"):
+    for doc in ("credit_application", "personal_guarantee"):
         await upload(client, db, case, doc)
     await send(
         client,
@@ -66,12 +66,11 @@ async def finish_the_rest_of_step_4(
     case: str,
 ) -> None:
     """The manufacturer declarations, Technology and Customer Success do not hold the order block,
-    but the case is complete only when every step is done."""
+    but the case is complete only when every step is done. Technology and Customer Success are
+    sends (flow v2.3): only the customer's request for Customer Center access is a task."""
     for title, status in (
         ("Manufacturer declaration review", "pass"),
-        ("Technology setup", "pass"),
         ("Request Customer Center access", "requested"),
-        ("Activate the customer", "pass"),
     ):
         assert (await answer(client, db, case, title, status)).status_code == 200
         await settle(db, case)
@@ -120,7 +119,7 @@ async def test_a_test_order_makes_the_customer_ready_and_step_6_waits_for_the_fi
     await settle(db, case)
     assert (await step_status(db, case))["S06"] == "done"
     assert await case_status(db, case) == "active", (
-        "Step 4 is not finished: Technology, Customer Success"
+        "Step 4 is not finished: the declarations review, Customer Center access"
     )
     await finish_the_rest_of_step_4(client, db, case)
     assert await case_status(db, case) == "complete"

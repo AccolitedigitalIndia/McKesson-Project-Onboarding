@@ -39,6 +39,7 @@ Outcome = Literal[
     "satisfied",
     "not_satisfied",
     "classified",
+    "sent",
     "ignored",
     "valid",
     "invalid",

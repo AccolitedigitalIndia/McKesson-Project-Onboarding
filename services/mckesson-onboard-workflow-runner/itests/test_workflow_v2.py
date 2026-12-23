@@ -1,11 +1,11 @@
-"""Workflow v2.2 (tab Flow v2.2 of
+"""Workflow v2.3 (tab Flow v2.3 of
 docs/public/3.Workflow_Engine/0.Step_By_Step_Playback_For_All_Teams.html):
 Steps 1 to 4 of release 1.
 
 Step 1 (ON SVOC): the entities, the mandatory fields, the three lookups, the HIN the system asks
 for itself, and the Sales review that is always raised (release, run the lookups again, cancel).
 Step 2 (Invitation): the invitation, its 48 and 72 hour clocks, a failed call, a bounce, the
-sign-in. At the release a team lead assigns the case and MDM creates the shell account.
+sign-in. At the release a team lead assigns the case and the system sends the shell account request.
 
 Seeds from ``itests/db`` and ``itests/db/v2`` (the only workflow), then runs everything in one
 rolled-back transaction, with the controller, the executor and the simulated adapters, as
@@ -46,7 +46,7 @@ SALES_REVIEW = "Sales review of what was found"
 REVIEW_TITLE = f"{SALES_REVIEW}: release the case, run the lookups again, or cancel it"
 MANDATORY = "Mandatory fields are missing"
 ASSIGN = "Assign the case"
-SHELL = "Create the shell account"
+SHELL_REQUEST = "salesforce.request_account_number"
 OWNER = (
     "00000000-0000-0000-0002-000000000101"  # the test Onboarding Specialist (006_staff_users.sql)
 )
@@ -496,7 +496,7 @@ async def test_the_owner_must_belong_to_the_tenant_that_works_the_case(
 
 
 # ---------------------------------------------------------------- at the release
-async def test_at_the_release_the_team_lead_and_mdm_get_a_task_at_the_same_time(
+async def test_at_the_release_the_team_lead_gets_a_task_and_the_shell_account_request_goes_out(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -507,8 +507,12 @@ async def test_at_the_release_the_team_lead_and_mdm_get_a_task_at_the_same_time(
         tasks["Assign the case: pick the Onboarding Specialist who owns it"]
         == "onboarding.team_lead"
     )
-    assert tasks["Create the shell account (stub values) in SAP"] == "mdm.specialist"
-    assert "invite_user" in await outbox_calls(db, case)  # the invitation goes out with them
+    # flow v2.3 (Q9): the system sends the shell account request; OnBoard makes no task for MDM
+    assert not titled(tasks, "Create the shell account")
+    assert not [t for t, role in tasks.items() if role == "mdm.specialist"]
+    calls = await outbox_calls(db, case)
+    assert "invite_user" in calls  # the invitation goes out with it
+    assert calls.count(SHELL_REQUEST) == 1
 
 
 async def test_assigning_the_case_sets_its_owner_and_only_an_internal_user_can_own_it(
@@ -576,8 +580,9 @@ async def test_the_shell_account_number_is_recorded_when_its_event_arrives(
     hibcc_has_a_hin: None,
 ) -> None:
     case = await released(client, db, "v21-rel-4")
-    assert (await answer(client, db, case, SHELL, "created")).status_code == 200
-    assert await value(db, case, "sap_account_number") is None  # the task alone records nothing
+    # the request alone records nothing
+    assert (await outbox_calls(db, case)).count(SHELL_REQUEST) == 1
+    assert await value(db, case, "sap_account_number") is None
     number = event(
         "salesforce.account.number_returned",
         {"onboarding_id": case},
@@ -586,7 +591,7 @@ async def test_the_shell_account_number_is_recorded_when_its_event_arrives(
     assert (await post(client, number)).status_code == 202
     await settle(db, case)
     assert await value(db, case, "sap_account_number") == "0001234567"
-    assert not titled(await open_tasks(db, case), SHELL)
+    assert (await outbox_calls(db, case)).count(SHELL_REQUEST) == 1  # still sent once
 
 
 # ---- Step 2
@@ -616,7 +621,7 @@ async def test_the_four_invitation_tasks_go_round_the_specialists_with_the_team_
 ) -> None:
     """The reach-out, failed, bounced and lock-out tasks of Step 2 ask for round robin over the
     Onboarding Specialists and are addressed to the Team Lead when nobody holds that role. The
-    others of the step (assign the case, the shell account) are not given round robin."""
+    other of the step (assign the case) is not given round robin."""
     found = (
         await db.exec_driver_sql(
             "SELECT a.params->>'title', a.params->>'role', a.params->>'assign_round_robin' "
@@ -632,7 +637,7 @@ async def test_the_four_invitation_tasks_go_round_the_specialists_with_the_team_
         title = next(t for t in by_title if t.startswith(start))
         assert by_title[title] == ("onboarding.team_lead", "onboarding.specialist"), title
     assert [t for t, (_, pool) in by_title.items() if pool is None] == [
-        t for t in by_title if t.startswith(("Assign the case", "Create the shell account"))
+        t for t in by_title if t.startswith("Assign the case")
     ]
     # "Assign the case" has the system pick the owner, and falls back to the Team Lead's pick
     (owner_pool,) = (
@@ -837,7 +842,7 @@ async def test_the_customer_signing_in_completes_step_2_and_starts_step_3(
     assert not titled(await open_tasks(db, case), "48 hours")
 
 
-# ---- Step 3 (flow v2.2): one intake step per external team
+# ---- Step 3 (flow v2.3): one intake step per external team, nobody approves it
 LIC = "Licensing and compliance"
 AP = "Accounts payable"
 LIC_ROLE = "external.licensing_compliance"
@@ -847,8 +852,19 @@ AP_DOC = "voided_check"
 SECONDARY = "Invite secondary users"
 APPROVE_CONTACTS = "Approve each contact"
 CREDIT_REVIEW = "Credit review of the customer's data"
-CREDIT_SIGN = f"{AP}: sign the Credit documents (2 in one signing request)"
-GPO_SIGN = f"{LIC}: sign the GPO documents (3 in one signing request)"
+CREDIT_SIGN = "Credit: sign the Credit documents (2 in one signing request)"
+GPO_SIGN = "GPO: sign the GPO documents (3 in one signing request)"
+
+
+async def signing_roles(db: AsyncConnection, case: str, title: str) -> list[str]:  # noqa: F811
+    """The roles of the open tasks with this title (``open_tasks`` keeps one row for each title)."""
+    found = await rows(
+        db,
+        "SELECT for_role FROM runtime.task "
+        f"WHERE onboarding_case_uid = '{case}' AND title = '{title}' "
+        "AND status IN ('open', 'in_progress') ORDER BY for_role",
+    )
+    return [str(r[0]) for r in found]
 
 
 async def signed_in(client: httpx.AsyncClient, db: AsyncConnection, opp: str) -> str:  # noqa: F811
@@ -881,29 +897,15 @@ async def doc_state(db: AsyncConnection, case: str, doc: str) -> tuple[str, bool
     return (str(found[0][0]), bool(found[0][1]))
 
 
-async def intake_to_approval(
+async def intake_complete(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     case: str,
     team: str,
     doc: str,
-    *,
-    member: bool,
 ) -> None:
-    """Assign (or answer yourself), answer the questionnaire, upload: the validation passes."""
-    if member:
-        r = await answer(
-            client,
-            db,
-            case,
-            f"{team}: assign this team's intake",
-            "assign",
-            values={"team_lic_member" if team == LIC else "team_ap_member": "Elena"},
-        )
-    else:
-        r = await answer(client, db, case, f"{team}: assign this team's intake", "self")
-    assert r.status_code == 200, r.text
-    await settle(db, case)
+    """A member of the team answers the questionnaire and uploads: the validation passes and the
+    team's step is done (no assignment before it, no approval after it)."""
     assert (
         await answer(client, db, case, f"{team}: answer the team's questionnaire", "submit")
     ).status_code == 200
@@ -911,21 +913,11 @@ async def intake_to_approval(
     await upload(client, db, case, doc)
 
 
-async def approve_team(client, db, case, team) -> None:  # type: ignore[no-untyped-def]  # noqa: ANN001, F811
-    assert (
-        await answer(client, db, case, f"{team}: approve this team's intake", "approve")
-    ).status_code == 200
-    await settle(db, case)
-
-
-async def both_teams_approved(client, db, opp, *, member: bool = False) -> str:  # type: ignore[no-untyped-def]  # noqa: ANN001, F811
-    """Both external teams approved. ``member``: the primary user names a member of each team to
-    answer (otherwise the primary user answers for both teams)."""
+async def both_teams_done(client, db, opp) -> str:  # type: ignore[no-untyped-def]  # noqa: ANN001, F811
+    """Both external teams answered and their documents passed their validations."""
     case = await signed_in(client, db, opp)
-    await intake_to_approval(client, db, case, LIC, LIC_DOC, member=member)
-    await intake_to_approval(client, db, case, AP, AP_DOC, member=member)
-    await approve_team(client, db, case, LIC)
-    await approve_team(client, db, case, AP)
+    await intake_complete(client, db, case, LIC, LIC_DOC)
+    await intake_complete(client, db, case, AP, AP_DOC)
     return case
 
 
@@ -938,36 +930,25 @@ async def test_step_3_starts_one_intake_step_per_external_team_and_the_secondary
     status = await step_status(db, case)
     assert status["S03"] == status["S31"] == status["S32"] == "started"
     tasks = await open_tasks(db, case)
-    for team in (LIC, AP):  # each team's task first goes to the primary user
-        (title,) = titled(tasks, f"{team}: assign this team's intake")
-        assert tasks[title] == "primary"
+    # each team's task goes straight to the team: the primary user assigns and answers nothing
+    (lic,) = titled(tasks, f"{LIC}: answer the team's questionnaire")
+    (ap,) = titled(tasks, f"{AP}: answer the team's questionnaire")
+    assert tasks[lic] == LIC_ROLE and tasks[ap] == AP_ROLE
+    assert not titled(tasks, f"{LIC}: assign") and not titled(tasks, f"{AP}: assign")
     assert tasks[titled(tasks, SECONDARY)[0]] == "primary"
     assert not titled(tasks, APPROVE_CONTACTS)
     assert not any(s in status for s in ("S04", "S07"))  # the old Documents step is gone
 
 
-async def test_a_member_answers_uploads_and_the_primary_user_approves(
+async def test_a_member_answers_and_uploads_and_the_step_is_done_without_an_approval(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
     case = await signed_in(client, db, "v22-s3-2")
-    assert (
-        await answer(
-            client,
-            db,
-            case,
-            f"{LIC}: assign this team's intake",
-            "assign",
-            values={"team_lic_member": "Elena"},
-        )
-    ).status_code == 200
-    await settle(db, case)
-    assert await value(db, case, "team_lic_member") == "Elena"
     tasks = await open_tasks(db, case)
     (questionnaire,) = titled(tasks, f"{LIC}: answer the team's questionnaire")
-    assert tasks[questionnaire] == LIC_ROLE  # it left the primary user's queue
-    assert not titled(tasks, f"{AP}: answer")  # the other team is untouched
+    assert not titled(tasks, f"{AP}: upload")  # the other team is untouched
     assert (await answer(client, db, case, questionnaire[:30], "submit")).status_code == 200
     await settle(db, case)
     tasks = await open_tasks(db, case)
@@ -977,9 +958,8 @@ async def test_a_member_answers_uploads_and_the_primary_user_approves(
     assert await doc_state(db, case, LIC_DOC) == ("passed", False)
     tasks = await open_tasks(db, case)
     assert not titled(tasks, f"{LIC}: upload")  # closed by itself when the check passed
-    (approval,) = titled(tasks, f"{LIC}: approve")
-    assert tasks[approval] == "primary"  # back to the primary user
-    await approve_team(client, db, case, LIC)
+    assert not titled(tasks, f"{LIC}: approve")  # nobody approves the intake (flow v2.3)
+    assert not [t for t, role in tasks.items() if t.startswith(LIC) and role == "primary"]
     status = await step_status(db, case)
     assert status["S31"] == "done" and status["S32"] == "started" and status["S03"] == "started"
 
@@ -996,7 +976,7 @@ async def test_a_failed_document_check_asks_for_a_new_upload_and_restarts_only_t
     case = await signed_in(client, db, "v22-s3-3")
     with monkeypatch.context() as m:
         m.setattr("app.adapters.documents.SimulatedDocumentClient.check", refuse)
-        await intake_to_approval(client, db, case, LIC, LIC_DOC, member=False)
+        await intake_complete(client, db, case, LIC, LIC_DOC)
     assert await doc_state(db, case, LIC_DOC) == ("discrepancy", False)
     tasks = await open_tasks(db, case)
     assert titled(tasks, f"{LIC}: the validation of")  # upload it again
@@ -1006,54 +986,44 @@ async def test_a_failed_document_check_asks_for_a_new_upload_and_restarts_only_t
     assert await doc_state(db, case, LIC_DOC) == ("passed", False)
     tasks = await open_tasks(db, case)
     assert not titled(tasks, f"{LIC}: the validation of")  # closed by the new upload
-    assert titled(tasks, f"{LIC}: approve")
+    assert (await step_status(db, case))["S31"] == "done"  # done on the pass, no approval
 
 
-async def test_a_rejection_sends_the_intake_back_to_the_member_with_a_new_run(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-    hibcc_has_a_hin: None,
-) -> None:
-    case = await signed_in(client, db, "v22-s3-4")
-    await intake_to_approval(client, db, case, LIC, LIC_DOC, member=True)
-    await age_events(db, case)
-    r = await answer(
-        client, db, case, f"{LIC}: approve", "reject", note="The licence is for another state"
-    )
-    assert r.status_code == 200, r.text
-    await settle(db, case)
-    assert await run_no(db, case, "S31") == 2 and await run_no(db, case, "S32") == 1
-    tasks = await open_tasks(db, case)
-    (again,) = titled(tasks, f"{LIC}: answer the team's questionnaire")
-    assert tasks[again] == LIC_ROLE  # back to the same member's team
-    assert not titled(tasks, f"{LIC}: approve")  # until the answers are given again
-    assert (await answer(client, db, case, f"{LIC}: answer the team", "submit")).status_code == 200
-    await settle(db, case)
-    assert titled(await open_tasks(db, case), f"{LIC}: approve")  # the document still counts
-
-
-async def test_every_team_approved_classifies_the_answers_and_finishes_step_3(
+async def test_every_team_intake_passed_classifies_the_answers_and_finishes_step_3(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
     case = await signed_in(client, db, "v22-s3-5")
-    await intake_to_approval(client, db, case, AP, AP_DOC, member=False)
-    await approve_team(client, db, case, AP)
+    await intake_complete(client, db, case, AP, AP_DOC)
     status = await step_status(db, case)
     assert status["S32"] == "done" and status["S41"] == "started"  # Credit needs only this team
     assert "intake.classify" not in await outbox_calls(db, case)
-    await intake_to_approval(client, db, case, LIC, LIC_DOC, member=True)
-    await approve_team(client, db, case, LIC)
+    await intake_complete(client, db, case, LIC, LIC_DOC)
     assert "intake.classify" in await outbox_calls(db, case)
     status = await step_status(db, case)
     assert status["S31"] == "done" and status["S03"] == "done"
-    assert status["S47"] == "started"  # Technology starts when the intake is classified
     assert "S44" not in status  # GPO enrollment also needs the SAP account number
     assert await case_status(db, case) == "active"
 
 
-async def test_contacts_the_customer_adds_go_to_sales_for_approval(
+async def test_technology_gets_a_send_when_the_intake_is_classified_and_no_task(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """Flow v2.3 (Q8): Technology works outside OnBoard. The system sends the setup information
+    once (a mock) and the step is done; there is no task and no failure task."""
+    case = await both_teams_done(client, db, "v23-tech-1")
+    calls = await outbox_calls(db, case)
+    assert calls.count("technology.send_setup_info") == 1
+    assert (await step_status(db, case))["S47"] == "done"
+    tasks = await open_tasks(db, case)
+    assert not titled(tasks, "Technology")
+    assert not [t for t, role in tasks.items() if role == "technology.specialist"]
+
+
+async def test_contacts_the_customer_adds_need_no_approval(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -1061,21 +1031,18 @@ async def test_contacts_the_customer_adds_go_to_sales_for_approval(
     case = await signed_in(client, db, "v22-s3-6")
     assert (await answer(client, db, case, SECONDARY, "added")).status_code == 200
     await settle(db, case)
-    assert titled(await open_tasks(db, case), APPROVE_CONTACTS)
-    assert (await answer(client, db, case, APPROVE_CONTACTS, "approved")).status_code == 200
-    await settle(db, case)
-    assert not titled(await open_tasks(db, case), APPROVE_CONTACTS)
+    assert not titled(await open_tasks(db, case), APPROVE_CONTACTS)  # flow v2.3: nobody approves
 
 
-# ---- Step 4 (flow v2.2): the functions and the signing
-async def credit_reviewed(client, db, opp, *, member: bool = False) -> str:  # type: ignore[no-untyped-def]  # noqa: ANN001, F811
-    case = await both_teams_approved(client, db, opp, member=member)
+# ---- Step 4 (flow v2.3): the functions and the signing
+async def credit_reviewed(client, db, opp) -> str:  # type: ignore[no-untyped-def]  # noqa: ANN001, F811
+    case = await both_teams_done(client, db, opp)
     assert (await answer(client, db, case, CREDIT_REVIEW, "reviewed")).status_code == 200
     await settle(db, case)
     return case
 
 
-async def test_credit_signing_is_one_task_for_the_team_and_waits_for_every_document(
+async def test_credit_signing_is_one_task_for_each_signer_and_waits_for_every_document(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -1083,19 +1050,55 @@ async def test_credit_signing_is_one_task_for_the_team_and_waits_for_every_docum
     case = await credit_reviewed(client, db, "v22-s4-1")
     status = await step_status(db, case)
     assert status["S42"] == "started" and status["S41"] == "started"
-    tasks = await open_tasks(db, case)
-    assert tasks[CREDIT_SIGN] == "primary"  # one task: the primary user answers for the team
+    # the same task for each signer persona that has a role: any one of them signs
+    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
     assert "docusign.send_prefilled_form" in await outbox_calls(db, case)
     await upload(client, db, case, "credit_application")
     assert await doc_state(db, case, "credit_application") == ("passed", True)
     assert CREDIT_SIGN in await open_tasks(db, case)  # one of two: the task waits
-    await upload(client, db, case, "ach_form")
-    assert CREDIT_SIGN not in await open_tasks(db, case)  # all signed: it closed by itself
+    await upload(client, db, case, "personal_guarantee")
+    assert await signing_roles(db, case, CREDIT_SIGN) == []  # all signed: closed for every signer
     status = await step_status(db, case)
     assert status["S42"] == "done" and status["S41"] == "done"
     calls = await outbox_calls(db, case)
     assert calls.count("docusign.check_signature") == 2
     assert not titled(await open_tasks(db, case), "Customer Center")  # held for the GPO packet
+
+
+async def test_declining_the_optional_guarantee_completes_the_credit_packet(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """The personal guarantee is optional: the customer may decline it (Q11). Signed first, then
+    declined, the packet is complete and the task closes for every signer."""
+    case = await credit_reviewed(client, db, "v23-s4-decline")
+    await upload(client, db, case, "credit_application")
+    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
+    declined = event("portal.credit_guarantee.declined", {"onboarding_id": case})
+    assert (await post(client, declined)).status_code == 202
+    await settle(db, case)
+    assert await signing_roles(db, case, CREDIT_SIGN) == []
+    assert (await step_status(db, case))["S42"] == "done"
+
+
+async def test_mdm_starts_without_waiting_for_gpo(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """Flow v2.3 (Q7): MDM is called when Credit is complete, pricing is in and the intake is
+    classified. GPO enrollment (which waits for the SAP number) is not a condition."""
+    case = await credit_reviewed(client, db, "v23-mdm-1")
+    for doc in ("credit_application", "personal_guarantee"):
+        await upload(client, db, case, doc)
+    assert "S43" not in await step_status(db, case)  # pricing is not loaded yet
+    pricing = event("salesforce.pricing.approved", {"onboarding_id": case})
+    assert (await post(client, pricing)).status_code == 202
+    await settle(db, case)
+    status = await step_status(db, case)
+    assert status["S43"] == "started" and "S44" not in status
+    assert titled(await open_tasks(db, case), "MDM: review and create")
 
 
 async def test_a_signature_that_is_not_valid_leaves_that_document_open_and_keeps_the_rest(
@@ -1110,9 +1113,9 @@ async def test_a_signature_that_is_not_valid_leaves_that_document_open_and_keeps
     case = await credit_reviewed(client, db, "v22-s4-2")
     with monkeypatch.context() as m:
         m.setattr("app.adapters.signatures.SimulatedSignatureClient.check", not_valid)
-        await upload(client, db, case, "ach_form")
+        await upload(client, db, case, "personal_guarantee")
         await upload(client, db, case, "credit_application")
-    assert await doc_state(db, case, "ach_form") == ("passed", True)  # kept
+    assert await doc_state(db, case, "personal_guarantee") == ("passed", True)  # kept
     assert await doc_state(db, case, "credit_application") == ("discrepancy", False)  # open
     assert await run_no(db, case, "S42") == 2
     assert CREDIT_SIGN in await open_tasks(db, case)  # the task is still there, not completed
@@ -1127,7 +1130,7 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_
     hibcc_has_a_hin: None,
 ) -> None:
     case = await credit_reviewed(client, db, "v22-s4-3")
-    for doc in ("credit_application", "ach_form"):
+    for doc in ("credit_application", "personal_guarantee"):
         await upload(client, db, case, doc)
     number = event(
         "salesforce.account.number_returned",
@@ -1140,7 +1143,8 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_
     assert (await answer(client, db, case, "GPO enrollment review", "reviewed")).status_code == 200
     await settle(db, case)
     tasks = await open_tasks(db, case)
-    assert tasks[GPO_SIGN] == "primary"  # the primary user answers for the team
+    assert GPO_SIGN in tasks  # one task for each signer persona that has a role
+    assert await signing_roles(db, case, GPO_SIGN) == [LIC_ROLE, "primary"]
     calls = await outbox_calls(db, case)
     assert "docusign.send_prefilled_form" in calls and "docusign.send_declarations" in calls
     assert not titled(tasks, "Request Customer Center")  # the GPO packet is not signed yet
@@ -1154,7 +1158,7 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_
     assert titled(tasks, "Request Customer Center") and titled(tasks, "Manufacturer declaration")
     status = await step_status(db, case)
     assert status["S45"] == "done" and status["S44"] == "done" and status["S48"] == "started"
-    assert "S43" not in status  # MDM is the last function: it also needs the pricing
+    assert "S43" not in status  # MDM waits for the pricing, not for GPO
 
 
 async def offered(client: httpx.AsyncClient, case: str) -> set[str]:  # noqa: F811
@@ -1178,8 +1182,8 @@ async def test_the_runner_offers_only_the_events_the_state_of_the_case_waits_for
         await settle(db, case)
         now = await offered(screen, case)
         assert "portal.customer.signed_in" not in now  # it came: it is not offered again
-        assert "portal.team_lic.approved" in now  # what the team's step waits for
-        assert "portal.team_lic.assigned" not in now  # tied to an open task: answer the task
+        assert "portal.team_lic.approved" not in now  # nobody approves an intake any more
+        assert "portal.team_lic.assigned" not in now  # nor assigns it
         assert "portal.intake.closed" not in now  # the event of the old intake is gone
 
 

@@ -14,7 +14,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from workflow_engine.snapshot.task_shape import expand_task_params
 
 
 class _Model(BaseModel):
@@ -43,6 +45,14 @@ class Action(_Model):
     template: str | None = None
     audience: str | None = None
     params: dict[str, Any]
+
+    @field_validator("params")
+    @classmethod
+    def _expand_task(cls, params: dict[str, Any]) -> dict[str, Any]:
+        # a create_task may describe its task as one object (``params.task``, see task_shape.py):
+        # everything that reads an action sees the keys the engine knows
+        return expand_task_params(params)
+
     # The JSON schema of the adapter operation (call_adapter only): inputs are checked against it.
     param_schema: dict[str, Any] | None = None
 

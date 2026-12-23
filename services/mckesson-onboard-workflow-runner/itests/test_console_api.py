@@ -286,18 +286,14 @@ async def test_each_queued_action_says_what_it_is_not_only_its_type_and_queue(
     await release(screen, db, onboarding)
     queued = (await detail(screen, onboarding))["actions_queued"]
     seen = {(a["step"], a["action_type"], a["what"], a["goes_to"]) for a in queued}
-    assert (
-        "S02",
-        "create_task",
-        "Create the shell account (stub values) in SAP",
-        "mdm.specialist",
-    ) in seen
+    # flow v2.3: the shell account request is a system call, not a task for MDM
+    assert ("S02", "call_adapter", "salesforce.request_account_number", "salesforce") in seen
     assert ("S02", "invite_user", "Invite the primary contact", "primary contact") in seen
     assert ("S01", "call_adapter", "onboard.create_account", "onboard") in seen
     assert all(a["what"] for a in queued), "nothing is left as just a type"
 
 
-async def test_two_tasks_for_the_same_role_or_step_are_told_apart_by_what_they_are(
+async def test_the_task_of_step_2_and_the_shell_account_request_are_told_apart_by_what_they_are(
     screen: httpx.AsyncClient,
     db: AsyncConnection,  # noqa: F811
 ) -> None:
@@ -315,8 +311,7 @@ async def test_two_tasks_for_the_same_role_or_step_are_told_apart_by_what_they_a
             "Assign the case: pick the Onboarding Specialist who owns it",
             "onboarding.team_lead",
         ),
-        ("S02", "Create the shell account (stub values) in SAP", "mdm.specialist"),
-    ], "the two tasks of one step are not the same row"
+    ], "MDM gets no task: the shell account request is a call_adapter"
 
 
 async def test_what_a_queued_action_shows_holds_no_personal_data(
