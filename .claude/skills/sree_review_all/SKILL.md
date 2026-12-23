@@ -1,15 +1,15 @@
 ---
 name: sree_review_all
-description: Find every open PR where nothing of the user's earlier review is still waiting on the author (never reviewed by the user yet, or the author pushed or resolved everything since), and run the sree_reviews skill on each one - request changes with line comments when it finds Critical or High issues, approve when it finds none. Use when the user says "sree_review_all", "review all my pending PRs", "review everything waiting for me", or "go through the open PRs".
-when_to_use: Trigger on "/sree_review_all", "/sree_review_all --dry-run", "/sree_review_all --max 3", "review all PRs that need my review".
-argument-hint: "[--dry-run] [--max N] [--no-post]  (default: at most 5 PRs; --dry-run only lists them; --no-post is passed to every review)"
+description: Find every open PR that is not a draft (and is not the user's own), and run the sree_reviews skill on each one - request changes with line comments when it finds Critical or High issues, approve when it finds none. Use when the user says "sree_review_all", "review all open PRs", "review everything", or "go through the open PRs".
+when_to_use: Trigger on "/sree_review_all", "/sree_review_all --dry-run", "/sree_review_all --max 3", "review all open PRs".
+argument-hint: "[--dry-run] [--max N] [--no-post]  (default: every open PR that is not a draft, at most 5 per run; --dry-run only lists them; --no-post is passed to every review)"
 allowed-tools: Skill, Read, Write, Bash(gh pr list:*), Bash(gh pr view:*), Bash(gh api:*), Bash(gh repo view:*), Bash(git fetch:*), Bash(git rev-parse:*)
 ---
 
 # sree_review_all
 
-Finds the open PRs that need the user's review now and runs the `sree_reviews` skill (the multi-round review: four rounds, up to six on a big diff) on each, one after
-the other. Nothing is reviewed twice for the same commit and nothing waits on this skill that is still waiting on the author.
+Reviews **every open PR that is not a draft** (except the user's own, which GitHub refuses) with the `sree_reviews` skill (the multi-round review: four rounds, up to six on a big diff), one
+after the other. A PR the user already reviewed is reviewed again, so a PR still waiting on its author, or one already approved, is not skipped.
 
 ## 1. Who "me" is
 
@@ -18,37 +18,30 @@ repo. Never print a token or any credential.
 
 ## 2. Collect candidates
 
-Two searches, merged by PR number (state open):
+`gh pr list --state open --limit 100 --json number,title,isDraft,author,baseRefName,headRefName,headRefOid,reviewDecision,reviews,commits,updatedAt`
+(the repo's open PRs; no search filter, so a PR nobody asked the user to review is included).
 
-- `gh pr list --state open --search "review-requested:@me" --limit 100 --json number`
-- `gh pr list --state open --search "reviewed-by:@me" --limit 100 --json number`
-
-For each number: `gh pr view <n> --json number,title,isDraft,author,baseRefName,headRefName,headRefOid,reviewDecision,reviews,commits,updatedAt`.
-
-Drop the PR when any of these holds (record the reason for the final table):
+Drop the PR only when one of these holds (record the reason for the final table):
 
 | Reason | Test |
 |---|---|
 | `draft` | `isDraft` is true |
 | `own` | `author.login == ME` (GitHub refuses a review of one's own PR) |
-| `base` | the base branch is not `dev`, `qa-release` or `main` |
-| `done` | my latest review is `APPROVED` and no commit is newer than it |
-| `waiting-on-author` | my latest review is `CHANGES_REQUESTED` or `COMMENTED` with at least one unresolved review thread I started (below), **and** no commit is newer than that review |
 
-A commit is newer when its `committedDate` is later than the `submittedAt` of my latest review (the PR's `commits` list).
-Unresolved threads of mine: `gh api graphql` on `repository(owner,name){pullRequest(number){reviewThreads(first:100){nodes{isResolved
-comments(first:1){nodes{author{login}}}}}}}`, counting nodes with `isResolved == false` whose first comment author is `ME`.
+Nothing else is dropped: not the base branch, not a PR the user already reviewed, not one still waiting on its author, not one already approved.
 
-Everything else is a **candidate**, with one of these labels:
-- `new` - I never reviewed it (it asked for my review).
-- `updated` - the author pushed after my last review.
-- `addressed` - every thread of mine is resolved (the author answered all of it).
+Every other open PR is a **candidate**, with a label that only tells the user what happened before (it does not decide whether to review):
+- `new` - the user never reviewed it.
+- `updated` - the author pushed after the user's last review.
+- `same commit` - the user reviewed it and nothing was pushed since (a re-review of the same commit; `approved` or `changes requested` earlier is shown in the table).
 
-Sort candidates oldest `updatedAt` first.
+A commit is newer when its `committedDate` is later than the `submittedAt` of the user's latest review (the PR's `commits` list).
+
+Sort candidates by label (`new`, then `updated`, then `same commit`), and inside a label oldest `updatedAt` first, so PRs that never had a review go first.
 
 ## 3. Show the list, then act
 
-Print a table: PR, title, author, label, and the dropped PRs with their reason. With `--dry-run`, stop here.
+Print a table: PR, title, author, label (and the user's earlier review state), and the dropped PRs with their reason. With `--dry-run`, stop here.
 
 Otherwise take at most `--max N` candidates (default 5; if more remain, say how many were left for the next run) and, for each,
 **one after the other**, call the Skill tool: skill `sree_reviews`, args `<pr number>` (add `--no-post` when it was given here).
