@@ -31,6 +31,7 @@ internalIngress:
   enabled: true
   wfRunner: true # /wfr goes to bff-internal, not to the web app
   temporalUi: true # /temporal (the Temporal web UI, read only) goes to bff-internal too
+  publicDocs: true # /public-docs (docs/public, no sign-in) goes to bff-internal too
   className: onboarding-static # QA's own controller on the static IP (infra/devops/cluster/qa-ingress-static-ip.yaml)
   host: mck.staging-bounteous.com # the staff host; the customer app is on mck-customer.staging-bounteous.com
   tls:
@@ -50,13 +51,16 @@ services:
       TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
       COOKIE_SECURE: "true"
       WEB_ORIGIN: https://mck.staging-bounteous.com
-      # As in dev, the staff BFF signs in through the CUSTOMER Okta app (one app for now): its redirect URI below
-      # must stay on that app, and qa-staff-okta-client-secret is a copy of qa-okta-client-secret (rotate both).
-      OKTA_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-      OKTA_CLIENT_ID: 0oa1ai26kun3lS96Q698
+      # Staff sign in through their own Okta org (integrator-9210000), separate from the customer app's org
+      # (integrator-9693938, values-customer-okta-qa.yaml). The redirect URI below must be on the staff app in
+      # integrator-9210000. qa-staff-okta-client-secret is that app's own client secret (not a copy of
+      # qa-okta-client-secret). Staff are matched to their database user by email, so the address in
+      # integrator-9210000 must equal the one in the database.
+      OKTA_ISSUER: https://integrator-9210000.okta.com/oauth2/default
+      OKTA_CLIENT_ID: 0oa1b39pr63QlBvfF698
       OKTA_REDIRECT_URI: https://mck.staging-bounteous.com/auth/callback
-      OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-      OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
+      OIDC_ISSUER: https://integrator-9210000.okta.com/oauth2/default
+      OIDC_JWKS_URL: https://integrator-9210000.okta.com/oauth2/default/v1/keys
       OIDC_AUDIENCE: api://default
       # A failed sign-in lands on the failure screen in the CUSTOMER app, and so does a staff member with no role
       # yet (with a support reference): STAFF_PENDING_URL is no longer used.
@@ -71,6 +75,8 @@ services:
       # (values-temporal-server-qa.yaml sets its public path to /temporal); needs internalIngress.temporalUi.
       TEMPORAL_UI_PROXY: "true"
       TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
+      # The docs/public folder, browsable without a sign-in at /public-docs; needs internalIngress.publicDocs.
+      PUBLIC_DOCS: "true"
       WORKFLOW_RUNNER_URL: http://workflow-runner:8004
       # The Configurator (/wfr/configurator and /workflow/configurator) is the configurator-service's.
       CONFIGURATOR_SERVICE_URL: http://configurator-service:8010

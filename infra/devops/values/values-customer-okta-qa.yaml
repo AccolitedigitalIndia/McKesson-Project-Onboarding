@@ -207,5 +207,3 @@ webInternal:
   # UNUSED while customerRoutes is true: the web-internal build then takes the customer URL from https://<singleHost>.
   # Kept equal to it, so parking the customer app again (customerRoutes: false) needs no extra edit.
   customerAppUrl: https://mck-customer.staging-bounteous.com
-  # Serve the design documents at /docs/ without sign-in (dev and QA only; the build refuses it elsewhere).
-  designDocs: true

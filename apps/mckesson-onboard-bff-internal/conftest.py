@@ -134,6 +134,9 @@ _CLEAN = (
     "DELETE FROM onboard.auth_permission",
     "DELETE FROM onboard.user_addon_info",
     "DELETE FROM onboard.user_tenant",
+    # seeded by OSET_0001 and authored by the system user, which the user delete below removes
+    "DELETE FROM config.onboarding_settings",
+    "DELETE FROM config.config_parameter WHERE param_key = 'onboarding_settings_freeze_from'",
     'DELETE FROM onboard."user"',
     "DELETE FROM onboard.tenant WHERE tenant_type = 'external'"
     " AND uid::text NOT LIKE '00000000-0000-0000-0000-0000000000%'",

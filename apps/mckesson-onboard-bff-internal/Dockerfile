@@ -48,6 +48,9 @@ COPY --chown=onboard:onboard packages/python/mckesson-onboard-logging/src ./shar
 # Shared API contract (the Command Center queue); PYTHONPATH makes `shared_api` importable.
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-shared-api/src ./schemas-src
 
+# The published documents (PUBLIC_DOCS=true, dev and qa only) are read from /app/docs/public.
+COPY --chown=onboard:onboard docs/public ./docs/public
+
 USER onboard
 EXPOSE 8001
 

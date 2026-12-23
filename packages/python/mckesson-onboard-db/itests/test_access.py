@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from mckesson_db.access import load_permission_codes, load_staff_access, load_staff_tenants
 from mckesson_db.constants import INTERNAL_TENANT_UID, PROVIDER_SOLUTIONS_TENANT_UID
-from mckesson_db.permission_matrix import ROLES
+from mckesson_db.permission_matrix import ROLES, VISIBILITY_ROLES
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from testing.helpers import grant_matrix, link_tenant, new_tenant, new_user, scalar
@@ -57,7 +57,8 @@ async def test_staff_codes_match_matrix_for_each_role(
     if role == "portal.admin":  # keeps what migration 0008 gave it, on top of the matrix
         assert ROLES[role] <= held
     else:
-        assert held == ROLES[role]
+        # ROLE_0005 maps the view-all code to the onboarding team lead (VIS_0001 skipped it)
+        assert held == ROLES[role] | VISIBILITY_ROLES.get(role, frozenset())
 
 
 async def test_union_of_roles(conn: AsyncConnection, session: AsyncSession) -> None:

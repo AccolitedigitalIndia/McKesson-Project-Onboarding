@@ -26,6 +26,9 @@ from app.console.schemas import (
     InboxItem,
     MoveTime,
     OutboxItem,
+    RuleSimulation,
+    RuleSimulationIn,
+    RuleTrace,
     SalesforceIdCheck,
     StartOptions,
     TenantCodePreview,
@@ -97,6 +100,33 @@ async def workflow(
     )
     detail.temporal_url = request.app.state.temporal_run_url(str(onboarding_id))
     return detail
+
+
+@api.get("/cases/{onboarding_id}/rules", response_model=RuleTrace)
+@trusted_service_for(BFF_INTERNAL)
+async def rules_trace(
+    onboarding_id: uuid.UUID, session: Session, request: Request, scope: Scope
+) -> RuleTrace:
+    """What the rule engine decides for this onboarding now (``WORKER_RULES=engine``)."""
+    return await service.rule_trace(
+        ViewRepository(session), onboarding_id, request.app.state.rules, scope
+    )
+
+
+@api.post("/cases/{onboarding_id}/rules/simulate", response_model=RuleSimulation)
+@trusted_service_for(BFF_INTERNAL)
+async def rules_simulate(
+    onboarding_id: uuid.UUID,
+    body: RuleSimulationIn,
+    session: Session,
+    request: Request,
+    scope: Scope,
+) -> RuleSimulation:
+    """Try other facts on this onboarding's rules (``WORKER_RULES=engine``): which documents would
+    be asked for and why. Read only."""
+    return await service.simulate_rules(
+        ViewRepository(session), onboarding_id, request.app.state.rules, body, scope
+    )
 
 
 @api.post("/cases/{onboarding_id}/trash")
