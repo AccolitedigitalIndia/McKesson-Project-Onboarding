@@ -70,7 +70,7 @@ def test_the_groups_the_source_relies_on_are_staff_roles() -> None:
         ("on_hold", CaseStatus.in_progress),
         ("postponed", CaseStatus.in_progress),
         ("complete", CaseStatus.complete),
-        ("cancelled", CaseStatus.declined),
+        ("cancelled", CaseStatus.in_progress),
     ],
 )
 def test_status_mapping(raw: str, expected: CaseStatus) -> None:

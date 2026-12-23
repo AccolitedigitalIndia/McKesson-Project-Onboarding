@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, date, datetime
 
 from app.cases.db_source import aggregate_staff, to_case_record
+from app.cases.detail import attention, notices
 from app.cases.records import CaseRecord, StaffRecord
 from app.cases.rules import QueueTab, allowed_actions, is_sales_rep, tab_cases
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID
@@ -30,12 +31,14 @@ def _me(uid: uuid.UUID = SALES_UID) -> StaffRecord:
     )[0]
 
 
-def _case(*, awaiting: bool, rep_known: bool = False, sales_task: bool = False) -> CaseRecord:
+def _case(
+    *, awaiting: bool, rep_known: bool = False, sales_task: bool = False, status: str = "active"
+) -> CaseRecord:
     return to_case_record(
         {
             "uid": uuid.uuid4(),
             "opportunity_id": "OPP-1",
-            "status": "active",
+            "status": status,
             "started_at": datetime(2026, 12, 20, tzinfo=UTC),
             "owner_user_uid": None,
             "created_by": OTHER_UID,
@@ -76,3 +79,10 @@ def test_a_known_rep_is_still_the_only_one() -> None:
     assert case.sales_rep_id == str(OTHER_UID)
     assert not is_sales_rep(case, _me())
     assert is_sales_rep(case, _me(OTHER_UID))
+
+
+def test_a_cancelled_case_shows_sales_only_the_cancellation_not_a_credit_decline() -> None:
+    case = _case(awaiting=False, status="cancelled")
+    titles = [n.title for n in notices(case, StaffRole.bd_sales_ae, _me(), "Owner")]
+    assert titles == ["This onboarding was cancelled"]
+    assert attention(case, StaffRole.bd_sales_ae, "Owner", mine=True) == []

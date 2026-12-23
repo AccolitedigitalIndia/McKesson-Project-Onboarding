@@ -257,9 +257,9 @@ def _status(raw: str, awaiting_sales_review: bool = False) -> CaseStatus:
         return CaseStatus.ready_for_review
     if raw == "complete":
         return CaseStatus.complete
-    if raw == "cancelled":
-        return CaseStatus.declined
-    # active, on_hold and postponed all count as in onboarding until the workflow says more.
+    # A cancelled case is closed through `archived` (CaseOutcome.cancelled, set in
+    # `to_case_record`), not as a credit decline: mapping it to `declined` showed Sales a
+    # "Credit declined" notice. active, on_hold, postponed and cancelled all stay `in_progress`.
     return CaseStatus.in_progress
 
 
