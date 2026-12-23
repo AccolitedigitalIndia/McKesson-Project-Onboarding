@@ -13,11 +13,14 @@ transaction, as ``test_case_detail`` does.
 from __future__ import annotations
 
 import json
+import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
+from app.repository.step1_clock import PAUSED, Step1Clock
 from itests.helpers import (  # noqa: F401  (fixtures)
     EMAIL,
     client,
@@ -90,7 +93,18 @@ async def test_an_edit_before_the_start_event_starts_nothing(
 ) -> None:
     body = event(EDITED, {"opportunity_id": "1067-early-1"}, values={"est_drug_spend": 1})
     response = await post(client, body)
-    assert response.status_code < 500, response.text
+    # refused with 409: the sender tries again once the start event has made the case; nothing of
+    # the edit is kept meanwhile
+    assert response.status_code == 409, (response.status_code, response.text)
+    assert response.json()["error"]["code"] == "onboarding_not_found"
+    assert (
+        await one(
+            db,
+            "SELECT count(*) FROM runtime.event_inbox "
+            f"WHERE event_type = '{EDITED}' AND dedupe_key = '{body['dedupe_key']}'",
+        )
+        == 0
+    )
     assert (
         await one(
             db, "SELECT count(*) FROM runtime.onboarding_case WHERE opportunity_id = '1067-early-1'"
@@ -210,6 +224,34 @@ async def test_a_second_hold_while_paused_does_not_record_a_second_pause(
         await evaluate(db, case)
         assert (await act(lead, case, "hold", reason="awaiting_customer")).status_code == 409
     assert [e for e in await clock(db, case) if e[1] == "pause"] == [("step1_paused", "pause")]
+
+
+async def test_a_clock_event_is_never_put_before_the_latest_one_and_a_repeat_keeps_one(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """A pause stamped before the start (two time sources) would be read first and ignored; it is
+    moved up to the latest event. The same pause number sent twice keeps one row."""
+    case = await begin(client, "1067-clock-order")
+    await evaluate(db, case)
+    tenant = await one(db, f"SELECT tenant_uid FROM runtime.onboarding_case WHERE uid = '{case}'")
+    async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
+        step1 = Step1Clock(session)
+        past = datetime(2000, 1, 1, tzinfo=UTC)
+        assert await step1.record(uuid.UUID(case), tenant, PAUSED, key="pause:1", at=past)
+        assert not await step1.record(uuid.UUID(case), tenant, PAUSED, key="pause:1", at=past)
+        await session.commit()
+    assert [e[0] for e in await clock(db, case)] == ["step1_started", "step1_paused"]
+    pause_at = await one(
+        db,
+        "SELECT e.occurred_at >= s.occurred_at FROM runtime.sla_clock_event e "
+        "JOIN runtime.sla_clock_event s ON s.onboarding_case_uid = e.onboarding_case_uid "
+        "JOIN config.sla_milestone em ON em.uid = e.sla_milestone_uid "
+        "JOIN config.sla_milestone sm ON sm.uid = s.sla_milestone_uid "
+        f"WHERE e.onboarding_case_uid = '{case}' "
+        "AND em.milestone_key = 'step1_paused' AND sm.milestone_key = 'step1_started'",
+    )
+    assert pause_at is True
 
 
 async def test_the_handoff_appears_only_after_the_release(

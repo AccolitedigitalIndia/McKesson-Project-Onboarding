@@ -15,14 +15,14 @@ The insert is guarded (``ON CONFLICT DO NOTHING``), so running it twice changes 
 downgrade removes exactly these rows and refuses while a case has recorded events for them.
 
 Revision ID: CLOCK_0001
-Revises: PERM_0003
+Revises: PERM_0002
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "CLOCK_0001"
-down_revision = "PERM_0003"
+down_revision = "PERM_0002"
 branch_labels = None
 depends_on = None
 

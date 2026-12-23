@@ -65,6 +65,13 @@ class Step1Clock:
         if found is None:
             log.warning("step1_clock_milestone_missing", milestone=milestone)
             return False
+        # One order for the clock: an event is never put before the latest one already recorded, so
+        # a start stamped by the evaluation (``evaluated_at``) and a pause stamped now cannot be
+        # read back in the wrong order (a pause before its start is ignored by the summary).
+        at = at or datetime.now(UTC)
+        _, latest = await self._latest(case_uid)
+        if latest is not None and at < latest:
+            at = latest
         saved = await self.session.execute(
             text(
                 "INSERT INTO runtime.sla_clock_event (created_by, tenant_uid, "
@@ -80,7 +87,7 @@ class Step1Clock:
                 "m": found.uid,
                 "i": step_instance_uid,
                 "effect": EFFECT[milestone],
-                "at": at or datetime.now(UTC),
+                "at": at,
                 "key": f"{case_uid}:step1:{key}",
             },
         )
@@ -94,25 +101,47 @@ class Step1Clock:
             )
         return done
 
-    async def last_milestone(self, case_uid: uuid.UUID) -> str | None:
-        """The latest Step 1 milestone of the case, or None when the clock never started."""
+    async def _latest(self, case_uid: uuid.UUID) -> tuple[str | None, datetime | None]:
+        """The latest Step 1 milestone of the case and when it occurred: (None, None) when the
+        clock never started."""
         rows = (
             await self.session.execute(
                 text(
-                    "SELECT sla_milestone_uid FROM runtime.sla_clock_event "
+                    "SELECT sla_milestone_uid, occurred_at FROM runtime.sla_clock_event "
                     "WHERE onboarding_case_uid = :c ORDER BY occurred_at DESC, created_at DESC"
                 ),
                 {"c": case_uid},
             )
         ).all()
         if not rows:
-            return None
+            return None, None
         known = await current_catalog().sla_milestones_by_uid({r[0] for r in rows})
-        for (uid,) in rows:
+        for uid, occurred_at in rows:
             found = known.get(uid)
             if found is not None and found.clock_key == CLOCK:
-                return found.key
-        return None
+                return found.key, occurred_at
+        return None, None
+
+    async def last_milestone(self, case_uid: uuid.UUID) -> str | None:
+        """The latest Step 1 milestone of the case, or None when the clock never started."""
+        return (await self._latest(case_uid))[0]
+
+    async def _count(self, case_uid: uuid.UUID, milestone: str) -> int:
+        """How many times the case recorded this milestone (the first of a pause is number 1)."""
+        found = await current_catalog().sla_milestones_by_key(milestone)
+        if found is None:
+            return 0
+        return int(
+            (
+                await self.session.execute(
+                    text(
+                        "SELECT count(*) FROM runtime.sla_clock_event "
+                        "WHERE onboarding_case_uid = :c AND sla_milestone_uid = :m"
+                    ),
+                    {"c": case_uid, "m": found.uid},
+                )
+            ).scalar_one()
+        )
 
     async def step_moved(
         self,
@@ -124,7 +153,7 @@ class Step1Clock:
     ) -> None:
         """S01 started (the clock starts, once) or is done (Sales released: the clock stops)."""
         if status == "started":
-            await self.record(
+            started = await self.record(
                 case_uid,
                 tenant_uid,
                 STARTED,
@@ -132,6 +161,10 @@ class Step1Clock:
                 at=at,
                 step_instance_uid=step_instance_uid,
             )
+            if started and await self._case_status(case_uid) in PAUSING:
+                # on hold or postponed before Step 1 began: the clock starts paused, so the wait
+                # is not counted as active time
+                await self._pause(case_uid, tenant_uid, at)
         elif status == "done":
             await self.record(
                 case_uid,
@@ -142,6 +175,19 @@ class Step1Clock:
                 step_instance_uid=step_instance_uid,
             )
 
+    async def _case_status(self, case_uid: uuid.UUID) -> str | None:
+        return (
+            await self.session.execute(
+                text("SELECT status FROM runtime.onboarding_case WHERE uid = :c"), {"c": case_uid}
+            )
+        ).scalar_one_or_none()
+
+    async def _pause(self, case_uid: uuid.UUID, tenant_uid: uuid.UUID, at: datetime) -> bool:
+        # the key counts the pauses, not the time: two writers that saw the same state make the
+        # same key, and the unique key keeps one
+        number = await self._count(case_uid, PAUSED) + 1
+        return await self.record(case_uid, tenant_uid, PAUSED, key=f"pause:{number}", at=at)
+
     async def status_moved(
         self, case_uid: uuid.UUID, tenant_uid: uuid.UUID, previous: str, status: str
     ) -> None:
@@ -149,11 +195,11 @@ class Step1Clock:
         cancel stops a clock that has not stopped."""
         last = await self.last_milestone(case_uid)
         now = datetime.now(UTC)
-        stamp = now.isoformat()
         if status in PAUSING and last in (STARTED, RESUMED):
-            await self.record(case_uid, tenant_uid, PAUSED, key=f"pause:{stamp}", at=now)
+            await self._pause(case_uid, tenant_uid, now)
         elif status == "active" and previous in PAUSING and last == PAUSED:
-            await self.record(case_uid, tenant_uid, RESUMED, key=f"resume:{stamp}", at=now)
+            number = await self._count(case_uid, RESUMED) + 1
+            await self.record(case_uid, tenant_uid, RESUMED, key=f"resume:{number}", at=now)
         elif status == "cancelled" and last in (STARTED, RESUMED, PAUSED):
             # a cancelled case ends its clock; one already released has stopped it
             await self.record(case_uid, tenant_uid, CANCELLED, key="cancel", at=now)

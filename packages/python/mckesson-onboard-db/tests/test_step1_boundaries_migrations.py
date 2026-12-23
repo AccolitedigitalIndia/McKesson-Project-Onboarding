@@ -21,7 +21,7 @@ def _load(name: str) -> Any:
 
 def test_the_two_revisions_follow_the_case_door_permissions_in_one_line() -> None:
     clock, edit = _load("CLOCK_0001"), _load("OPPEDIT_0001")
-    assert clock.down_revision == "PERM_0003"
+    assert clock.down_revision == "PERM_0002"
     assert edit.down_revision == "CLOCK_0001"
 
 

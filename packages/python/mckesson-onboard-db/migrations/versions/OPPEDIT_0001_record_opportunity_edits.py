@@ -61,7 +61,7 @@ def upgrade() -> None:
     if approver is None:
         log.error("opportunity_edit_action_skipped reason=no_approver event=%s", _EVENT)
         return
-    bind.execute(
+    added = bind.execute(
         sa.text(
             "INSERT INTO config.event_prerequisite_action (created_by, updated_by, "
             "event_definition_uid, position, action_type, params, enabled, status, approved_by, "
@@ -71,6 +71,25 @@ def upgrade() -> None:
         ),
         {"sys": _SYSTEM, "d": event, "p": _PARAMS, "by": approver},
     )
+    if added.rowcount:
+        return
+    # position 1 is taken: ours from an earlier run (nothing to do), or another action (the edit
+    # would never be recorded, so say so: do not let the revision pass in silence)
+    taken = bind.execute(
+        sa.text(
+            "SELECT action_type FROM config.event_prerequisite_action "
+            "WHERE event_definition_uid = :d AND position = 1"
+        ),
+        {"d": event},
+    ).scalar_one_or_none()
+    if taken == "record_values":
+        log.info("opportunity_edit_action_present event=%s", _EVENT)
+    else:
+        log.error(
+            "opportunity_edit_action_skipped reason=position_taken event=%s action_type=%s",
+            _EVENT,
+            taken,
+        )
 
 
 def downgrade() -> None:
