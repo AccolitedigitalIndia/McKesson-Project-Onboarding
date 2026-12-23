@@ -51,13 +51,16 @@ services:
       TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
       COOKIE_SECURE: "true"
       WEB_ORIGIN: https://mck.staging-bounteous.com
-      # As in dev, the staff BFF signs in through the CUSTOMER Okta app (one app for now): its redirect URI below
-      # must stay on that app, and qa-staff-okta-client-secret is a copy of qa-okta-client-secret (rotate both).
-      OKTA_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-      OKTA_CLIENT_ID: 0oa1ai26kun3lS96Q698
+      # Staff sign in through their own Okta org (integrator-9210000), separate from the customer app's org
+      # (integrator-9693938, values-customer-okta-qa.yaml). The redirect URI below must be on the staff app in
+      # integrator-9210000. qa-staff-okta-client-secret is that app's own client secret (not a copy of
+      # qa-okta-client-secret). Staff are matched to their database user by email, so the address in
+      # integrator-9210000 must equal the one in the database.
+      OKTA_ISSUER: https://integrator-9210000.okta.com/oauth2/default
+      OKTA_CLIENT_ID: 0oa1b39pr63QlBvfF698
       OKTA_REDIRECT_URI: https://mck.staging-bounteous.com/auth/callback
-      OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-      OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
+      OIDC_ISSUER: https://integrator-9210000.okta.com/oauth2/default
+      OIDC_JWKS_URL: https://integrator-9210000.okta.com/oauth2/default/v1/keys
       OIDC_AUDIENCE: api://default
       # A failed sign-in lands on the failure screen in the CUSTOMER app, and so does a staff member with no role
       # yet (with a support reference): STAFF_PENDING_URL is no longer used.
