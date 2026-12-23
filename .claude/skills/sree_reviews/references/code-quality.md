@@ -96,7 +96,7 @@ For every changed function, route and query, walk these and report the ones that
   words, never a space, a hyphen or camelCase (`Invitation_And_Login_Flow.html`, not `InvitationAndLoginFlow.html`,
   `Password-reset-and-account-recovery.html` or `dev-qa-password-login-design.html`); each word starts with an upper-case letter
   (`Roles_And_Permissions.html`); a numeric prefix is `<n>.` (`3.Workflow_Engine`, `2.How_A_Case_Runs.html`); acronyms stay upper case
-  (`WFC_Docs.html`). A new or renamed file that breaks this is a finding. A rename must also update every link to it
+  (`5.Workflow_Test_Console.html`). A new or renamed file that breaks this is a finding. A rename must also update every link to it
   (`docs/public/README.md`, sibling pages, tests of the public-docs route); a stale link is a finding.
 - **Published docs content**: a page in `docs/public/` has no tab, link or text that points at a tab or page that is not there
   (a removed tab leaves no button, panel, hash handler or "see the X tab" sentence behind); an item parked for later goes to

@@ -50,7 +50,7 @@ Then, by what the diff touches:
 | tests | `docs/testing-standard.md` |
 | security-relevant code (input, SQL, secrets, logs, error text) | `0005-application-logging.md`, `0007-shared-authorization-interceptor.md`, the `github-security-fixer` skill |
 | frontend pages and components | `packages/js/ui/` (shared components), `packages/js/design-tokens/` |
-| any behaviour a doc describes | `PROJECT_STRUCTURE.md`, `docs/`, `knowledge/`, the service's own `README.md`, `docs/design/*.html`, the matching page under `docs/public/` |
+| any behaviour a doc describes | `PROJECT_STRUCTURE.md`, `docs/`, `knowledge/`, the service's own `README.md`, the matching page under `docs/public/` |
 | a service, component, user flow, role, workflow step or table | `docs/public/README.md`, then the page it names (`1.Overall`, `2.User_Flows`, `3.Workflow_Engine`, `4.Database_And_Models`) |
 
 A doc that is open to interpretation is not a violation: report a design violation only when you can quote the sentence that
