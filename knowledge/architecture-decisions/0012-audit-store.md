@@ -77,7 +77,8 @@
   route's own session (`session=`), so a request needs one connection, not two.
 - `idp_user_id` (the identity provider's user id, not an email) is stored on every row: it is an id,
   like the user ids in the record.
-- `config.config_change_log` stays as it is; the configurator routes are not decorated here.
+- `config.config_change_log` stays as it is; the workflow configurator routes are not decorated
+  here (the portal settings routes are, section 4).
 
 ## 4. Adopted so far
 
@@ -86,6 +87,8 @@ role assignment and revoke; a role's permissions (set, add, remove).
 `workflow-runner`: task approve and assign (the case is the `case_ref`); the case action door
 (`POST /cases/{id}/actions`): hold, resume and cancel are a `case` `status_change` (the status as it
 stands once the accepted request is applied; an answer to a task writes only the task's record).
+`configurator-service`: portal settings (MK2-03-02): intake pages publish, document rule draft save
+and publish.
 A role assignment that is switched back on (it had been revoked) is recorded as a `create` with no
 old value. User rows have no `tenant_uid` (D6).
 Not yet: creating, changing or deleting a role or a permission itself, tenant create, the Okta status
