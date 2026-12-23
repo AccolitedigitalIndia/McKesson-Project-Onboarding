@@ -88,6 +88,26 @@ async def test_the_list_takes_a_status_and_an_onboarding(
     assert (await client.get("/tasks", params={"status": "nope"})).status_code == 422
 
 
+async def test_the_list_is_paged_in_one_stable_order_and_the_limit_is_bounded(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await begin(client, "006-task-page")
+    made = {await make_task(db, case, event_type=None) for _ in range(3)}
+    params = {"onboarding_id": case}
+    everything = [t["task_id"] for t in (await client.get("/tasks", params=params)).json()]
+    assert made <= set(everything)
+    paged = []
+    for offset in range(len(everything)):
+        page = (await client.get("/tasks", params={**params, "limit": 1, "offset": offset})).json()
+        assert len(page) == 1
+        paged.append(page[0]["task_id"])
+    assert paged == everything, "pages follow the one order, with no overlap and no gap"
+    assert (await client.get("/tasks", params={**params, "offset": len(everything)})).json() == []
+    for bad in ({"limit": 0}, {"limit": 501}, {"offset": -1}):
+        assert (await client.get("/tasks", params={**params, **bad})).status_code == 422
+
+
 async def test_approving_completes_the_task_and_raises_the_completion_event(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811

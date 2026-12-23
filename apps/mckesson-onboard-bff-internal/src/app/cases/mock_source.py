@@ -63,6 +63,7 @@ from app.cases.records import (
 )
 from app.cases.rules import is_live
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
+from app.cases.tasks import REVIEW_TASK_KEY
 from mckesson_db.access import TenantScope
 from mckesson_db.constants import (
     PROVIDER_SOLUTIONS_TENANT_CODE,
@@ -293,6 +294,12 @@ class MockCaseSource:
             DETAILS_FIXTURE.read_text(encoding="utf-8")
         )["cases"]
         self._fixed_now = today is not None
+        # When each case was created (noon, so the day is the same wherever the page is read):
+        # worked out once, so a release, which restarts the days in the queue, does not move it.
+        self._created = {
+            c.id: (self._now - timedelta(days=c.days_in_queue + 3)).replace(hour=12, minute=0)
+            for c in self._cases
+        }
         # Tasks (see `app.cases.mock_tasks`): the facts the engine would know, the engine tasks
         # answered here (done, newest last) and how often each was.
         self._facts: dict[str, set[str]] = {
@@ -342,8 +349,7 @@ class MockCaseSource:
     async def case_extras(self, case_id: str) -> CaseExtras:
         case = copy.deepcopy(self._find(case_id))
         detail = self._details.get(case_id, {})
-        # Noon, so the day is the same wherever the page is read.
-        created = (self._now - timedelta(days=case.days_in_queue + 3)).replace(hour=12, minute=0)
+        created = self._created[case.id]
         number = case.number.removeprefix("OB-")
         credit_sent = case.credit.ready or case.credit.decision is not CreditDecision.none
         return CaseExtras(
@@ -445,13 +451,15 @@ class MockCaseSource:
                 return c
         raise CaseNotFoundError(case_id)
 
-    async def assign_owner(self, case_id: str, owner_id: str, *, actor_id: str) -> CaseRecord:
+    async def assign_owner(
+        self, case_id: str, owner_id: str, *, actor_id: str, assigner: TenantScope | None = None
+    ) -> CaseRecord:
         async with self._lock:
             case = self._find(case_id)
-            self._assign(case, owner_id)
+            self._assign(case, owner_id, assigner)
             return copy.deepcopy(case)
 
-    def _assign(self, case: CaseRecord, owner_id: str) -> None:
+    def _assign(self, case: CaseRecord, owner_id: str, assigner: TenantScope | None = None) -> None:
         """Set the owner, under the lock. Checked again here: the case may have closed since the
         route looked at it."""
         if not is_live(case):
@@ -461,7 +469,7 @@ class MockCaseSource:
             owner is None
             or StaffRole.onboarding_specialist not in owner.roles
             # A case is worked inside the tenant that owns it.
-            or not owner.assignable_in(case.tenant_uid)
+            or not owner.assignable_in(case.tenant_uid, assigner)
         ):
             raise CaseActionRefusedError("unknown_assignee")
         case.owner_id = owner.id
@@ -538,6 +546,9 @@ class MockCaseSource:
             for c in self._cases
             if not is_closed(c) and any(t.role == role.value for t in self._open_tasks(c))
         )
+
+    async def visible_case_ids(self, case_id: str | None = None) -> Collection[str] | None:
+        return None  # the mock has no task rules: every case of the caller's tenants stays
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
         return self._all_tasks(self._find(case_id))
@@ -788,4 +799,4 @@ def _config(chosen: dict[str, str], specialty: str) -> list[ReleaseConfigRecord]
 
 
 # The Sales review of step 1: its first answer is the release.
-REVIEW_KEY = "S01-30"
+REVIEW_KEY = REVIEW_TASK_KEY

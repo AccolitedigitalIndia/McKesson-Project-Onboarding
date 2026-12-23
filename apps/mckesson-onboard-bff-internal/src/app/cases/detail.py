@@ -820,12 +820,19 @@ def build_case_detail(
     stale_after_minutes: int = 60,
     open_tasks: int | None = None,
     task_next: bool = False,
+    release_open: bool = True,
 ) -> CaseDetailResponse:
     """`task_next`: the role has the case only through an open task of its own (it is in none
-    of the role's tabs), so that task is the viewer's next step, as on the dashboard."""
+    of the role's tabs), so that task is the viewer's next step, as on the dashboard.
+    `release_open`: false while a task that comes before the Sales review is open; the release
+    is then not among the case's actions (the source would refuse it)."""
     now = now or datetime.now(UTC)
     ctx = queue_context(role, me, staff, permissions, task_only=[case.id] if task_next else ())
     row = to_queue_case(case, ctx)
+    if not release_open:
+        row = row.model_copy(
+            update={"actions": [a for a in row.actions if a is not CaseAction.release]}
+        )
     owner = ctx.owner_name(case)
     locked = read_only(case, role, me)
     step = next_step(row, locked, has_task=task_next)

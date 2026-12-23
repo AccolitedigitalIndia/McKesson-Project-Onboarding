@@ -44,6 +44,10 @@ export function Pagination({
   useEffect(() => setDraft(String(page)), [page]);
   const clamp = (p: number) => Math.min(Math.max(1, p), Math.max(1, pageCount));
   const go = (p: number) => onPageChange(clamp(p));
+  // The page box follows the design system's field states (the one-time code boxes): grey border,
+  // darker on hover, a 2px blue border while typing, faint when there is only one page. A page
+  // that does not exist is not flagged: Enter takes the nearest page that does.
+  const onlyPage = pageCount <= 1;
   /** The typed page, brought into range. The box shows where it went: a number past the last
    * page that lands on the current page would otherwise stay in the box, since `page` did not
    * change. */
@@ -78,7 +82,14 @@ export function Pagination({
             onKeyDown={(e) => {
               if (e.key === "Enter" && draft) submit();
             }}
-            className="border-(--pagination-accent) text-(--pagination-accent) focus-visible:outline-(--control-focus-ring) size-[30px] rounded-md border text-center text-xs outline-none focus-visible:outline-1 focus-visible:outline-offset-2"
+            disabled={onlyPage}
+            className={cx(
+              "bg-(--field-bg) focus-visible:outline-(--link-focus-ring) size-[30px] rounded-md border text-center text-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-2",
+              // The thicker states add an inset ring to the 1px border, so the digit never shifts.
+              onlyPage
+                ? "border-(--code-box-border-disabled) text-(--field-fg-disabled) cursor-not-allowed"
+                : "border-(--field-border) text-(--code-box-fg) hover:border-(--field-control-border-hover) focus:border-(--field-border-focus) focus:hover:border-(--field-border-focus) focus:inset-ring focus:inset-ring-(--field-border-focus)",
+            )}
           />
           <span>{ofPages(pageCount)}</span>
         </div>

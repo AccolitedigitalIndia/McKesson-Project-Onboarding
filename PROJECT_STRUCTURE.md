@@ -36,7 +36,7 @@ McKesson customer onboarding transformation: AI-assisted onboarding for pharmace
 | `packages/python/` | Shared Python packages |
 | `infra/` | Dockerfiles, nginx config, local Kubernetes (kind) manifests |
 | `scripts/` | Workspace tooling (init, build, migrate, codegen, preflight, mypy) |
-| `docs/` | Okta setup, change requests, email templates, audit/traceability, CI notes |
+| `docs/` | Okta setup, change requests, email templates, audit/traceability, CI notes; `docs/public/` is published at `/public-docs` (dev and QA, no sign-in) |
 | `knowledge/` | ADRs (0005 logging, 0006 sessions), context notes, ER diagram |
 | `.claude/` | Agents (python/react/generic reviewers), `/review-code` command, skills (add-logging, github-security-fixer) |
 | `package.json`, `turbo.json`, `pnpm-workspace.yaml` | Workspace root (members: `apps/*`, `services/*`, `packages/js/*`, `scripts/*`) |

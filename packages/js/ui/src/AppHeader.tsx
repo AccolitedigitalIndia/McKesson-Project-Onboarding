@@ -32,7 +32,7 @@ export interface HeaderNotifications {
   /** The button's name for screen readers, e.g. "Notifications, 3 unread". */
   label: string;
   onClick?: () => void;
-  /** Unread count: a dot on the bell when above 0 (say the number in `label`). */
+  /** Unread count: a 10px red dot on the bell when above 0 (the count is in the button's name). */
   unread?: number;
   /** The panel the bell opens is showing (sets aria-expanded). */
   expanded?: boolean;
@@ -99,21 +99,21 @@ export function AppHeader({
               aria-expanded={notifications.panel ? !!notifications.expanded : undefined}
               aria-haspopup={notifications.panel ? "dialog" : undefined}
               onClick={notifications.onClick}
-              className={`bg-(--app-header-bell-bg) hover:bg-(--app-header-bell-hover-bg) text-(--app-header-bell-fg) relative flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}
+              className={`hover:bg-(--app-header-bell-bg) text-(--app-header-bell-fg) relative flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}
             >
               <NotificationsIcon />
-              {/* DS Navigation "New" (7540:5689): a Navy · 80 dot with a white edge at the bell's
-                  top right. The count is in the button's name. */}
+              {/* A red dot at the bell's top right; the count is in the button's name. */}
               {!!notifications.unread && (
                 <span
                   aria-hidden="true"
-                  data-unread-dot
-                  className="bg-(--notice-dot-bg) absolute left-[24.25px] top-[13.25px] size-[5.5px] rounded-full border-[0.75px] border-white"
+                  className="bg-(--notice-badge-bg) absolute right-0.5 top-0.5 size-2.5 rounded-full ring-2 ring-white"
                 />
               )}
             </button>
             {notifications.expanded && notifications.panel && (
-              <div className="absolute right-4 top-[calc(100%+var(--notice-panel-gap))] z-50 lg:right-0 lg:top-[calc(100%+var(--notice-panel-gap-from-bell))]">
+              <div className="absolute right-4 top-[calc(100%+16px)] z-50 lg:right-0 lg:top-[calc(100%+30px)]">
+                {/* 16px under the header's bottom edge. From lg the panel hangs from the bell,
+                    which sits (72 − 44) / 2 = 14px above that edge, hence 30px there. */}
                 {notifications.panel}
               </div>
             )}

@@ -44,6 +44,9 @@ services:
     config:
       LOG_FORMAT: json
       SERVICE_NAME: workflow-runner
+      # Dev Postgres is a B1ms: 50 connections, 10 reserved. Every service held 5 idle, so the server sat at 39 of 40 and
+      # the migration pod could not connect (TooManyConnectionsError). 2 idle each; overflow still covers a burst.
+      DB_POOL_SIZE: "2"
       # An Admin runs a workflow end to end from the Workflow Test Console in the staff app (web-internal
       # /internal/admin/console, via bff-internal WF_RUNNER_UI), so the controller runs on Temporal once
       # values-workflow-temporal-dev.yaml is added (ADR-0010: the consumer, the executor and the scheduler were removed).

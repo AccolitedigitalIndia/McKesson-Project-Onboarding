@@ -38,6 +38,15 @@ mckesson-onboard-3party-integration-storage = {path = "../../packages/python/blo
 mckesson-onboard-jobs = {path = "../../packages/python/mckesson-onboard-jobs", develop = true}
 temporalio = ">=1.9"
 
+[tool.poetry.group.engine]
+# WORKER_RULES=engine (ENVIRONMENT=local only): the rule engine in rule-engine/live, which is not a package yet.
+# Optional so deployed images do not carry them: poetry install --with engine
+optional = true
+
+[tool.poetry.group.engine.dependencies]
+pyyaml = ">=6.0"
+common-expression-language = ">=0.5"
+
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"
 mypy = ">=1.14"

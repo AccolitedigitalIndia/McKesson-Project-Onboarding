@@ -36,19 +36,22 @@ from app.cases.records import (
 )
 from app.cases.runner_client import RunnerTasks
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, StaffNotFoundError
+from app.cases.tasks import RELEASE_EVENT
 from app.db.engine import get_sessionmaker
 from mckesson_db.access import TenantScope, tenant_scope
+from mckesson_db.constants import SUPER_TENANT_UID
 from mckesson_db.models import AuthGroup, OnboardingCase, Task, Tenant, User, UserGroup
 from mckesson_logging import get_logger
 from shared_api import (
     CaseHealth,
+    CaseOutcome,
     CasePriority,
     CaseStatus,
     StaffRole,
     WaitingOnParty,
     WorkFunction,
 )
-from sqlalchemy import Select, func, literal_column, select, text, update
+from sqlalchemy import Select, func, literal_column, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = get_logger(__name__)
@@ -63,7 +66,18 @@ def _ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000, 2)
 
 
-def _holds_group_in_owning_tenant(user_uid: Any, group_name: str) -> Any:
+def extra_pool_tenants(assigner: TenantScope | None) -> frozenset[uuid.UUID]:
+    """Tenants besides the case's own that the assigner may pick an owner from (McKesson only)."""
+    return (
+        frozenset({SUPER_TENANT_UID})
+        if assigner is not None and assigner.everything
+        else frozenset()
+    )
+
+
+def _holds_group_in_owning_tenant(
+    user_uid: Any, group_name: str, also_in: frozenset[uuid.UUID] = frozenset()
+) -> Any:
     """EXISTS: `user_uid` is an active internal user holding `group_name` in the tenant that owns
     the case (correlated to `OnboardingCase`)."""
     return (
@@ -72,7 +86,10 @@ def _holds_group_in_owning_tenant(user_uid: Any, group_name: str) -> Any:
         .join(User, User.uid == UserGroup.user_uid)
         .where(
             UserGroup.user_uid == user_uid,
-            UserGroup.tenant_uid == OnboardingCase.owning_tenant_uid,
+            or_(
+                UserGroup.tenant_uid == OnboardingCase.owning_tenant_uid,
+                UserGroup.tenant_uid.in_(also_in),
+            ),
             User.user_type == "internal",
             User.status == "active",
             AuthGroup.group_name == group_name,
@@ -84,7 +101,6 @@ def _holds_group_in_owning_tenant(user_uid: Any, group_name: str) -> Any:
 
 # The workflow's Sales review of Step 1 is a task for `bd.sales_ae` whose answers include the
 # release. While one is open the case waits for Sales ("Start Onboarding").
-RELEASE_EVENT = "command_center.case.released"
 _OPEN_TASK = ("open", "in_progress")
 
 # The current values of a case that Sales may review: from Salesforce (`sales`) and from the
@@ -189,6 +205,19 @@ _AWAITING_SALES_REVIEW = (
     .exists()
 )
 
+# The workflow has any open task for the Sales group (for example the mandatory-fields task): the
+# case is Sales' to act on even though it is not yet ready to release.
+_SALES_TASK_OPEN = (
+    select(Task.uid)
+    .where(
+        Task.onboarding_case_uid == OnboardingCase.uid,
+        Task.for_role == SALES_REP_GROUP,
+        Task.status.in_(_OPEN_TASK),
+    )
+    .correlate(OnboardingCase)
+    .exists()
+)
+
 # Who released the case: the person who answered the Sales review with its release. The database has
 # no opportunity owner, so after the release this is the Sales AE who keeps the case in "Active".
 _RELEASED_BY = (
@@ -224,6 +253,7 @@ _CASE_COLUMNS = (
         "created_by_is_rep"
     ),
     _AWAITING_SALES_REVIEW.label("awaiting_sales_review"),
+    _SALES_TASK_OPEN.label("sales_task_open"),
     _RELEASED_BY.label("released_by"),
 )
 
@@ -242,9 +272,9 @@ def _status(raw: str, awaiting_sales_review: bool = False) -> CaseStatus:
         return CaseStatus.ready_for_review
     if raw == "complete":
         return CaseStatus.complete
-    if raw == "cancelled":
-        return CaseStatus.declined
-    # active, on_hold and postponed all count as in onboarding until the workflow says more.
+    # A cancelled case is closed through `archived` (CaseOutcome.cancelled, set in
+    # `to_case_record`), not as a credit decline: mapping it to `declined` showed Sales a
+    # "Credit declined" notice. active, on_hold, postponed and cancelled all stay `in_progress`.
     return CaseStatus.in_progress
 
 
@@ -327,6 +357,9 @@ def to_case_record(r: Mapping[str, Any], today: date) -> CaseRecord:
         waiting_party=WaitingOnParty.nobody,
         tenant_uid=r["owning_tenant_uid"],
         awaiting_sales_review=awaiting and r["status"] == "active",
+        sales_task_open=bool(r.get("sales_task_open", False)) and r["status"] == "active",
+        # A case a person ended (the workflow's `cancelled`) shows how it ended, not as declined.
+        archived=CaseOutcome.cancelled if r["status"] == "cancelled" else None,
     )
 
 
@@ -421,7 +454,9 @@ class DbCaseSource:
                 return person
         raise StaffNotFoundError(role.value)
 
-    async def assign_owner(self, case_id: str, owner_id: str, *, actor_id: str) -> CaseRecord:
+    async def assign_owner(
+        self, case_id: str, owner_id: str, *, actor_id: str, assigner: TenantScope | None = None
+    ) -> CaseRecord:
         started = time.perf_counter()
 
         def refused(reason: str, **extra: float) -> None:
@@ -456,7 +491,9 @@ class DbCaseSource:
                 OnboardingCase.uid == case_uid,
                 OnboardingCase.trashed_at.is_(None),
                 OnboardingCase.status.in_(LIVE_STATUSES),
-                _holds_group_in_owning_tenant(owner_uid, ASSIGNABLE_GROUP),
+                _holds_group_in_owning_tenant(
+                    owner_uid, ASSIGNABLE_GROUP, also_in=extra_pool_tenants(assigner)
+                ),
             )
             .values(owner_user_uid=owner_uid, updated_by=actor_uid)
             .execution_options(synchronize_session=False)
@@ -587,6 +624,12 @@ class DbCaseSource:
             for t in await self._runner.open_tasks(who)
             if t.role == role.value and t.user_type == "internal"
         )
+
+    async def visible_case_ids(self, case_id: str | None = None) -> Collection[str] | None:
+        who = acting()
+        if who is None:
+            return frozenset()  # nobody signed in: no case, never "no filter"
+        return frozenset(await self._runner.visible_cases(who, case_id))
 
     async def tasks(self, case_id: str) -> Sequence[TaskRecord]:
         await self._case(case_id)  # an unknown case has no Tasks page, not an empty one

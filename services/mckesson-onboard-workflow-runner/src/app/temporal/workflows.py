@@ -38,6 +38,16 @@ EVALUATE_TIMEOUT = timedelta(seconds=60)
 EVALUATE_RETRY = RetryPolicy(maximum_attempts=3)
 # an evaluation that failed for good (its events stay new): wait, then look again
 EVALUATE_FAILURE_PAUSE = timedelta(seconds=5)
+# delivering a scheduled event: a transient failure is retried with a growing pause (5 s to 1 min,
+# 5 tries), and after that the timer waits a minute before it is started again, so a long outage
+# costs one try a minute, not a burst of history events.
+DELIVER_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=5,
+)
+DELIVER_FAILURE_PAUSE = timedelta(minutes=1)
 # execute_action: back-off 1 s to 5 min, at most 5 tries. The activity itself dead-letters the
 # row on the last try; this policy stops Temporal retrying beyond that.
 EXECUTE_TIMEOUT = timedelta(
@@ -146,7 +156,7 @@ class OnboardingWorkflow:
                     DELIVER_ACTIVITY,
                     spec.id,
                     start_to_close_timeout=EVALUATE_TIMEOUT,
-                    retry_policy=EVALUATE_RETRY,
+                    retry_policy=DELIVER_RETRY,
                 )
                 if wait <= 0:
                     break
@@ -154,6 +164,9 @@ class OnboardingWorkflow:
         except ActivityError:
             # delivery gave up (the activity itself sets a bad event aside): look at the case again
             workflow.logger.warning("timer_delivery_failed", extra={"scheduled_event_id": spec.id})
+            # patched: a running case has no timer here in its history, so replay must not start one
+            if workflow.patched("deliver-failure-pause"):
+                await workflow.sleep(DELIVER_FAILURE_PAUSE)
             self._wake = True
         finally:
             self._timers.pop(key, None)

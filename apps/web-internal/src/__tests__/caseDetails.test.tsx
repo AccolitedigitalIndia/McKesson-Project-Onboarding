@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { CASE_OUTCOME_LABELS, CASE_STATUS_LABELS, type CaseStatus } from "@mckesson/api-types";
 import { authProvider } from "../auth";
 import { CASE, OVERVIEW } from "../content/caseCopy";
 import fixture from "../features/case/__tests__/caseDetail.fixture.json";
@@ -171,6 +172,20 @@ describe("Case Details", () => {
     await act(async () => (toggle as HTMLButtonElement).click());
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(people.hidden).toBe(true);
+  });
+
+  it("says a cancelled case is cancelled, not the status it was cancelled in", async () => {
+    caseResponse = () =>
+      json({
+        ...fixture.specialist,
+        readOnly: true,
+        case: { ...fixture.specialist.case, outcome: "cancelled" },
+      });
+    await renderAt("/internal/cases/c05");
+
+    const header = container.querySelector("aside")!.textContent!;
+    expect(header).toContain(CASE_OUTCOME_LABELS.cancelled);
+    expect(header).not.toContain(CASE_STATUS_LABELS[fixture.specialist.case.status as CaseStatus]);
   });
 
   it("shows a function role its own milestones and no customer people", async () => {

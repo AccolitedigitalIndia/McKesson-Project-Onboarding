@@ -124,3 +124,6 @@ logs/
 docs/superpowers/specs/2026-12-04-lost-passkey-okta-design.md
 docs/testing/lost-passkey-live-check.md
 
+
+# a packed copy of a skill is never committed
+.claude/skills/*.zip

@@ -74,13 +74,6 @@ COPY . .
 RUN pnpm install --frozen-lockfile --offline --filter "@mckesson/${APP}..." \
  && pnpm --filter "@mckesson/${APP}..." build
 
-# Design documents, served without sign-in at /docs/ (web-internal only). Off unless the environment's values file
-# turns it on (webInternal.designDocs): dev and QA only, never production (deploy.yml refuses it there).
-ARG INCLUDE_DESIGN_DOCS=false
-RUN if [ "$INCLUDE_DESIGN_DOCS" = true ] && [ "$APP" = web-internal ]; then \
-      mkdir -p "apps/${APP}/dist/docs" && cp designdocs/wf/WF_V2_Flow.html "apps/${APP}/dist/docs/WF_V2_Flow.html"; \
-    fi
-
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
 ARG APP

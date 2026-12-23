@@ -240,12 +240,6 @@ jobs:
               echo "::notice::web-internal does not run in this environment: built with a placeholder customer URL."
               customer_url=https://customer.example.test
             fi
-            # Design documents at /docs/ without sign-in: dev and QA only. Anything else (production) fails the build.
-            docs=$(yq -r '.webInternal.designDocs // false' "$VALUES_FILE")
-            if [ "$docs" = true ] && [ "${{ needs.prepare.outputs.suffix }}" != DEV ] && [ "${{ needs.prepare.outputs.suffix }}" != QA ]; then
-              echo "webInternal.designDocs is true in $VALUES_FILE: design documents are allowed in dev and QA only" >&2
-              exit 1
-            fi
             # The Test console menu entry: dev and QA only (the console API is switched off elsewhere).
             wf_console=false
             if [ "${{ needs.prepare.outputs.suffix }}" = DEV ] || [ "${{ needs.prepare.outputs.suffix }}" = QA ]; then
@@ -256,7 +250,6 @@ jobs:
               echo "APP=web-internal"
               echo "VITE_CUSTOMER_APP_URL=$customer_url"
               echo "VITE_WF_CONSOLE=$wf_console"
-              echo "INCLUDE_DESIGN_DOCS=$docs"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
             exit 0
