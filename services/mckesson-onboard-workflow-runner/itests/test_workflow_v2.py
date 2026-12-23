@@ -954,7 +954,7 @@ async def test_the_rule_engine_decides_the_documents_step_3_asks_for(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
-    """S03's documents come from the rule required_documents, fed by the questionnaires (the team answers them straight away)."""
+    """S03's documents come from the rule required_documents, fed by the questionnaires."""
     from app.rules.engine import EngineRules
 
     rules = EngineRules()

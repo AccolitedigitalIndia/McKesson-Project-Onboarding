@@ -1,7 +1,8 @@
 """A task given to one person (round robin) is theirs to complete; the Team Lead can still do it.
 
-The tasks are the ones the workflow made for the case once the customer signed in: the task to invite
-secondary users stays open, and the test gives it to a person. Everything runs in a rolled-back transaction.
+The tasks are the ones the workflow made for the case once the customer signed in: the task to
+invite secondary users stays open, and the test gives it to a person. Everything runs in a
+rolled-back transaction.
 """
 
 from __future__ import annotations
