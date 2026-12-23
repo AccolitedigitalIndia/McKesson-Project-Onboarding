@@ -93,6 +93,7 @@ test.describe("workflow runner: start an onboarding, assign it, the specialist g
     staffQueue,
   }) => {
     test.skip(!customer, "no onboarding was started");
+    test.info().annotations.push({ type: "customer", description: customer });
     await signIn({ passwordUser: "teamlead" });
 
     await test.step("the case is in the team's queue, waiting for an owner", async () => {
@@ -122,8 +123,19 @@ test.describe("workflow runner: start an onboarding, assign it, the specialist g
     test.skip(!customer, "no onboarding was started");
     await signIn({ passwordUser: "specialist" });
 
-    await staffQueue.findCase("onboarding-specialist", customer, 30_000);
-    await expect(staffQueue.tab("My Queue")).toHaveAttribute("aria-selected", "true");
-    await expect(staffQueue.nextStep(customer, "Continue onboarding")).toBeVisible();
+    test.info().annotations.push({ type: "customer", description: customer });
+
+    await test.step("the case is in My Queue", async () => {
+      await staffQueue.findCase("onboarding-specialist", customer, 30_000);
+      await expect(staffQueue.tab("My Queue")).toHaveAttribute("aria-selected", "true");
+    });
+
+    await test.step("the case is theirs: the next step is to continue onboarding, and they cannot reassign it", async () => {
+      // This queue has no Owner column: a case in "My Queue" is the signed-in specialist's own, and only
+      // the Team Lead has the assign / change owner buttons (the Team Lead step reads the owner's name).
+      await expect(staffQueue.nextStep(customer, "Continue onboarding")).toBeVisible();
+      await expect(staffQueue.assignButton(customer)).toBeHidden();
+      await expect(staffQueue.changeOwnerButton(customer, specialistName)).toBeHidden();
+    });
   });
 });
