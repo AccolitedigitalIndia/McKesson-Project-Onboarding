@@ -27,14 +27,13 @@ Read 1 to 4 in order. The first four pages have the same strip of links at the t
 | `4.Facts_Steps_And_Rules.html` | Facts, steps and rules in plain language, with the real steps, facts and four real rules |
 | `Z_Workflow_Engine_Full_Design_Reference.html` | The full design record the other pages come from: architecture, decisions, Temporal plan (kept as a reference; the deployment tab is not published) |
 | `0.Step_By_Step_Playback_For_All_Teams.html` | An animated, step-by-step playback of the workflow for every team (client, product, dev, QA) to check they share the same understanding |
-| `5.Workflow_Test_Console.html` | The Workflow Test Console |
 
 ## 4.Database_And_Models
 
 | Page | What it shows |
 | --- | --- |
 | `1.ER_Diagram.html` | How the tables link. Pick a view: core tables, all schemas by table name, or every table of one schema. Click a box to highlight what it is linked to |
-| `2.Data_Model.html` | All 74 tables in 4 schemas, with columns, keys and relations (pick a table) |
+| `2.Data_Model.html` | All 71 tables in 4 schemas, with columns, keys and relations (pick a table) |
 
 ## Notes
 

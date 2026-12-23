@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from app.routes import public_docs
@@ -86,6 +86,17 @@ def test_a_missing_folder_stops_the_boot(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setenv("PUBLIC_DOCS_DIR", str(tmp_path / "nope"))
     with pytest.raises(RuntimeError, match="PUBLIC_DOCS_DIR"):
         public_docs.docs_root()
+
+
+def test_the_image_layout_does_not_read_a_parent_that_is_not_there() -> None:
+    # /app/src/app/routes/public_docs.py has only five parents; parents[5] raised IndexError
+    image = PurePosixPath("/app/src/app/routes/public_docs.py")
+    assert public_docs._default_candidates(image) == [Path(image.parents[3] / "docs" / "public")]
+    checkout = PurePosixPath("/r/apps/bff/src/app/routes/public_docs.py")
+    assert public_docs._default_candidates(checkout) == [
+        Path(checkout.parents[3] / "docs" / "public"),
+        Path(checkout.parents[5] / "docs" / "public"),
+    ]
 
 
 def test_listing_offers_downloads_in_every_environment_and_a_file_is_an_attachment(

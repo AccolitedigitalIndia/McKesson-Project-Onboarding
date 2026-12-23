@@ -21,7 +21,7 @@ import os
 import tempfile
 import time
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePath
 from urllib.parse import quote
 
 import markdown
@@ -87,19 +87,21 @@ def enabled() -> bool:
     return switch_is_on("PUBLIC_DOCS")  # refuses to boot outside local, dev and qa
 
 
+def _default_candidates(here: PurePath) -> list[Path]:
+    """/app/docs/public in the image (``here`` has 5 parents), the repo's in a checkout (7+)."""
+    return [
+        Path(here.parents[depth] / "docs" / "public")
+        for depth in (3, 5)
+        if depth < len(here.parents)
+    ]
+
+
 def docs_root() -> Path:
     """The folder that is published. Raises ``RuntimeError`` when there is none (the boot stops)."""
     configured = (os.getenv("PUBLIC_DOCS_DIR") or "").strip()
     here = Path(__file__).resolve()
     # /app/src/app/routes/public_docs.py in the image, apps/<bff>/src/app/routes/... in a checkout
-    candidates = (
-        [Path(configured)]
-        if configured
-        else [
-            here.parents[3] / "docs" / "public",
-            here.parents[5] / "docs" / "public",
-        ]
-    )
+    candidates = [Path(configured)] if configured else _default_candidates(here)
     for candidate in candidates:
         if candidate.is_dir():
             return candidate.resolve()
