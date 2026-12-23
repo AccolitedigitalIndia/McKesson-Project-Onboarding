@@ -43,7 +43,6 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <div class="c p2"><h3>Problem 2: events out of order</h3>
 <p>An event arrives before the event that creates its case. <b>Today</b> that is safe only for event types that need a case (the sender is told to retry). For the others the event is stored and <b>never picked up again</b>, and it also wakes a workflow with the case id <code>"None"</code>. <b>Proposed:</b> keep it, link it when the case appears, and expire it visibly if the case never comes.</p></div>
 </div>
-<p>Order <b>inside</b> one case is already solved: one evaluation per case at a time, events read in the order they were received. The two proposals are independent. We suggest two changes: the out-of-order fix touches only the runner, the duplicate rule touches the configurator-service and the database too.</p>
 
 <h2>2. Problem 1: duplicate events</h2>
 <p>Every event carries a <code>dedupe_key</code> and the inbox keeps each key once: a repeat gets 200 and changes nothing. What makes two events the same is not decided by the sender. It is a rule in the configuration of the event type, so every sender (Kafka ingest, <code>POST /events</code>, MuleSoft) gets the same answer, and a change to the rule is a configuration change, not a code change.</p>
