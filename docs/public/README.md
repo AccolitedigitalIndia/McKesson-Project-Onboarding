@@ -25,6 +25,7 @@ Read 1 to 4 in order. The first four pages have the same strip of links at the t
 | `2.How_A_Case_Runs.html` | The path of one event, step by step: duplicates, order, the queues, hold and resume, a worked example, what is built and what is mocked |
 | `3.Temporal_Vs_Rule_Engine.html` | What Temporal does, what the rule engine does, why they are kept apart, and how one evaluation runs message by message |
 | `4.Facts_Steps_And_Rules.html` | Facts, steps and rules in plain language, with the real steps, facts and four real rules |
+| `5.Step1_Step2_Design.html` | Step 1 (Secure VOC event to the Sales release) and Step 2 (the invitation until the customer first signs in): services, tasks and roles, timers, case actions, what is real and what is mocked, data model and statuses |
 | `Z_Workflow_Engine_Full_Design_Reference.html` | The full design record the other pages come from: architecture, decisions, Temporal plan (kept as a reference; the deployment tab is not published) |
 | `0.Step_By_Step_Playback_For_All_Teams.html` | An animated, step-by-step playback of the workflow for every team (client, product, dev, QA) to check they share the same understanding |
 
