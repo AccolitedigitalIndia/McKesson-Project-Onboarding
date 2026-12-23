@@ -1,7 +1,7 @@
 """Database migration (Alembic), not a test: changes the real database structure.
 
-Drops ``runtime.outbox_action.next_attempt_at`` and its index ``outbox_action_due`` (step B of
-``docs/TODO/wf-engine-db-cleanup.html``).
+Drops ``runtime.outbox_action.next_attempt_at`` and its index ``outbox_action_due`` (the third
+leftover scheduler column).
 
 The column was the back-off of the old executor loop: a failed row was claimed again only when it
 had passed. In the deployed runner Temporal runs each action (``claim_one``, which never looked at

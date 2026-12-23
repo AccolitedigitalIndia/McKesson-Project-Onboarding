@@ -1,7 +1,7 @@
 """Database migration (Alembic), not a test: changes the real database structure.
 
-Drops ``runtime.onboarding_case.next_wake_up`` and its index ``onboarding_case_due`` (step A of
-``docs/TODO/wf-engine-db-cleanup.html``, the second column).
+Drops ``runtime.onboarding_case.next_wake_up`` and its index ``onboarding_case_due`` (the second
+leftover scheduler column).
 
 The column held the time the old scheduler would wake the case. Temporal timers replaced that
 scheduler (ADR-0010): a timed step schedules an event (``runtime.scheduled_event``), and the event
