@@ -99,7 +99,7 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | POST | `/workflow/tasks/{task_id}/approve` | `requires_any(*ACT_PERMISSIONS)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py:233` |
 | POST | `/workflow/tasks/{task_id}/assign` | `requires('task.reassign')` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py:257` |
 
-### case-service (14 routes)
+### case-service (28 routes)
 
 | Method | Path | Authz | Audited | Handler |
 |---|---|---|---|---|
@@ -115,8 +115,22 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | PUT | `/cases/{case_uid}/start-values` | `trusted_service_for(workflow-runner)` |  | `services/mckesson-onboard-case-service/src/app/routes/cases.py:104` |
 | POST | `/cases/{case_uid}/workflow/init` | `trusted_service_for(workflow-runner)` |  | `services/mckesson-onboard-case-service/src/app/routes/cases.py:136` |
 | POST | `/cases/{case_uid}/workflow/start` | `trusted_service_for(workflow-runner)` |  | `services/mckesson-onboard-case-service/src/app/routes/cases.py:143` |
-| GET | `/health` | `public` |  | `services/mckesson-onboard-case-service/src/app/main.py:86` |
-| GET | `/ready` | `public` |  | `services/mckesson-onboard-case-service/src/app/main.py:71` |
+| GET | `/health` | `public` |  | `services/mckesson-onboard-case-service/src/app/main.py:96` |
+| GET | `/onboarding-settings` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:111` |
+| PATCH | `/onboarding-settings` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:171` |
+| PUT | `/onboarding-settings` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:142` |
+| GET | `/onboarding-settings/core-data-fields` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:248` |
+| PATCH | `/onboarding-settings/core-data-fields/{field_key}` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:261` |
+| GET | `/onboarding-settings/current` | `trusted_service_for(workflow-runner, bff-internal)` |  | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:104` |
+| POST | `/onboarding-settings/held/{version_no}/reject` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:205` |
+| POST | `/onboarding-settings/held/{version_no}/release` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:191` |
+| GET | `/onboarding-settings/history` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:117` |
+| GET | `/onboarding-settings/rejection-reasons` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:213` |
+| POST | `/onboarding-settings/rejection-reasons` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:226` |
+| PATCH | `/onboarding-settings/rejection-reasons/{scope}/{code_key}` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:236` |
+| GET | `/onboarding-settings/versions/{version_no}` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:129` |
+| GET | `/onboarding-settings/workflow-versions` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:271` |
+| GET | `/ready` | `public` |  | `services/mckesson-onboard-case-service/src/app/main.py:81` |
 
 ### configurator-service (55 routes)
 
