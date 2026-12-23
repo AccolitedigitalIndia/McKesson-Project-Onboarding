@@ -13,9 +13,7 @@ The folders are numbered in the order to read them: the whole solution, then how
 
 ## 2.User_Flows
 
-| Page | What it shows |
-| --- | --- |
-| `Roles_And_Permissions.html` | Roles and permissions |
+No page is published here at the moment: the flow pages are kept in `docs/TODO` until they are reviewed for public reading.
 
 ## 3.Workflow_Engine
 
@@ -27,7 +25,7 @@ Read 1 to 4 in order. The first four pages have the same strip of links at the t
 | `2.How_A_Case_Runs.html` | The path of one event, step by step: duplicates, order, the queues, hold and resume, a worked example, what is built and what is mocked |
 | `3.Temporal_Vs_Rule_Engine.html` | What Temporal does, what the rule engine does, why they are kept apart, and how one evaluation runs message by message |
 | `4.Facts_Steps_And_Rules.html` | Facts, steps and rules in plain language, with the real steps, facts and four real rules |
-| `Z_Workflow_Engine_Full_Design_Reference.html` | The full design record the other pages come from: architecture, decisions, Temporal plan, deployment (kept as a reference) |
+| `Z_Workflow_Engine_Full_Design_Reference.html` | The full design record the other pages come from: architecture, decisions, Temporal plan (kept as a reference; the deployment tab is not published) |
 | `0.Step_By_Step_Playback_For_All_Teams.html` | An animated, step-by-step playback of the workflow for every team (client, product, dev, QA) to check they share the same understanding |
 | `5.Workflow_Test_Console.html` | The Workflow Test Console |
 
