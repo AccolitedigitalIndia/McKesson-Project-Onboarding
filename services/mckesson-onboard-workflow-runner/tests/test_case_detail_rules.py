@@ -96,6 +96,17 @@ def test_a_mismatch_entry_that_is_not_a_field_name_is_dropped() -> None:
     assert conflicting_fields(results) == ["address"]
 
 
+@pytest.mark.parametrize("empty", ["", [], {}, 0, False])
+def test_a_field_is_missing_only_when_it_has_no_value_as_the_engine_decides(empty: object) -> None:
+    """The engine's ``value_present`` is ``values.get(field) is not None``: an empty text or list
+    is a value. The detail must say the same, or "missing" and "ready" disagree."""
+    expression = {"value_present": "specialty"}
+    values = {"specialty": empty}
+    assert missing_fields(expression, values) == []
+    assert missing_fields(expression, {"specialty": None}) == ["specialty"]
+    assert missing_fields(expression, {}) == ["specialty"]
+
+
 def test_missing_fields_are_the_mandatory_fields_with_no_value() -> None:
     values = {"legal_name": "x", "address": {"city": "Austin"}, "primary_contact_email": "e"}
     assert missing_fields(MANDATORY, values) == ["specialty", "location_count"]

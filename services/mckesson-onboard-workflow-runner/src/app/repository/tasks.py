@@ -295,6 +295,23 @@ class TaskRepository:
         )
         return int(result.rowcount)  # type: ignore[attr-defined]
 
+    async def reopen_for_outbox(self, outbox_uid: uuid.UUID, note: str) -> int:
+        """Open again the task an outbox row made, when it was closed and the row has dead-lettered
+        once more (a person answered it, the action was replayed and failed again). A row has one
+        task for good (``task_outbox_action_uid_uk``), so a closed one is the only way to tell staff
+        again. Returns how many were opened (0 or 1); an open task is left as it is."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.task SET status = 'open', outcome = NULL, completed_by = NULL, "
+                "completed_at = NULL, completion_note = NULL, cancelled_at = NULL, "
+                "context = jsonb_set(context, '{reopened}', to_jsonb(CAST(:n AS text)), true), "
+                "updated_by = :sys WHERE outbox_action_uid = :u "
+                "AND status IN ('done', 'cancelled')"
+            ),
+            {"n": note, "sys": SYSTEM, "u": outbox_uid},
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
     async def link_to_step(self, step_instance_uid: uuid.UUID, task_uid: uuid.UUID) -> None:
         """Make the task the step instance's ``task_ref``."""
         await self.session.execute(

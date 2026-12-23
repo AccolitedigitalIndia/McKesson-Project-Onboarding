@@ -715,16 +715,34 @@ async def _raise_staff_task(
     """A task for staff when an action is dead-lettered. A setup row (S01) gets one for
     ``STAFF_ROLE``: the onboarding sits at S01 until it is replayed, and nobody would otherwise see
     it. Any other row gets one for ``LEAD_ROLE``, unless ``_why_no_lead_task`` says otherwise.
-    Created once for the row (a second dead letter after a replay finds it). It holds the
+    Created once for the row (a second dead letter after a replay finds it, and opens it again if a
+    person had closed it). It holds the
     operation, the error's type and the attempts: no personal data. The caller keeps a failure here
     from stopping the failure being recorded. Nothing is re-run: a dead letter is replayed only by
     a person. Returns True when it made the task, False when it made none (the row has a task
     already, no Team Lead task is wanted, or the onboarding is gone)."""
     repo = TaskRepository(session)
-    if await repo.for_outbox(item.uid) is not None:
-        return False
     setup = _is_setup(item)
     operation = str(item.payload.get("operation") or item.action_type)
+    if await repo.for_outbox(item.uid) is not None:
+        # The row has its task for good. Still open: that alert stands. Closed (a person answered
+        # it and the replay failed again): open it again, or nobody is told of the second failure.
+        # The same rules as for a first task apply (a closed case, an outage and so on).
+        if not setup and _why_no_lead_task(
+            connection_failure=connection_failure,
+            modelled=modelled,
+            sender_task=sender_task,
+            case_closed=await _case_closed(session, item.onboarding_case_uid),
+        ):
+            return False
+        if await repo.reopen_for_outbox(item.uid, "dead-lettered again after a replay"):
+            log.info(
+                "staff_task_reopened",
+                operation=operation,
+                outbox_action_uid=str(item.uid),
+                onboarding_case_uid=str(item.onboarding_case_uid),
+            )
+        return False
     if not setup:
         reason = _why_no_lead_task(
             connection_failure=connection_failure,

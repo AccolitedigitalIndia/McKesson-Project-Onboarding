@@ -325,6 +325,42 @@ async def test_a_second_dead_letter_of_the_same_lead_row_makes_no_second_task(
     assert count == 1
 
 
+async def test_a_dead_letter_after_a_person_closed_the_task_opens_it_again(
+    world: World,
+) -> None:
+    """The Team Lead answers the alert (the task is done), the action is replayed and fails again:
+    the row has its one task for good, so that task is opened again, or nobody would be told."""
+    case, uid = await _dead_letter_npi_lookup(world)
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "UPDATE runtime.task SET status = 'done', outcome = 'retry', completed_by = 'a.shah', "
+            f"completed_at = now() WHERE outbox_action_uid = '{uid}'"
+        )
+    assert await scalar(world, _lead_tasks(uid)) == "done|retry"
+    await _replay(world, uid, {})  # dead-letters again
+    assert (await row(world, uid))["status"] == "dead_letter"
+    assert await scalar(world, _lead_tasks(uid)) == "open|"
+    count = await scalar(
+        world,
+        f"SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = '{case}' "
+        f"AND for_role = '{LEAD_ROLE}'",
+    )
+    assert count == 1
+
+
+async def test_a_task_still_open_is_left_as_it_is_by_a_second_dead_letter(world: World) -> None:
+    _case, uid = await _dead_letter_npi_lookup(world)
+    before = await scalar(
+        world, f"SELECT updated_at::text FROM runtime.task WHERE outbox_action_uid = '{uid}'"
+    )
+    await _replay(world, uid, {})
+    assert await scalar(world, _lead_tasks(uid)) == "open|"
+    after = await scalar(
+        world, f"SELECT updated_at::text FROM runtime.task WHERE outbox_action_uid = '{uid}'"
+    )
+    assert after == before
+
+
 async def test_a_successful_replay_closes_the_task(world: World) -> None:
     case, uid = await failing_setup_row(world)
     async with world.sessions() as session:

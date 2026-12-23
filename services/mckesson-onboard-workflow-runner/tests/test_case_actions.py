@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from authz_core import declaration_of
+from pydantic import ValidationError
 from structlog.testing import capture_logs
 
 from app.deps import Actor
@@ -65,15 +66,20 @@ async def test_a_refused_task_answer_logs_who_asked(monkeypatch: pytest.MonkeyPa
     case_id, task_id, me = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
     class _Result:
-        def scalar_one_or_none(self) -> uuid.UUID:
-            return case_id
+        def __init__(self, value: Any) -> None:
+            self.value = value
 
-        def one(self) -> tuple[str, None]:
-            return ("active", None)
+        def scalar_one_or_none(self) -> Any:
+            return self.value
+
+        scalar_one = scalar_one_or_none
 
     class _Session:
-        async def execute(self, *args: Any, **kwargs: Any) -> _Result:
-            return _Result()
+        async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> _Result:
+            sql = str(statement)
+            if "FOR UPDATE" in sql:
+                return _Result("active")
+            return _Result(None if "decision" in sql else case_id)
 
     async def refused(**kwargs: Any) -> None:
         raise ApiError(409, "task_closed", "The task is closed")
@@ -105,6 +111,22 @@ class _NoWrites:
         raise AssertionError("nothing may be written")
 
 
+def test_an_answer_and_its_values_are_bounded() -> None:
+    """The answer key, values and identifiers are capped, as ``note`` and ``reason`` were."""
+    ok = case_actions.CaseActionIn(
+        action="answer_task", task_id=uuid.uuid4(), answer="override", values={"a": "x" * 500}
+    )
+    assert ok.answer == "override"
+    too_long = {"action": "answer_task", "task_id": uuid.uuid4(), "answer": "x" * 101}
+    many = {f"f{i}": "x" for i in range(case_actions.MAX_ANSWER_ENTRIES + 1)}
+    big = {"a": "x" * (case_actions.MAX_ANSWER_BYTES + 1)}
+    for field, value in (("values", many), ("values", big), ("identifiers", many)):
+        with pytest.raises(ValidationError):
+            case_actions.CaseActionIn(action="answer_task", task_id=uuid.uuid4(), **{field: value})
+    with pytest.raises(ValidationError):
+        case_actions.CaseActionIn(**too_long)
+
+
 async def test_a_resume_with_a_note_is_refused_and_writes_nothing() -> None:
     """The resume event keeps no note: one sent would be lost, so it is refused (422)."""
     body = case_actions.CaseActionIn(action="resume", note="back from vacation")
@@ -133,15 +155,20 @@ async def test_a_task_of_a_closed_case_is_not_answered(
     case_id, task_id = uuid.uuid4(), uuid.uuid4()
 
     class _Result:
-        def scalar_one_or_none(self) -> uuid.UUID:
-            return case_id
+        def __init__(self, value: Any) -> None:
+            self.value = value
 
-        def one(self) -> tuple[str, str | None]:
-            return (status, wanted)
+        def scalar_one_or_none(self) -> Any:
+            return self.value
+
+        scalar_one = scalar_one_or_none
 
     class _Session:
-        async def execute(self, *args: Any, **kwargs: Any) -> _Result:
-            return _Result()
+        async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> _Result:
+            sql = str(statement)
+            if "FOR UPDATE" in sql:
+                return _Result(status)
+            return _Result(wanted if "decision" in sql else case_id)
 
     async def never(**kwargs: Any) -> None:
         raise AssertionError("approve_task must not be called")

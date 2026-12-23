@@ -24,6 +24,7 @@ status check under the row lock is what makes the door safe to repeat.
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from typing import Annotated, Any, Literal
@@ -34,7 +35,7 @@ from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Request
 from mckesson_db.access import TenantScope
 from mckesson_logging import AccessDenied, get_logger
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from workflow_engine.case_status import ALLOWED, KIND
@@ -74,6 +75,9 @@ CODES_OF: dict[str, tuple[str, ...]] = {
 # the reason code scope (``config.reason_code.scope``) an action needs; resume needs none
 REASON_SCOPE_OF: dict[str, str] = {"hold": "hold", "cancel": "cancel"}
 CLOSED = frozenset({"cancelled", "complete"})
+# The bound of the values and identifiers of a task answer (a handful of fields, short texts).
+MAX_ANSWER_ENTRIES = 50
+MAX_ANSWER_BYTES = 20_000
 
 
 class CaseActionIn(BaseModel):
@@ -83,10 +87,22 @@ class CaseActionIn(BaseModel):
     reason: str | None = Field(default=None, max_length=60)  # reason code key: hold and cancel
     note: str | None = Field(default=None, max_length=1000)
     task_id: uuid.UUID | None = None  # answer_task only
-    answer: str | None = None
+    answer: str | None = Field(default=None, max_length=100)  # an answer key such as ``override``
     values: dict[str, Any] = Field(default_factory=dict)
     identifiers: dict[str, str] = Field(default_factory=dict)
     owner_user_uid: uuid.UUID | None = None
+
+    @field_validator("values", "identifiers")
+    @classmethod
+    def _bounded(cls, found: dict[str, Any]) -> dict[str, Any]:
+        """A task answer carries a handful of fields: cap how many and how much, so a body the BFF
+        forwards untouched cannot be made large (the staff are authenticated; this is a bound, not a
+        defence)."""
+        if len(found) > MAX_ANSWER_ENTRIES:
+            raise ValueError(f"at most {MAX_ANSWER_ENTRIES} entries")
+        if len(json.dumps(found, default=str)) > MAX_ANSWER_BYTES:
+            raise ValueError(f"at most {MAX_ANSWER_BYTES} characters in all")
+        return found
 
 
 class CaseActionOut(BaseModel):
@@ -158,23 +174,6 @@ async def _locked_status(session: AsyncSession, case_id: uuid.UUID) -> str:
         )
     ).scalar_one_or_none()
     return effective_status(str(status), wanted)
-
-
-async def _status_of(session: AsyncSession, case_id: uuid.UUID) -> str:
-    """The case's status once its accepted request is applied (``effective_status``), unlocked:
-    one read, for the task answer."""
-    found = (
-        await session.execute(
-            text(
-                "SELECT c.status, (SELECT d.outcome FROM runtime.onboarding_case_decision d "
-                "WHERE d.onboarding_case_uid = c.uid AND d.kind = :k "
-                "AND d.onboarding_case_account_uid IS NULL AND d.is_current) "
-                "FROM runtime.onboarding_case c WHERE c.uid = :c"
-            ),
-            {"c": case_id, "k": KIND},
-        )
-    ).one()
-    return effective_status(str(found[0]), found[1])
 
 
 def _status_refusal(action: str, status: str) -> tuple[str, str] | None:
@@ -324,7 +323,9 @@ async def _answer_task(
         raise _refuse(
             422, "task_not_of_case", "The task is not one of this case", action, case_id, person
         )
-    status = await _status_of(session, case_id)
+    # the same lock a hold, resume or cancel takes: a cancel accepted just before waits for this
+    # answer, or this waits for it and then sees the closed case. approve_task's commit ends it.
+    status = await _locked_status(session, case_id)
     if status in CLOSED:
         message = f"The case is {status}: its tasks are not answered"
         raise _refuse(409, "case_closed", message, action, case_id, person)
