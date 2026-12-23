@@ -132,17 +132,20 @@ describe("Tile pieces for a person", () => {
     expect(link.querySelector("svg")).toBeTruthy();
   });
 
-  it("shows an address that is not a web address as text, not a link", () => {
-    render(
-      <TileRows>
-        <TileRow label="Opportunity">
-          <TileRecordLink href="javascript:alert(1)">OPP-2</TileRecordLink>
-        </TileRow>
-      </TileRows>,
-    );
-    expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByText("OPP-2")).toBeTruthy();
-  });
+  it.each(["javascript:alert(1)", "http://salesforce.example/OPP-2"])(
+    "shows an address that is not a secure web address as text, not a link (%s)",
+    (href) => {
+      render(
+        <TileRows>
+          <TileRow label="Opportunity">
+            <TileRecordLink href={href}>OPP-2</TileRecordLink>
+          </TileRow>
+        </TileRows>,
+      );
+      expect(screen.queryByRole("link")).toBeNull();
+      expect(screen.getByText("OPP-2")).toBeTruthy();
+    },
+  );
 
   it("shows a state alone when nothing more is known", () => {
     render(<TileState label="Not invited" />);

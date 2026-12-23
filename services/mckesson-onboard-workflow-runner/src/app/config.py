@@ -118,6 +118,8 @@ class Settings:
     adapters_mode: str = "off"
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
+    # ``engine``: the real rule engine on the seed rules, the mock for the rules it lacks
+    # (ENVIRONMENT=local only).
     rules_mode: str = "off"
     # The user-service, which owns tenants, users, roles and permissions (``onboard.*``): the runner
     # reads and writes them through its HTTP API, never in the database (it has no access to the
@@ -463,6 +465,12 @@ def get_settings() -> Settings:
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Test Console must never run where real customers are"
         )
+    rules_mode = _choice("WORKER_RULES", "off", ("off", "mock", "engine"))
+    if rules_mode == "engine" and os.environ.get("ENVIRONMENT", "").strip().lower() != "local":
+        raise RuntimeError(
+            "WORKER_RULES=engine is allowed only with ENVIRONMENT=local: it runs the seed rules, "
+            "not approved ones, and needs the rule-engine folder of a repo checkout"
+        )
     npi = _npi_settings()
     _check_npi_budget(npi, send_timeout)
     # Temporal drives the cases (ADR-0010); the inbox consumer, the action executor and the
@@ -579,7 +587,7 @@ def get_settings() -> Settings:
         servicebus_connection_string=sb_connection,
         timer_republish_on_start=republish,
         adapters_mode=adapters,
-        rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        rules_mode=rules_mode,
         user_service_url=user_service_url,
         user_service_token=user_service_token,
         user_service_timeout_seconds=_seconds("USER_SERVICE_TIMEOUT_SECONDS", 5.0),

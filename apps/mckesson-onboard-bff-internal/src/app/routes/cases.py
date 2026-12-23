@@ -37,6 +37,7 @@ from app.cases.tasks import (
     is_open,
     may_give,
     open_task_count,
+    release_withheld,
     to_case_task,
     visible_tasks,
 )
@@ -219,6 +220,7 @@ async def _detail(
         # A case the role has only through a task: while that task is open it is the role's
         # next step, as on the dashboard.
         task_next=opened.by_task and any(is_open(t) and t.role == opened.role.value for t in tasks),
+        release_open=not release_withheld(tasks),
     )
 
 

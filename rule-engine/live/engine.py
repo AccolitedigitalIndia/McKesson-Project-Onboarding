@@ -308,6 +308,7 @@ def decide(rule_id: str, facts: dict[str, Any], rs: RuleSet) -> dict[str, Any]:
 
     missing: set[str] = set()
     outputs: dict[str, Any] = {}
+    value_sources: dict[str, dict[str, int]] = {}  # outcome -> value -> the statement that gave it
     decided_by: list[Step] = []
     applied_any = False
     for s in comp.steps:
@@ -354,6 +355,7 @@ def decide(rule_id: str, facts: dict[str, Any], rs: RuleSet) -> dict[str, Any]:
                 for v in values:
                     if v not in bucket:
                         bucket.append(v)
+                        value_sources.setdefault(e.outcome, {})[str(v)] = s.n
                 took = took or bool(values)
         if took or s.head != "always":
             applied_any = applied_any or s.head != "always"
@@ -371,6 +373,7 @@ def decide(rule_id: str, facts: dict[str, Any], rs: RuleSet) -> dict[str, Any]:
         **base,
         "status": status,
         "outputs": {k: _plain(v) for k, v in outputs.items()},
+        "value_sources": value_sources,
         "decided_by": [
             {"statement": s.n, "text": s.text, "read_as": s.show(), "cel": s.cel()}
             for s in decided_by

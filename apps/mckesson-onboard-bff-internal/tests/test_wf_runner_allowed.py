@@ -51,6 +51,12 @@ def test_configurator_paths_go_through_the_configurator_prefix() -> None:
         ("POST", "cases/anything", False),
         ("POST", "cases/abc/anything", False),
         ("GET", "cases/abc/trash", False),
+        ("GET", "cases/abc/rules", True),
+        ("POST", "cases/abc/rules/simulate", True),
+        ("POST", "cases/abc/rules", False),
+        ("GET", "cases/abc/rules/simulate", False),
+        ("POST", "cases/abc/rules/anything", False),
+        ("POST", "cases/abc/rules/simulate/extra", False),
         ("POST", "cases/abc/trash/extra", False),
     ],
 )

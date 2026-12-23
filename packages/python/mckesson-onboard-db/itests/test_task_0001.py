@@ -18,6 +18,8 @@ _SPECIALISTS = [r.replace("team_lead", "specialist") for r in _ROLES]
 _LEAD_ROLES = (
     "SELECT group_name FROM onboard.auth_group WHERE group_name LIKE '%.team_lead' ORDER BY 1"
 )
+# ROLE_0005 adds validation.override and case.view_cross_team to credit.team_lead
+_ROLE_0005_ROWS = 2
 _PERMISSION_ROWS = (
     "SELECT count(*) FROM onboard.auth_group_permission gp "
     "JOIN onboard.auth_group g ON g.uid = gp.group_uid WHERE g.group_name = ANY(ARRAY["
@@ -48,7 +50,7 @@ async def test_dev_and_qa_get_the_roles_with_the_four_permissions(
             async with engine.connect() as c:
                 roles = await column(c, _LEAD_ROLES)
                 assert set(_ROLES) <= set(roles)
-                assert await scalar(c, _PERMISSION_ROWS) == 4 * len(_ROLES)
+                assert await scalar(c, _PERMISSION_ROWS) == 4 * len(_ROLES) + _ROLE_0005_ROWS
                 assert await scalar(c, _TASK_TYPE) == 1
                 # a specialist can sign in, see what is assigned to them and approve it
                 async_rows = (await c.execute(text(_SPECIALIST_CODES))).all()
@@ -69,7 +71,7 @@ async def test_every_environment_gets_the_same_roles_and_permissions(engine: Asy
         async with engine.connect() as c:
             assert await scalar(c, "SELECT version_num FROM alembic_version") == HEAD
             assert set(_ROLES) <= set(await column(c, _LEAD_ROLES))
-            assert await scalar(c, _PERMISSION_ROWS) == 4 * len(_ROLES)
+            assert await scalar(c, _PERMISSION_ROWS) == 4 * len(_ROLES) + _ROLE_0005_ROWS
     finally:
         alembic("downgrade", revision_before("TASK_0001"), environment="dev")
         alembic("upgrade", "head", environment="dev")
