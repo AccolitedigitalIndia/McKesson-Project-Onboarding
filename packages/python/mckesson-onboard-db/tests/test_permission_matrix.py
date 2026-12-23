@@ -1,5 +1,5 @@
 """The matrix module and the migrations' frozen copies (0011, ROLE_0002, ROLE_0003, CCD_0002,
-PERM_0001, PERM_0002 and PERM_0003)
+PERM_0001 and PERM_0002)
 must say the same thing, and the matrix must match the grid of the requirement document (page 5)."""
 
 from __future__ import annotations
@@ -19,9 +19,6 @@ CASE_ACTION_CODES = frozenset({"case.release"})
 HOLD_CANCEL = VERSIONS / "PERM_0002_team_lead_hold_cancel.py"
 # The case door's codes: PERM_0001 creates them, PERM_0002 gives them to the Team Lead.
 PERM_0002_CODES = frozenset({"case.hold", "case.cancel"})
-QUEUE_REASSIGN = VERSIONS / "PERM_0003_team_lead_queue_reassign.py"
-# Part of the Team Lead's 0011 set that PERM_0003 maps again (ROLE_0001 had emptied it).
-PERM_0003_CODES = frozenset({"queue.view_own", "queue.view_team", "task.reassign"})
 # Every code added after 0011 and ROLE_0002.
 LATER_CODES = CASE_ACTION_CODES | PERM_0002_CODES
 
@@ -185,18 +182,6 @@ def test_perm_0002_gives_only_what_the_matrix_module_gives() -> None:
     assert set(module._CODES) == PERM_0002_CODES
     assert PERM_0002_CODES <= ROLES[module._GROUP]
     assert [r for r, codes in ROLES.items() if codes & PERM_0002_CODES] == [module._GROUP]
-
-
-def test_perm_0003_gives_back_part_of_the_team_leads_0011_set() -> None:
-    """The Team Lead's view and reassign codes: already its own in the module and in 0011's
-    frozen copy (they are not new codes), mapped again by PERM_0003, right after PERM_0002."""
-    module = _migration(QUEUE_REASSIGN)
-    assert set(module._CODES) == PERM_0003_CODES
-    assert module._GROUP == "onboarding.team_lead"
-    assert PERM_0003_CODES <= ROLES[module._GROUP] - LATER_CODES
-    _desc, frozen_codes = _migration()._ROLES[module._GROUP]
-    assert PERM_0003_CODES <= set(frozen_codes)
-    assert module.down_revision == "PERM_0002"
 
 
 def test_role_0004_renames_the_role_the_matrix_module_names() -> None:

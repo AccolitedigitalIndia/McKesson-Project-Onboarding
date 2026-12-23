@@ -72,11 +72,10 @@ async def test_the_roles_left_out_of_the_list_are_gone(conn: AsyncConnection) ->
         )
 
 
-# ROLE_0003 (it takes back what ROLE_0002 mapped), CCD_0002 (case.release for Sales), TASK_0001
-# (the department roles), PERM_0002 (case.hold and case.cancel for the Onboarding Team Lead) and
-# PERM_0003 (queue.view_own, queue.view_team and task.reassign for it).
+# ROLE_0003 (it takes back what ROLE_0002 mapped), CCD_0002 (case.release for Sales),
+# ROLE_0005 (the two onboarding roles) and PERM_0002 (case.hold and case.cancel for the team lead).
 _MAPPED_SINCE = (
-    "('primary', 'secondary', 'bd.sales_ae', 'onboarding.team_lead', 'credit.team_lead', 'mdm.team_lead', 'gpo.team_lead', "
+    "('primary', 'secondary', 'onboarding.specialist', 'onboarding.team_lead', 'bd.sales_ae', 'credit.team_lead', 'mdm.team_lead', 'gpo.team_lead', "
     "'technology.team_lead', 'customer_success.team_lead', 'credit.specialist', 'mdm.specialist', "
     "'gpo.specialist', 'technology.specialist', 'customer_success.specialist')"
 )
@@ -90,7 +89,7 @@ async def test_no_other_role_holds_a_permission_but_the_permissions_remain(
     conn: AsyncConnection,
 ) -> None:
     """ROLE_0001 emptied every role; only the customer roles (ROLE_0003), Sales (CCD_0002), the
-    department roles (TASK_0001) and the Onboarding Team Lead (PERM_0002, PERM_0003) hold anything
+    department roles (TASK_0001) and the Onboarding Team Lead (ROLE_0005, PERM_0002) hold anything
     since."""
     assert await scalar(conn, _OTHER_MAPPINGS) == 0
     assert await scalar(conn, "SELECT count(*) FROM onboard.auth_permission") != 0

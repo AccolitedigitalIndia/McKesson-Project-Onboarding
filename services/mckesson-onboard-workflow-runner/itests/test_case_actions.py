@@ -38,7 +38,7 @@ from itests.test_task_visibility import (
 from itests.test_tasks import make_task
 from itests.test_workflow_v2 import MANDATORY, task_id, v2_start
 
-# What PERM_0002 to PERM_0004 give the Team Lead: hold and cancel, the task codes and the view of
+# What PERM_0002 and ROLE_0005 give the Team Lead: hold and cancel, the task codes and the view of
 # every case of its tenants (without that one a lead sees only the cases it owns: 404 on the rest).
 LEAD_PERMISSIONS = ALL_PERMISSIONS | {"task.reassign", VIEW_ALL_IN_TENANT, *HOLD, *CANCEL}
 

@@ -11,8 +11,7 @@ CUSTOMER = ("primary", "secondary")
 # The staff roles as ROLE_0002 and ROLE_0003 knew them; ROLE_0004 renamed sales.account_manager.
 STAFF = ("sales.account_manager", "customer_success.specialist", "technology.specialist")
 RENAMED = {"sales.account_manager": "bd.sales_ae"}
-# What a staff role holds at head: only what CCD_0002 (after ROLE_0003) gave Sales and PERM_0002
-# and PERM_0003 gave the Onboarding Team Lead (the column helper does not sort: compare sorted).
+# What a staff role holds at head: only what CCD_0002 (after ROLE_0003) gave Sales.
 TEAM_LEADS = (
     "credit.team_lead",
     "mdm.team_lead",
@@ -28,17 +27,9 @@ DEPARTMENT_SPECIALISTS = (
     "customer_success.specialist",
 )  # TASK_0001 maps queue.view_own and signoff.business_unit to each
 # CCD_0002 gave Sales case.release; SALES_0001 adds the queue and the sign-off
-AT_HEAD = {
-    "bd.sales_ae": ["case.release", "queue.view_own", "signoff.business_unit"],
-    "onboarding.team_lead": [
-        "case.cancel",
-        "case.view_all_in_tenant",  # PERM_0004
-        "case.hold",
-        "queue.view_own",
-        "queue.view_team",
-        "task.reassign",
-    ],
-}
+AT_HEAD = {"bd.sales_ae": ["case.release", "queue.view_own", "signoff.business_unit"]}
+# ROLE_0005 maps the two onboarding roles
+ONBOARDING = ("onboarding.specialist", "onboarding.team_lead")
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -65,15 +56,13 @@ async def test_the_permission_is_renamed_not_duplicated(conn: AsyncConnection) -
 
 
 async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
-    """The three staff roles of ROLE_0002 hold nothing any more: only the customer roles do, Sales
-    holds case.release, which CCD_0002 gave it after this migration, and the Onboarding Team Lead
-    holds case.hold and case.cancel (PERM_0002), queue.view_own, queue.view_team and
-    task.reassign (PERM_0003) and case.view_all_in_tenant (PERM_0004)."""
+    """The three staff roles of ROLE_0002 hold nothing any more: only the customer roles do, and
+    Sales holds case.release, which CCD_0002 gave it after this migration."""
     others = await scalar(
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
         "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:skip)",
-        skip=[*CUSTOMER, *AT_HEAD, *TEAM_LEADS, *DEPARTMENT_SPECIALISTS],
+        skip=[*CUSTOMER, *AT_HEAD, *ONBOARDING, *TEAM_LEADS, *DEPARTMENT_SPECIALISTS],
     )
     assert others == 0
     for role, codes in AT_HEAD.items():

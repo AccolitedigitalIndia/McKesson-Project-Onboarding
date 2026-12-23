@@ -11,7 +11,7 @@ from mckesson_db import workflow_release as wr
 
 SOURCE = wr.DEFAULT_SOURCE
 # The version the local draft scripts (services/.../itests/db/v2) build: the next release freezes it.
-DRAFT = 4
+DRAFT = 6
 
 
 def test_do_update_becomes_do_nothing_and_the_rest_is_kept() -> None:
