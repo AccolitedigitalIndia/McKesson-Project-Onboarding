@@ -67,6 +67,12 @@ def _built_in_rule(document_type: str | None) -> DocumentRule:
     )
 
 
+def rule_for_untyped_upload() -> UploadRule:
+    """The rule of an upload that names neither a document type nor a case (the current web page).
+    Such a file is checked and answered as before MK2-03-02, and is not stored or recorded."""
+    return UploadRule(rule=_built_in_rule(None))
+
+
 async def upload_rule_for(document_type: str | None) -> UploadRule:
     """The published rule of ``document_type``, for the upload route to check a file against."""
     if not is_db_enabled():

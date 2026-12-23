@@ -37,7 +37,7 @@ bffCustomer:
 # Where the customer API keeps uploaded documents (Azure Blob). Path in the container:
 #   {tenant_uid}/{case_id}/{document_uid}/{safe_filename}
 # Nothing creates the "folders"; only the container must exist, and the customer API's workload
-# identity needs "Storage Blob Data Contributor" on it. The API will not start without accountUrl.
+# identity needs "Storage Blob Data Contributor" on it. Without accountUrl an upload is a 503.
 documentStorage:
   accountUrl: "" # https://<account>.blob.core.windows.net (per environment)
   container: mckesson-customer-documents

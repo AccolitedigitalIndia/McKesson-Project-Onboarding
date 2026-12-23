@@ -20,9 +20,17 @@ tables the OnBoard data model (data dictionary run 2026-12-15-ExtensionModel2) d
 * ``runtime.onboarding_case_document.document_type_version_uid``: which rule version applied when
   the file was received (the column the data dictionary lists as added by this extension).
 
+* ``customers.tenant_uid``: the tenant of a customer, as a link. An upload is filed under its
+  customer's tenant; before this the tenant was worked out from the spelling of the customer code.
+  Existing customers are linked here once, by that spelling; ``seed_customer_tenants.py`` links the
+  ones added later. A customer with no link cannot upload a document (404).
+
 The data dictionary asks that a person who approves must not be the person who created the row.
-The application enforces that for a signed-in person; the database cannot, because the local
-Workflow Runner has no sign-in and acts as the system user for everything.
+The application enforces that, for every editor of the draft; the seeded version 1 is created and
+approved by the system user, so the database has no check for it.
+
+A document type added after this revision has no rule, so its uploads are refused until one person
+saves a rule and another publishes it (configurator-service README, "Portal settings").
 
 Every change is also written to ``config.config_change_log`` by the application (who, what, when).
 No personal data lives here.
@@ -195,6 +203,18 @@ ALTER TABLE runtime.onboarding_case_document
   ADD CONSTRAINT onboarding_case_document_document_type_version_uid_fk
   FOREIGN KEY (document_type_version_uid) REFERENCES config.document_type_version (uid)
 """,
+    # ------------------------------------------------------------- the tenant of a customer
+    "ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS tenant_uid uuid",
+    "ALTER TABLE public.customers DROP CONSTRAINT IF EXISTS customers_tenant_uid_fk",
+    "ALTER TABLE public.customers ADD CONSTRAINT customers_tenant_uid_fk "
+    "FOREIGN KEY (tenant_uid) REFERENCES onboard.tenant (uid)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS customers_tenant_uid_uk ON public.customers (tenant_uid)",
+    r"""
+UPDATE public.customers c SET tenant_uid = t.uid
+  FROM onboard.tenant t
+ WHERE c.tenant_uid IS NULL AND t.tenant_type = 'external'
+   AND c.customer_code = 'cust-' || lower(replace(t.tenant_code, '_', '-'))
+""",
 ]
 
 
@@ -204,6 +224,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("ALTER TABLE public.customers DROP COLUMN IF EXISTS tenant_uid")
     op.execute(
         "ALTER TABLE runtime.onboarding_case_document "
         "DROP CONSTRAINT IF EXISTS onboarding_case_document_document_type_version_uid_fk"

@@ -68,12 +68,16 @@ def assert_bounce_forwarding_configured() -> list[str]:
 
 
 def assert_document_storage_configured() -> None:
-    """Refuse to start where an accepted upload would not be kept anywhere.
+    """Refuse to start with wrong document storage settings; log an ERROR when there are none.
 
     Outside ``ENVIRONMENT=local`` (an unset ENVIRONMENT counts as production) the backend must be
-    ``azure`` (``DOCUMENT_STORAGE_BACKEND``, the default there), ``DOCUMENT_STORAGE_ACCOUNT_URL``
-    must be an https URL of the storage account, and a set ``DOCUMENT_STORAGE_BLOB_TIER`` must be
-    Hot, Cool or Cold. The container defaults to ``mckesson-customer-documents``.
+    ``azure`` (``DOCUMENT_STORAGE_BACKEND``, the default there), a set
+    ``DOCUMENT_STORAGE_ACCOUNT_URL`` must be an https URL and a set ``DOCUMENT_STORAGE_BLOB_TIER``
+    must be Hot, Cool or Cold. The container defaults to ``mckesson-customer-documents``.
+
+    A missing account URL does not stop the app: an environment whose storage is not created yet
+    must still serve everything else. An upload for a case is then a 503
+    (``resolve_upload_target``), never accepted and lost.
     """
     if is_development_env():
         return
@@ -85,10 +89,8 @@ def assert_document_storage_configured() -> None:
     settings = storage_settings()
     assert settings is not None  # noqa: S101 - the backend is azure
     if not settings.account_url:
-        raise RuntimeError(
-            "DOCUMENT_STORAGE_ACCOUNT_URL must be set outside ENVIRONMENT=local: without it an "
-            "uploaded document is not kept anywhere."
-        )
+        log.error("document_storage_not_configured", missing=["DOCUMENT_STORAGE_ACCOUNT_URL"])
+        return
     problem = settings_problem(settings)
     if problem:
         raise RuntimeError(problem)

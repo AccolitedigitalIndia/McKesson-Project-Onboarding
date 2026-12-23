@@ -13,5 +13,3 @@ RETRY = ("task.reassign", "validation.override")
 RUNNER = ("roles.manage", "wf_runner.access")
 # Edit and publish the department case views: the administrator's permission (as for the Runner).
 CASE_VIEW_MANAGE = ("roles.manage",)
-# Read and change the intake wizard and the upload rule of each document type (MK2-03-02).
-CONFIGURATOR = ("configurator.access",)

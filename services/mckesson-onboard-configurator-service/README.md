@@ -35,11 +35,35 @@ Every answer has an `ETag` and a `Cache-Control`; `If-None-Match` gets a 304. Ba
 
 `API_INVENTORY.md` maps each `config` access of the workflow runner to its route here.
 
+## Portal settings (caller `bff-internal`)
+
+The intake wizard and the upload rules an administrator changes with no release (MK2-03-02).
+
+| Route | |
+| ----- | - |
+| `GET /configurator/settings/intake/{customer_type}` | the published intake pages |
+| `PUT /configurator/settings/intake/{customer_type}` | publish a new set of pages (the set before is retired) |
+| `GET /configurator/settings/document-types` | the published rule of each document type |
+| `GET /configurator/settings/document-types/{type}` | every version of one type's rule, newest first |
+| `PUT /configurator/settings/document-types/{type}/rule` | save a draft: `max_file_bytes`, `allowed_content_types` |
+| `POST /configurator/settings/document-types/{type}/rule/{n}/publish` | publish draft `n` |
+
+A rule draft is published by a person who made no change in it: anyone who saved the draft, in any
+order, gets a 409 `same_approver`, and a call that names no person is refused (400 `actor_required`; 403
+`person_required` where dev actors are allowed). The
+three routes that change something are `@audited` (ADR-0012).
+
+**A new document type has no rule.** Migration `MK203_0001` gave a rule (10 MB; PDF, DOC, DOCX, PNG, JPEG) only
+to the types that existed when it ran. A type added later, by a release or by hand, refuses every
+upload (503) until one person saves a rule (`PUT .../rule`) and another publishes it. Do both as part of the
+release that adds the type. In a new environment the release loads its types after the migration, so
+this applies to all of them.
+
 ## Environment
 
 | Variable | |
 | -------- | - |
-| `DATABASE_URL` | required; the role needs `config` only |
+| `DATABASE_URL` | required; the role needs `config`, and `audit` for the portal settings routes (they write `audit.audit_log`) |
 | `CONFIGURATOR_SERVICE_TOKENS` | required; JSON `{"bff-internal": "<key>", "workflow-runner": "<key>"}`, each key at least 24 characters |
 | `USER_SERVICE_URL`, `USER_SERVICE_TOKEN` | required; this service's key in the user-service's `USER_SERVICE_TOKENS` (caller `configurator-service`) |
 | `USER_SERVICE_TIMEOUT_SECONDS` | default 5 |

@@ -16,7 +16,6 @@ from app.document_storage import (
     resolve_upload_target,
     safe_filename,
     store_document,
-    tenant_code_for,
 )
 from app.limiter import limiter
 from app.main import app
@@ -64,7 +63,7 @@ class FakeContainer:
 
 
 class FakeSession:
-    """Answers the two lookups: the tenant of a code, and whether the case is that tenant's."""
+    """Answers the two lookups: the customer's tenant, and whether the case is that tenant's."""
 
     def __init__(self, tenant: str | None, case_found: bool) -> None:
         self.tenant, self.case_found = tenant, case_found
@@ -88,7 +87,7 @@ class FakeSession:
             def first(self) -> tuple[int] | None:
                 return (1,) if outer.case_found else None
 
-        assert ("tenant_code" in sql) or ("onboarding_case" in sql)
+        assert ("c.tenant_uid" in sql) or ("onboarding_case" in sql)
         return Result()
 
 
@@ -141,10 +140,6 @@ def test_the_path_is_tenant_case_document_filename() -> None:
     )
 
 
-def test_the_tenant_code_of_a_customer() -> None:
-    assert tenant_code_for(CUSTOMER) == "PATEL_OPHTHALMOLOGY"
-
-
 # ── settings ─────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -168,8 +163,7 @@ def test_boot_check_needs_azure_and_an_https_account(monkeypatch: pytest.MonkeyP
         assert_document_storage_configured()
     monkeypatch.delenv("DOCUMENT_STORAGE_BACKEND")
     monkeypatch.delenv("DOCUMENT_STORAGE_ACCOUNT_URL")
-    with pytest.raises(RuntimeError, match="DOCUMENT_STORAGE_ACCOUNT_URL"):
-        assert_document_storage_configured()
+    assert_document_storage_configured()  # not set up yet: the app starts, an upload is a 503
     monkeypatch.setenv("DOCUMENT_STORAGE_ACCOUNT_URL", "http://insecure")
     with pytest.raises(RuntimeError, match="https"):
         assert_document_storage_configured()
@@ -199,7 +193,7 @@ async def test_the_target_is_the_customers_tenant_and_the_case(
     session = _db(monkeypatch)
     target = await resolve_upload_target(CUSTOMER, CASE.upper())
     assert target == UploadTarget(tenant_uid=TENANT, case_id=CASE)
-    assert session.asked[0] == {"code": "PATEL_OPHTHALMOLOGY"}
+    assert session.asked[0] == {"customer": CUSTOMER}
     assert session.asked[1] == {"case_id": CASE, "tenant_uid": TENANT}
 
 
@@ -228,6 +222,16 @@ async def test_an_unknown_tenant_or_another_tenants_case_is_404(
         await resolve_upload_target(CUSTOMER, str(uuid.uuid4()))
     assert caught.value.status_code == 404
     assert caught.value.detail == "Case not found"  # the same answer for both
+
+
+async def test_storage_with_no_account_is_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    _azure(monkeypatch)
+    monkeypatch.delenv("DOCUMENT_STORAGE_ACCOUNT_URL")
+    session = _db(monkeypatch)
+    with pytest.raises(HTTPException) as caught:
+        await resolve_upload_target(CUSTOMER, CASE)
+    assert caught.value.status_code == 503
+    assert not session.asked
 
 
 async def test_no_database_is_503(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -357,7 +361,37 @@ def test_the_route_needs_a_case_when_storage_is_on(
     container = FakeContainer()
     _route_env(monkeypatch, container)
     with TestClient(app) as client:
+        response = _post(client, mock_jwt_headers, customer_id=CUSTOMER, document_type="w_9")
+    assert response.status_code == 422
+    assert not container.uploads
+
+
+def test_an_upload_with_no_type_and_no_case_is_accepted_but_not_stored(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    """The current web page sends neither: it keeps working, with a database and storage on."""
+    from app import settings_store
+
+    container = FakeContainer()
+    session = _route_env(monkeypatch, container)
+    monkeypatch.setattr(settings_store, "is_db_enabled", lambda: True)
+    with TestClient(app) as client:
         response = _post(client, mock_jwt_headers, customer_id=CUSTOMER)
+    assert response.status_code == 200, response.text
+    assert not container.uploads
+    assert not session.asked
+
+
+def test_a_case_without_a_document_type_is_422_with_a_database(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    from app import settings_store
+
+    container = FakeContainer()
+    _route_env(monkeypatch, container)
+    monkeypatch.setattr(settings_store, "is_db_enabled", lambda: True)
+    with TestClient(app) as client:
+        response = _post(client, mock_jwt_headers, customer_id=CUSTOMER, case_id=CASE)
     assert response.status_code == 422
     assert not container.uploads
 

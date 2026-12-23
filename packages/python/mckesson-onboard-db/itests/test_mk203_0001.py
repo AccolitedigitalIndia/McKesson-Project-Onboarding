@@ -92,3 +92,19 @@ async def test_a_case_document_can_name_the_rule_version_that_applied(
         )
         == 1
     )
+
+
+async def test_a_customer_is_linked_to_one_real_tenant(conn: AsyncConnection) -> None:
+    """The upload files a document under ``customers.tenant_uid``: a link to an existing tenant,
+    and no two customers share one."""
+    keys = await scalar(
+        conn,
+        "SELECT count(*) FROM pg_constraint WHERE conname = 'customers_tenant_uid_fk' "
+        "AND confrelid = 'onboard.tenant'::regclass",
+    )
+    assert keys == 1
+    unique = await scalar(
+        conn,
+        "SELECT indisunique FROM pg_index WHERE indexrelid = 'customers_tenant_uid_uk'::regclass",
+    )
+    assert unique is True

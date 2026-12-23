@@ -57,7 +57,6 @@ from app.mocks import set_live
 from app.routes import (
     case_queue,
     case_views,
-    configurator_settings,
     documents,
     events,
     health,
@@ -356,7 +355,6 @@ def create_app(
     app.include_router(case_queue.router)
     app.include_router(case_views.router)
     app.include_router(documents.router)
-    app.include_router(configurator_settings.router)
     app.include_router(health.router)
     if resolved.console_api_enabled:
         app.include_router(console_routes.api)

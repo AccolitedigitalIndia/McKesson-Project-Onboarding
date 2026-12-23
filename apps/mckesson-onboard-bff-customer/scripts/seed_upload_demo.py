@@ -6,7 +6,8 @@
 The upload (`POST /documents/upload`) needs a tenant for the customer and a case that belongs to
 it (`app/document_storage.py`). A fresh local database has neither. This creates, idempotently:
 
-* the tenant `PATEL_OPHTHALMOLOGY` (the hero customer, `cust-patel-ophthalmology`);
+* the tenant `PATEL_OPHTHALMOLOGY`, linked to the hero customer `cust-patel-ophthalmology`
+  (`customers.tenant_uid`; run `scripts/seed_customers.py` first, the customer must exist);
 * the customer type `independent_pharmacy` (as `015_customer_types.sql` does);
 * a workflow `local_upload_demo` with one DRAFT version (a case needs a workflow version; a draft
   one needs no approval or snapshot);
@@ -90,6 +91,10 @@ _TENANT = text(
     ON CONFLICT (tenant_code) DO UPDATE SET name = EXCLUDED.name
     RETURNING uid::text
     """
+)
+_LINK_CUSTOMER = text(
+    "UPDATE customers SET tenant_uid = CAST(:tenant AS uuid) WHERE customer_code = :customer "
+    "RETURNING customer_code"
 )
 _CUSTOMER_TYPE = text(
     """
@@ -186,6 +191,9 @@ async def main() -> int:
         tenant = (
             await session.execute(_TENANT, {"code": TENANT_CODE, "name": TENANT_NAME})
         ).scalar_one()
+        linked = (
+            await session.execute(_LINK_CUSTOMER, {"tenant": tenant, "customer": CUSTOMER_CODE})
+        ).first()
         customer_type = (
             await session.execute(_CUSTOMER_TYPE, {"user": SYSTEM_USER, "key": CUSTOMER_TYPE_KEY})
         ).scalar_one()
@@ -233,6 +241,12 @@ async def main() -> int:
         ).one()
     await dispose_engine()
 
+    if linked is None:
+        print(
+            f"There is no customer {CUSTOMER_CODE}: run scripts/seed_customers.py first.",
+            file=sys.stderr,
+        )
+        return 1
     if case_tenant != tenant:
         print(
             f"The case {OPPORTUNITY_ID} already exists under another tenant ({case_tenant}).",

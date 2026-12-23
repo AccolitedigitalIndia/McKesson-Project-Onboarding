@@ -359,11 +359,13 @@ def test_upload_follows_the_saved_largest_file(
             "/documents/upload",
             headers=mock_jwt_headers,
             files={"file": ("a.pdf", b"%PDF-" + b"0" * 95, "application/pdf")},
+            data={"document_type": "w_9"},
         )
         too_big = client.post(
             "/documents/upload",
             headers=mock_jwt_headers,
             files={"file": ("b.pdf", b"%PDF-" + b"0" * 96, "application/pdf")},
+            data={"document_type": "w_9"},
         )
     assert ok.status_code == 200, ok.text  # exactly the limit is allowed
     assert too_big.status_code == 413
@@ -380,11 +382,13 @@ def test_upload_follows_the_saved_allowed_types(
             "/documents/upload",
             headers=mock_jwt_headers,
             files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+            data={"document_type": "w_9"},
         )
         png = client.post(
             "/documents/upload",
             headers=mock_jwt_headers,
             files={"file": ("a.png", b"\x89PNG\r\n\x1a\n0000", "image/png")},
+            data={"document_type": "w_9"},
         )
     assert refused.status_code == 415
     assert refused.json()["detail"] == "Unsupported media type. Allowed: PNG."
@@ -401,6 +405,7 @@ def test_the_server_still_checks_the_contents_against_the_saved_type(
             "/documents/upload",
             headers=mock_jwt_headers,
             files={"file": ("evil.png", b"MZ\x90\x00 not a png", "image/png")},
+            data={"document_type": "w_9"},
         )
     assert r.status_code == 415
     assert "do not match" in r.json()["detail"]

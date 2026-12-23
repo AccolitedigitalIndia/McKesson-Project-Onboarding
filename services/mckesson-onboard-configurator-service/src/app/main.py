@@ -15,6 +15,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from audit_core import assert_audited_routes_declared
 from authz_core import assert_routes_declared
 from fastapi import Depends, FastAPI
 from mckesson_logging import (
@@ -33,7 +34,7 @@ from app.errors import register_error_handlers
 from app.guard import build_interceptor
 from app.identity import UserDirectory, UserServiceClient
 from app.identity import use as use_identity
-from app.routes import case_views, catalog, configurator, health
+from app.routes import case_views, catalog, configurator, health, portal_settings
 
 os.environ.setdefault("SERVICE_NAME", "configurator-service")
 os.environ.setdefault("APP_VERSION", __version__)
@@ -90,9 +91,11 @@ def create_app(settings: Settings | None = None, identity: UserDirectory | None 
     # before any route, because a router copies the app's dependencies when a route is added.
     app.router.dependencies.append(Depends(build_interceptor()))
     app.include_router(configurator.router)
+    app.include_router(portal_settings.router)
     app.include_router(case_views.router)
     app.include_router(catalog.router)
     app.include_router(health.router)
     # Refuse to start with a route the interceptor cannot cover (undeclared, a mounted app...).
     assert_routes_declared(app, docs_ok=docs)
+    assert_audited_routes_declared(app)
     return app

@@ -1,6 +1,6 @@
 """The shape of the intake pages and the document rules an administrator saves
 (MK2-03-02). Pure Pydantic, so the rules are checked here with no database; that a data field or a
-document type really exists is checked by the route (``itests/test_portal_settings.py``)."""
+document type really exists is checked by the route (``itests/test_portal_settings_api.py``)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 from mckesson_db.portal_settings import MAX_FILE_BYTES_CEILING, SUPPORTED_UPLOAD_TYPES
 from pydantic import ValidationError
 
-from app.settings_models import DocumentRuleIn, IntakeSettingsIn
+from app.portal_settings_models import DocumentRuleIn, IntakeSettingsIn
 
 
 def questions_step(key: str = "business_info", *fields: str) -> dict[str, Any]:

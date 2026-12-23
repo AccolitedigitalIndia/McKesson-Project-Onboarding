@@ -27,12 +27,6 @@ STAFF_ROUTES = [
     ("GET", f"/onboardings/{uuid.uuid4()}/milestones"),
     ("GET", f"/cases/{uuid.uuid4()}/view"),
     ("POST", "/documents/upload"),
-    ("GET", "/configurator/settings/intake/independent_pharmacy"),
-    ("PUT", "/configurator/settings/intake/independent_pharmacy"),
-    ("GET", "/configurator/settings/document-types"),
-    ("GET", "/configurator/settings/document-types/w_9"),
-    ("PUT", "/configurator/settings/document-types/w_9/rule"),
-    ("POST", "/configurator/settings/document-types/w_9/rule/1/publish"),
 ]
 
 

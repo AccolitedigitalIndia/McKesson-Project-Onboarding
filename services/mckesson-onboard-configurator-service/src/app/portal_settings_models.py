@@ -1,7 +1,7 @@
 """The shape of the intake settings and the document rules (MK2-03-02).
 
 Pure Pydantic: no database, so the rules below are unit-tested on their own. The routes
-(``routes/configurator_settings.py``) add the checks that need the database (does this data field
+(``routes/portal_settings.py``) add the checks that need the database (does this data field
 exist, does this document type exist).
 
 An intake setting is the list of **pages** of the customer intake wizard (``config.wizard_step``).

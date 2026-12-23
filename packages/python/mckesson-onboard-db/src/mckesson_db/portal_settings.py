@@ -13,7 +13,7 @@ Two kinds of setting, in the tables the OnBoard data model defines for them:
   publishes a new set of pages and retires the previous set.
 
 This module is the one place that reads and writes those tables, so the customer API (which reads
-them) and the Workflow Runner's configurator routes (which write them) cannot disagree. The
+them) and the configurator-service's routes (which write them) cannot disagree. The
 functions take a session and never commit: the caller does, after it has checked what it must.
 
 No personal data lives in these settings, so a change is also written, in full, to
@@ -299,7 +299,7 @@ async def save_rule_draft(
             text(
                 "SELECT uid, version_no, max_file_size_bytes, content_type_rule "
                 "FROM config.document_type_version "
-                "WHERE document_type_uid = :t AND status = 'draft'"
+                "WHERE document_type_uid = :t AND status = 'draft' FOR UPDATE"
             ),
             {"t": type_uid},
         )
@@ -358,16 +358,12 @@ async def publish_rule(
     actor: uuid.UUID,
     type_key: str,
     version_no: int,
-    *,
-    check_approver: bool,
 ) -> None:
     """Publish a draft: it becomes the rule of the document type and the previous one is retired.
 
-    ``check_approver``: the data model asks that the person who approves is not the person who
-    created the row, and CLAUDE.md that the approver is never an editor of the draft: so the
-    publisher is neither its creator nor its last editor. It is True for a signed-in person. The
-    local Workflow Runner has no sign-in and acts as the system user, so the caller passes False
-    there.
+    Two people: the publisher made no change in the draft. The row names its creator and its last
+    editor only, so everyone who saved it in between is found in ``config.config_change_log``. The
+    row is locked, so no edit can land between that check and the publish.
     """
     row = (
         await session.execute(
@@ -375,7 +371,7 @@ async def publish_rule(
                 "SELECT v.uid, v.status, v.created_by, v.max_file_size_bytes, v.content_type_rule, "
                 "v.document_type_uid, v.updated_by FROM config.document_type_version v "
                 "JOIN config.document_type t ON t.uid = v.document_type_uid "
-                "WHERE t.type_key = :k AND v.version_no = :n"
+                "WHERE t.type_key = :k AND v.version_no = :n FOR UPDATE OF v"
             ),
             {"k": type_key, "n": version_no},
         )
@@ -384,12 +380,18 @@ async def publish_rule(
         raise RuleError("rule_not_found", "No such version of this document type's rule")
     if row[1] != "draft":
         raise RuleError("rule_not_draft", f"Only a draft can be published (this one is {row[1]})")
-    # Four-eyes: neither the person who started the draft (created_by) nor the last person who
-    # changed it (updated_by: a re-save edits the draft in place) may publish it.
-    if check_approver and actor in (row[2], row[6]):
+    edited = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM config.config_change_log WHERE table_name = 'document_type_version' "
+                "AND row_uid = :u AND created_by = :a LIMIT 1"
+            ),
+            {"u": row[0], "a": actor},
+        )
+    ).first()
+    if actor in (row[2], row[6]) or edited is not None:
         raise RuleError(
-            "same_approver",
-            "A different person than the one who saved or last changed the draft must publish it",
+            "same_approver", "A draft must be published by someone who made no change in it"
         )
     previous = (
         await session.execute(

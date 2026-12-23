@@ -126,20 +126,17 @@ class UploadTarget:
     case_id: str
 
 
-# A customer's tenant has the customer code, upper-cased, without "cust-" and with "_" for "-"
-# (customer `cust-patel-ophthalmology` is tenant PATEL_OPHTHALMOLOGY; see data/onboard_users.py).
-_TENANT_BY_CODE = text(
-    "SELECT uid::text FROM onboard.tenant WHERE tenant_code = :code AND status = 'active'"
+# The customer's tenant is the one its row is linked to (`customers.tenant_uid`, MK203_0001), never
+# one worked out from the spelling of the customer code.
+_TENANT_OF_CUSTOMER = text(
+    "SELECT t.uid::text FROM customers c JOIN onboard.tenant t ON t.uid = c.tenant_uid "
+    "WHERE c.customer_code = :customer AND t.status = 'active'"
 )
 # A case belongs to exactly one tenant (onboarding_case_uid_tenant_uid_uk).
 _CASE_OF_TENANT = text(
     "SELECT 1 FROM runtime.onboarding_case "
     "WHERE uid = CAST(:case_id AS uuid) AND tenant_uid = CAST(:tenant_uid AS uuid)"
 )
-
-
-def tenant_code_for(customer_id: str) -> str:
-    return customer_id.removeprefix("cust-").upper().replace("-", "_")
 
 
 async def resolve_upload_target(
@@ -151,8 +148,12 @@ async def resolve_upload_target(
     the customer has no tenant or the case is not one of that tenant's; 503 when the database is
     needed and cannot answer. The caller has already checked that the user may use `customer_id`.
     """
-    if storage_settings() is None:
+    settings = storage_settings()
+    if settings is None:
         return None
+    if not settings.account_url:  # this environment's storage is not set up yet (boot_checks)
+        log.error("document_target_unavailable", reason="storage_not_configured")
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE)
     if not customer_id:
         raise HTTPException(status_code=422, detail="customer_id is required")
     if not case_id:
@@ -169,7 +170,7 @@ async def resolve_upload_target(
     try:
         async with get_sessionmaker()() as session:
             tenant = (
-                await session.execute(_TENANT_BY_CODE, {"code": tenant_code_for(customer_id)})
+                await session.execute(_TENANT_OF_CUSTOMER, {"customer": customer_id})
             ).scalar()
             found = (
                 tenant is not None

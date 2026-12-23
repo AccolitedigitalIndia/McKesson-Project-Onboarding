@@ -12,13 +12,12 @@ MK2-03-02. For an administrator, with no release:
 The size and the allowed file types depend on the **document type**, not on the portal
 (``mckesson_db.portal_settings``). A PUT saves a draft; publishing it makes it the rule of the type
 and retires the one before, so an earlier version stays readable. The person who publishes must be
-neither the person who saved the draft nor the last person who changed it (the Runner started
-without sign-in is exempt: there is only one actor). Each change writes ``config.config_change_log``
+a signed-in person who made no change in the draft. Each change writes ``config.config_change_log``
 and, through ``@audited`` (ADR-0012), the append-only ``audit.audit_log``.
 
 Who may call: the staff BFF only (``@trusted_service_for``), for a person who holds
-``configurator.access`` (the same gate as every other configurator route, read from the database
-on each call). Anyone else is refused with a 403, before the body is read as settings.
+``configurator.access`` (the same gate as every other configurator route, asked of the
+user-service on each call). Anyone else is refused with a 403, before the body is read as settings.
 
 The customer wizard and the upload checks read the same settings through the customer API
 (``GET /settings/intake``, ``GET /settings/document-upload``). Nothing here logs a label or a
@@ -53,10 +52,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.callers import BFF_INTERNAL
 from app.db import get_session
-from app.deps import Actor, needs_any
+from app.deps import Actor, needs_any, needs_person
 from app.errors import ApiError
 from app.permissions import CONFIGURATOR
-from app.settings_models import (
+from app.portal_settings_models import (
     KEY,
     DocumentRuleIn,
     DocumentRuleList,
@@ -82,7 +81,7 @@ VersionNo = Annotated[int, Path(ge=1)]
 
 
 def _author(actor: Actor | None) -> uuid.UUID:
-    """The person recorded as the author. The local Runner has no sign-in: the system user."""
+    """The person recorded as the author; a local call with no sign-in is the system user."""
     return actor.uid if actor is not None and actor.uid is not None else SYSTEM_USER_UID
 
 
@@ -297,15 +296,9 @@ async def publish_document_rule(
     type_key: TypeKey, version_no: VersionNo, session: Session, actor: Who
 ) -> RulePublished:
     """Make a draft the rule of the document type. The one published before is retired."""
-    author = _author(actor)
+    author = _author(needs_person(actor))
     try:
-        await publish_rule(
-            session,
-            author,
-            type_key,
-            version_no,
-            check_approver=actor is not None and actor.uid is not None,
-        )
+        await publish_rule(session, author, type_key, version_no)
         await session.commit()
     except RuleError as exc:
         await session.rollback()

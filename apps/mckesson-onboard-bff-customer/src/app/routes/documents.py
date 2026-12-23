@@ -30,7 +30,7 @@ from app.data.fixtures import load_customers
 from app.document_storage import record_document, resolve_upload_target, store_document
 from app.limiter import limiter
 from app.logging import get_logger
-from app.settings_store import upload_rule_for
+from app.settings_store import rule_for_untyped_upload, upload_rule_for
 from authz_core import requires
 from fastapi import APIRouter, File, Form, HTTPException, Path, Request, Response, UploadFile
 from shared_api.schemas import DocumentUploadResponse, DocumentUploadStatusEnum
@@ -290,7 +290,12 @@ async def upload_document(
     # rules cannot be read: an upload is never checked against rules nobody chose. It runs AFTER the
     # customer access check, so a caller who may not use this customer learns nothing about which
     # document types exist or have a rule.
-    upload_rule = await upload_rule_for(document_type)
+    #
+    # The web page does not send a document type or a case yet: an upload with NEITHER keeps the
+    # behaviour it had before (built-in rule, nothing stored). One without the other is a 422.
+    # Remove this once the page sends both.
+    untyped = not document_type and not case_id
+    upload_rule = rule_for_untyped_upload() if untyped else await upload_rule_for(document_type)
     rules = upload_rule.rule
     max_bytes = rules.max_file_bytes
     content_type = file.content_type or "application/octet-stream"
@@ -304,7 +309,9 @@ async def upload_document(
     # the database (404 if the case is not that tenant's). None when document storage is off
     # (local development).
     # Done before the body is read, so a wrong case costs nothing.
-    target = await resolve_upload_target(customer_id, case_id)
+    target = None if untyped else await resolve_upload_target(customer_id, case_id)
+    if untyped:
+        log.warning("document_upload_not_stored", reason="no_document_type_or_case")
 
     # Stream-count bytes so we reject oversized uploads without retaining
     # them in memory. `file.size` would be cheaper but isn't populated by
