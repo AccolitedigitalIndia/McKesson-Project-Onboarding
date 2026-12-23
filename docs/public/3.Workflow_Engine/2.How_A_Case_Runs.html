@@ -72,7 +72,7 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <tr><th>Queue</th><th>Holds</th><th>Kept in</th></tr>
 <tr><td>The Kafka topic</td><td>Messages from Salesforce, through MuleSoft, waiting for the ingest process. Read one at a time, in order, and committed only after the runner has answered. A message that can never be accepted goes to the dead-letter topic.</td><td>Kafka</td></tr>
 <tr><td>The inbox</td><td>Every event the runner accepted, with a status: <code>new</code>, <code>processed</code>, <code>ignored</code>, <code>failed</code>.</td><td>Table <code>runtime.event_inbox</code></td></tr>
-<tr><td>The outbox</td><td>Actions the controller decided on and the senders have not yet finished. A failed one is tried again with a growing delay, five times, then marked <code>dead_letter</code>, and the controller is told with a new event.</td><td>Table <code>runtime.outbox_action</code></td></tr>
+<tr><td>The outbox</td><td>Actions the controller decided on and the senders have not yet finished. A failed one is tried again by Temporal with a growing delay, five times, then marked <code>dead_letter</code>, and the controller is told with a new event.</td><td>Table <code>runtime.outbox_action</code></td></tr>
 <tr><td>Staff task queues</td><td>The work for people (Credit, MDM, GPO and so on). A department task goes first to the team lead, who assigns it to a specialist.</td><td>Tasks of the case</td></tr>
 </table>
 <p>Nothing is lost if the service is down: the inbox is a table, and the wake-up signal only saves time. A scan every 30 seconds finds whatever a missed signal left behind.</p>

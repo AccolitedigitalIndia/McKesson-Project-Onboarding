@@ -2,7 +2,7 @@
 name: sree_upd_docs
 description: Bring every page of docs/public up to date with what the current branch changed against dev. Scans the branch's diff, finds the pages that name something the branch removed, changed or added, reads those pages, and amends only what the change makes false or missing. Use when the user says "sree_upd_docs", "update the public docs for this branch", "are the docs in line with my changes", or before opening a PR that changes behaviour, routes, tables, settings or logs.
 when_to_use: Trigger on "/sree_upd_docs", "/sree_upd_docs --base origin/dev", "update docs/public for my changes", "scan the public docs against this branch".
-argument-hint: "[--base <ref>]  (default origin/dev)"
+argument-hint: "[--base <ref>] [--head <commit>]  (default: origin/dev against the working tree; --head checks a merged PR by its commit, with --base <commit>^)"
 allowed-tools: Read, Edit, Write, Grep, Glob, AskUserQuestion, Bash(python -I .claude/skills/sree_upd_docs/scripts/docs_impact.py:*), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git branch:*), Bash(git fetch origin dev:*), Bash(git merge-base:*), Bash(git ls-files:*)
 ---
 
@@ -27,6 +27,8 @@ git fetch origin dev
 python -I .claude/skills/sree_upd_docs/scripts/docs_impact.py [--base origin/dev]
 ```
 
+To check a PR that is already merged, give its squash commit: `--base <commit>^ --head <commit>`. The pages read are the ones in the working tree.
+
 It compares the working tree with the merge base, so commits and uncommitted edits both count, and it ignores `docs/public`, `.claude`, `docs/TODO`, `knowledge/context` and `.github`. It prints, read-only:
 
 1. pages that still name something the branch **removed** (probably stale);
@@ -34,6 +36,8 @@ It compares the working tree with the merge base, so commits and uncommitted edi
 3. the data model pages that do not name a column or table the branch **added**;
 4. things the branch added that **no page names** (does a page need a line?);
 5. the changed areas (folders), to pick pages by topic, not only by name.
+
+A column that one migration both adds (the downgrade) and drops (the upgrade) is listed as added; a setting dropped from one file but still read in another is listed as removed. Check both against the code.
 
 The script matches text: it misses a change a page describes in other words, and it flags names that only look alike. Treat it as the list to start from, not as the answer. If it prints "nothing outside docs/public changed", say so and stop.
 

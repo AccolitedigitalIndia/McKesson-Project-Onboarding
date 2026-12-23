@@ -101,11 +101,17 @@ def where(text: str, needle: str) -> list[int]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="origin/dev")
-    base = ap.parse_args().base
-    base_commit = git("merge-base", base, "HEAD").strip()
+    ap.add_argument(
+        "--head",
+        help="compare with this commit, not the working tree (a merged PR: its squash commit)",
+    )
+    args = ap.parse_args()
+    base, head = args.base, args.head
+    base_commit = git("merge-base", base, head or "HEAD").strip()
+    target = [head] if head else []
     names = [
         n
-        for n in git("diff", "--name-only", base_commit).splitlines()
+        for n in git("diff", "--name-only", base_commit, *target).splitlines()
         if n and not n.startswith(SKIP_PREFIXES)
     ]
     branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
@@ -116,7 +122,7 @@ def main() -> None:
     if not names:
         print("nothing outside docs/public changed: no page is made stale by this branch")
         return
-    diff = git("diff", "-U0", base_commit, "--", *names)
+    diff = git("diff", "-U0", base_commit, *target, "--", *names)
     added, removed = concepts(diff)
     for n in names:
         short = short_path(n)
