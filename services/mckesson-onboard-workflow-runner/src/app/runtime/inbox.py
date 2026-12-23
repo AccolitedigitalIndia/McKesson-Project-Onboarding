@@ -64,7 +64,7 @@ DEFAULT_MAX_ATTEMPTS = 5
 
 
 class HandlerLeftWork(Exception):
-    """The handler returned but left an event new, or the wake-up due: a bug, run as a failure."""
+    """The handler returned but left an event new: a bug, run as a failure."""
 
 
 @dataclass

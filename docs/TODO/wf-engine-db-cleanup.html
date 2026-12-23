@@ -24,7 +24,7 @@ Source of truth for the decisions: ADR-0010 (Temporal keeps <code>outbox_action<
 <h2>1. Summary</h2>
 <ul>
   <li><strong>Tables to drop: 0.</strong> Every <code>config.*</code> (38) and <code>runtime.*</code> (18) table is still read or written, directly or as the system of record.</li>
-  <li><strong>Columns:</strong> one was safe to drop and is <strong>done</strong> (<code>runtime.evaluation_log.next_wake_up</code>, revision <code>WFEDB_0001</code>). The others are leftovers of the removed executor loop, but live code still uses them, so they need a code change first.</li>
+  <li><strong>Columns:</strong> three were dropped (<code>runtime.evaluation_log.next_wake_up</code>, <code>runtime.onboarding_case.next_wake_up</code> with its index, <code>runtime.outbox_action.next_attempt_at</code> with its index; revisions <code>WFEDB_0001</code> to <code>WFEDB_0003</code>). The others are still read by live code and stay.</li>
   <li>The <code>config</code> and <code>runtime</code> schemas have foreign keys only to <code>onboard.tenant</code> and <code>onboard.user</code>. Nothing outside the two schemas points into them, so none of this touches business tables.</li>
 </ul>
 
@@ -35,14 +35,14 @@ Source of truth for the decisions: ADR-0010 (Temporal keeps <code>outbox_action<
   <td>The old scheduler polled it. Temporal timers replaced it; the evaluation log insert (<code>app/repository/writes.py</code>) does not name it, so it is NULL on every row, and the log is append-only.</td>
   <td>Nothing reads it and nothing writes it. Only the <code>WFE_0001</code> schema creates it.</td>
   <td><strong>Done:</strong> dropped by Alembic revision <code>WFEDB_0001</code> (idempotent; the downgrade adds the column back, empty).</td></tr>
-<tr class="risk"><td><code>runtime.onboarding_case.next_wake_up</code> (with index <code>onboarding_case_due</code>)</td>
-  <td>The old scheduler polled it. Temporal timers replaced it; <code>runtime/claim.py</code> says nothing looks at it.</td>
-  <td>Only a comment in <code>claim.py</code>, <code>workflow_engine/wakeup.py</code> (a docstring only), the <code>WFE_0001</code> schema, <code>itests/conftest.py</code> and <code>itests/test_inbox_scan.py</code> (the tests set it on <code>onboarding_case</code>).</td>
-  <td>Not done: decided to keep until Temporal is proven in a cluster (the old engine may be restored). Drop later, on the column and the index, together with the test changes.</td></tr>
-<tr class="risk"><td><code>runtime.outbox_action.next_attempt_at</code></td>
+<tr class="safe"><td><code>runtime.onboarding_case.next_wake_up</code> (with index <code>onboarding_case_due</code>)</td>
+  <td>The old scheduler polled it. Temporal timers replaced it.</td>
+  <td>Nothing in <code>src/</code> read or wrote it (<code>claim_next</code> in <code>runtime/claim.py</code> decides what is due from the inbox alone). Only the itests set it (<code>itests/conftest.py</code>, <code>test_claim.py</code>, <code>test_inbox_scan.py</code>) and the model.</td>
+  <td><strong>Done:</strong> dropped (with the index) by <code>WFEDB_0002</code>. The two itests that only checked that a due wake-up does nothing were removed; the seed no longer takes a wake-up. The empty module <code>workflow_engine/wakeup.py</code> was deleted.</td></tr>
+<tr class="safe"><td><code>runtime.outbox_action.next_attempt_at</code> (with index <code>outbox_action_due</code>)</td>
   <td>Back-off for the old executor loop. Temporal activity retry now decides timing.</td>
-  <td><code>claim_next</code> in <code>executor/outbox.py</code>. Check whether anything still calls it.</td>
-  <td><strong>Blocked:</strong> <code>scan_outbox</code> and <code>scan_inbox</code> call <code>claim_next</code>, and many itests use them as drivers. Not a quick drop.</td></tr>
+  <td>Only <code>claim_next</code> (the one-shot driver <code>scan_outbox</code>, used by the itests) read it; the failure path wrote it. The Temporal activity (<code>claim_one</code>) never looked at it.</td>
+  <td><strong>Done:</strong> dropped by <code>WFEDB_0003</code>. The failure path no longer writes a time (<code>_record_failure</code>, <code>_defer</code>, <code>requeue</code>), and <code>claim_next</code> takes pending and failed rows in creation order. <code>scan_outbox</code> stays as the test driver (a failed row is sent again at the next scan), so the back-off itests were removed or rewritten. <code>claim_next</code> itself was kept, not deleted.</td></tr>
 <tr class="keep"><td><code>runtime.outbox_action.claimed_at</code>, <code>claimed_by</code></td>
   <td>Claim columns of the old loop.</td>
   <td><code>claim_one</code> (Temporal <code>execute_action</code> activity) uses them with <code>FOR UPDATE SKIP LOCKED</code> as the double-send guard.</td>
@@ -63,9 +63,9 @@ Source of truth for the decisions: ADR-0010 (Temporal keeps <code>outbox_action<
 
 <h2>3. Safe order</h2>
 <ol>
-  <li><strong>Code first (step A).</strong> For <code>runtime.evaluation_log.next_wake_up</code> there was no code to change (nothing reads or writes it). For <code>runtime.onboarding_case.next_wake_up</code>, later: remove it from the comment in <code>runtime/claim.py</code>, from <code>workflow_engine/wakeup.py</code> if it is only produced there, and from the two itests. Run the unit tests.</li>
+  <li><strong>Code first (step A).</strong> Done where there was code: <code>runtime.evaluation_log.next_wake_up</code> had none; for <code>runtime.onboarding_case.next_wake_up</code> the comment in <code>runtime/claim.py</code>, the empty <code>workflow_engine/wakeup.py</code>, the model and the itests were changed in the same change as the migration.</li>
   <li><strong>Migration, not hand SQL.</strong> Add an Alembic revision in <code>packages/python/mckesson-onboard-db/migrations/versions/</code> with the <code>DROP COLUMN IF EXISTS</code>. Keep it idempotent: the workflow-release retry job replays later revisions.</li>
-  <li><strong>Step B</strong> (only if <code>claim_next</code> is unused): delete <code>claim_next</code> and its tests, then drop <code>next_attempt_at</code> in a second revision.</li>
+  <li><strong>Step B</strong> (done differently): <code>claim_next</code> is the claim of the test driver <code>scan_outbox</code>, so it was kept and made independent of the column; <code>next_attempt_at</code> was dropped in its own revision.</li>
   <li>Run the verification in section 5 on a throwaway database, then on <code>wf_runner_dev</code>.</li>
 </ol>
 
@@ -86,7 +86,7 @@ FROM runtime.outbox_action WHERE next_attempt_at IS NOT NULL;</pre>
 ALTER TABLE runtime.evaluation_log DROP COLUMN IF EXISTS next_wake_up;
 COMMIT;</pre>
 
-<p>Step B (only after <code>claim_next</code> is gone):</p>
+<p>Step B (<code>next_attempt_at</code>, after the failure path stopped writing it):</p>
 <pre>BEGIN;
 ALTER TABLE runtime.outbox_action DROP COLUMN IF EXISTS next_attempt_at;
 COMMIT;</pre>

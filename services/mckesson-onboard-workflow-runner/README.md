@@ -524,9 +524,8 @@ The evaluation is `runtime/evaluation.py::evaluate_onboarding`, the default of `
 The handler gets `(session holding the lock, onboarding uid, its new events oldest first)` and must:
 - work in that session and **not commit** (the scanner commits);
 - mark every event it was given processed (or ignored or failed);
-- move `next_wake_up` past now if the onboarding was due by its timer.
 
-If it raises, or leaves an event `new`, or leaves the wake-up due, **everything it wrote is rolled back**, the
+If it raises, or leaves an event `new`, **everything it wrote is rolled back**, the
 lock is released, and the failure is recorded: `attempts + 1` and `last_error` (the exception type, never its
 message) on each event. After `inbox_max_attempts` attempts (a config parameter, seeded as 5; see below) the
 event becomes `failed`, which no scan picks up: it is
@@ -567,7 +566,7 @@ the transaction of one evaluation. `runtime/claim.py`:
 
 | Function | |
 |---|---|
-| `claim_next(session)` | locks the onboarding that has waited longest and is due: it has a `new` inbox row, or its `next_wake_up` has come (finished onboardings wake only on an event). `None` if nothing is due or every due onboarding is busy |
+| `claim_next(session)` | locks the onboarding that has waited longest and is due: it has a `new` inbox row (finished onboardings wake only on an event). `None` if nothing is due or every due onboarding is busy |
 | `claim(session, case_uid)` | for a trigger that names the onboarding (a NOTIFY wake-up, an HTTP call). `False` if it is busy or unknown |
 | `pending_events(session, case_uid)` | its `new` events, oldest first. Call inside the lock |
 | `notify_pending(session, case_uid)` | after the evaluation's writes: wake a worker again if an event arrived while this one ran |
@@ -696,7 +695,7 @@ It is triggered the way the controller is:
 2. **Wake.** (Historical: `run_executor` is removed.) Now the workflow's `evaluate_and_apply` returns the ids of the
    rows to send and the workflow runs one `execute_action` per row; Temporal's retry back-off finds a *failed* row
    again (time passing is not an event).
-3. **Claim and send.** `scan_outbox` claims one due row at a time (`FOR UPDATE SKIP LOCKED`, in its own short
+3. **Claim and send.** `scan_outbox` (the one-shot driver for tests and local runs; the deployed runner uses `claim_one` from the Temporal activity) claims one row at a time (`FOR UPDATE SKIP LOCKED`, in its own short
    transaction: the row becomes `processing` with `claimed_at` and `claimed_by`, and the lock is released), sends it
    with the sender of its type, and repeats until nothing is due. Several executors are safe. A row left
    `processing` by a worker that died is claimed again after twice `EXECUTOR_SEND_TIMEOUT_SECONDS` (120).
@@ -721,11 +720,12 @@ sender is registered. A `call_adapter` row is claimed only if its **operation** 
 Salesforce have none yet, so their rows wait).
 
 **Failures.** If `send` raises, its transaction is rolled back (nothing it wrote is kept), then in a new transaction
-the attempt is counted (`retry_count`, `last_error` = the exception type, never its message) and `next_attempt_at` is
-set with an exponential backoff: `outbox_retry_base_seconds` (30), doubling each time, at most an hour. After
-`outbox_max_attempts` (5) attempts, or at once if the sender raises `PermanentFailure` (a payload that does not fit, a
+the attempt is counted (`retry_count`, `last_error` = the exception type, never its message). The row stores no time
+for the next attempt (the column `next_attempt_at` was dropped, `WFEDB_0003`): in the deployed runner Temporal's retry
+back-off decides, starting from `outbox_retry_base_seconds` (30); `scan_outbox` simply sends a failed row again at the
+next scan. After `outbox_max_attempts` (5) attempts, or at once if the sender raises `PermanentFailure` (a payload that does not fit, a
 queue that does not exist), the row is `dead_letter` and an **`executor.call.failed`** event is put in the inbox
-(and signalled), so the controller sees it. Both numbers are in `config.config_parameter`, read when a row fails.
+(and signalled), so the controller sees it. Both numbers are in `config.config_parameter`; the limit is read when a row fails, the base by the Temporal activity.
 
 Logged (ADR-0005): `action_sent`, `action_send_failed` (`outcome` is `retry` or `failure`; the row's result is `row_status`), `outbox_scanned`; ids, counts and the
 exception type only.

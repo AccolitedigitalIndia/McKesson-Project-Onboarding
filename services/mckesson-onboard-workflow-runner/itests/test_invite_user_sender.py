@@ -175,12 +175,7 @@ async def test_a_temporary_failure_is_retried_and_the_event_arrives_once(
     assert first["last_error"] == "InvitationServiceError", "the type, never the message"
     assert [e for e in await events(world, case) if e[0] == SENT] == [], "nobody is invited yet"
 
-    async with world.engine.begin() as conn:  # the backoff has passed
-        await conn.exec_driver_sql(
-            f"UPDATE runtime.outbox_action SET next_attempt_at = now() - interval '1 second' "
-            f"WHERE uid = '{uid}'"
-        )
-    await run(world, services)
+    await run(world, services)  # the next scan sends it again
     assert (await row(world, uid))["status"] == "done"
     assert [e for e in await events(world, case) if e[0] == SENT] == [(SENT, None)]
 
@@ -357,8 +352,8 @@ async def _retry_after_a_lost_answer(world: World, uid: uuid.UUID) -> None:
     """The first attempt reached the service and its answer was lost: the row is `failed` once."""
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(
-            "UPDATE runtime.outbox_action SET status = 'failed', retry_count = 1, "
-            f"next_attempt_at = now() - interval '1 second' WHERE uid = '{uid}'"
+            "UPDATE runtime.outbox_action SET status = 'failed', retry_count = 1 "
+            f"WHERE uid = '{uid}'"
         )
 
 
