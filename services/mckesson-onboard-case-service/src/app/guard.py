@@ -7,7 +7,11 @@ Every route declares who may call it (``authz_core``):
   has its own key (``CASE_SERVICE_TOKENS``, sent as ``X-Service-Token``); the key says which
   service is calling (``require_service_token``) and the route admits only the services it names
   (``app.callers``), so a key taken from one service opens only that service's routes (403
-  ``service_not_allowed`` on any other). Today the workflow runner is the only caller.
+  ``service_not_allowed`` on any other). Two callers today: the workflow runner (the case routes and
+  the read of the current onboarding settings) and the staff API, ``bff-internal`` (the onboarding
+  settings
+  admin routes; it has checked ``configurator.access``, and the route reads that person's permission
+  from the database again, from ``X-Actor-Uid``).
 * ``@requires("...")``: a call made for a signed-in user, with the short-lived signed token a BFF
   mints per call. ``session_core``'s ``ServiceTokenResolver`` verifies the token and the session;
   the permission is read from the database on that call by the interceptor.
@@ -15,10 +19,12 @@ Every route declares who may call it (``authz_core``):
 A route that declares nothing is refused (403) and the service does not start
 (``authz_core.assert_routes_declared``).
 
-Tenant scoping (ADR-0008, decision): the runner is trusted for it. Every route takes a bare
+Tenant scoping (ADR-0008, decision): the runner is trusted for it. The onboarding settings routes
+(``bff-internal``, and the runner's read) are global configuration: they hold no tenant data and
+never touch a case, so there is nothing to scope. Every case route takes a bare
 ``case_uid`` or opportunity id and does not check that the caller may act for the case's tenant:
-the runner is the one caller, it holds the case it is processing, and the service has no user
-identity to scope by. A second caller, or any route that serves a user, must add a tenant check
+the runner is the one caller of those, it holds the case it is processing, and the service has no
+user identity to scope by. A second caller, or any route that serves a user, must add a tenant check
 first. The service does still refuse what would corrupt data (a case in another tenant, a primary
 user who is not an external primary member of the case's tenant).
 """

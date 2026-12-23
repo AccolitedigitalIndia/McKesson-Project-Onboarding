@@ -171,6 +171,8 @@ _CLEAN = (
     "DELETE FROM onboard.user_session",
     "DELETE FROM onboard.user_group",
     "DELETE FROM onboard.user_tenant",
+    "DELETE FROM config.onboarding_settings",  # seeded by OSET_0001, authored by the system user
+    "DELETE FROM config.config_parameter WHERE param_key = 'onboarding_settings_freeze_from'",
     "DELETE FROM onboard.user_addon_info",
     'DELETE FROM onboard."user"',
     "DELETE FROM onboard.auth_group_permission",

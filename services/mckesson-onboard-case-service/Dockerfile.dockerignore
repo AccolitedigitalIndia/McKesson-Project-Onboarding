@@ -14,6 +14,10 @@
 !packages/python/mckesson-onboard-authz-core/pyproject.toml
 !packages/python/mckesson-onboard-authz-core/README.md
 !packages/python/mckesson-onboard-authz-core/src/
+!packages/python/mckesson-onboard-audit-core/pyproject.toml
+!packages/python/mckesson-onboard-audit-core/README.md
+!packages/python/mckesson-onboard-audit-core/src/
 !packages/python/mckesson-onboard-logging/src/
+!packages/python/mckesson-onboard-shared-api/src/
 **/__pycache__/
 **/*.pyc

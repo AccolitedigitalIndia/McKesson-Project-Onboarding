@@ -24,13 +24,18 @@ from typing import IO
 
 REPO = Path(__file__).resolve().parents[3]
 LOGGING_SRC = REPO / "packages" / "python" / "mckesson-onboard-logging" / "src"
+SHARED_API_SRC = REPO / "packages" / "python" / "mckesson-onboard-shared-api" / "src"
 CALLER = "workflow-runner"
+# The staff BFF's own key of case-service: the onboarding settings are saved through it (the itests
+# save a setting the way the settings screen does).
+STAFF_CALLER = "bff-internal"
 
 
 @dataclass(frozen=True)
 class ServiceUrls:
     case_url: str
     case_token: str
+    case_staff_token: str
     user_url: str
     user_token: str
 
@@ -79,7 +84,12 @@ def _start(
             "--no-access-log",
         ],
         cwd=service_dir,
-        env={**_clean_env(), "PYTHONPATH": str(LOGGING_SRC), "LOG_TO_FILE": "false", **env},
+        env={
+            **_clean_env(),
+            "PYTHONPATH": os.pathsep.join([str(LOGGING_SRC), str(SHARED_API_SRC)]),
+            "LOG_TO_FILE": "false",
+            **env,
+        },
         stdout=log,
         stderr=subprocess.STDOUT,
     )
@@ -121,6 +131,7 @@ def running_services(database_url: str) -> Iterator[ServiceUrls]:
     urls = ServiceUrls(
         case_url=f"http://127.0.0.1:{_free_port()}",
         case_token=secrets.token_urlsafe(32),
+        case_staff_token=secrets.token_urlsafe(32),
         user_url=f"http://127.0.0.1:{_free_port()}",
         user_token=secrets.token_urlsafe(32),
     )
@@ -154,7 +165,11 @@ def running_services(database_url: str) -> Iterator[ServiceUrls]:
                     int(url.rsplit(":", 1)[1]),
                     {
                         "DATABASE_URL": plain_url,
-                        token_var: json.dumps({CALLER: token}),
+                        token_var: json.dumps(
+                            {CALLER: token}
+                            if name == "user-service"
+                            else {CALLER: token, STAFF_CALLER: urls.case_staff_token}
+                        ),
                         "ENVIRONMENT": "local",
                         "DB_POOL_SIZE": "3",
                     },
