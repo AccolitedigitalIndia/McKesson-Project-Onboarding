@@ -59,7 +59,7 @@ TODO / FIXME / XXX / HACK, "pending product / sign-off / confirmation", "not yet
 | `apps/web-internal/src/components/console/TaskRow.tsx` | 28 | placeholder, |
 | `apps/web-internal/src/components/console/TaskRow.tsx` | 42 | aria-label={placeholder(name)} |
 | `apps/web-internal/src/content/caseCopy.ts` | 60 | stepStates: { done: "done", current: "Next", todo: "not started", blocked: "blocked" }, |
-| `apps/web-internal/src/features/case/CaseDetailsPage.tsx` | 167 | /** The rail before there is a case to show: the way back, and placeholders while it loads. */ |
+| `apps/web-internal/src/features/case/CaseDetailsPage.tsx` | 172 | /** The rail before there is a case to show: the way back, and placeholders while it loads. */ |
 | `apps/web-internal/src/features/caseViews/CaseViewAdminPage.tsx` | 178 | <option value="">{CASE_VIEWS.addPlaceholder}</option> |
 | `apps/web-internal/src/features/permissions/PermissionsAdminPage.tsx` | 258 | <option value="">{T.rolePlaceholder}</option> |
 | `apps/web-internal/src/lib/roleAdminApi.ts` | 84 | placeholderData: keepPreviousData, |
@@ -161,8 +161,8 @@ TODO / FIXME / XXX / HACK, "pending product / sign-off / confirmation", "not yet
 | `packages/js/ui/src/TextField.tsx` | 68 | const labelAlwaysUp = hasError \|\| Boolean(placeholder); |
 | `packages/js/ui/test/DetailPage.test.tsx` | 130 | labels={{ done: "done", current: "Next", todo: "not started", blocked: "blocked" }} |
 | `packages/js/ui/test/Overview.test.tsx` | 28 | const STEPS = { done: "done", current: "Next", todo: "not started", blocked: "blocked" }; |
-| `packages/js/ui/test/Overview.test.tsx` | 255 | { label: "Ready for credit review", state: "todo" }, |
-| `packages/js/ui/test/Overview.test.tsx` | 264 | expect(steps.map((s) => s.getAttribute("data-state"))).toEqual(["done", "current", "todo"]); |
+| `packages/js/ui/test/Overview.test.tsx` | 258 | { label: "Ready for credit review", state: "todo" }, |
+| `packages/js/ui/test/Overview.test.tsx` | 267 | expect(steps.map((s) => s.getAttribute("data-state"))).toEqual(["done", "current", "todo"]); |
 | `packages/js/ui/test/rendered-classes.test.tsx` | 576 | labels={{ done: "done", current: "Next", todo: "not started", blocked: "blocked" }} |
 | `packages/js/ui/test/rendered-classes.test.tsx` | 580 | { label: "Ready for credit review", state: "todo" }, |
 | `packages/js/ui/test/rendered-classes.test.tsx` | 606 | const STEP_LABELS = { done: "done", current: "Next", todo: "not started", blocked: "blocked" }; |

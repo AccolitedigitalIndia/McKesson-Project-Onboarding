@@ -348,10 +348,10 @@ export function TileRow({
 
 /** A row's value as a link to the record in another system: the number (S Medium, Link Blue)
  * and the 16px "open in new" icon. Opens in a new tab, and says so to assistive technology.
- * Only an http(s) address becomes a link. */
+ * Only an https address becomes a link. */
 export function TileRecordLink({ href, children }: { href: string; children: ReactNode }) {
-  // The address comes from another system: anything but a web address is shown as text.
-  if (!/^https?:\/\//i.test(href)) return <>{children}</>;
+  // The address comes from another system: anything but a secure web address is shown as text.
+  if (!/^https:\/\//i.test(href)) return <>{children}</>;
   return (
     <TextAnchor href={href} newTab className="inline-flex items-start gap-1 font-medium">
       {children}

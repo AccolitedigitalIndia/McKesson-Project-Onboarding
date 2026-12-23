@@ -75,13 +75,13 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | GET | `/api/access` | `authenticated` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:153` |
 | POST | `/api/admin/password-users/import` | `requires(roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/password_users.py:35` |
 | GET | `/api/admin/settings` | `requires(admin.roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:174` |
-| GET | `/api/cases/{case_id}` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:227` |
+| GET | `/api/cases/{case_id}` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:229` |
 | POST | `/api/cases/{case_id}/assign` | `requires(REASSIGN)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:280` |
 | POST | `/api/cases/{case_id}/release` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:304` |
-| POST | `/api/cases/{case_id}/release-review/config/{key}` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:482` |
-| POST | `/api/cases/{case_id}/release-review/issues/{issue_id}` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:434` |
-| GET | `/api/cases/{case_id}/tasks` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:250` |
-| POST | `/api/cases/{case_id}/tasks/{task_id}/answer` | `requires_any(*ANSWER_PERMISSIONS)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:328` |
+| POST | `/api/cases/{case_id}/release-review/config/{key}` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:484` |
+| POST | `/api/cases/{case_id}/release-review/issues/{issue_id}` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:436` |
+| GET | `/api/cases/{case_id}/tasks` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:252` |
+| POST | `/api/cases/{case_id}/tasks/{task_id}/answer` | `requires_any(*ANSWER_PERMISSIONS)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:330` |
 | GET | `/api/notifications` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:328` |
 | POST | `/api/notifications/read` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:354` |
 | GET | `/api/queue` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:185` |
