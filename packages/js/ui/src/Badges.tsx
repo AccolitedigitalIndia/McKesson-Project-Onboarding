@@ -25,57 +25,46 @@ import priorityStandard from "@mckesson/design-tokens/icons/priority-standard.sv
 import type { ReactNode } from "react";
 import { cx } from "./cx";
 import { InfoGlyph } from "./glyphs";
+import { PauseFilledIcon } from "./icons";
 
 export type StatusTone =
   | "on_track"
   | "at_risk"
   | "overdue"
   | "info"
+  | "paused"
   | "needs_review"
   | "validated"
   | "captured"
   | "externally_sourced";
 
-const STATUS: Record<StatusTone, { box: string; number: string; icon?: string }> = {
-  // On Track is teal with or without a count; its number has a Teal · 40 outline.
-  on_track: {
-    box: "bg-(--pill-teal-bg) border-(--pill-teal-border)",
-    number: "border-(--number-badge-on-track-border)",
-    icon: onTrack,
-  },
-  at_risk: {
-    box: "bg-(--pill-amber-bg) border-(--pill-amber-border)",
-    number: "border-(--pill-amber-border)",
-    icon: atRisk,
-  },
-  overdue: {
-    box: "bg-(--pill-red-bg) border-(--pill-red-border)",
-    number: "border-(--pill-red-border)",
-    icon: overdue,
-  },
+const STATUS: Record<StatusTone, { box: string; border: string; icon?: string }> = {
+  // On Track is teal, with the teal check badge (Figma 2577:43990).
+  on_track: { box: "bg-(--pill-teal-bg)", border: "border-(--pill-teal-border)", icon: onTrack },
+  at_risk: { box: "bg-(--pill-amber-bg)", border: "border-(--pill-amber-border)", icon: atRisk },
+  overdue: { box: "bg-(--pill-red-bg)", border: "border-(--pill-red-border)", icon: overdue },
   // Not a Status Badge in the design system: an information chip with the info glyph.
-  info: {
-    box: "bg-(--pill-blue-bg) border-(--pill-blue-border)",
-    number: "border-(--pill-blue-border)",
-  },
+  info: { box: "bg-(--pill-blue-bg)", border: "border-(--pill-blue-border)" },
+  // The SLA clock is stopped: grey, with a pause icon.
+  paused: { box: "bg-(--pill-gray-bg)", border: "border-(--pill-gray-border)" },
   needs_review: {
-    box: "bg-(--pill-red-bg) border-(--pill-red-border)",
-    number: "border-(--pill-red-border)",
+    box: "bg-(--pill-red-bg)",
+    border: "border-(--pill-red-border)",
     icon: needsReview,
   },
   validated: {
-    box: "bg-(--pill-teal-bg) border-(--pill-teal-border)",
-    number: "border-(--number-badge-on-track-border)",
+    box: "bg-(--pill-teal-bg)",
+    border: "border-(--pill-teal-border)",
     icon: validated,
   },
   captured: {
-    box: "bg-(--pill-captured-bg) border-(--pill-captured-border)",
-    number: "border-(--pill-captured-border)",
+    box: "bg-(--pill-captured-bg)",
+    border: "border-(--pill-captured-border)",
     icon: captured,
   },
   externally_sourced: {
-    box: "bg-(--pill-gray-bg) border-(--pill-sourced-border)",
-    number: "border-(--pill-sourced-border)",
+    box: "bg-(--pill-gray-bg)",
+    border: "border-(--pill-sourced-border)",
     icon: externallySourced,
   },
 };
@@ -92,7 +81,14 @@ export interface StatusBadgeProps {
 
 export function StatusBadge({ tone, children, count, wide, className }: StatusBadgeProps) {
   const counted = count !== undefined;
-  const t = STATUS[tone];
+  // The Number Badge's outline is a step darker than the teal pill's own (On Track, Validated).
+  const t = {
+    ...STATUS[tone],
+    number:
+      tone === "on_track" || tone === "validated"
+        ? "border-(--number-badge-on-track-border)"
+        : STATUS[tone].border,
+  };
   return (
     <span
       data-tone={tone}
@@ -107,6 +103,10 @@ export function StatusBadge({ tone, children, count, wide, className }: StatusBa
       <span className="inline-flex items-center gap-1">
         {t.icon ? (
           <img src={t.icon} alt="" width={20} height={20} className="size-5 shrink-0" />
+        ) : tone === "paused" ? (
+          <span className="text-(--pill-gray-icon) inline-flex size-5 items-center justify-center">
+            <PauseFilledIcon size={16} />
+          </span>
         ) : (
           <span className="text-(--pill-blue-icon) inline-flex size-5 items-center justify-center">
             <InfoGlyph size={14} />
@@ -145,10 +145,13 @@ export function NumberBadge({
 /** The count beside a tab, filter or section title: the blue Number Badge; red when urgent. */
 export function CountTag({
   children,
+  active = false,
   urgent = false,
   className,
 }: {
   children: ReactNode;
+  /** 20px tall: a 16px line plus 2px above and below (the border sits inside). Link Blue text (a filter section with choices made); Navy · 80 otherwise. */
+  active?: boolean;
   /** Red, for a count of things that are failing or overdue. */
   urgent?: boolean;
   className?: string;
@@ -157,10 +160,13 @@ export function CountTag({
     <span
       data-urgent={urgent || undefined}
       className={cx(
-        "inline-flex min-w-[1.8125rem] items-center justify-center rounded-full border-[0.5px] px-2 py-0.5 text-xs font-medium leading-4",
+        "inline-flex h-5 items-center justify-center rounded-full border-[0.5px] px-2 text-xs font-medium leading-4",
         urgent
           ? "bg-(--count-tag-urgent-bg) border-(--count-tag-urgent-border) text-(--count-tag-urgent-fg)"
-          : "bg-(--count-tag-bg) border-(--count-tag-border) text-(--count-tag-fg)",
+          : cx(
+              "bg-(--count-tag-bg) border-(--count-tag-border)",
+              active ? "text-(--count-tag-active-fg)" : "text-(--count-tag-fg)",
+            ),
         className,
       )}
     >

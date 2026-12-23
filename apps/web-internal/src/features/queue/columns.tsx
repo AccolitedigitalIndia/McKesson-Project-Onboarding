@@ -8,21 +8,21 @@ import {
   type QueueCase,
 } from "@mckesson/api-types";
 import {
-  Button,
   CellText,
   CheckIcon,
   CountTag,
   DescriptionIcon,
-  EditIcon,
-  IconButton,
+  EditGlyph,
   Pill,
   PriorityBadge,
   ProgressBar,
+  type ProgressTone,
   RowLink,
   ShippingIcon,
   StatusBadge,
   Tag,
   TaskAltIcon,
+  TextButton,
   Toggletip,
   WarningIcon,
   type DataTableColumn,
@@ -33,6 +33,7 @@ import { COLUMNS } from "../../content/queueCopy";
 import { blockerText, ownerName } from "./filters";
 import { days, daysFromToday, fullMoney, isoDate, money } from "./format";
 import type { ColumnKey } from "./roles";
+import { TextWithTag } from "./TextWithTag";
 
 // Cells of the queue table (Figma "UI – Dashboard" List, 2305:53729) and the cards view. Built
 // only from design-system components and tokens.
@@ -45,16 +46,36 @@ export interface ColumnContext {
   onAssign: (c: QueueCase) => void;
 }
 
-/** Status (On Track / At Risk / Overdue), the outcome of an archived case, or "SLA paused" when
- * the clock is stopped for the viewer's role (for example Credit waiting on Onboarding). */
+/** Status (On Track / At Risk / Overdue), the outcome of an archived case, or "SLA paused" when the
+ * clock is stopped for the viewer's role (for example Credit waiting on Onboarding). */
 export function HealthBadge({ c }: { c: QueueCase }) {
+  // One width for every status, so the badges line up down the column: the width of the widest
+  // label ("On Track", about 91px), so the rest are padded out to match it.
+  const width = "min-w-[5.75rem]";
   // A cancelled onboarding did not reach its goal: neutral, not the teal of a completed one.
   if (c.outcome === "cancelled")
-    return <StatusBadge tone="info">{CASE_OUTCOME_LABELS[c.outcome]}</StatusBadge>;
+    return (
+      <StatusBadge tone="info" className={width}>
+        {CASE_OUTCOME_LABELS[c.outcome]}
+      </StatusBadge>
+    );
   if (c.outcome && c.status !== "declined")
-    return <StatusBadge tone="on_track">{CASE_OUTCOME_LABELS[c.outcome]}</StatusBadge>;
-  if (c.slaPaused) return <StatusBadge tone="info">{COLUMNS.slaPaused}</StatusBadge>;
-  return <StatusBadge tone={c.health}>{CASE_HEALTH_LABELS[c.health]}</StatusBadge>;
+    return (
+      <StatusBadge tone="on_track" className={width}>
+        {CASE_OUTCOME_LABELS[c.outcome]}
+      </StatusBadge>
+    );
+  if (c.slaPaused)
+    return (
+      <StatusBadge tone="paused" className={width}>
+        {COLUMNS.slaPaused}
+      </StatusBadge>
+    );
+  return (
+    <StatusBadge tone={c.health} className={width}>
+      {CASE_HEALTH_LABELS[c.health]}
+    </StatusBadge>
+  );
 }
 
 /** Priority dots and the estimated annual spend. */
@@ -73,7 +94,12 @@ export function PriorityValue({
 function PracticeCell({ c, declined }: { c: QueueCase; declined?: boolean }) {
   return (
     <span className="flex flex-col items-start gap-1">
-      <RowLink to="/internal/cases/$caseId" params={{ caseId: c.id }}>
+      <RowLink
+        to="/internal/cases/$caseId"
+        params={{ caseId: c.id }}
+        title={c.practice}
+        className="line-clamp-2 max-w-full"
+      >
         {c.practice}
       </RowLink>
       {declined && c.status === "declined" && (
@@ -88,13 +114,18 @@ function BlockerCell({ c }: { c: QueueCase }) {
   if (!text) return <CellText tone="muted">{COLUMNS.notBlocked}</CellText>;
   const more = c.otherIssues;
   return (
-    <CellText tone="muted" className="inline-flex flex-wrap items-center gap-1">
-      <span>{text}</span>
-      {more.length > 0 && (
-        <Toggletip text={more.join("\n")} label={COLUMNS.moreIssues(more.length)}>
-          <CountTag>+{more.length}</CountTag>
-        </Toggletip>
-      )}
+    <CellText tone="muted" className="block pr-2">
+      <TextWithTag
+        text={text}
+        tagKey={more.length}
+        tag={
+          more.length > 0 && (
+            <Toggletip text={more.join("\n")} label={COLUMNS.moreIssues(more.length)}>
+              <CountTag active>+{more.length}</CountTag>
+            </Toggletip>
+          )
+        }
+      />
     </CellText>
   );
 }
@@ -102,10 +133,15 @@ function BlockerCell({ c }: { c: QueueCase }) {
 /** What happens next, then who owns it and whether the case waits on the customer or McKesson. */
 export function NextActionCell({ c }: { c: QueueCase }) {
   const owner = c.nextAction.mine ? "You" : c.nextAction.ownerLabel;
+  const waiting = COLUMNS.waitingSub(owner, c.waitingOn.label);
   return (
     <CellText tone="muted" className="flex flex-col">
-      <span>{c.nextAction.label}</span>
-      <span>{COLUMNS.waitingSub(owner, c.waitingOn.label)}</span>
+      <span className="truncate" title={c.nextAction.label}>
+        {c.nextAction.label}
+      </span>
+      <span className="truncate" title={waiting}>
+        {waiting}
+      </span>
     </CellText>
   );
 }
@@ -125,45 +161,52 @@ function GoLiveCell({ c }: { c: QueueCase }) {
   );
 }
 
+/** The bar takes the colour of the status beside it: teal On Track, orange At Risk, red Overdue.
+ * A closed case's badge is green, so its bar is teal. */
+export function progressTone(c: QueueCase): ProgressTone {
+  if (c.outcome && c.status !== "declined") return "default";
+  return c.health === "overdue" ? "red" : c.health === "at_risk" ? "amber" : "default";
+}
+
 function ProgressCell({ c }: { c: QueueCase }) {
   return (
     <span className="flex w-16 flex-col gap-0.5 pt-2.5">
-      <ProgressBar value={c.progress} label={`${c.practice} progress`} />
+      <ProgressBar value={c.progress} label={`${c.practice} progress`} tone={progressTone(c)} />
       <span className="font-medium leading-5">{c.progress}%</span>
     </span>
   );
 }
 
+/** The owner as a link with the edit mark (Figma "UI – Dashboard", 2577:39701): the owner's name,
+ * or "Assign" while there is none, in S Medium; it opens the assign dialog. A TextButton, with
+ * its colour set to --table-link-fg: Link Blue is under 4.5:1 on a hovered or expanded row.
+ * Someone who can't assign sees the name as plain text. */
 function OwnerActionCell({ c, onAssign }: { c: QueueCase; onAssign: (c: QueueCase) => void }) {
   const can = c.actions.includes("assign_owner");
-  if (!c.owner)
-    return (
-      <span className="flex flex-col items-start gap-1">
-        {can ? (
-          <Button
-            variant="tertiary"
-            onClick={() => onAssign(c)}
-            aria-label={COLUMNS.assignOwner(c.practice)}
-          >
-            {COLUMNS.assign}
-          </Button>
-        ) : (
-          COLUMNS.unassigned
-        )}
-        {c.reassigned && <Tag size="sm">{COLUMNS.reassignedTag}</Tag>}
-      </span>
-    );
+  // A case sent back to the Team Lead with no owner yet keeps its tag under the Assign link, so a
+  // Team Lead sees at a glance which unassigned cases came back to them.
+  const reassigned = !c.owner && c.reassigned && <Tag size="sm">{COLUMNS.reassignedTag}</Tag>;
+  const name = can ? (
+    <TextButton
+      onClick={() => onAssign(c)}
+      aria-label={
+        c.owner ? COLUMNS.changeOwner(c.owner.name, c.practice) : COLUMNS.assignOwner(c.practice)
+      }
+      className="type-body-s text-left [--link-fg:var(--table-link-fg)]"
+    >
+      {c.owner ? c.owner.name : COLUMNS.assign}
+      <EditGlyph />
+    </TextButton>
+  ) : c.owner ? (
+    c.owner.name
+  ) : (
+    COLUMNS.unassigned
+  );
+  if (!reassigned) return <>{name}</>;
   return (
-    <span className="inline-flex items-center gap-1">
-      {c.owner.name}
-      {can && (
-        <IconButton
-          icon={EditIcon}
-          label={COLUMNS.changeOwner(c.owner.name, c.practice)}
-          onClick={() => onAssign(c)}
-          className="scale-90"
-        />
-      )}
+    <span className="flex flex-col items-start gap-1">
+      {name}
+      {reassigned}
     </span>
   );
 }
@@ -185,6 +228,8 @@ const PACKET_ICON: Record<PacketStatus, ComponentType<IconProps>> = {
   completed: TaskAltIcon,
 };
 
+/** One pill per status, so the spread stays visible: the first manufacturer of each status, and a
+ * count tag whose toggletip names the rest. */
 function PacketsCell({ c }: { c: QueueCase }) {
   if (!c.packets.length) return <CellText tone="muted">–</CellText>;
   const groups = (["not_sent", "sent", "received", "completed"] as const)
@@ -240,7 +285,7 @@ export function buildColumn(key: ColumnKey, ctx: ColumnContext): Col {
       return {
         key: "practice",
         header: COLUMNS.practice,
-        width: "minmax(175px, 1.6fr)",
+        width: "minmax(171px, 1.6fr)",
         sortable: true,
         cell: (c) => <PracticeCell c={c} declined={key === "practiceDeclined"} />,
       };
@@ -249,7 +294,7 @@ export function buildColumn(key: ColumnKey, ctx: ColumnContext): Col {
         key: "priority",
         header: COLUMNS.priority,
         info: COLUMNS.priorityInfo,
-        width: "100px",
+        width: "104px",
         sortable: true,
         cell: (c) => <PriorityValue c={c} />,
       };
@@ -277,7 +322,8 @@ export function buildColumn(key: ColumnKey, ctx: ColumnContext): Col {
         header: COLUMNS.age,
         info: COLUMNS.ageInfo,
         collapse: 2.5,
-        width: "104px",
+        // Hugs the heading: "Tenure", its info icon and its sort arrow (about 73px).
+        width: "74px",
         sortable: true,
         cell: (c) => <CellText tone="muted">{days(c.daysInQueue)}</CellText>,
       };
@@ -286,7 +332,7 @@ export function buildColumn(key: ColumnKey, ctx: ColumnContext): Col {
         key: "blocker",
         header: COLUMNS.blocker,
         collapse: 1,
-        width: "minmax(124px, 1fr)",
+        width: "minmax(140px, 1fr)",
         sortable: true,
         cell: (c) => <BlockerCell c={c} />,
       };
@@ -294,7 +340,7 @@ export function buildColumn(key: ColumnKey, ctx: ColumnContext): Col {
       return {
         key: "next",
         header: COLUMNS.next,
-        width: "minmax(124px, 1fr)",
+        width: "minmax(132px, 1fr)",
         sortable: true,
         cell: (c) => <NextActionCell c={c} />,
       };

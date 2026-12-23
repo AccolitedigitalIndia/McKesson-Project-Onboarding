@@ -9,7 +9,7 @@ import pytest
 from app.cases import reset_case_source
 from app.cases.mock_source import MockCaseSource
 from app.cases.records import InvitationState, StaffRecord
-from app.cases.rules import build_queue, tab_cases
+from app.cases.rules import build_queue, is_closed, tab_cases
 from app.cases.source import CaseActionRefusedError
 from app.main import app as real_app
 from app.routes import queue as queue_routes
@@ -676,3 +676,76 @@ def test_seeing_every_tenant_is_not_permission_to_act() -> None:
     case_id = queue["cases"][0]["id"]
     res = lead.post(f"/api/cases/{case_id}/assign", json={"ownerId": "stf-sam"})
     assert res.status_code == 403
+
+
+# ── the task-driven queue ─────────────────────────────────────────────────────────────────────
+
+
+async def test_a_task_lists_a_case_in_the_credit_queue(source: MockCaseSource) -> None:
+    """The database holds no Credit flags: an open task for the role puts the case in the Credit
+    queue, with "Respond to a task" as its next action."""
+    cases = await source.cases(EVERYTHING)
+    me = await source.identify(role=StaffRole.credit_specialist, email="someone@example.test")
+    flagged = {c.id for c in tab_cases(QueueTab.credit_queue, cases, me)}
+    extra = next(c for c in cases if c.id not in flagged and not is_closed(c))
+    queue = build_queue(
+        role=StaffRole.credit_specialist,
+        me=me,
+        staff=await source.staff(),
+        cases=cases,
+        incoming=await source.incoming(),
+        last_synced_at=await source.last_synced_at(),
+        permissions=ROLES["credit.specialist"],
+        task_cases={extra.id},
+    )
+    assert extra.id in queue.tabs[0].case_ids
+    row = next(c for c in queue.cases if c.id == extra.id)
+    assert row.next_action.label == "Respond to a task"
+
+
+def test_the_queue_keeps_every_case_when_the_source_has_no_task_rules() -> None:
+    """The mock has no task rules (`visible_case_ids` is None): every case of the caller's tenants
+    stays, so the dashboard still works on the mock source."""
+    queue = client_for(LEAD, StaffRole.onboarding_team_lead).get("/api/queue").json()
+    assert queue["cases"], "the mock gives the Team Lead cases"
+
+
+def test_the_queue_lists_only_the_cases_the_runner_allows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def only_c06(self: MockCaseSource, case_id: str | None = None) -> frozenset[str]:
+        return frozenset({"c06"})
+
+    monkeypatch.setattr(MockCaseSource, "visible_case_ids", only_c06)
+    queue = client_for(LEAD, StaffRole.onboarding_team_lead).get("/api/queue").json()
+    assert {c["id"] for c in queue["cases"]} <= {"c06"}
+
+
+def test_an_empty_answer_from_the_runner_is_no_case_never_every_case(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def nothing(self: MockCaseSource, case_id: str | None = None) -> frozenset[str]:
+        return frozenset()
+
+    monkeypatch.setattr(MockCaseSource, "visible_case_ids", nothing)
+    queue = client_for(LEAD, StaffRole.onboarding_team_lead).get("/api/queue").json()
+    assert queue["cases"] == []
+
+
+# ---------------------------------------------------- the owner pool by the assigner's tenant
+def test_a_mckesson_lead_may_assign_a_mckesson_specialist_but_a_ps_lead_may_not() -> None:
+    from mckesson_db.access import TenantScope
+    from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SUPER_TENANT_UID
+
+    person = StaffRecord(
+        id="stf-mck-spec",
+        name="McKesson Specialist",
+        email="mck.spec@mckesson.example",
+        roles=(StaffRole.onboarding_specialist,),
+        tenant_uid=SUPER_TENANT_UID,
+    )
+    mckesson_lead = TenantScope(everything=True, tenant_uids=frozenset())
+    ps_lead = TenantScope(everything=False, tenant_uids=frozenset({PROVIDER_SOLUTIONS_TENANT_UID}))
+    assert person.assignable_in(PROVIDER_SOLUTIONS_TENANT_UID, mckesson_lead)
+    assert not person.assignable_in(PROVIDER_SOLUTIONS_TENANT_UID, ps_lead)
+    assert not person.assignable_in(PROVIDER_SOLUTIONS_TENANT_UID)

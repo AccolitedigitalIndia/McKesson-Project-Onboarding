@@ -53,15 +53,16 @@ const ALERT_TYPES: Record<
 };
 
 /**
- * Alert banner (design system "Alerts", 7520:1969): a 12px-radius panel with 20/16 padding, a
- * Material Symbols icon (info, warning, error, check_circle), an optional Semibold title, then
- * Regular text, all Navy · 100. Error and warning alerts are announced at once (role="alert");
- * info and success politely (role="status"). Without a title the text sits next to the icon.
+ * Alert banner (design system "Alerts", 7520:1969): a 12px-radius panel with 20px/16px padding, a
+ * Material Symbols icon (info, warning, error, check_circle), a semibold title and the text, both
+ * Navy · 100 on 24px lines. Error and warning alerts are announced at once (role="alert"); info
+ * and success politely (role="status"). Without a title the text sits next to the icon.
  *
- * Two sizes, as in Figma's "Button" property:
- *   no `actions`  M 14/24, a 16px icon, 12px between title and text
- *   `actions`     L 16/24, a 20px icon, 8px between title and text, then a row of actions
- *                 (a Tertiary button and a Primary link, 12px apart) 20px below
+ * Two sizes, as in the design system:
+ *   - plain: a 16px icon, 14px text, 12px between the title and the text;
+ *   - with `actions` (Button = True): a 20px icon, 16px text, 8px between the title and the text,
+ *     and under them, 12px lower, a row of buttons and links 12px apart (a tertiary Button, a
+ *     TextButton).
  */
 export function Alert({
   id,
@@ -84,20 +85,20 @@ export function Alert({
   /** Figma "Type". Defaults to error. */
   type?: AlertType;
   title?: string;
-  /** Figma "Button=True": the alert's actions, e.g. a Tertiary Button and a TextButton. */
+  /** The buttons and links under the text. Makes the alert the larger size. */
   actions?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const { panel, icon: iconColor, Icon, role } = ALERT_TYPES[type];
-  const large = size ? size === "l" : actions !== undefined;
-  // The icon is the height of one line of the title: 16px at 14/24, 20px at 16/24.
+  const large = size ? size === "l" : actions != null;
   const icon = <Icon size={large ? 20 : 16} className={`${iconColor} shrink-0`} />;
+  const text = large ? "type-body-l" : "type-body-m";
   return (
     <div
       id={id}
       role={live ? role : undefined}
       data-type={type}
-      className={`${large ? "type-body-l gap-5" : "type-body-m gap-3"} rounded-(--alert-radius) text-(--alert-fg) flex flex-col px-5 py-4 ${panel}`}
+      className={`${text} rounded-(--alert-radius) text-(--alert-fg) flex flex-col gap-3 px-5 py-4 ${panel}`}
     >
       <div className={`flex flex-col ${large ? "gap-2" : "gap-3"}`}>
         {title ? (
@@ -106,7 +107,7 @@ export function Alert({
               {icon}
               {title}
             </p>
-            <div>{children}</div>
+            {children != null && <div>{children}</div>}
           </>
         ) : (
           <div className="flex items-start gap-1">

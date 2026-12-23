@@ -18,12 +18,16 @@ import httpx
 from app.auth import AuthContext
 from app.data import customer_repo, onboard_users
 from app.data.customer_repo import CustomerLink
-from app.db.engine import is_db_enabled
+from app.db.engine import get_sessionmaker, is_db_enabled
 from app.logging import get_logger
 from app.mock import users as mock_users
 from auth_core.oidc import internal_groups, is_internal  # noqa: F401 (re-exported)
-from fastapi import HTTPException
+from authz_core import get_caller
+from fastapi import HTTPException, Request
+from mckesson_db import SUPER_TENANT_UID
+from mckesson_db.access import load_staff_tenants
 from mckesson_logging import AccessDenied
+from sqlalchemy.exc import SQLAlchemyError
 
 logger = get_logger(__name__)
 
@@ -137,3 +141,28 @@ def require_internal(user: AuthContext) -> None:
     """403 unless the caller is McKesson staff."""
     if enforcement_enabled() and not is_internal(user):
         raise AccessDenied(reason="not_staff")
+
+
+async def require_super_tenant_staff(request: Request, user: AuthContext) -> None:
+    """403 unless the caller is staff AND a member of the super tenant (ADR-0008).
+
+    The staff paths of this BFF read cases of the older in-memory engine, which carry no owning
+    internal tenant, so a tenant filter cannot be applied: only the staff who see every tenant
+    anyway may use them. A store error is a 503, never an allow. The local mock sign-in keeps
+    its users (dev only; they have no tenant rows). Not enforced without a database."""
+    require_internal(user)
+    if not is_db_enabled():  # tenants live in the database: nothing to check without one
+        return
+    caller = get_caller(request)
+    if mock_users.by_uid(caller.user_uid) is not None:
+        return
+    try:
+        async with get_sessionmaker()() as session:
+            tenants = await load_staff_tenants(session, caller.user_uid)
+    except SQLAlchemyError as exc:
+        # Fail closed: a store error is never an allow (ADR-0007).
+        logger.error("super_tenant_check_failed", error_type=type(exc).__name__, exc_info=True)
+        raise HTTPException(status_code=503, detail="Access check unavailable") from exc
+    if any(t.uid == SUPER_TENANT_UID for t in tenants):
+        return
+    raise AccessDenied(reason="not_super_tenant_staff")

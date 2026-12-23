@@ -325,6 +325,8 @@ function RoleQueuePage() {
   const pageRows = rows.slice(from - 1, to);
   const pageIncoming = incoming.slice(from - 1, to);
   const noun = tab.noun ?? "cases";
+  const staleShown = !!queue?.source.stale;
+  const hasAlerts = staleShown || refreshFailed || !!notice;
 
   return (
     <AppPage>
@@ -344,9 +346,51 @@ function RoleQueuePage() {
         />
 
         <PageGutter ref={panel} className="scroll-mt-4 pb-20">
+          {/* Alerts sit right under the hero, above the tabs and filters: 48px from the hero, 32px between each block below. */}
+          <div className={hasAlerts ? "mt-12" : undefined}>
+            {queue?.source.stale && (
+              <Alert
+                type="warning"
+                title={QUEUE.staleTitle}
+                actions={
+                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retrySync}</TextButton>
+                }
+              >
+                {QUEUE.staleBody(
+                  queue.source.lastSyncedAt ? clockTime(queue.source.lastSyncedAt) : "",
+                )}
+              </Alert>
+            )}
+
+            {refreshFailed && (
+              <div className={staleShown ? "mt-6" : undefined}>
+                <Alert
+                  type="warning"
+                  title={QUEUE.refreshFailed}
+                  actions={
+                    <TextButton onClick={() => void query.refetch()}>{QUEUE.retry}</TextButton>
+                  }
+                />
+              </div>
+            )}
+
+            {/* Always in the page, so a screen reader announces a notice added to it. The 24px
+                between alerts sits on the alert, not on the region, which stays empty (no height)
+                until a notice arrives. */}
+            <div aria-live="polite">
+              {notice && (
+                <div className={staleShown || refreshFailed ? "mt-6" : undefined}>
+                  <Alert type={notice.type} title={notice.text}>
+                    <TextButton onClick={() => setNotice(null)}>{ACTIONS.dismiss}</TextButton>
+                  </Alert>
+                </div>
+              )}
+            </div>
+          </div>
+
           {visibleTabs.length > 1 ? (
             <Tabs
-              className="mt-8"
+              className={hasAlerts ? "mt-8" : "mt-12"}
               label={QUEUE.tabsLabel}
               idPrefix={TAB_PREFIX}
               panelId={PANEL_ID}
@@ -370,7 +414,9 @@ function RoleQueuePage() {
               }))}
             />
           ) : (
-            <div className="h-8" />
+            // With the 32px above the toolbar, 48px from the hero to the filters (the alerts, when
+            // shown, already carry the 48px).
+            !hasAlerts && <div className="h-4" />
           )}
 
           <div
@@ -385,7 +431,7 @@ function RoleQueuePage() {
           >
             {tab.description && <TabDescription>{tab.description}</TabDescription>}
 
-            <div className="mt-6">
+            <div className="mt-8">
               <QueueToolbar
                 filters={filters}
                 search={search.q ?? ""}
@@ -414,36 +460,7 @@ function RoleQueuePage() {
               />
             </div>
 
-            {queue?.source.stale && (
-              <div className="mt-4">
-                <Alert type="warning" title={QUEUE.staleTitle}>
-                  {QUEUE.staleBody(
-                    queue.source.lastSyncedAt ? clockTime(queue.source.lastSyncedAt) : "",
-                  )}{" "}
-                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retrySync}</TextButton>
-                </Alert>
-              </div>
-            )}
-
-            {refreshFailed && (
-              <div className="mt-4">
-                <Alert type="warning" title={QUEUE.refreshFailed}>
-                  <TextButton onClick={() => void query.refetch()}>{QUEUE.retry}</TextButton>
-                </Alert>
-              </div>
-            )}
-
-            <div aria-live="polite">
-              {notice && (
-                <div className="mt-4">
-                  <Alert type={notice.type} title={notice.text}>
-                    <TextButton onClick={() => setNotice(null)}>{ACTIONS.dismiss}</TextButton>
-                  </Alert>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4">
+            <div className="mt-8">
               {query.isPending ? (
                 <div aria-busy="true" className="flex flex-col gap-2">
                   <span className="sr-only">{QUEUE.loading}</span>

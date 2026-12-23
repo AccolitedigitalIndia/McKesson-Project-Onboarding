@@ -29,7 +29,7 @@ export function InternalTopNav({
   const showConsole = wfConsoleEnabled() && access !== undefined && canUseWfConsole(access);
   return (
     <AppHeader
-      tone={plain ? "white" : "tinted"}
+      tone="white"
       divider={plain}
       logo={{ src: "/mckesson-logo.svg", alt: "McKesson" }}
       account={account}

@@ -328,3 +328,50 @@ def test_the_callers_own_customer_is_not_refused(
         )
     assert response.status_code not in (401, 403), (method, path, response.text)
     assert "Customer not found" not in response.text, (method, path)
+
+
+# ── BFF-1: the staff routes of this BFF are for the super tenant only (ADR-0008) ───────────────
+
+
+@pytest.fixture
+def ps_only_staff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Database mode on; the caller belongs to Provider Solutions, not to the super tenant."""
+    import uuid
+
+    from mckesson_db.access import TenantInfo
+
+    class _Session:
+        async def __aenter__(self) -> _Session:
+            return self
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+    async def fake_load(session: Any, user_uid: Any) -> tuple[TenantInfo, ...]:
+        ps = uuid.UUID("00000000-0000-0000-0000-000000020000")
+        return (TenantInfo(uid=ps, code="PS", name="Provider Solutions"),)
+
+    monkeypatch.setattr(access, "is_db_enabled", lambda: True)
+    monkeypatch.setattr(access, "get_sessionmaker", lambda: lambda: _Session())
+    monkeypatch.setattr(access, "load_staff_tenants", fake_load)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/customers"),
+        ("get", "/onboarding/sub-1/status"),
+        ("post", "/onboarding/sub-1/action"),
+    ],
+)
+def test_staff_outside_the_super_tenant_are_refused_on_the_staff_routes(
+    links: FakeLinks, ps_only_staff: None, mock_jwt_secret: str, method: str, path: str
+) -> None:
+    staff = _headers(mock_jwt_secret, "00u-staff", ["onboarding:admin"])
+    with TestClient(app) as client:
+        response = (
+            client.post(path, json=ACTION, headers=staff)
+            if method == "post"
+            else client.get(path, headers=staff)
+        )
+    assert response.status_code == 403

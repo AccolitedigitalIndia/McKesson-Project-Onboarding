@@ -142,6 +142,79 @@ async def test_an_upstream_failure_is_a_503_never_an_allow() -> None:
 
 
 @pytest.mark.asyncio
+async def test_visible_cases_are_read_page_by_page_until_the_runner_has_no_more() -> None:
+    seen: list[dict[str, str]] = []
+    total = 1500
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        seen.append(params)
+        start, size = int(params["offset"]), int(params["limit"])
+        rows = [
+            {"case_id": str(uuid.UUID(int=i)), "reasons": ["full_view"]}
+            for i in range(start, min(start + size, total))
+        ]
+        return httpx.Response(200, json=rows)
+
+    visible = await _client(httpx.MockTransport(handler)).visible_cases(WHO)
+
+    assert len(visible) == total
+    assert [(p["limit"], p["offset"]) for p in seen] == [("1000", "0"), ("1000", "1000")]
+
+
+@pytest.mark.asyncio
+async def test_one_case_is_asked_about_with_its_id_and_one_request() -> None:
+    seen: list[dict[str, str]] = []
+    case = str(uuid.uuid4())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json=[{"case_id": case, "reasons": ["owner"]}])
+
+    visible = await _client(httpx.MockTransport(handler)).visible_cases(WHO, case)
+
+    assert visible == {case: ("owner",)}
+    assert [p["case_id"] for p in seen] == [case]
+
+
+@pytest.mark.asyncio
+async def test_an_id_that_is_not_a_uuid_is_no_case_and_no_request() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        raise AssertionError("the runner must not be asked")
+
+    assert await _client(httpx.MockTransport(handler)).visible_cases(WHO, "not-a-uuid") == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 404, 400, 422])
+async def test_an_unexpected_visible_cases_answer_is_a_502_not_an_empty_queue(status: int) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"detail": "x"})
+
+    with pytest.raises(HTTPException) as raised:
+        await _client(httpx.MockTransport(handler)).visible_cases(WHO)
+    assert raised.value.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_a_server_error_on_visible_cases_is_a_503() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="boom")
+
+    with pytest.raises(HTTPException) as raised:
+        await _client(httpx.MockTransport(handler)).visible_cases(WHO)
+    assert raised.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_a_runner_that_refuses_the_person_shows_no_cases() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"detail": "no"})
+
+    assert await _client(httpx.MockTransport(handler)).visible_cases(WHO) == {}
+
+
+@pytest.mark.asyncio
 async def test_an_unreachable_runner_is_a_502() -> None:
     def handler(_: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down")

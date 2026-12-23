@@ -335,6 +335,7 @@ class TaskRepository:
         viewer: Viewer,
         limit: int = 100,
         assigned_to: uuid.UUID | None = None,
+        offset: int = 0,
     ) -> list[TaskRow]:
         """Tasks of the cases the viewer's tenant scope allows (an empty scope finds nothing, it is
         never read as "no filter"), narrowed by their roles (``app.visibility``), optionally only
@@ -342,7 +343,7 @@ class TaskRepository:
         scope_sql, scope_params = scope_condition(viewer)
         role_sql, role_params = task_condition(viewer)
         where: list[str] = [scope_sql, role_sql]
-        params: dict[str, Any] = {"n": limit, **scope_params, **role_params}
+        params: dict[str, Any] = {"n": limit, "off": offset, **scope_params, **role_params}
         if assigned_to is not None:
             where.append("t.for_user_uid = :au")
             params["au"] = assigned_to
@@ -356,7 +357,11 @@ class TaskRepository:
             params["s"] = status
         clause = ("WHERE " + " AND ".join(where) + " ") if where else ""
         rows = await self.session.execute(
-            text(_SELECT + clause + "ORDER BY t.priority DESC, t.created_at, t.uid LIMIT :n"),
+            text(
+                _SELECT
+                + clause
+                + "ORDER BY t.priority DESC, t.created_at, t.uid LIMIT :n OFFSET :off"
+            ),
             params,
         )
         return await _codes(list(rows))

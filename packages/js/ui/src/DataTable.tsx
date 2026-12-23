@@ -254,8 +254,8 @@ export function DataTable<T>({
               "bg-(--table-header-bg) text-(--table-header-fg) rounded-t-(--table-radius) font-medium",
             )}
           >
-            {expansion && <span role="columnheader" aria-label="Details" />}
-            {visible.map((col) => {
+            {expansion && <span role="columnheader" aria-label="Details" className="sr-only" />}
+            {visible.map((col, index) => {
               const active = sort?.key === col.key;
               const ariaSort = active
                 ? sort?.direction === "asc"
@@ -269,6 +269,9 @@ export function DataTable<T>({
                   key={col.key}
                   role="columnheader"
                   aria-sort={ariaSort}
+                  // With an expand toggle the first heading starts above the toggle, so it lines
+                  // up with the toggles below it instead of with the first column's cells.
+                  style={expansion && index === 0 ? { gridColumn: "1 / span 2" } : undefined}
                   className="inline-flex min-w-0 items-center gap-0.5"
                 >
                   {col.sortable && onSort ? (
@@ -308,7 +311,7 @@ export function DataTable<T>({
                     <span
                       role="cell"
                       aria-colspan={expansion.action ? columnCount - 1 : columnCount}
-                      className="flex min-w-0 items-center gap-3"
+                      className="flex min-w-0 items-center gap-4"
                     >
                       <IconButton
                         shape="squareLight"
