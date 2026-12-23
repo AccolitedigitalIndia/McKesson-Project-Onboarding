@@ -128,29 +128,4 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <li>A setting that is missing or not valid falls back to its default and logs a warning, so a bad value never stops the check.</li>
 </ul>
 
-<h2>4. How the two fit together</h2>
-<ul>
-<li>The duplicate rule runs first, at intake: a repeat of a parked event is a duplicate like any other, so a parked event is linked once.</li>
-<li>A duplicate of a start event never creates a second case or links the parked events twice: the repeat is dropped before <code>create_onboarding</code>.</li>
-<li>Neither change touches the order inside a case, the 409 and 404 retries of the ingest, or the outbox.</li>
-</ul>
-
-<h2>5. Done when</h2>
-<h3>Duplicates</h3>
-<ul>
-<li>An event type can say, in its definition, which fields make two events the same. Two senders giving the same fields get the same answer. An event type with no rule uses the sender's key.</li>
-<li>The rule is part of the event definition the configurator-service returns, and a repeat is answered 200 <code>duplicate</code> or stored as a correction, as the rule says.</li>
-</ul>
-<h3>Out of order</h3>
-<ul>
-<li>An event sent before its start event is linked to the case and processed once the start event arrives, in received order, with a test that sends them in the wrong order.</li>
-<li>An event whose start event never arrives is expired after the configured time, logged at ERROR and visible in the console. None is left unlinked for ever.</li>
-<li>The bridge never starts a workflow for a missing case.</li>
-<li>What happens to a case that never gets its start event (a log line or a task for a role) is set by parameters, with no deployment.</li>
-</ul>
-<h3>Both</h3>
-<ul>
-<li>The behaviour is on the "How a case runs" page and in the runner README, which replaces its Open points entry. The <code>docs/TODO</code> page is removed in the same change.</li>
-</ul>
-<p class="note">Written from reading the README and the code (<code>runtime/intake.py</code>, <code>runtime/prerequisites.py</code>, <code>repository/intake.py</code>, <code>temporal/bridge.py</code>, <code>runtime/scheduled.py</code>, <code>ingest/mapper.py</code>, <code>ingest/processor.py</code>). Nothing was run to confirm this design.</p>
 </main></body></html>
