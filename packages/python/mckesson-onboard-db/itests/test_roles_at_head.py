@@ -38,6 +38,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "envelope.void_approve",
         "validation.override",
         "case.view_cross_team",
+        "case.view_all_in_tenant",  # ROLE_0005: VIS_0001 skipped the then-empty role
     },
     "credit.specialist": _SPECIALIST,
     "credit.team_lead": _LEAD | {"validation.override", "case.view_cross_team"},

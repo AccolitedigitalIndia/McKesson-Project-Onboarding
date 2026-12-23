@@ -8,7 +8,10 @@ and CCD_0002 gave some back; this adds the rest for the roles that exist:
 * ``onboarding.specialist``: ``queue.view_own``, ``document.review``, ``envelope.void_request``,
   ``invitation.resend``.
 * ``onboarding.team_lead``: those four plus ``queue.view_team``, ``task.reassign``,
-  ``envelope.void_approve``, ``validation.override``, ``case.view_cross_team``.
+  ``envelope.void_approve``, ``validation.override``, ``case.view_cross_team`` and
+  ``case.view_all_in_tenant``. The last is not in the sheet: VIS_0001 maps it to this role only if
+  the role already holds something, and the role held nothing then, so without it the runner (which
+  reads that permission, not the role name) would show the new team lead only its own cases.
 * ``credit.team_lead``: ``validation.override`` and ``case.view_cross_team``.
 
 Not here, on purpose:
@@ -21,11 +24,13 @@ Not here, on purpose:
 * ``edit for customer``, ``validate GPO packet`` and ``build SAP account`` have no permission code.
 
 The upgrade only adds (``ON CONFLICT DO NOTHING``) and lists only mappings no earlier migration
-made, so the downgrade removes exactly these. A role or permission that does not exist stops the
+made, so the downgrade removes these. The one exception is ``case.view_all_in_tenant`` on the
+onboarding team lead: where VIS_0001 mapped it (the role held something then) the downgrade takes it
+away too, as VIS_0001's own downgrade would. A role or permission that does not exist stops the
 upgrade, so nothing is half applied. The matrix is still pending sign-off by the function leads.
 
 Revision ID: ROLE_0005
-Revises: JOBS_0001
+Revises: ASSIGN_0001
 """
 
 import logging
@@ -34,11 +39,13 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "ROLE_0005"
-down_revision = "JOBS_0001"
+down_revision = "ASSIGN_0001"
 branch_labels = None
 depends_on = None
 
 _log = logging.getLogger("alembic.runtime.migration")
+
+VIEW_ALL_IN_TENANT = "case.view_all_in_tenant"  # created by VIS_0001
 
 _ONBOARDING_SPECIALIST = [
     "queue.view_own",
@@ -57,6 +64,7 @@ _MAPPING: dict[str, list[str]] = {
         "envelope.void_approve",
         "validation.override",
         "case.view_cross_team",
+        VIEW_ALL_IN_TENANT,
     ],
     "credit.team_lead": ["validation.override", "case.view_cross_team"],
 }

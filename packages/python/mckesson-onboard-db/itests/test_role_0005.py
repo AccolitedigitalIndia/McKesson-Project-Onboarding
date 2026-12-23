@@ -21,6 +21,7 @@ _ONBOARDING_TEAM_LEAD = _ONBOARDING_SPECIALIST | {
     "envelope.void_approve",
     "validation.override",
     "case.view_cross_team",
+    "case.view_all_in_tenant",  # VIS_0001 only maps it to a role that held something
 }
 _TASK_0001_TEAM_LEAD = {
     "queue.view_own",
