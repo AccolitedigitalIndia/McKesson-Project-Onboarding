@@ -18,7 +18,6 @@ The folders are numbered in the order to read them: the whole solution, then how
 | `Invitation_And_Login_Flow.html` | How a customer is invited, activates the account and signs in |
 | `Password_Reset_And_Account_Recovery.html` | Password reset and account recovery |
 | `Roles_And_Permissions.html` | Roles and permissions |
-| `Dev_QA_Password_Login_Design.html` | Email and password sign-in for dev and QA |
 
 ## 3.Workflow_Engine
 
