@@ -44,7 +44,7 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <p>The <b>workflow runner</b> is one of our services. It is the part that remembers every case and decides what happens next. Four things live in it:</p>
 <table>
 <tr><th>Part</th><th>What it does</th><th>Where</th></tr>
-<tr><td>The door</td><td>An HTTP endpoint, <code>POST /events</code>. It checks an event, stores it once, and starts the case when the event is a start event.</td><td><code>app/routes/events.py</code>, <code>app/runtime/intake.py</code></td></tr>
+<tr><td>The door</td><td>An HTTP endpoint, <code>POST /events</code>. It checks an event, stores it once, keeps one that came before its case, and starts the case when the event is a start event.</td><td><code>app/routes/events.py</code>, <code>app/runtime/intake.py</code></td></tr>
 <tr><td>The controller</td><td>The decision logic. It is a plain library with no database and no network: it is given the workflow, the case's state and its new events, and returns a <b>Decision</b> (steps to start or finish, actions to queue). Because it is pure, the same input always gives the same answer.</td><td><code>packages/python/mckesson-onboard-workflow-engine</code></td></tr>
 <tr><td>Temporal</td><td>The engine that runs it. There is <b>one Temporal workflow for each case</b>. It wakes when the case has a new event or a timer is due, runs the evaluation, and sends the actions. If the service restarts, the case carries on from where it was.</td><td><code>app/temporal/</code> (ADR-0010)</td></tr>
 <tr><td>The senders</td><td>Code that does one kind of action: make a task, call an outside system, invite a user, send a notice.</td><td><code>app/runtime/executor/</code></td></tr>
@@ -54,18 +54,17 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <h2>3. Questions people ask</h2>
 
 <h3 class="q">Can the same event arrive twice?</h3>
-<p>Yes, and it is harmless. Every event carries a <code>dedupe_key</code> built from business facts (for the start event: the source, the event type and the opportunity id), <b>never</b> from a Kafka offset or a sender's own id. The inbox keeps each key once. A repeat is answered <b>200</b> and changes nothing, so a MuleSoft retry, a redelivery or a flow that fires twice all count as one event. Timers use the same rule. Every action sent out also has an idempotency key, so even a repeated send does no harm.</p>
+<p>Yes, and it is harmless. Every event carries a <code>dedupe_key</code> built from business facts (for the start event: the source, the event type and the opportunity id), <b>never</b> from a Kafka offset or a sender's own id. The inbox keeps each key once. The event type's configuration can name the fields that make two events the same (the duplicate rule): the runner then builds the key itself from those fields, the same for every sender, and either ignores a repeat or keeps it as a correction. A repeat is answered <b>200</b> and changes nothing, so a MuleSoft retry, a redelivery or a flow that fires twice all count as one event. Timers use the same rule. Every action sent out also has an idempotency key, so even a repeated send does no harm.</p>
 
 <h3 class="q">What if events arrive in the wrong order?</h3>
 <p><b>Inside one case</b> the order is kept: events are read oldest first (by the time we received them), and only one evaluation of a case runs at a time.</p>
-<p><b>Across events</b> it depends on the event, and part of this is not solved yet:</p>
+<p><b>Across events</b> it depends on the event:</p>
 <table>
 <tr><th>Event arrives before its case exists</th><th>What happens</th><th>State</th></tr>
 <tr><td>The event needs the case for its checks</td><td>Refused with 409 <code>onboarding_not_found</code>. The Kafka reader tries again (5 tries over about 15 seconds), then puts the message on a dead-letter topic that can be replayed on purpose.</td><td><span class="tag b">works, short wait</span></td></tr>
-<tr><td>The event has no checks of its own</td><td>Stored with no case and left there. Nothing picks it up again when the case appears.</td><td><span class="tag o">gap</span></td></tr>
-<tr><td>A case that never gets its start event</td><td>A warning is logged after an hour. Nobody is given a task.</td><td><span class="tag p">logged only</span></td></tr>
+<tr><td>The event has no checks of its own</td><td>Kept, with no case. When the start event creates the case, the kept events of the same subject are linked to it in the order they were received. One whose case never comes is expired after a set time (24 hours unless set otherwise), logged as an error and shown in the console inbox.</td><td><span class="tag b">built</span></td></tr>
+<tr><td>A case that never gets its start event</td><td>A warning is logged after an hour. If the setting is on, the team lead of the case's owning tenant also gets one task for it.</td><td><span class="tag b">built</span></td></tr>
 </table>
-<p>The gap is written up as an item in the team's TODO list, with a proposed fix: keep the event, link it when the start event creates the case, and give up visibly after a set time.</p>
 
 <h3 class="q">Where is the queue?</h3>
 <p>There are four, and they are different things:</p>
@@ -138,7 +137,7 @@ const B=[
  {id:'mule',x:190,y:40,t:'MuleSoft',s:'integration layer (mocked)',n:'MuleSoft turns the Salesforce change into a message and publishes it to Kafka. Today a mock does this.'},
  {id:'kafka',x:360,y:40,t:'Kafka topic',s:'ordered messages',n:'The message waits on the topic. It is read one at a time, in order, and removed only after the runner has answered.'},
  {id:'ingest',x:530,y:40,t:'Ingest process',s:'parse, map, forward',n:'A separate process reads the message, checks it, and maps it to the runner\'s one event format. The <code>dedupe_key</code> is built here from business facts. A message that can never be accepted goes to the dead-letter topic.'},
- {id:'door',x:700,y:40,t:'POST /events',s:'the door',n:'The runner checks the event once and stores it once. A repeat of the same <code>dedupe_key</code> gets 200 and changes nothing. A start event also creates the tenant and the case.'},
+ {id:'door',x:700,y:40,t:'POST /events',s:'the door',n:'The runner checks the event once and stores it once. A repeat gets 200 and changes nothing (the event type's duplicate rule decides what a repeat is). An event that came before its case is kept and linked when the case is created. A start event also creates the tenant and the case.'},
  {id:'inbox',x:880,y:40,t:'Event inbox',s:'runtime.event_inbox',n:'The event is saved with status <code>new</code>. This table is the real queue: if everything stops, the event is still here.'},
  {id:'wake',x:880,y:190,t:'Signal + scan',s:'NOTIFY, backup every 30 s',n:'Saving the event sends a Postgres NOTIFY. A bridge wakes the case. If the signal is lost, a scan every 30 seconds finds the event anyway.'},
  {id:'wf',x:700,y:190,t:'Temporal workflow',s:'one for each case',n:'The case\'s own workflow wakes up. If the service had restarted, it would carry on from where it was.'},
