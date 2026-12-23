@@ -342,8 +342,8 @@ async def delete_document(path: str) -> None:
 # The record of an upload. A re-upload of the same document adds the next version and the earlier
 # one stops being the current one (the data model: "a new upload adds a row").
 # Two uploads of the same document at the same moment must not both take the next version number
-# (the table has no unique key on case, document and version): the second waits here until the
-# first has committed, then reads the new maximum.
+# (the unique index onboarding_case_document_version would refuse the second): the second waits
+# here until the first has committed, then reads the new maximum.
 _LOCK_DOCUMENT = text(
     "SELECT pg_advisory_xact_lock(hashtextextended("
     "CAST(:case_id AS text) || ':' || CAST(:key AS text), 0))"
