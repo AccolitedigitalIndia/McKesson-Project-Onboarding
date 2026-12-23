@@ -65,13 +65,10 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <rect x="770" y="30" width="170" height="80" rx="9" fill="#c6f6d5" stroke="#2f855a"/><text x="855" y="56" text-anchor="middle" font-size="13" font-weight="700">Inbox, unique key</text><text x="855" y="76" text-anchor="middle" font-size="12">new: stored</text><text x="855" y="94" text-anchor="middle" font-size="12">repeat: on_duplicate</text>
 </svg></div>
 <ul>
-<li><b>No rule (null): the key the sender gave is used.</b> Events the runner makes itself keep their own keys and need no rule.</li>
-<li><b>With a rule, the runner builds the key.</b> The sender's own <code>dedupe_key</code> is not used for such an event.</li>
-<li><b>A missing part is refused</b> with 422 <code>dedupe_field_missing</code> (the path only, never the value). The runner never guesses a key.</li>
-<li><b>The key is a hash.</b> The parts are joined and hashed (SHA-256), so a business id never sits in the <code>dedupe_key</code> column or in a log line. Logs carry the event type, the part names and a hash prefix, never the values (ADR-0005).</li>
-<li><b>A personal-data field cannot be a part</b>, by the same rule that keeps it out of the case view. A rule that names one (or an unknown field or setting) is refused when an event arrives: 500 <code>dedupe_rule_invalid</code>, logged at ERROR.</li>
-<li><b>A rule applies to events received after it is published.</b> An event stored under an earlier rule is not matched against the new one.</li>
-<li><b>No time window.</b> Two events with the same parts are the same event for ever. A window can be added later if a type needs one.</li>
+<li><b>No rule:</b> the key the sender gave is used.</li>
+<li><b>With a rule:</b> the runner builds the key from the parts, and the sender's own <code>dedupe_key</code> is not used.</li>
+<li><b>A missing part is refused</b> with 422 <code>dedupe_field_missing</code>. The runner never guesses a key.</li>
+<li><b>A personal-data field cannot be a part.</b> A rule that names one, or an unknown field, is refused when an event arrives: 500 <code>dedupe_rule_invalid</code>, logged at ERROR.</li>
 </ul>
 
 <h2>3. Problem 2: events that arrive before their case</h2>
