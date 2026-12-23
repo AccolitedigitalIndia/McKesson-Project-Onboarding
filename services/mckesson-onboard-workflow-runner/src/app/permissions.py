@@ -13,3 +13,7 @@ RETRY = ("task.reassign", "validation.override")
 RUNNER = ("roles.manage", "wf_runner.access")
 # Edit and publish the department case views: the administrator's permission (as for the Runner).
 CASE_VIEW_MANAGE = ("roles.manage",)
+# Hold and cancel a case: the Team Lead's (PERM_0002); a case action needs the code of its action.
+HOLD = ("case.hold",)
+CANCEL = ("case.cancel",)
+CASE_ACTION = ACT + HOLD + CANCEL

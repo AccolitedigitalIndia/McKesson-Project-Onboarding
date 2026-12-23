@@ -59,6 +59,9 @@ ACT_PERMISSIONS = (
     "validation.override",
 )
 RETRY_PERMISSIONS = ("task.reassign", "validation.override")
+# Hold and resume need ``case.hold``, cancel ``case.cancel``, a task answer one of ACT; the worker
+# checks the code of the submitted action, this gate only lets in someone who may do any of them.
+CASE_ACTION_PERMISSIONS = (*ACT_PERMISSIONS, "case.hold", "case.cancel")
 
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 _TASK_QUERY = {"onboarding_id", "status"}
@@ -281,6 +284,32 @@ async def assign_task(
 async def case_view(case_id: uuid.UUID, staff: Staff, client: Client) -> Response:
     """The case as the person's role sees it (a department template, or the full case)."""
     return await _call(client, staff, "GET", f"/cases/{case_id}/view", route="cases.view")
+
+
+@router.post("/cases/{case_id}/actions")
+@requires_any(*CASE_ACTION_PERMISSIONS)
+async def case_action(
+    case_id: uuid.UUID, request: Request, staff: Staff, client: Client
+) -> Response:
+    """Hold, resume, cancel a case or answer one of its tasks. The worker checks the permission of
+    the submitted action and answers 404 for a case the person may not see. The body is passed on
+    without an ``actor``: the worker takes the person from ``X-Actor-Uid``."""
+    try:
+        body: Any = json.loads(await request.body() or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="The body must be JSON") from None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="The body must be a JSON object")
+    body.pop("actor", None)  # never the browser's word for who acted
+    return await _call(
+        client,
+        staff,
+        "POST",
+        f"/cases/{case_id}/actions",
+        route="cases.action",
+        content=json.dumps(body).encode(),
+        content_type="application/json",
+    )
 
 
 @router.get("/case-views")

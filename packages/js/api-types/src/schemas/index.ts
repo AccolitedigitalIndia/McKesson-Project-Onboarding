@@ -1,4 +1,17 @@
 export {
+  CaseDoorInputSchema,
+  CaseDoorResultSchema,
+  type CaseDoorInput,
+  type CaseDoorResult,
+} from "./caseAction.js";
+
+export {
+  CaseDetailSchema,
+  LookupSummarySchema,
+  OverrideNoteSchema,
+  type CaseDetail,
+  type LookupSummary,
+  type OverrideNote,
   CaseViewDetailSchema,
   CaseViewDraftInputSchema,
   CaseViewErrorSchema,
