@@ -14,6 +14,7 @@ export class WfConsolePage {
   readonly workflowsTab: Locator;
   // "Start an onboarding"
   readonly customerName: Locator;
+  readonly contactEmail: Locator;
   readonly nameTaken: Locator;
   readonly nameCheckFailed: Locator;
   readonly fireStartButton: Locator;
@@ -28,6 +29,8 @@ export class WfConsolePage {
     this.workflowsTab = page.getByRole("tab", { name: "Workflows" });
 
     this.customerName = page.getByRole("textbox", { name: "Customer name" });
+    // Made from the customer name (contact@<initials>.accolite.com) until a person types their own.
+    this.contactEmail = page.getByRole("textbox", { name: "Contact email" });
     this.nameTaken = page.getByText("A customer with this name already exists. Choose a different name.");
     this.nameCheckFailed = page.getByText("Could not check the customer name. Try again.");
     this.fireStartButton = page.getByRole("button", { name: "Fire start event" });
@@ -112,8 +115,13 @@ export class WfConsolePage {
    * Fires the start event (E01) for the customer name in the Start tab. On success the console
    * switches to the Workflows tab with the new onboarding chosen in the picker.
    */
-  async fireStart(customer: string): Promise<void> {
+  async fireStart(customer: string, opts: { contactEmail?: string } = {}): Promise<void> {
     await expect(this.customerName).toHaveValue(customer);
+    if (opts.contactEmail) {
+      // The invitation goes to this address (a real e-mail on dev): a test alias, never a person's own address.
+      await this.contactEmail.fill(opts.contactEmail);
+      await expect(this.contactEmail).toHaveValue(opts.contactEmail);
+    }
     await expect(this.fireStartButton).toBeEnabled();
     await this.fireStartButton.click();
     const started = this.workflowsTab.and(this.page.locator('[aria-selected="true"]'));
@@ -223,6 +231,103 @@ export class WfConsolePage {
     await expect(card.getByRole("status")).toContainText(`Answered ${answer}.`, { timeout: 30_000 });
   }
 
+  // ---- Time, events and simulated outside systems of the chosen onboarding --------------------------
+
+  /** A card of the chosen onboarding's detail view: a <section> with the title as its <h2> (consoleParts.tsx). */
+  card(title: string): Locator {
+    return this.page.locator("section").filter({ has: this.page.getByRole("heading", { name: title, exact: true }) }).first();
+  }
+
+  /** A simulated outside-system task ("Needs your choice") that is answered with a plain Approve button. */
+  approvalCard(title: string): Locator {
+    return this.page
+      .locator("div")
+      .filter({ has: this.page.getByText(title, { exact: true }) })
+      .filter({ has: this.page.getByRole("button", { name: "Approve", exact: true }) })
+      .last();
+  }
+
+  /** Presses Approve on a simulated task and returns the card's own status line. */
+  async approveTask(title: string): Promise<string> {
+    const card = this.approvalCard(title);
+    await card.getByRole("button", { name: "Approve", exact: true }).click();
+    const status = card.getByRole("status");
+    await expect(status).toBeVisible({ timeout: 30_000 });
+    return (await status.innerText()).trim();
+  }
+
+  /** The "Scheduled events" table (WorkflowDetailView.tsx), cancelled events are not listed by the console. */
+  async scheduledEvents(): Promise<ScheduledEventRow[]> {
+    const table = this.page
+      .getByRole("table")
+      .filter({ has: this.page.getByRole("columnheader", { name: "Scheduled by" }) });
+    await expect(table).toBeVisible({ timeout: 30_000 });
+    return table.locator("tbody tr").evaluateAll((trs) =>
+      trs.map((tr) => {
+        const td = Array.from(tr.querySelectorAll("td")).map((c) => (c.textContent ?? "").replace(/\s+/g, " ").trim());
+        return { event: (td[0] ?? "").replace(/^Event\s*/, ""), scheduledBy: td[1] ?? "", due: td[2] ?? "", status: td[3] ?? "" };
+      }),
+    );
+  }
+
+  /**
+   * "Dev only: as if time had passed": pulls every waiting event of this onboarding `days` day(s)
+   * closer and delivers the ones that are due. Cumulative: each press moves the clock on again.
+   */
+  async moveTime(days: 1 | 2 | 3 | 8 | 15 | 30): Promise<void> {
+    const button = this.page.getByRole("button", { name: `+${days} day${days > 1 ? "s" : ""}`, exact: true });
+    await button.click();
+    await expect(button).toBeEnabled({ timeout: 60_000 });
+  }
+
+  /** The onboarding id of a customer's case, from the console's case list (GET /wfr/cases). */
+  async onboardingId(customer: string): Promise<string> {
+    const res = await this.page.request.get(`${urls.staffWeb}/wfr/cases`);
+    expect(res.ok(), "the console's case list answers").toBe(true);
+    const cases = (await res.json()) as { onboarding_id: string; customer_name: string | null }[];
+    const found = cases.find((c) => (c.customer_name ?? "").trim().toLowerCase() === customer.trim().toLowerCase());
+    if (!found) throw new Error(`no case named "${customer}" in the console's case list`);
+    return found.onboarding_id;
+  }
+
+  /**
+   * MOCKS an outside system: sends any event of the catalogue to the event door (POST /wfr/events) as
+   * if that system had sent it, the way the console's payload editor does. Used for what QA's
+   * simulated outside systems do not raise by themselves (the Okta bounce, the invitation-sent event
+   * of a resend). It tests how the workflow reacts to the event, not the system that would send it.
+   * Returns the runner's answer: "accepted", "duplicate" or "ignored".
+   */
+  async sendEvent(customer: string, eventType: string, dedupeKey = `mpl-qa-${eventType}-${Date.now()}`): Promise<string> {
+    const res = await this.page.request.post(`${urls.staffWeb}/wfr/events`, {
+      data: { event_type: eventType, dedupe_key: dedupeKey, subject: { onboarding_id: await this.onboardingId(customer) } },
+      headers: { Origin: new URL(urls.staffWeb).origin },
+    });
+    expect(res.ok(), `the event door accepts ${eventType} (${res.status()})`).toBe(true);
+    return String(((await res.json()) as { status?: string }).status);
+  }
+
+  /** The events the "Play an event" card offers right now (what a started step waits for). */
+  async playableEvents(): Promise<string[]> {
+    const card = this.page.locator("div").filter({ has: this.page.getByText("Play an event", { exact: true }) }).last();
+    return (await card.getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").replace(/^Event\s*/, "").trim());
+  }
+
+  /**
+   * Plays an event of an outside system (opens its payload dialog, fires it). Returns the payload
+   * text that was sent, so the same text can be sent again (same dedupe key = a replay).
+   */
+  async playEvent(eventType: string, opts: { payloadText?: string } = {}): Promise<string> {
+    const card = this.page.locator("div").filter({ has: this.page.getByText("Play an event", { exact: true }) }).last();
+    await card.getByRole("button", { name: new RegExp(`${escapeRegExp(eventType)}`) }).first().click();
+    const box = this.page.getByRole("textbox", { name: "Event payload" });
+    await expect(box).toBeVisible();
+    if (opts.payloadText !== undefined) await box.fill(opts.payloadText);
+    const sent = await box.inputValue();
+    await this.page.getByRole("button", { name: "Fire this payload" }).click();
+    await expect(box).toBeHidden({ timeout: 30_000 });
+    return sent;
+  }
+
   // ---- Inbox and Outbox of the chosen onboarding (LogTabs.tsx) -----------------------------------
 
   /** The table of one log tab as text cells per row (header excluded), reloaded until it has rows. */
@@ -289,6 +394,7 @@ export type InboxRow = {
   status: string;
   error: string;
 };
+export type ScheduledEventRow = { event: string; scheduledBy: string; due: string; status: string };
 export type OutboxRow = {
   queued: string;
   step: string;
