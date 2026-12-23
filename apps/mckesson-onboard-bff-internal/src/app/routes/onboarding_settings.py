@@ -61,9 +61,17 @@ async def get_case_service_client() -> AsyncIterator[httpx.AsyncClient]:
 Client = Annotated[httpx.AsyncClient, Depends(get_case_service_client)]
 
 
+# The ``detail`` of the case service's 403 for a person who lacks the permission
+# (``services/mckesson-onboard-case-service/src/app/deps.py``). The interceptor's refusal of the
+# calling service's key answers ``Forbidden`` with the same envelope and no code of its own.
+ACTOR_NOT_PERMITTED = "actor_not_permitted"
+
+
 def _is_a_key_refusal(upstream: httpx.Response) -> bool:
-    """A 401, or the 403 that names the calling service (``service_not_allowed``): the key, not
-    the person. A 403 for the person's permission is passed on."""
+    """A 401, or a 403 that is not the person's: the key, not the person. This service has checked
+    the person (``@requires``), so the case service refusing with anything but
+    ``actor_not_permitted`` means it refused THIS service's key. A 403 for the person's permission
+    is passed on."""
     if upstream.status_code == 401:
         return True
     if upstream.status_code != 403:
@@ -71,8 +79,8 @@ def _is_a_key_refusal(upstream: httpx.Response) -> bool:
     try:
         body = upstream.json()
     except ValueError:
-        return False
-    return isinstance(body, dict) and body.get("code") == "service_not_allowed"
+        return True
+    return not (isinstance(body, dict) and body.get("detail") == ACTOR_NOT_PERMITTED)
 
 
 async def _call(

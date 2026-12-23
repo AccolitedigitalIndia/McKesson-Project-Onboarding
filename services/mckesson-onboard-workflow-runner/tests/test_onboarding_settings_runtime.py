@@ -34,7 +34,9 @@ from app.adapters.factory import AdapterFactory
 from app.adapters.lookups import HibccLookup, LexisNexisLookup
 from app.clients import OnboardingSettingsClient, ServiceClients, StaticOnboardingSettings
 from app.clients.errors import ServiceUnavailable
+from app.clients.onboarding_settings import read_settings
 from app.config import Settings
+from app.errors import ApiError, is_outage
 from app.executor.base import SendContext
 from app.executor.senders import notice as notice_module
 from app.executor.senders.adapter import CallAdapterPayload, CallAdapterSender
@@ -295,6 +297,29 @@ async def test_with_no_good_copy_ever_it_raises_instead_of_serving_the_defaults(
     with capture_logs() as logs, pytest.raises(ServiceUnavailable):
         await client.current()
     assert "onboarding_settings_unavailable" in [e["event"] for e in logs]
+
+
+async def test_a_cold_cache_with_the_service_down_is_an_outage_the_queues_defer() -> None:
+    """``read_settings`` (what the evaluation, the senders and the milestones route call) turns the
+    bare ``ServiceUnavailable`` into the 503 outage error: the inbox and the outbox defer the work
+    without counting an attempt (``is_outage``), and the route answers 503, not 500."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    client = client_for(handler, now=[0.0])
+    with pytest.raises(ApiError) as caught:
+        await read_settings(client)
+    assert caught.value.status_code == 503
+    assert caught.value.code == "service_unavailable"
+    assert is_outage(caught.value)
+
+
+async def test_read_settings_passes_a_good_copy_through() -> None:
+    client = client_for(
+        lambda r: httpx.Response(200, json=body(2, required_fields=["npi"])), now=[0.0]
+    )
+    assert (await read_settings(client)).required_fields == ["npi"]
 
 
 async def test_a_failure_with_no_copy_is_remembered_for_the_cache_time() -> None:

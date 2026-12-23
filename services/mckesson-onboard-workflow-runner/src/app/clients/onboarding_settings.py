@@ -11,9 +11,11 @@ One refresh at a time (the others wait for it). If it fails, the last good copy 
 (``onboarding_settings_stale``). If there never was one (a restart while case-service is down),
 the runner does NOT decide a case on the built-in defaults, which could pass a field check or run
 a lookup an administrator switched off: it raises ``ServiceUnavailable``
-(``onboarding_settings_unavailable``), so the evaluation or the send is retried later and nothing
-is lost. The failure is remembered for the cache time, so a service that is down is not called
-once per request. Both are WARNINGs: case-service being down is its own alert.
+(``onboarding_settings_unavailable``). The readers call ``read_settings``, which turns that into
+the 503 ``service_unavailable`` outage error (``errors.is_outage``), so the inbox and the outbox
+defer the work without counting an attempt and nothing is lost. The failure is remembered for the
+cache time, so a service that is down is not called once per request. Both are WARNINGs:
+case-service being down is its own alert.
 ``ONBOARDING_SETTINGS_SOURCE=defaults`` makes no call at all (local development and tests); it is
 the only way the built-in defaults are used.
 """
@@ -44,6 +46,18 @@ class OnboardingSettingsSource(Protocol):
     ``current`` raises ``ServiceUnavailable`` only when no copy has ever been read."""
 
     async def current(self) -> OnboardingSettings: ...
+
+
+async def read_settings(source: OnboardingSettingsSource) -> OnboardingSettings:
+    """The current settings, or the 503 ``service_unavailable`` outage error if none was ever read.
+
+    A bare ``ServiceUnavailable`` is not an outage to the inbox and the outbox (``is_outage`` wants
+    an ``ApiError``): it would count an attempt each time and dead-letter the work, and a route
+    would answer 500. Every reader of the settings source goes through here."""
+    try:
+        return await source.current()
+    except ServiceUnavailable as exc:
+        raise exc.to_api_error() from exc
 
 
 class StaticOnboardingSettings:

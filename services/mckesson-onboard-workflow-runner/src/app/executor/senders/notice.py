@@ -20,6 +20,7 @@ from mckesson_db.workflow_constants import ActionType
 from mckesson_logging import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.clients.onboarding_settings import read_settings
 from app.config_client import current as current_catalog
 from app.executor.base import ActionSender, SendContext
 
@@ -48,7 +49,7 @@ class SendNoticeSender(ActionSender):
         key = self.payload.template
         if ctx.services.settings_source is None:
             return key
-        mapped = (await ctx.services.settings_source.current()).notification_mappings.get(key)
+        mapped = (await read_settings(ctx.services.settings_source)).notification_mappings.get(key)
         if mapped is None or mapped == key:
             return key
         # the catalogue is the configurator-service's: the runner never reads the config schema

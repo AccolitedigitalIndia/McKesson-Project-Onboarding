@@ -37,7 +37,7 @@ from workflow_engine.rules import NoRules, RuleEvaluator
 from workflow_engine.snapshot import Snapshot
 from workflow_engine.steps import StepsDoNotSettle
 
-from app.clients.onboarding_settings import OnboardingSettingsSource
+from app.clients.onboarding_settings import OnboardingSettingsSource, read_settings
 from app.executor.outbox import notify_outbox
 from app.onboarding_settings_overlay import apply_onboarding_settings
 from app.repository.intake import SYSTEM
@@ -55,12 +55,12 @@ async def _snapshot(
     """The pinned snapshot, with the current onboarding settings applied (MPL-1081/1082).
 
     ``settings_source`` None: the snapshot as published. With no copy of the settings ever read,
-    ``ServiceUnavailable`` is raised and the event is evaluated again later (see
-    ``OnboardingSettingsClient``)."""
+    the 503 ``service_unavailable`` outage error is raised and the event is evaluated again later,
+    without counting an attempt (see ``OnboardingSettingsClient``)."""
     snapshot = await load_snapshot(repo, case_uid)
     if settings_source is None:
         return snapshot
-    return apply_onboarding_settings(snapshot, await settings_source.current())
+    return apply_onboarding_settings(snapshot, await read_settings(settings_source))
 
 
 async def _mark_processed(session: AsyncSession, events: list[PendingEvent]) -> None:

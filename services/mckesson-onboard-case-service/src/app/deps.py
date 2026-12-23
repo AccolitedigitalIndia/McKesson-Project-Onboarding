@@ -70,6 +70,9 @@ def get_onboarding_settings_service(
 
 # ------------------------------------------------------------------------- who is acting
 ACTOR_HEADER = "X-Actor-Uid"
+# The ``detail`` of the 403 for a person who lacks the permission. bff-internal reads it to tell
+# it from the refusal of its own service key (``routes/onboarding_settings.py`` there).
+ACTOR_NOT_PERMITTED = "actor_not_permitted"
 PERMISSION_LOOKUP_TIMEOUT_SECONDS = 3.0
 
 PermissionLoader = Callable[[AsyncSession, uuid.UUID], Awaitable[frozenset[str]]]
@@ -130,7 +133,9 @@ def needs_any(*codes: str) -> Callable[..., Awaitable[uuid.UUID]]:
                 user_id=str(uid),
                 route=route,
             )
-            raise AccessDenied(logged=True)
+            # a stable detail, so the staff API can tell this (the person lacks the permission) from
+            # the interceptor refusing the calling service's key (detail "Forbidden")
+            raise AccessDenied(ACTOR_NOT_PERMITTED, reason="missing_permission", logged=True)
         return uid
 
     return check

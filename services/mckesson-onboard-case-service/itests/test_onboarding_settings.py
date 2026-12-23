@@ -806,6 +806,8 @@ async def test_every_settings_route_wants_a_key_and_the_right_service(api: Api) 
         for method, path in ADMIN_ROUTES:  # the runner's key opens none of the admin routes
             r = await bare.request(method, BASE + path, headers={**runner, **acting(ADMIN)})
             assert r.status_code == 403, path
+            # the interceptor refusing a service key: not the person's code (bff-internal reads it)
+            assert r.json()["detail"] == "Forbidden", path
         ok = await bare.request("GET", f"{BASE}/current", headers=runner)
         assert ok.status_code == 200
     staff = {"x-service-token": TEST_SERVICE_TOKENS["bff-internal"]}
@@ -858,6 +860,8 @@ async def test_the_permission_is_read_from_the_database_for_the_person_acting(
                     denied = await c.get(BASE, headers=acting(who))
                     assert denied.status_code == 403, who
                     assert "error" in denied.json()  # the standard envelope with a reference
+                    # the person's refusal says so: bff-internal tells it from a refused key by this
+                    assert denied.json()["detail"] == "actor_not_permitted", who
                 body = doc(required_fields=["legal_name"])
                 written = await c.put(BASE, headers=acting(SPECIALIST), json=body)
                 assert written.status_code == 403

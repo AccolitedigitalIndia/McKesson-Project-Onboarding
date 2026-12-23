@@ -41,6 +41,7 @@ from app.adapters.base import (
 )
 from app.adapters.catalog import OperationPolicy, load_policy
 from app.adapters.failures import timeout_error, to_executor_error
+from app.clients.onboarding_settings import read_settings
 from app.errors import ApiError, is_outage
 from app.executor.base import ActionSender, PermanentFailure, SendContext
 from app.identity import current as current_identity
@@ -138,7 +139,7 @@ class CallAdapterSender(ActionSender):
         source = operation.key.partition(".")[0]
         setting = None
         if ctx.services.settings_source is not None:
-            lookups = (await ctx.services.settings_source.current()).lookups
+            lookups = (await read_settings(ctx.services.settings_source)).lookups
             setting = next((v for k, v in lookups.items() if k == source), None)
         if setting is None:
             limit = policy.timeout_seconds or ctx.services.adapters.lookup_timeout_seconds

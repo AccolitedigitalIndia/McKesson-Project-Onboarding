@@ -209,20 +209,25 @@ async def test_a_refused_service_key_is_a_502_but_a_refused_person_stays_a_403(
     await _grant(engine, EMAIL, "configurator.access")
     sign_in()
 
-    def answering(status: int, code: str) -> Callable[[], AsyncIterator[httpx.AsyncClient]]:
+    def answering(
+        status: int, body: dict[str, object]
+    ) -> Callable[[], AsyncIterator[httpx.AsyncClient]]:
         async def _client() -> AsyncIterator[httpx.AsyncClient]:
             def handler(request: httpx.Request) -> httpx.Response:
-                return httpx.Response(status, json={"code": code, "message": "x"})
+                return httpx.Response(status, json=body)
 
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
                 yield c
 
         return _client
 
-    for status, code, expected in (
-        (401, "unauthorized", 502),  # the key is wrong or was rotated
-        (403, "service_not_allowed", 502),  # the key may not call this route
-        (403, "forbidden", 403),  # the person lacks the permission: theirs to see
+    # the real bodies of the case service: the access-denied handler answers ``detail`` and the
+    # ``access_denied`` envelope; only ``detail`` tells the two refusals apart
+    envelope = {"error": {"code": "access_denied", "message": "x", "reference": "r"}}
+    for status, body, expected in (
+        (401, {"detail": "Unauthorized"}, 502),  # the key is wrong or was rotated
+        (403, {"detail": "Forbidden", **envelope}, 502),  # the key may not call this route
+        (403, {"detail": "actor_not_permitted", **envelope}, 403),  # the person: theirs to see
     ):
-        app.dependency_overrides[get_case_service_client] = answering(status, code)
-        assert (await client.get(BASE)).status_code == expected, (status, code)
+        app.dependency_overrides[get_case_service_client] = answering(status, body)
+        assert (await client.get(BASE)).status_code == expected, (status, body)
