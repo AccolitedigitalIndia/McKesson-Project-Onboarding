@@ -6,6 +6,7 @@ from __future__ import annotations
 import uuid
 
 from mckesson_db.access import tenant_scope
+from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
 
 from app.visibility import Viewer, case_condition, nobody, scope_condition, task_condition
 
@@ -13,24 +14,43 @@ ME = uuid.uuid4()
 PS = uuid.uuid4()
 
 
-def viewer(*roles: str, everything: bool = False) -> Viewer:
+def viewer(
+    *roles: str, everything: bool = False, permissions: frozenset[str] = frozenset()
+) -> Viewer:
     scope = (
         tenant_scope([uuid.UUID("00000000-0000-0000-0000-000000010000")])
         if everything
         else tenant_scope([PS])
     )
-    return Viewer(uid=ME, roles=frozenset(roles), scope=scope)
+    return Viewer(uid=ME, roles=frozenset(roles), scope=scope, permissions=permissions)
 
 
-def test_the_full_view_roles_and_the_super_tenant_see_everything() -> None:
+def test_the_view_all_permission_and_the_super_tenant_see_everything() -> None:
+    held = frozenset({VIEW_ALL_IN_TENANT})
     for v in (
-        viewer("onboarding.team_lead"),
-        viewer("portal.admin"),
+        viewer("onboarding.team_lead", permissions=held),
+        viewer("portal.admin", permissions=held),
+        viewer("some.new_role", permissions=held),  # any role an administrator maps it to
         viewer(everything=True),
         Viewer(uid=None, roles=frozenset(), scope=tenant_scope([PS]), dev=True),
     ):
         assert task_condition(v) == ("TRUE", {})
         assert case_condition(v) == ("TRUE", {})
+
+
+def test_a_role_name_alone_gives_no_full_view() -> None:
+    """The view comes from the permission: the Team Lead role without it sees what it owns, what it
+    is assigned and what its tasks reach, like anyone else."""
+    for role in ("onboarding.team_lead", "portal.admin"):
+        v = viewer(role, permissions=frozenset({"queue.view_own", "queue.view_team"}))
+        assert not v.full
+        assert task_condition(v)[0] != "TRUE" and case_condition(v)[0] != "TRUE"
+
+
+def test_other_permissions_that_open_team_tabs_do_not_give_full_view() -> None:
+    """Sales, Technology, Customer Success and every department lead hold these codes."""
+    for code in ("case.view_cross_team", "queue.view_team"):
+        assert not viewer("bd.sales_ae", permissions=frozenset({code})).full
 
 
 def test_a_caller_with_no_person_or_no_role_sees_only_what_is_theirs() -> None:

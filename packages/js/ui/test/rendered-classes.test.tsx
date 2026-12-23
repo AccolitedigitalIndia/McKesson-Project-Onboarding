@@ -62,6 +62,7 @@ import {
   AccordionSection,
   CheckboxGroup,
   CountTag,
+  NumberBadge,
   FilterGlyph,
   NotificationCard,
   NotificationsPanel,
@@ -91,6 +92,47 @@ import {
   RecordCard,
   RecordCardGrid,
   TabDescription,
+  DetailLayout,
+  DetailList,
+  DetailRow,
+  Initials,
+  Panel,
+  PanelCard,
+  SideNav,
+  SideNavAnchor,
+  HomeStorageGlyph,
+  SideNavAccordion,
+  SideNavPerson,
+  SideNavSection,
+  SideNavTitle,
+  StatusDot,
+  StepList,
+  Carousel,
+  FieldError,
+  GlanceTile,
+  MilestoneColumn,
+  Milestones,
+  PageSection,
+  PageSections,
+  PanelHeading,
+  PanelText,
+  ProgressCard,
+  ProgressCircle,
+  TileDivider,
+  TileEntries,
+  TileEntry,
+  TileFact,
+  TileContact,
+  TileContacts,
+  TileFooter,
+  TilePerson,
+  TileRecordLink,
+  TileState,
+  TileRow,
+  TileRows,
+  TileText,
+  TextArea,
+  SimpleDropdown,
 } from "../src";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -393,7 +435,7 @@ function QueueGallery() {
         }}
         rowAction={() => <IconButton icon={ArrowForwardIcon} label="Open" />}
       />
-      <AppPage>
+      <AppPage fill>
         <PageGutter as="main">
           <HeroTitle>Welcome</HeroTitle>
           <HeroText tone="sub">You have 2 open cases.</HeroText>
@@ -444,17 +486,24 @@ function QueueGallery() {
           x
         </AccordionSection>
       </Drawer>
+      <Drawer open size="wide" onClose={() => {}} title="Action items" />
       <StatusBadge tone="on_track">On Track</StatusBadge>
       <StatusBadge tone="overdue" count={1} wide>
         Overdue
       </StatusBadge>
+      <StatusBadge tone="needs_review">Needs Review</StatusBadge>
+      <StatusBadge tone="validated">Validated</StatusBadge>
+      <StatusBadge tone="captured">Captured</StatusBadge>
+      <StatusBadge tone="externally_sourced">Externally Sourced</StatusBadge>
+      <NumberBadge variant="blue">6</NumberBadge>
       <CountTag>8</CountTag>
-      <CountTag active>1</CountTag>
+      <CountTag urgent>1</CountTag>
       <PriorityBadge level="high" label="High priority">
         $12M
       </PriorityBadge>
       <Pagination page={2} pageCount={3} onPageChange={() => {}} summary="Showing 11-20 of 24" />
       <AppHeader
+        divider
         tone="tinted"
         logo={{ src: "/logo.svg", alt: "McKesson" }}
         account={{ initials: "TR", name: "Tiffany Ritz", detail: "Onboarding Specialist" }}
@@ -489,12 +538,192 @@ function QueueGallery() {
   );
 }
 
+// Case Details: the left rail, callouts, panels and their contents, in each state.
+function DetailGallery() {
+  return (
+    <DetailLayout
+      nav={
+        <SideNav
+          label="Case sections"
+          header={<SideNavTitle title="Lakeshore Orthopedics" eyebrow="Case OB-10388" />}
+        >
+          <SideNavAccordion title="Owners" footer={<TextButton>View all contacts</TextButton>}>
+            <SideNavPerson label="Owner" name="Tiffany Ritz" strong />
+          </SideNavAccordion>
+          <SideNavSection label="Case">
+            <SideNavAnchor href="/overview" active count={4} icon={HomeStorageGlyph}>
+              Overview
+            </SideNavAnchor>
+            <SideNavAnchor href="/data" count={1} urgent>
+              Data verification
+            </SideNavAnchor>
+            <SideNavAnchor href="/documents">Documents</SideNavAnchor>
+          </SideNavSection>
+          <SideNavSection label="Functions">
+            <SideNavAnchor href="/credit" meta="In review" tone="blue">
+              Credit & Underwriting
+            </SideNavAnchor>
+            <SideNavAnchor href="/gpo" meta="Not ready">
+              GPO Enrollment
+            </SideNavAnchor>
+          </SideNavSection>
+        </SideNav>
+      }
+    >
+      <Panel title="Needs attention" count={2} description="What needs you on this case.">
+        <PanelCard>
+          <StepList
+            labels={{ done: "done", current: "Next", todo: "not started", blocked: "blocked" }}
+            steps={[
+              { label: "Customer intake complete", state: "done" },
+              { label: "Credit documents received", state: "current" },
+              { label: "Ready for credit review", state: "todo" },
+              { label: "Credit decision complete", state: "blocked", note: "Declined" },
+            ]}
+          />
+          <DetailList>
+            <DetailRow label="Target go-live" note="In 25 days">
+              Jan 1, 2027
+            </DetailRow>
+            <DetailRow label="Created">Nov 30, 2026</DetailRow>
+          </DetailList>
+          <Initials name="Dr. Dana Lee" />
+          <Initials name="Tom Reilly" size="sm" />
+          {(["blue", "amber", "red", "teal", "gray"] as const).map((tone) => (
+            <StatusDot key={tone} tone={tone} />
+          ))}
+          <PanelHeading>Issues to review</PanelHeading>
+          <PanelHeading size="sm">Configuration</PanelHeading>
+          <PanelText>Supporting text.</PanelText>
+          <FieldError>Choose one.</FieldError>
+        </PanelCard>
+      </Panel>
+      <OverviewGallery />
+    </DetailLayout>
+  );
+}
+
+const STEP_LABELS = { done: "done", current: "Next", todo: "not started", blocked: "blocked" };
+
+function OverviewGallery() {
+  return (
+    <PageSections>
+      <PageSection title="Action items" description="Here's what's happening right now.">
+        <Alert type="paused" size="l" live={false} title="Waiting on customer">
+          Customer side
+        </Alert>
+        <Alert
+          type="error"
+          live={false}
+          title="Tax ID failed validation"
+          actions={<Button variant="tertiary">Review</Button>}
+          actionsAlign="end"
+        >
+          The EIN does not match.
+        </Alert>
+      </PageSection>
+      <PageSection title="At a glance">
+        <Carousel label="At a glance" labels={{ previous: "Previous", next: "Next" }}>
+          <GlanceTile
+            fit
+            title="Customer team"
+            footer={
+              <TileFooter>
+                <TextButton>View all</TextButton>
+              </TileFooter>
+            }
+          >
+            <TilePerson name="Dr. Amit Patel" title="Physician owner" />
+            <TileDivider />
+            <TileState label="Active" detail="Signed in 1 day ago" />
+            <TileText>Active</TileText>
+            <TileContacts>
+              <TileContact href="tel:123-456-7890" icon={<svg />} label="Call">
+                123-456-7890
+              </TileContact>
+            </TileContacts>
+          </GlanceTile>
+          <GlanceTile
+            title="Dates & SLA"
+            aside={<StatusBadge tone="on_track">On Track</StatusBadge>}
+          >
+            <dl>
+              <TileFact label="Go-live target" note="In 25 days">
+                Jan 1, 2027
+              </TileFact>
+            </dl>
+            <TileRows>
+              <TileRow label="Opportunity">
+                <TileRecordLink href="https://example.com">OPP-10388</TileRecordLink>
+              </TileRow>
+              <TileRow label="Underwriting case" muted>
+                Not created
+              </TileRow>
+            </TileRows>
+            <TileEntries>
+              <TileEntry who="System" when="Dec 6, 7:59 AM">
+                Invitation sent
+              </TileEntry>
+            </TileEntries>
+          </GlanceTile>
+        </Carousel>
+      </PageSection>
+      <PageSection title="Progress by function">
+        <ul>
+          {(["on_track", "at_risk", "overdue"] as const).map((tone) => (
+            <ProgressCard
+              key={tone}
+              label="Credit & Underwriting"
+              percent={36}
+              tone={tone}
+              status={<StatusBadge tone={tone}>Status</StatusBadge>}
+              statusLabel="Status"
+              note="Awaiting credit decision"
+            />
+          ))}
+        </ul>
+        <ProgressCircle percent={50} tone="on_track" label="Half" />
+      </PageSection>
+      <PageSection title="Handoff readiness">
+        <Milestones>
+          <MilestoneColumn
+            title="Credit"
+            count="1 / 4"
+            status={<Pill tone="blue">In progress</Pill>}
+          >
+            <StepList
+              connected
+              labels={STEP_LABELS}
+              steps={[
+                { label: "Customer intake complete", state: "done" },
+                { label: "Credit documents received", state: "current" },
+                { label: "Ready for credit review", state: "todo" },
+                { label: "Credit decision complete", state: "blocked", note: "Declined" },
+              ]}
+            />
+          </MilestoneColumn>
+          <MilestoneColumn title="GPO enrollment">
+            <StepList connected labels={STEP_LABELS} steps={[{ label: "Signed", state: "todo" }]} />
+          </MilestoneColumn>
+        </Milestones>
+      </PageSection>
+    </PageSections>
+  );
+}
+
 describe("rendered component classes", () => {
   it("all compile to CSS against the design tokens", async () => {
     const { container } = render(
       <>
         <Gallery />
         <QueueGallery />
+        <DetailGallery />
+        {/* SideNavLink draws the same item as SideNavAnchor above (router-links.test.tsx). */}
+        <TextArea id="note" label="Note" helperText="Kept with the case" />
+        <TextArea id="reason" label="Reason" errorText="Add a reason." disabled />
+        <SimpleDropdown>Sort by</SimpleDropdown>
+        <SimpleDropdown flipped>Sort by</SimpleDropdown>
+        <PanelText id="why">Held until the record is complete.</PanelText>
       </>,
     );
     const classes = new Set<string>();

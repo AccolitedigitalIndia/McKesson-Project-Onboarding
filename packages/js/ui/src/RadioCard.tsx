@@ -193,11 +193,13 @@ export function RadioCard({
                 : "border-(--radio-border) cursor-pointer border-[0.5px]",
           )}
         />
-        {/* The 10px dot, 3px in from the 16px ring. */}
+        {/* Selected: the 16px ring is filled Link Blue with an 8px white centre (DS 7422:2897). */}
         <span
           aria-hidden="true"
-          className="bg-(--radio-dot) peer-disabled:bg-(--radio-card-border-disabled) pointer-events-none absolute inset-[3px] hidden rounded-full peer-checked:block"
-        />
+          className="bg-(--radio-selected) peer-disabled:bg-(--radio-card-border-disabled) pointer-events-none absolute inset-0 hidden place-items-center rounded-full peer-checked:grid"
+        >
+          <span className="size-2 rounded-full bg-white" />
+        </span>
       </span>
     </label>
   );

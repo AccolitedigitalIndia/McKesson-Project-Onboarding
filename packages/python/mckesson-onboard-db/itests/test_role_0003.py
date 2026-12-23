@@ -26,7 +26,8 @@ DEPARTMENT_SPECIALISTS = (
     "technology.specialist",
     "customer_success.specialist",
 )  # TASK_0001 maps queue.view_own and signoff.business_unit to each
-AT_HEAD = {"bd.sales_ae": ["case.release"]}
+# CCD_0002 gave Sales case.release; SALES_0001 adds the queue and the sign-off
+AT_HEAD = {"bd.sales_ae": ["case.release", "queue.view_own", "signoff.business_unit"]}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -63,7 +64,7 @@ async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
     )
     assert others == 0
     for role, codes in AT_HEAD.items():
-        assert await column(conn, _CODES_OF_ROLE, g=role) == codes, role
+        assert sorted(await column(conn, _CODES_OF_ROLE, g=role)) == sorted(codes), role
 
 
 async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_takes_it_away(
@@ -94,7 +95,9 @@ async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_ta
             if now in DEPARTMENT_SPECIALISTS:  # TASK_0001
                 assert set(codes) == {"queue.view_own", "signoff.business_unit"}, now
             else:
-                assert codes == AT_HEAD.get(now, []), now
+                assert sorted(codes) == sorted(AT_HEAD.get(now, [])), (
+                    now
+                )  # row order is not defined
 
 
 async def test_a_mapping_added_since_is_not_touched(engine: AsyncEngine) -> None:
@@ -116,7 +119,9 @@ async def test_a_mapping_added_since_is_not_touched(engine: AsyncEngine) -> None
             # Under its name at head (ROLE_0004), next to what CCD_0002 gave it.
             assert sorted(map(str, await column(c, _CODES_OF_ROLE, g="bd.sales_ae"))) == [
                 "case.release",
+                "queue.view_own",
                 "roles.manage",
+                "signoff.business_unit",
             ]
         finally:  # the database is shared: remove only the mapping this test added
             await c.execute(

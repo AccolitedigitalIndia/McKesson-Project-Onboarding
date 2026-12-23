@@ -1,12 +1,13 @@
-"""A sign-in refused for want of a role lands on the "role being set up" page (staff BFF, MPL-351).
+"""A sign-in refused for want of a role is a plain refusal with a reference (staff BFF, MPL-351).
 
-`build_auth_router(role_pending_redirect=True)`: a backend that raises `LoginRefused("no_role")`
-creates no session and the browser is redirected to `Settings.pending_url`. Every other refusal,
-and every router built without the flag, keeps the generic failure screen with a reference.
+A backend that raises `LoginRefused("no_role")` creates no session and the browser lands on the
+generic failure screen like any other refusal; its reference carries the opaque `R01` tag so only
+support can tell why.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from auth_core.session_login import (
 )
 from auth_core.session_login import auth_router as auth_router_module
 from auth_core.session_login.cookies import login_binding_cookie_name
+from auth_core.session_login.reference import NO_ROLE_TAG, new_reference
 from auth_core.session_login.sessions import PendingLogin, now
 from auth_core.session_login.settings import Settings
 from fastapi import FastAPI
@@ -74,7 +76,6 @@ def _callback(
     monkeypatch: pytest.MonkeyPatch,
     reason: str,
     *,
-    flag: bool,
     settings: Settings | None = None,
 ) -> tuple[Any, RefusingBackend, TestClient]:
     async def exchange(*_a: object, **_k: object) -> TokenSet:
@@ -87,7 +88,7 @@ def _callback(
     app = FastAPI()
     install_session_login(app, default_cookie_name="staff_session", required=False, settings=cfg)
     app.state.session_login.backend = backend
-    app.include_router(build_auth_router(login_event="staff_login", role_pending_redirect=flag))
+    app.include_router(build_auth_router(login_event="staff_login"))
     client = TestClient(app, follow_redirects=False)
     app.state.session_login.store.put_pending(
         "st", PendingLogin(nonce="n", verifier="v", created_at=now())
@@ -96,36 +97,53 @@ def _callback(
     return client.get("/auth/callback", params={"code": "c", "state": "st"}), backend, client
 
 
-def test_no_role_goes_to_the_role_pending_page_and_makes_no_session(
+def test_no_role_goes_to_the_failure_screen_and_makes_no_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    response, backend, client = _callback(monkeypatch, "no_role", flag=True)
+    response, backend, client = _callback(monkeypatch, "no_role")
     assert response.status_code == 302
-    assert response.headers["location"] == f"{WEB}/role-pending"  # the default page
+    assert response.headers["location"].startswith(
+        "http://localhost:5173/login/error?who=staff&ref="
+    )
     assert backend.logins == 1
     set_cookies = response.headers.get_list("set-cookie")
     assert not any(c.startswith("staff_session=") and "Max-Age=0" not in c for c in set_cookies)
     assert "staff_session" not in client.cookies
 
 
-def test_the_pending_page_is_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg = _settings(staff_pending_url="http://localhost:5174/pending-elsewhere")
-    response, _, _ = _callback(monkeypatch, "no_role", flag=True, settings=cfg)
-    assert response.headers["location"] == "http://localhost:5174/pending-elsewhere"
-
-
 @pytest.mark.parametrize("reason", ["no_user", "not_active", "no_tenant", "invalid_access_token"])
 def test_any_other_refusal_keeps_the_failure_screen(
     monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:
-    response, _, _ = _callback(monkeypatch, reason, flag=True)
+    response, _, _ = _callback(monkeypatch, reason)
     assert response.headers["location"].startswith(
         "http://localhost:5173/login/error?who=staff&ref="
     )
 
 
-def test_without_the_flag_no_role_keeps_the_failure_screen(monkeypatch: pytest.MonkeyPatch) -> None:
-    response, _, _ = _callback(monkeypatch, "no_role", flag=False)
-    assert response.headers["location"].startswith(
-        "http://localhost:5173/login/error?who=staff&ref="
-    )
+# --- The reference says why, in a code only support can read (no role is R01) -------------------
+
+
+def _ref(response: Any) -> str:
+    return str(response.headers["location"]).split("ref=", 1)[1]
+
+
+def test_a_no_role_refusal_carries_the_opaque_reason_code_in_its_reference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    response, _, _ = _callback(monkeypatch, "no_role")
+    assert re.fullmatch(r"MCK-AUTH-R01-\d{5}", _ref(response))
+
+
+@pytest.mark.parametrize("reason", ["no_user", "not_active", "no_tenant", "invalid_access_token"])
+def test_any_other_refusal_keeps_the_plain_reference(
+    monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    response, _, _ = _callback(monkeypatch, reason)
+    assert re.fullmatch(r"MCK-AUTH-\d{5}", _ref(response))
+
+
+def test_new_reference_adds_a_tag_only_when_given_one() -> None:
+    assert re.fullmatch(r"MCK-AUTH-\d{5}", new_reference())
+    assert re.fullmatch(r"MCK-AUTH-R01-\d{5}", new_reference(tag=NO_ROLE_TAG))
+    assert NO_ROLE_TAG == "R01"

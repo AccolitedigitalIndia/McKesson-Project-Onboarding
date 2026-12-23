@@ -1,4 +1,6 @@
 """From the inbox to the workflows: wake the workflow of every case that has a new event.
+(Each pass also gives the cases of a staff member who lost access back to the Team Lead:
+``runtime/owner_release.py``.)
 
 The event door stores an event and sends a signal (``pg_notify``, ``channels.py``). In Temporal
 mode this bridge listens for that signal (``InboxSignal``) and calls ``wake_case`` for each case
@@ -23,9 +25,11 @@ from temporalio.client import Client
 
 from app.config import Settings
 from app.runtime.inbox_signal import InboxSignal
+from app.runtime.owner_release import release_cases_of_lost_owners
 from app.runtime.scheduled import (
     DEFAULT_ALERT_EVERY_SECONDS,
     DEFAULT_OVERDUE_GRACE_SECONDS,
+    alert_orphan_cases,
     alert_overdue,
 )
 from app.temporal.client import load_labels, wake_case
@@ -111,11 +115,14 @@ async def run_bridge(
     adopt_on_start: bool = False,
     overdue_grace_seconds: float = DEFAULT_OVERDUE_GRACE_SECONDS,
     alert_every_seconds: float = DEFAULT_ALERT_EVERY_SECONDS,
+    release_every_seconds: float | None = None,
 ) -> None:
     """Wake the due cases at start, on each signal and on the fallback timer, until ``stop``."""
     log.info("inbox_bridge_started", fallback_seconds=fallback_seconds)
     first = True
     last_alert: float | None = None
+    last_release: float | None = None
+    release_every = fallback_seconds if release_every_seconds is None else release_every_seconds
     while not stop.is_set():
         began = time.monotonic()
         try:
@@ -124,9 +131,22 @@ async def run_bridge(
             # time means its timer did not fire; a failed one is waiting for a person.
             if last_alert is None or began - last_alert >= alert_every_seconds:
                 await alert_overdue(sessions, overdue_grace_seconds)
+                # a case whose start event never committed (case-service made it, the inbox row
+                # did not follow): nothing else finds it
+                await alert_orphan_cases(sessions, settings.orphan_case_age_seconds)
                 last_alert = began
         except Exception:
             log.exception("inbox_bridge_failed")  # the database is away: the next pass retries
+        # A case whose owner lost access goes back to the Team Lead (AC8). Its own step, so a fault
+        # in waking the cases or in the alert does not keep it from running, nor it from them. It
+        # asks the user-service about every owner, so it runs at the fallback interval, not on
+        # every event.
+        if last_release is None or began - last_release >= release_every:
+            last_release = began
+            try:
+                await release_cases_of_lost_owners(sessions)
+            except Exception:
+                log.exception("owner_release_failed")  # the next scan retries
         first = False
         await signal.wait(fallback_seconds)
     log.info("inbox_bridge_stopped")

@@ -184,6 +184,56 @@ def test_start_for_a_non_active_account_in_explicit_mode_is_not_found(
     assert TXN_COOKIE not in client.cookies
 
 
+def test_start_in_explicit_mode_is_a_503_not_a_not_found_when_the_database_could_not_tell(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    async def could_not_tell(email: str) -> bool | None:
+        return None  # an error, a timeout, or the lookup cap
+
+    monkeypatch.setattr(onboard_users, "is_db_enabled", lambda: True)
+    monkeypatch.setattr(onboard_users, "has_active_account", could_not_tell)
+    client, _ = _client(EnumerationMode.EXPLICIT)
+
+    response = client.post("/auth/recovery/okta/start", json={"email": USER}, headers=ORIGIN)
+
+    assert response.status_code == 503
+    assert "not_found" not in response.text  # a real customer is not told they have no account
+    assert TXN_COOKIE not in client.cookies  # and no reset was started
+
+
+def test_start_in_explicit_mode_goes_on_when_there_is_no_database_at_all(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    async def no_database(email: str) -> bool | None:
+        return None
+
+    monkeypatch.setattr(onboard_users, "is_db_enabled", lambda: False)
+    monkeypatch.setattr(onboard_users, "has_active_account", no_database)
+    client, _ = _client(EnumerationMode.EXPLICIT)
+
+    body = _start(client)
+
+    assert body["step"] == "idx"
+
+
+def test_start_shares_one_database_lookup_between_its_two_questions(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    shared: list[bool] = []
+    monkeypatch.setattr(onboard_users, "share_lookup", lambda: shared.append(True))
+    client, _ = _client()
+
+    _start(client)
+
+    assert shared == [True]
+
+
 def test_finish_ends_sessions_when_the_password_changed_after_start(account: FakeState) -> None:
     client, store = _client()
     _session_for(store, SUB)
@@ -397,3 +447,20 @@ def test_the_recovery_attempt_outlives_the_sign_in_attempt_ttl(account: FakeStat
 
     assert f"Max-Age={config.activation_ttl_seconds}" in resp.headers["set-cookie"]
     assert config.activation_ttl_seconds > config.transaction_ttl_seconds
+
+
+def test_start_staff_domain_address_of_a_customer_is_reset_as_a_customer(
+    account: FakeState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.data import onboard_users
+
+    async def user_kind(email: str) -> str | None:
+        return "external"
+
+    monkeypatch.setattr(onboard_users, "user_kind", user_kind)
+    client, _ = _client()
+
+    body = _start(client, STAFF)
+
+    assert body["step"] == "idx"
+    assert TXN_COOKIE in client.cookies

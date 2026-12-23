@@ -1,0 +1,274 @@
+{
+  "_comment": "Case Details extras for the mock cases (CASE_SOURCE=mock, local/dev only), by case id: the customer's people (the first is the primary contact, whose portal access is the case's own invitation and account in mock_cases.json) and the pricing proposal's state. Not real people. Activity history is worked out from each case's state in mock_source.py.",
+  "cases": {
+    "c01": {
+      "contacts": [
+        {
+          "name": "Dr. Helen Whitfield",
+          "title": "Physician owner",
+          "lastAction": "Uploaded W-9",
+          "lastActionHoursAgo": 30
+        },
+        {
+          "name": "Marcus Bell",
+          "title": "Practice administrator",
+          "access": "active",
+          "accessDaysAgo": 2
+        }
+      ],
+      "pricing": "Approved"
+    },
+    "c05": {
+      "contacts": [
+        {
+          "name": "Dana Lee",
+          "title": "Office manager",
+          "lastAction": "Submitted business information",
+          "lastActionHoursAgo": 144
+        },
+        {
+          "name": "Dr. Samuel Ortega",
+          "title": "Physician owner",
+          "access": "invited",
+          "accessDaysAgo": 3
+        },
+        {
+          "name": "Tom Reilly",
+          "title": "Authorized signer",
+          "access": "signer_only"
+        }
+      ]
+    },
+    "c02": {
+      "contacts": [
+        {
+          "name": "Karen Reeves",
+          "title": "Practice manager"
+        }
+      ],
+      "pricing": "Approved"
+    },
+    "c04": {
+      "contacts": [
+        {
+          "name": "Dr. Lucy Hartwell",
+          "title": "Physician owner"
+        },
+        {
+          "name": "Ben Castillo",
+          "title": "Billing lead",
+          "access": "signer_only"
+        }
+      ],
+      "pricing": "In review"
+    },
+    "c08": {
+      "contacts": [
+        {
+          "name": "Dr. Ian Meridian",
+          "title": "Physician owner"
+        }
+      ]
+    },
+    "c06": {
+      "contacts": [
+        {
+          "name": "Nora Ashford",
+          "title": "Operations director"
+        },
+        {
+          "name": "Ravi Menon",
+          "title": "Pharmacy lead",
+          "access": "active",
+          "accessDaysAgo": 1
+        }
+      ],
+      "pricing": "Loaded to master data"
+    },
+    "c07": {
+      "contacts": [
+        {
+          "name": "Dr. Amit Patel",
+          "title": "Physician owner",
+          "lastAction": "Started intake",
+          "lastActionHoursAgo": 20
+        },
+        {
+          "name": "Sonia Patel",
+          "title": "Practice administrator",
+          "access": "invited",
+          "accessDaysAgo": 2
+        }
+      ]
+    },
+    "c03": {
+      "contacts": [
+        {
+          "name": "Grace Sinclair",
+          "title": "Office manager"
+        }
+      ]
+    },
+    "c11": {
+      "contacts": [
+        {
+          "name": "Dr. Maya Fox",
+          "title": "Physician owner"
+        }
+      ]
+    },
+    "c12": {
+      "contacts": [
+        {
+          "name": "Dr. Mei Chen",
+          "title": "Physician owner"
+        }
+      ],
+      "release": {
+        "fields": [
+          {
+            "label": "Legal name",
+            "opportunity": "Chen Dermatology Group",
+            "external": "Chen Dermatology Group, PLLC",
+            "source": "LexisNexis"
+          },
+          {
+            "label": "DBA",
+            "opportunity": "Chen Dermatology",
+            "external": "Chen Dermatology",
+            "source": "LexisNexis"
+          },
+          {
+            "label": "NPI",
+            "opportunity": "1093847562",
+            "external": "1093847562",
+            "source": "NPI registry"
+          },
+          {
+            "label": "Primary address",
+            "opportunity": "450 Lake St, Evanston IL",
+            "external": "450 Lake Street, Suite 2, Evanston IL 60201",
+            "source": "LexisNexis"
+          },
+          {
+            "label": "Number of locations",
+            "opportunity": "1",
+            "external": "2",
+            "source": "LexisNexis"
+          },
+          {
+            "label": "Primary contact",
+            "opportunity": "Dr. Mei Chen",
+            "external": "Dr. Mei Chen",
+            "source": "Salesforce opportunity"
+          }
+        ],
+        "issues": [
+          {
+            "id": "r1",
+            "field": "Number of locations",
+            "text": "Opportunity says 1 location; LexisNexis lists 2."
+          },
+          {
+            "id": "r2",
+            "field": "Legal name",
+            "text": "Legal name is missing the entity suffix found in LexisNexis."
+          }
+        ]
+      }
+    },
+    "c14": {
+      "contacts": [
+        {
+          "name": "Elena Ruiz",
+          "title": "Practice administrator"
+        }
+      ],
+      "engineFacts": ["mandatory_fields_missing", "npi_failed"]
+    },
+    "c13": {
+      "contacts": [
+        {
+          "name": "Dr. Aaron Brown",
+          "title": "Physician owner"
+        }
+      ]
+    },
+    "c15": {
+      "contacts": [
+        {
+          "name": "Julia North",
+          "title": "Office manager"
+        }
+      ],
+      "pricing": "In review"
+    },
+    "c16": {
+      "contacts": [
+        {
+          "name": "Dr. Peter Bay",
+          "title": "Physician owner"
+        },
+        {
+          "name": "Lena Cho",
+          "title": "Finance manager",
+          "access": "active",
+          "accessDaysAgo": 4
+        }
+      ],
+      "pricing": "In review"
+    },
+    "c17": {
+      "contacts": [
+        {
+          "name": "Dr. Ruth Cedar",
+          "title": "Medical director"
+        }
+      ],
+      "pricing": "Approved"
+    },
+    "c18": {
+      "contacts": [
+        {
+          "name": "Olivia Pine",
+          "title": "Practice manager"
+        }
+      ],
+      "pricing": "Approved"
+    },
+    "c19": {
+      "contacts": [
+        {
+          "name": "Dr. Hugo Silver",
+          "title": "Physician owner"
+        }
+      ],
+      "pricing": "Loaded to master data"
+    },
+    "c20": {
+      "contacts": [
+        {
+          "name": "Megan Fair",
+          "title": "Office manager"
+        }
+      ]
+    },
+    "a01": {
+      "contacts": [
+        {
+          "name": "Dr. Paul Harbor",
+          "title": "Physician owner"
+        }
+      ],
+      "pricing": "Loaded to master data"
+    },
+    "a02": {
+      "contacts": [
+        {
+          "name": "Sam Oakmont",
+          "title": "Pharmacy owner"
+        }
+      ]
+    }
+  }
+}

@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.adapters.factory import AdapterFactory, default_adapters
+from app.clients import ServiceClients
 
 # Outside systems, by the first part of the operation key, for the words.
 _SYSTEMS = {
@@ -57,7 +58,7 @@ _live: frozenset[str] = frozenset()
 def _adapters() -> AdapterFactory:
     global _registry
     if _registry is None:
-        _registry = default_adapters("simulated")
+        _registry = default_adapters("simulated", ServiceClients.unconnected())
     return _registry
 
 

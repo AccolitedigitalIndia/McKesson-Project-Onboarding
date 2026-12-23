@@ -56,6 +56,7 @@ from itests.helpers import (
     SUPER_SCOPE,
     TEST_ACTOR,
     TEST_TOKEN,
+    live_clients,
     start_event,
 )
 from itests.test_temporal_hello import _environment
@@ -119,7 +120,7 @@ class Rig:
             await evaluate_onboarding(session, case, events, rules)
 
         handler.__name__ = f"controller_{handler_name}"
-        services = ExecutorServices(adapters=default_adapters("simulated"))
+        services = ExecutorServices(adapters=default_adapters("simulated", live_clients()))
         return Activities(
             self.sessions, handler, default_factory(), services, send_timeout_seconds=15
         )

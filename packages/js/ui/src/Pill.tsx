@@ -47,7 +47,8 @@ export function Pill({ tone = "blue", icon: Icon, children, className }: PillPro
 }
 
 export interface TagProps {
-  /** "default": white with a gray hairline. "onDark": an off-blue outline on the blue hero. */
+  /** "default": the filled Tag (DS 7542:5928): Gray · 10 with a 0.5px Off-Blue outline, Navy text.
+   * "onDark": the inverted Tag, an Off-Blue outline and text on the blue hero. */
   variant?: "default" | "onDark";
   size?: "sm" | "md";
   children: ReactNode;
@@ -59,10 +60,10 @@ export function Tag({ variant = "default", size = "md", children, className }: T
     <span
       className={cx(
         "rounded-(--tag-radius) inline-flex items-center whitespace-nowrap border-[0.5px] font-medium",
-        size === "sm" ? "px-1.5 text-[11px] leading-4" : "px-1.5 py-0.5 text-xs leading-5",
+        size === "sm" ? "px-1.5 text-[11px] leading-4" : "px-1.5 py-0.5 text-xs leading-4",
         variant === "onDark"
           ? "border-(--tag-on-dark-fg) text-(--tag-on-dark-fg)"
-          : "border-(--tag-border) text-(--tag-fg) bg-white",
+          : "border-(--tag-border) text-(--tag-fg) bg-(--tag-bg)",
         className,
       )}
     >

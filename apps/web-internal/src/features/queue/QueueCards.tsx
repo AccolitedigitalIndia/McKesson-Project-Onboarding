@@ -10,12 +10,19 @@ import {
 } from "@mckesson/ui";
 import type { ReactNode } from "react";
 import { QUEUE } from "../../content/queueCopy";
-import { rowCallToAction, type CaseActionHandlers } from "./CaseActions";
+import { progressTone } from "./columns";
+import { rowCallToAction } from "./CaseActions";
 
 // The Cards view of the queue (Figma "UI – Dashboard" cards, 2253:8869): one design-system
 // RecordCard per case. The heading is the practice and its specialty with the arrow to the
 // case; the fields are the role's own table columns, two to a row. A case with an action of
-// its own ("Start Onboarding", "Pick up") has it under the fields.
+// its own ("Review & Release") has it under the fields.
+
+/** The order the known fields take on a card (Figma "Card View", 2577:45198). Every column a
+ * role's table has is shown, so a card never drops a field the role works from (Tenure,
+ * Stage, Manufacturer packets, Data package). A column not named here comes after these, in
+ * the order the table has it. */
+const CARD_ORDER = ["priority", "goLive", "sla", "progress", "blocker", "next"];
 
 /** Fields whose value is a pill, a badge or a bar: 8px under the label. */
 const ROOMY = new Set(["priority", "sla", "progress"]);
@@ -25,36 +32,43 @@ function caseValue(col: DataTableColumn<QueueCase>, c: QueueCase): ReactNode {
   if (col.key === "progress")
     return (
       <span className="flex flex-col gap-0.5 pr-6">
-        <ProgressBar value={c.progress} label={`${c.practice} progress`} />
+        <ProgressBar value={c.progress} label={`${c.practice} progress`} tone={progressTone(c)} />
         <span className="leading-5">{c.progress}%</span>
       </span>
     );
   return col.cell(c);
 }
 
+/** The columns a card shows: the table's, less the practice (the heading); the known ones in
+ * card order, any other after them as the table has them. */
+function cardColumns<T>(columns: DataTableColumn<T>[]): DataTableColumn<T>[] {
+  const shown = columns.filter((col) => col.key !== "practice");
+  const rank = (col: DataTableColumn<T>) => {
+    const at = CARD_ORDER.indexOf(col.key);
+    return at < 0 ? CARD_ORDER.length + shown.indexOf(col) : at;
+  };
+  return [...shown].sort((a, b) => rank(a) - rank(b));
+}
+
 function fieldsOf<T>(
   columns: DataTableColumn<T>[],
   value: (col: DataTableColumn<T>) => ReactNode,
 ): RecordCardField[] {
-  return columns
-    .filter((col) => col.key !== "practice")
-    .map((col) => ({
-      key: col.key,
-      label: col.header,
-      value: value(col),
-      roomy: ROOMY.has(col.key),
-    }));
+  return cardColumns(columns).map((col) => ({
+    key: col.key,
+    label: col.header,
+    value: value(col),
+    roomy: ROOMY.has(col.key),
+  }));
 }
 
 export function QueueCards({
   cases,
   columns,
-  handlers,
   label,
 }: {
   cases: QueueCase[];
   columns: DataTableColumn<QueueCase>[];
-  handlers: CaseActionHandlers;
   label: string;
 }) {
   return (
@@ -73,7 +87,7 @@ export function QueueCards({
             />
           }
           fields={fieldsOf(columns, (col) => caseValue(col, c))}
-          footer={rowCallToAction(c, handlers)}
+          footer={rowCallToAction(c)}
         />
       ))}
     </RecordCardGrid>

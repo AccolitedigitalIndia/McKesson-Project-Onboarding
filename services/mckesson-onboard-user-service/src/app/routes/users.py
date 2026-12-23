@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
+from audit_core import audited
 from authz_core import Caller, get_caller, trusted_service_for
 from fastapi import APIRouter, Depends, Query, Response
 from mckesson_db.constants import TenantType, UserStatus, UserType
@@ -11,6 +12,7 @@ from mckesson_logging import get_logger
 from sqlalchemy.exc import IntegrityError
 
 from app.callers import BFF_CUSTOMER, BFF_INTERNAL, INVITATION_SERVICE, WORKFLOW_RUNNER
+from app.db import get_session
 from app.deps import get_actor_uid, get_user_service
 from app.errors import (
     ApiError,
@@ -46,6 +48,42 @@ Actor = Annotated[uuid.UUID | None, Depends(get_actor_uid)]
 
 def not_found() -> ApiError:
     return ApiError(404, "not_found", "User not found")
+
+
+# MPL-1184: what the audit record of a user holds. A flat list of fields that are not personal data
+# (ids, status, flags, the tenant memberships), not the whole `UserOut`: its `addon_info` carries
+# the Okta login (the email) and Okta ids, and the audit store can never be edited afterwards. The
+# email and the display name are kept as keys only so that a change to them shows in
+# `changed_fields`; `AUDIT_REDACT` stores `[redacted]` for their values.
+AUDIT_REDACT = ("email", "display_name")
+
+
+def audit_view(user: object) -> dict[str, object]:
+    """The user's audit projection (an ORM user with ``addon_info`` and ``tenant_links`` loaded)."""
+    out = UserOut.model_validate(user)
+    addon = out.addon_info
+    return {
+        "uid": out.uid,
+        "user_type": out.user_type,
+        "status": out.status,
+        "email": out.email,
+        "display_name": out.display_name,
+        "is_primary": addon.is_primary if addon else None,
+        "okta_status": addon.okta_status if addon else None,
+        "sync_state": addon.sync_state if addon else None,
+        "tenant_uids": out.tenant_uids,
+    }
+
+
+async def load_user(service: UserService, uid: uuid.UUID) -> dict[str, object] | None:
+    """The user as it is now, for the audit record of a change to it."""
+    user = await service.get(uid)
+    return None if user is None else audit_view(user)
+
+
+def load_created_user(result: object) -> dict[str, object]:
+    """The user a create route has just made (the route's return value)."""
+    return audit_view(result)
 
 
 # What the workflow runner may do here (ADR-0008): it works on customers only. The runner holds a
@@ -116,6 +154,13 @@ async def check_runner_create(service: UserService, body: UserCreate) -> UserCre
 
 @router.post("", status_code=201, response_model=UserOut)
 @trusted_service_for(INVITATION_SERVICE, WORKFLOW_RUNNER)
+@audited(
+    entity="user",
+    action="create",
+    load=load_created_user,
+    session=get_session,
+    redact_fields=AUDIT_REDACT,
+)
 async def create_user(
     body: UserCreate,
     service: Service,
@@ -336,6 +381,13 @@ async def list_users(
 
 @router.patch("/{uid}", response_model=UserOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="user",
+    action="update",
+    load=load_user,
+    session=get_session,
+    redact_fields=AUDIT_REDACT,
+)
 async def update_user(uid: uuid.UUID, body: UserUpdate, service: Service, actor: Actor) -> object:
     changes = body.model_dump(exclude_unset=True)
     try:
@@ -349,6 +401,13 @@ async def update_user(uid: uuid.UUID, body: UserUpdate, service: Service, actor:
 
 @router.patch("/{uid}/okta", response_model=UserOut)
 @trusted_service_for(INVITATION_SERVICE)
+@audited(
+    entity="user",
+    action="update",
+    load=load_user,
+    session=get_session,
+    redact_fields=AUDIT_REDACT,
+)
 async def update_okta_details(
     uid: uuid.UUID, body: OktaDetailsUpdate, service: Service, actor: Actor
 ) -> object:
@@ -365,6 +424,13 @@ async def update_okta_details(
 
 @router.post("/{uid}/invite", response_model=UserOut)
 @trusted_service_for(INVITATION_SERVICE)
+@audited(
+    entity="user",
+    action="status_change",
+    load=load_user,
+    session=get_session,
+    redact_fields=AUDIT_REDACT,
+)
 async def mark_invited(uid: uuid.UUID, service: Service, actor: Actor) -> object:
     """The invitation-service is about to send the first invitation: ``pending_approval`` ->
     ``invited``.
@@ -393,6 +459,13 @@ async def clear_invitation_bounce(uid: uuid.UUID, service: Service, actor: Actor
 
 @router.delete("/{uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="user",
+    action="status_change",
+    load=load_user,
+    session=get_session,
+    redact_fields=AUDIT_REDACT,
+)
 async def disable_user(uid: uuid.UUID, service: Service, actor: Actor) -> Response:
     """Soft delete: the row stays (status 'disabled') and can be enabled again."""
     if await service.set_status(uid, UserStatus.DISABLED, actor) is None:
@@ -402,6 +475,13 @@ async def disable_user(uid: uuid.UUID, service: Service, actor: Actor) -> Respon
 
 @router.post("/{uid}/enable", response_model=UserOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="user",
+    action="status_change",
+    load=load_user,
+    session=get_session,
+    redact_fields=AUDIT_REDACT,
+)
 async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
     user = await service.set_status(uid, UserStatus.ACTIVE, actor)
     if user is None:
@@ -411,6 +491,13 @@ async def enable_user(uid: uuid.UUID, service: Service, actor: Actor) -> object:
 
 @router.post("/{uid}/tenants", response_model=UserOut)
 @trusted_service_for(BFF_INTERNAL, INVITATION_SERVICE, WORKFLOW_RUNNER)
+@audited(
+    entity="user",
+    action="update",
+    load=load_user,
+    session=get_session,
+    redact_fields=AUDIT_REDACT,
+)
 async def add_tenant(
     uid: uuid.UUID,
     body: TenantLinkCreate,
@@ -466,6 +553,13 @@ async def add_tenant(
 
 @router.delete("/{uid}/tenants/{tenant_uid}", status_code=204)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="user",
+    action="update",
+    load=load_user,
+    session=get_session,
+    redact_fields=AUDIT_REDACT,
+)
 async def remove_tenant(
     uid: uuid.UUID, tenant_uid: uuid.UUID, service: Service, actor: Actor
 ) -> Response:

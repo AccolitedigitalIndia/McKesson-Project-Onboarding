@@ -51,24 +51,32 @@ async def test_the_role_has_its_new_key_and_the_old_one_is_gone(conn: AsyncConne
     )
 
 
+async def before_sales_0001(c: AsyncConnection, group: str) -> list[object]:
+    """The role's codes without the two SALES_0001 added: the rename is older and does not touch
+    them, and the downgrade to before ROLE_0004 takes them back first."""
+    uid = await scalar(c, _UID, g=group)
+    skip = {"queue.view_own", "signoff.business_unit"}
+    return [code for code in await column(c, _CODES, u=uid) if code not in skip]
+
+
 async def test_the_rename_keeps_the_row_its_permissions_and_its_holders(
     engine: AsyncEngine,
 ) -> None:
     async with engine.connect() as c:
         uid = await scalar(c, _UID, g=NEW)
-        codes = await column(c, _CODES, u=uid)
+        codes = await before_sales_0001(c, NEW)
     assert codes, "the role holds case.release (CCD_0002)"
     try:
         alembic("downgrade", revision_before("ROLE_0004"))
         async with engine.connect() as c:
             assert await scalar(c, _UID, g=OLD) == uid
             assert await column(c, _UID, g=NEW) == []
-            assert await column(c, _CODES, u=uid) == codes
+            assert await before_sales_0001(c, OLD) == codes
     finally:
         alembic("upgrade", "head")
     async with engine.connect() as c:
         assert await scalar(c, _UID, g=NEW) == uid
-        assert await column(c, _CODES, u=uid) == codes
+        assert await before_sales_0001(c, NEW) == codes
 
 
 async def test_the_upgrade_stops_when_both_roles_exist(engine: AsyncEngine) -> None:

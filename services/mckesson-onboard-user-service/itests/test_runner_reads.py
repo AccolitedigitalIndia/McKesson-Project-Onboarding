@@ -10,7 +10,7 @@ from mckesson_db import INTERNAL_TENANT_UID, PROVIDER_SOLUTIONS_TENANT_UID
 
 from app.callers import WORKFLOW_RUNNER
 from itests.test_create_get import external
-from itests.test_roles_and_permissions import new_group, new_staff
+from itests.test_roles_and_permissions import new_staff, new_usable_group
 from testing.helpers import TEST_SERVICE_TOKENS
 
 NewTenant = Callable[..., Awaitable[str]]
@@ -60,7 +60,7 @@ async def test_the_batch_refuses_a_bad_or_a_too_long_list(client: httpx.AsyncCli
 async def test_role_members_are_the_active_staff_who_hold_the_role(
     client: httpx.AsyncClient,
 ) -> None:
-    group = await new_group(client)
+    group = await new_usable_group(client)
     name = str(group["group_name"])
     holder = await new_staff(client, f"holder-{uuid.uuid4().hex[:6]}@mckesson.com")
     other = await new_staff(client, f"other-{uuid.uuid4().hex[:6]}@mckesson.com")
@@ -82,7 +82,7 @@ async def test_role_members_are_the_active_staff_who_hold_the_role(
 async def test_role_members_can_be_limited_to_tenants(
     client: httpx.AsyncClient, new_tenant: NewTenant
 ) -> None:
-    group = await new_group(client)
+    group = await new_usable_group(client)
     name = str(group["group_name"])
     holder = await new_staff(client, f"h-{uuid.uuid4().hex[:6]}@mckesson.com")
     await assign(client, holder, group["uid"])
@@ -143,7 +143,7 @@ async def test_staff_check_needs_an_active_internal_user_with_a_role_in_the_tena
     client: httpx.AsyncClient, new_tenant: NewTenant
 ) -> None:
     staff = await new_staff(client, f"s-{uuid.uuid4().hex[:6]}@mckesson.com")
-    group = await new_group(client)
+    group = await new_usable_group(client)
 
     # in the tenant but no role: not eligible
     no_role = await client.get(f"/users/{staff}/staff-check", params={"tenant_uid": INTERNAL})
@@ -174,7 +174,7 @@ async def test_staff_check_needs_an_active_internal_user_with_a_role_in_the_tena
 async def test_staff_check_counts_active_roles_only(client: httpx.AsyncClient) -> None:
     """A staff member whose only role was deactivated is not eligible any more."""
     staff = await new_staff(client, f"r-{uuid.uuid4().hex[:6]}@mckesson.com")
-    group = await new_group(client)
+    group = await new_usable_group(client)
     await assign(client, staff, group["uid"])
     live = await client.get(f"/users/{staff}/staff-check", params={"tenant_uid": INTERNAL})
     assert live.json()["eligible"] is True

@@ -23,8 +23,9 @@ export {
   type PasswordFieldProps,
   type TextFieldProps,
 } from "./TextField";
+export { TextArea, type TextAreaProps } from "./TextArea";
 export { CodeInput } from "./CodeInput";
-export { Alert, Divider, StatusMessage, type AlertType } from "./Feedback";
+export { Alert, Divider, FieldError, StatusMessage, type AlertType } from "./Feedback";
 export { Modal, type ModalProps } from "./Modal";
 export { RequirementList, type Requirement, type RequirementListProps } from "./RequirementList";
 export {
@@ -78,6 +79,7 @@ export {
   ListIcon,
   LockIcon,
   NotificationsIcon,
+  OpenInNewIcon,
   PauseIcon,
   PillIcon,
   ScheduleIcon,
@@ -86,6 +88,10 @@ export {
   TaskAltIcon,
   TuneIcon,
   VerifiedIcon,
+  CheckCircleIcon,
+  CallIcon,
+  MailIcon,
+  MoreHorizIcon,
   VisibilityIcon,
   VisibilityOffIcon,
   WarningIcon,
@@ -111,7 +117,7 @@ export {
   type SegmentedControlProps,
   type SegmentOption,
 } from "./Controls";
-export { Drawer, type DrawerProps } from "./Drawer";
+export { Drawer, type DrawerProps, type DrawerSize } from "./Drawer";
 export {
   AccordionSection,
   Checkbox,
@@ -136,8 +142,14 @@ export {
   CheckGlyph,
   ChevronDownGlyph,
   CloseGlyph,
+  DataTableGlyph,
+  DraftGlyph,
+  EventNoteGlyph,
   FilterGlyph,
+  EditGlyph,
+  HomeStorageGlyph,
   InfoGlyph,
+  ListAltGlyph,
   SearchGlyph,
 } from "./glyphs";
 export { Pagination, type PaginationProps } from "./Pagination";
@@ -185,6 +197,7 @@ export {
 } from "./Hero";
 export {
   ProgressStat,
+  ProgressCircle,
   RingStat,
   SummaryBand,
   SummaryCard,
@@ -200,3 +213,59 @@ export {
   type RingStatProps,
   type SummaryTone,
 } from "./Summary";
+export {
+  DetailLayout,
+  DetailList,
+  DetailRow,
+  Initials,
+  Panel,
+  PanelCard,
+  PanelHeading,
+  PanelText,
+  SideNav,
+  SideNavAccordion,
+  SideNavAnchor,
+  SideNavLink,
+  SideNavPerson,
+  SideNavSection,
+  SideNavTitle,
+  StatusDot,
+  StepList,
+  type DetailRowProps,
+  type PanelProps,
+  type SideNavAccordionProps,
+  type SideNavAnchorProps,
+  type SideNavPersonProps,
+  type SideNavProps,
+  type StepItem,
+  type StepListProps,
+  type StepState,
+} from "./DetailPage";
+export { SimpleDropdown, type SimpleDropdownProps } from "./SimpleDropdown";
+export {
+  Carousel,
+  GlanceTile,
+  MilestoneColumn,
+  Milestones,
+  PageSection,
+  PageSections,
+  ProgressCard,
+  TileContact,
+  TileContacts,
+  TileDivider,
+  TileEntries,
+  TileEntry,
+  TileFact,
+  TileFooter,
+  TilePerson,
+  TileRecordLink,
+  TileRow,
+  TileRows,
+  TileState,
+  TileText,
+  type CarouselProps,
+  type GlanceTileProps,
+  type MilestoneColumnProps,
+  type PageSectionProps,
+  type ProgressCardProps,
+} from "./Overview";

@@ -293,9 +293,9 @@ async def test_the_markup_of_every_rule_is_markdown_with_front_matter_naming_its
         if expression.get("format") != "markdown":
             errors.append(f"{key}: format is {expression.get('format')!r}")
             continue
-        text = expression["text"]
+        text = expression["markdown"]  # the key onboard-rules reads and writes
         meta = front_matter(text)
-        if meta.get("id") != key:
+        if meta.get("id", "").replace("-", "_") != key:  # ids use dashes, keys cannot
             errors.append(f"{key}: front matter id is {meta.get('id')!r}")
         if meta.get("kind") not in POC_KINDS:
             errors.append(f"{key}: kind is {meta.get('kind')!r}")
@@ -307,7 +307,7 @@ async def test_the_markup_of_every_rule_is_markdown_with_front_matter_naming_its
             unknown = listed(meta.get(part, "[]")) - fields
             if unknown:
                 errors.append(f"{key}: {part} names fields that do not exist: {sorted(unknown)}")
-        missing_lists = listed(meta.get("lists", "[]")) - RULES
+        missing_lists = {n.replace("-", "_") for n in listed(meta.get("lists", "[]"))} - RULES
         if missing_lists:
             errors.append(f"{key}: lists that do not exist: {sorted(missing_lists)}")
     assert errors == []
@@ -450,7 +450,12 @@ async def test_every_configured_prerequisite_action_is_one_the_worker_can_run(
     from app.runtime.actions import default_factory
 
     kinds = {
-        r[0] for r in await rows(seeded, "SELECT action_type FROM config.event_prerequisite_action")
+        r[0]
+        for r in await rows(
+            seeded,
+            "SELECT action_type FROM config.event_prerequisite_action "
+            "WHERE enabled AND status IN ('approved', 'published')",
+        )
     }
     assert kinds <= {k.value for k in default_factory().types}, "a row the worker would refuse"
 

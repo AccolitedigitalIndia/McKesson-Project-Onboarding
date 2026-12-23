@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
 )
@@ -22,12 +24,14 @@ from workflow_engine.rules import RuleEvaluator
 
 from app.adapters.factory import default_adapters
 from app.callers import BFF_CUSTOMER, BFF_INTERNAL, EVENT_SOURCE, TIMER_LISTENER
+from app.clients import CaseServiceClient, ServiceClients, UserServiceClient
 from app.config import Settings
 from app.config_client import use as use_catalog
 from app.db import get_session
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
+from app.identity import UserServiceClient as IdentityClient
 from app.identity import use as use_identity
 from app.main import create_app
 from app.permissions import ACT, RETRY, RUNNER, VIEW
@@ -36,9 +40,67 @@ from app.runtime.actions import ActionFactory
 from app.runtime.claim import pending_events
 from app.runtime.evaluation import evaluate_onboarding
 from testing.fake_configurator_service import FakeConfiguratorService
-from testing.fake_user_service import FakeUserService
 
-EMAIL = "dr.patel@example.invalid"
+EMAIL = "dr.patel@example.com"
+
+# The URLs and keys of the running services (filled by the ``services`` fixture): the runner is
+# built with them, and clean() empties what they commit.
+SERVICE_SETTINGS: dict[str, str] = {}
+
+
+def live_clients() -> ServiceClients:
+    """Clients of the services the ``services`` fixture started."""
+    return ServiceClients(
+        CaseServiceClient(
+            SERVICE_SETTINGS["case_service_url"], SERVICE_SETTINGS["case_service_token"]
+        ),
+        UserServiceClient(
+            SERVICE_SETTINGS["user_service_url"], SERVICE_SETTINGS["user_service_token"]
+        ),
+    )
+
+
+# the tenants and users the seed (and the migrations) made: ``clean`` leaves exactly these
+BASELINE: dict[str, list[str]] = {}
+
+
+async def remember_baseline(engine: AsyncEngine) -> None:
+    async with engine.connect() as conn:
+        BASELINE["tenants"] = [
+            str(r[0]) for r in await conn.exec_driver_sql("SELECT uid FROM onboard.tenant")
+        ]
+        BASELINE["users"] = [
+            str(r[0]) for r in await conn.exec_driver_sql('SELECT uid FROM onboard."user"')
+        ]
+
+
+def _in(uids: list[str]) -> str:
+    return ", ".join(f"'{u}'" for u in uids) or "NULL"
+
+
+async def clean(engine: AsyncEngine) -> None:
+    """Remove what the services committed for a test: the onboardings (and everything that hangs on
+    them), and the tenants and users made for them. What the seed made stays. Runs with no other
+    connection open on these tables, so ``TRUNCATE`` is safe."""
+    async with engine.begin() as conn:
+        tables = [
+            r[0]
+            for r in await conn.exec_driver_sql(
+                "SELECT tablename FROM pg_tables WHERE schemaname = 'runtime'"
+            )
+        ]
+        if tables:
+            listed = ", ".join(f"runtime.{t}" for t in tables)
+            await conn.exec_driver_sql(f"TRUNCATE {listed} CASCADE")
+        new_users = f'(SELECT uid FROM onboard."user" WHERE uid NOT IN ({_in(BASELINE["users"])}))'
+        for table in ("user_group", "user_tenant", "user_addon_info"):
+            await conn.exec_driver_sql(f"DELETE FROM onboard.{table} WHERE user_uid IN {new_users}")
+        await conn.exec_driver_sql(
+            f'DELETE FROM onboard."user" WHERE uid NOT IN ({_in(BASELINE["users"])})'
+        )
+        await conn.exec_driver_sql(
+            f"DELETE FROM onboard.tenant WHERE uid NOT IN ({_in(BASELINE['tenants'])})"
+        )
 
 
 START = "salesforce.opportunity.secure_voc"
@@ -111,6 +173,8 @@ def build_client(
     (the default) or ``EVENT_SOURCE``, a system caller (Salesforce, Okta), which sends no scope."""
     # The service refuses every call without its token, so a client sends one unless the test
     # chooses its own token (then it sends none by itself and the test sets the header).
+    for name, value in SERVICE_SETTINGS.items():
+        settings.setdefault(name, value)
     own_tokens = "service_tokens" in settings
     settings.setdefault("service_tokens", dict(CALLER_KEYS))
     app = create_app(
@@ -142,18 +206,43 @@ def build_client(
     )
 
 
+@asynccontextmanager
+async def committed_change(engine: AsyncEngine, do: str, undo: str) -> AsyncIterator[None]:
+    """Run ``do`` COMMITTED for the length of the block, then ``undo``. The services read the
+    database through their own connections, so what the test's rolled-back connection writes is
+    invisible to them: a test that wants a service to see a different seed commits it here."""
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(do)
+    try:
+        yield
+    finally:
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql(undo)
+
+
 @pytest_asyncio.fixture
-async def db(published: AsyncConnection) -> AsyncIterator[AsyncConnection]:
-    savepoint = await published.begin_nested()
-    # The customer tenant and its contact are made by the user-service; here its stand-in writes
-    # the same tables on this connection, so the test sees them and they are rolled back with it.
-    use_identity(FakeUserService(published))
-    use_catalog(FakeConfiguratorService(published))
-    yield published
-    use_identity(None)
-    use_catalog(None)
-    if savepoint.is_active:
-        await savepoint.rollback()
+async def db(published: AsyncEngine, services: object) -> AsyncIterator[AsyncConnection]:
+    """One connection in a transaction that is rolled back at the end of the test. What the
+    services commit meanwhile (the tenant, the case, its records) is removed after it.
+
+    People and tenants are the real user-service's (the runner's identity client points at it);
+    the workflow definition comes from the configurator-service's stand-in, which answers from this
+    connection (see ``testing.fake_configurator_service``)."""
+    async with published.connect() as conn:
+        outer = await conn.begin()
+        use_identity(
+            IdentityClient.from_config(
+                base_url=SERVICE_SETTINGS["user_service_url"],
+                service_token=SERVICE_SETTINGS["user_service_token"],
+            )
+        )
+        use_catalog(FakeConfiguratorService(conn))
+        yield conn
+        use_identity(None)
+        use_catalog(None)
+        if outer.is_active:
+            await outer.rollback()
+    await clean(published)
 
 
 @pytest_asyncio.fixture
@@ -206,10 +295,35 @@ async def settle(
 ) -> None:
     """Evaluate and send, over and over, until nothing is left to do. ``rules``: the rule engine
     the controller asks (none: ``NoRules``)."""
-    services = ExecutorServices(adapters=default_adapters("simulated"))
+    services = ExecutorServices(adapters=default_adapters("simulated", live_clients()))
     for _ in range(rounds):
         processed = await evaluate(conn, case, rules)
         sent = (await scan_outbox(sessions(conn), default_factory(), services)).sent
         if processed == 0 and sent == 0:
             return
     raise AssertionError("the onboarding never settled")
+
+
+async def post_and_settle(
+    client: httpx.AsyncClient, conn: AsyncConnection, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Send a start event, then run S01 (evaluate and send) until it settles. Returns the response.
+
+    The start event no longer creates the contact's user, the accounts, the values, the numbers or
+    the outside ids: S01's ``onboard.*`` operations do (the cut-over). A test that asserts one of
+    those records starts the onboarding with this."""
+    response = await post(client, body)
+    assert response.status_code == 202, response.text
+    result: dict[str, Any] = response.json()
+    await settle(conn, str(result["onboarding_case_uid"]))
+    return result
+
+
+async def start_and_settle(
+    client: httpx.AsyncClient,
+    conn: AsyncConnection,
+    opportunity: str = "006-4411",
+    **overrides: Any,
+) -> dict[str, Any]:
+    """``post_and_settle`` of the hero customer's start event (see ``start_event``)."""
+    return await post_and_settle(client, conn, start_event(opportunity, **overrides))

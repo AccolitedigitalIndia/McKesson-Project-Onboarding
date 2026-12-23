@@ -1,11 +1,14 @@
 // Author: Mehzabeen Malik
 //
-// Toggletip: an info button that shows a short note when clicked (not on hover, so it works by
-// touch and keyboard). The note sits in a live region next to the button, so screen readers
-// read it when it opens; Escape, a second click or a click elsewhere closes it. It is placed
-// with `position: fixed` from the button's position, so a scrolling table cannot clip it: under
-// the button, or above it when there is no room under it and there is room above.
-// Values from the --toggletip-* tokens. Also used for the "+2" more-issues button.
+// Toggletip: an info button whose short note opens when the button is clicked or tapped (so it
+// works by mouse, touch and keyboard). The note sits in a live region next to the button, so
+// screen readers read it when it opens; Escape, a second click or a click elsewhere closes it.
+// It is placed with `position: fixed` from the button's position, so a scrolling table cannot
+// clip it: under the button, left edge on the button's left edge (or right edge on its right edge
+// when there is no room to the right), or above the button when there is no room under it and
+// there is room above. White with a Light Blue 0.5px stroke on light backgrounds, McKesson Blue
+// (logo blue, #005A8C) with a White · 40% stroke on dark ones (`tone="onDark"`); 12px padding,
+// 12px corners. Values from the --toggletip-* tokens. Also used for the "+2" more-issues button.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cx } from "./cx";
@@ -25,18 +28,19 @@ export interface ToggletipProps {
 
 const GAP = 8; // between the button and the note, and between the note and the viewport's edge
 
-/** Where the note goes (viewport coordinates): centred on the button and kept inside the
- * viewport's sides; under the button, or above it when it would run past the bottom and fits
- * above. With room in neither place it stays under, where the page can still be scrolled to. */
+/** Where the note goes (viewport coordinates): its left edge on the button's left edge, or its
+ * right edge on the button's right edge when it would run past the viewport's right side, and
+ * always kept inside the viewport's sides; under the button, or above it when it would run past
+ * the bottom and fits above. With room in neither place it stays under, where the page can still
+ * be scrolled to. */
 export function placeToggletip(
   button: { top: number; bottom: number; left: number; width: number },
   note: { width: number; height: number },
   viewport: { width: number; height: number },
 ): { top: number; left: number } {
-  const left = Math.max(
-    GAP,
-    Math.min(button.left + button.width / 2 - note.width / 2, viewport.width - note.width - GAP),
-  );
+  const maxLeft = viewport.width - note.width - GAP;
+  const preferred = button.left <= maxLeft ? button.left : button.left + button.width - note.width;
+  const left = Math.max(GAP, Math.min(preferred, maxLeft));
   const below = button.bottom + GAP;
   const above = button.top - GAP - note.height;
   const overflows = below + note.height > viewport.height - GAP;
@@ -122,7 +126,12 @@ export function Toggletip({
           id={id}
           aria-hidden="true"
           style={pos ? { top: pos.top, left: pos.left } : { visibility: "hidden" }}
-          className="bg-(--toggletip-bg) text-(--toggletip-fg) rounded-(--toggletip-radius) w-(--toggletip-width) fixed z-50 whitespace-pre-line px-3 py-2 text-left text-xs font-normal normal-case leading-[18px] tracking-normal shadow-lg"
+          className={cx(
+            "rounded-(--toggletip-radius) w-(--toggletip-width) fixed z-50 whitespace-pre-line border-[0.5px] p-3 text-left text-xs font-normal normal-case leading-[18px] tracking-normal shadow-lg",
+            tone === "onDark"
+              ? "bg-(--toggletip-dark-bg) text-(--toggletip-dark-fg) border-(--toggletip-dark-border)"
+              : "bg-(--toggletip-bg) text-(--toggletip-fg) border-(--toggletip-border)",
+          )}
         >
           {text}
         </span>

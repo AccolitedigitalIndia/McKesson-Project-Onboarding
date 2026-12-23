@@ -25,15 +25,19 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
 | GET    | `/role-members`       | active users holding a role (`role`, `tenant_uids`; needed for an external role, the match is on the tenant of the assignment); `workflow-runner` only |
 | GET    | `/users/{uid}/staff-check` | `tenant_uid`: is the user active internal staff with a role in that tenant; `workflow-runner` only |
 | DELETE | `/users/{uid}/tenants/{tenant_uid}` | remove a tenant (204); 409 `last_tenant` for the user's only one              |
+| POST   | `/tenant`             | the customer tenant of a Salesforce Account (`workflow-runner` only): body `{"tenant_code", "name", "salesforce_account_id"}`; 201 made, 200 found (a returning customer, or the same event again); 409 `tenant_code_taken`. Safe to repeat |
+| PUT    | `/tenants/{tenant_uid}/primary-contact` | the customer's contact as a user of the tenant and its primary (`workflow-runner` only); 409 `user_disabled`, 422 `current_user_not_in_tenant`. Safe to repeat |
+| GET    | `/tenants/{tenant_uid}/staff/{user_uid}` | whether the user is an active staff member of the tenant and the roles they hold, for the runner's check before a case is given to them (`workflow-runner` only); 404 `user_not_found` |
+| GET    | `/tenants/{tenant_uid}/primary-users` | the primary users of the tenant and its member count (`workflow-runner` only)               |
 | GET    | `/users/{uid}/access` | staff access: active roles and permissions in a tenant (`tenant_uid`, default McKesson)            |
 | POST/GET | `/auth-permissions`, `/auth-permissions/{uid}` | permissions: create (409 `code_conflict`), list (`q`, `is_active`), one              |
-| PATCH/DELETE | `/auth-permissions/{uid}` | change `description` / `is_active` (the code is fixed); delete, 409 `in_use` while a role carries it |
+| PATCH/DELETE | `/auth-permissions/{uid}` | change `description` / `is_active` (the code is fixed); delete deactivates it (204; the row stays, `deactivated_at` says since when; a second delete is 404, `GET` still returns it) |
 | POST/GET | `/auth-groups`, `/auth-groups/{uid}` | roles: create (`role_type` `internal` or `external` is required, 422 without it; 409 `name_conflict`), list (`q`, `is_active`), one |
-| PATCH/DELETE | `/auth-groups/{uid}` | rename / describe / (de)activate (`role_type` cannot be changed, 422); delete, 409 `in_use` while assigned to staff |
+| PATCH/DELETE | `/auth-groups/{uid}` | rename / describe / (de)activate (`role_type` cannot be changed, 422); delete deactivates it (204; its mappings and assignments stay but grant nothing) |
 | GET/PUT/POST | `/auth-groups/{uid}/permissions` | a role's permissions: list; PUT replaces the whole list; POST adds one (409 `already_mapped`) |
-| DELETE | `/auth-groups/{uid}/permissions/{permission_uid}` | remove one permission from a role (204)                          |
+| DELETE | `/auth-groups/{uid}/permissions/{permission_uid}` | deactivate one permission of a role (204; adding it again switches it back on) |
 | POST/GET | `/user-groups`, `/user-groups/{uid}` | give a staff member a role (tenant defaults to McKesson; 422 `role_not_for_staff` for an `external` role); list by `user_uid`, `group_uid`, `tenant_uid` |
-| DELETE | `/user-groups/{uid}` | revoke the role (204)                                                                              |
+| DELETE | `/user-groups/{uid}` | revoke the role: deactivates the assignment (204; assigning again switches it back on) |
 | GET    | `/health`             | liveness                                                                                           |
 | GET    | `/ready`              | readiness: 200 when the database answers, 503 otherwise                                            |
 
@@ -94,6 +98,29 @@ using the shared `mckesson_db` models. A BFF calls it; never a browser. It runs 
   `created_by` / `updated_by`; it is attribution, not identity.
 - **Logging:** no access log (email is a query parameter) and no personal data in logs.
 
+## Deactivating roles, permissions, mappings and assignments
+
+`DELETE` on a role, a permission, a role-permission mapping or a role assignment never removes the row: it sets
+`is_active = false` and the database fills `deactivated_at` (a trigger keeps the two in step). Access is read
+from active rows only, so a deactivated item grants nothing on the next call.
+
+- **A deactivated name stays reserved.** `group_name` and permission `code` are unique across active and
+  inactive rows, so creating a role or permission with the name of a deactivated one is a 409
+  (`name_conflict` / `code_conflict`). To use the name again, reactivate the old one with
+  `PATCH {"is_active": true}`. A second `DELETE` on an inactive role or permission is a 404, but a `GET` of it by id still returns it (200,
+  with `is_active: false`).
+- **Reactivating a role restores everything it had.** Its mappings and its staff assignments were kept, so
+  turning the role back on gives every permission and every assigned staff member their access again at once.
+- **Adding a pair again revives it.** Mapping a permission to a role, or assigning a role to a user, that was
+  deactivated switches the same row back on (no second row). Two admins doing it at once: one gets 409.
+- **Where to find an inactive one.** The role and permission lists take `is_active`: `GET /auth-groups?is_active=false`
+  (and the same for `/auth-permissions`) lists the deactivated ones, which is how an admin finds a role to
+  reactivate. A role's mappings and the staff assignments list active rows only, and there is no way yet to read
+  the inactive ones (an `include_inactive` filter is a possible follow-up).
+- **The dev/QA CSV import re-grants** a role an admin revoked by hand, because it reactivates the assignment.
+- **Downgrading `SOFTDEL_0001` deletes** every inactive mapping and assignment: do not run it on QA or
+  production after real revocations.
+
 ## Route guard (deny by default)
 
 The shared `authz-core` interceptor runs before every route (`app/guard.py`; `session-core`'s `ServiceTokenResolver` says who is calling). Each route declares who may call it:
@@ -112,7 +139,7 @@ Each caller's key admits only the routes below (`@trusted_service_for`); any oth
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `bff-customer`       | `POST /users/okta-status-events` (and its `/factors-reset`), `POST /users/invitation-bounces`                                                              |
 | `invitation-service` | `POST /users`, `GET /users`, `PATCH /users/{uid}/okta`, `DELETE /users/{uid}/invitation-bounce`                                 |
-| `workflow-runner`    | `POST /tenants` (a customer tenant, repeat-safe), `GET /tenants/{uid}` and `GET /tenants?uids=` (up to 200), `POST /users` (the contact, also `pending_approval`), `GET /users` (external users only), `POST /users/{uid}/tenants`, `GET /role-members?role=&tenant_uids=` (the active users who hold a role), `GET /users/{uid}/staff-check?tenant_uid=` (active internal staff with a role in the tenant), `GET /users/{uid}/access` (a person's permissions, also `bff-internal`) |
+| `workflow-runner`    | `POST /tenants` (a customer tenant, repeat-safe), `GET /tenants/{uid}` and `GET /tenants?uids=` (up to 200), `POST /users` (the contact, also `pending_approval`), `GET /users` (external users only), `POST /users/{uid}/tenants`, `GET /role-members?role=&tenant_uids=` (the active users who hold a role), `GET /users/{uid}/staff-check?tenant_uid=` (active internal staff with a role in the tenant), `GET /users/{uid}/access` (a person's permissions, also `bff-internal`); and, for a case, `POST /tenant`, `PUT /tenants/{uid}/primary-contact`, `GET /tenants/{uid}/primary-users`, `GET /tenants/{uid}/staff/{user_uid}` |
 | `bff-internal`       | the rest of `/users` (`GET /users/{uid}`, `GET /users/inactive`, `PATCH`, `DELETE`, `/enable`, tenants), `/auth-*`, `/user-groups` |
 
 **The runner is kept to customers by the service itself (ADR-0008).** Whatever the runner sends: `POST /users` makes an `external` user only, always `pending_approval` (the default when it sends no status; `active` or `invited` are refused: an account is activated by the invitation steps, never by the runner; `is_primary` is not limited, a pending primary holds no session and no permission), in an existing external tenant (422 `runner_external_only`, `runner_status_refused`); `POST /users/{uid}/tenants` takes an external user into an external tenant only. Anything else the runner asks of these two routes is ONE answer, 404 `not_found` (an unknown user, a staff user, an unknown tenant, the super tenant or any internal tenant, also by tenant code), so a leaked runner key cannot tell staff uids or internal tenants from missing ones (`POST /tenants` still answers 409 `tenant_code_taken` for a code an internal tenant owns: the runner relies on it, the message is generic); `GET /users` needs `tenant_uid` or an exact `email` and refuses `q` (422 `runner_scope_required`, `runner_search_refused`); `GET /role-members` for a customer (external) role needs `tenant_uids` (422 `tenant_uids_required`), while a staff (internal) role may be listed without it (staff are not tenant data). `GET /users/{uid}/access` (runner, configurator-service, bff-internal) is an unrestricted read for those trusted callers: it returns the roles and permissions of the one uid asked about, empty for a user who is not an ACTIVE staff member (disabled, pending, a customer contact), so a disabled person keeps no permission another service checks here; any database error is a 503 `store_unavailable`, never a 200: callers must treat anything but a 200 with a permission as a refusal. Pinned in `tests/test_runner_limits.py` and `itests/test_runner_reads.py`. The other callers are unchanged.

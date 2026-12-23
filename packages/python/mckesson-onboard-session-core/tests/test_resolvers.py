@@ -202,6 +202,10 @@ async def test_unknown_session_is_401(rig: Rig) -> None:
         del rig.lookup.sessions[SESSION]  # signed out: the row is gone
         assert await rig.status(rig.token()) == 401
     assert denials(logs) == ["unknown_session", "unknown_session"]
+    # a refusal is a denial of the log contract: INFO, category security, outcome denied
+    for line in (e for e in logs if e["event"] == "auth_refused"):
+        assert line["log_level"] == "info"
+        assert line["category"] == "security" and line["outcome"] == "denied"
 
 
 async def test_token_user_mismatch_is_401(rig: Rig) -> None:
@@ -349,7 +353,26 @@ async def test_a_trusted_check_that_crashes_is_logged_and_not_allowed() -> None:
     with capture_logs() as logs, pytest.raises(RuntimeError):
         await rig.resolve(trusted_only=True, **{"x-service-secret": SERVICE_SECRET})
     assert denials(logs) == ["trusted_check_failed"]
-    assert [e["error"] for e in logs if e["event"] == "access_denied"] == ["RuntimeError"]
+    (line,) = [e for e in logs if e["event"] == "access_denied"]
+    assert line["error"] == "RuntimeError"
+    # A crash of the check is a failure, not a refusal: ERROR with the exception.
+    assert line["log_level"] == "error" and line["outcome"] == "failure"
+    assert line["category"] == "security" and line["exc_info"] is True
+
+
+async def test_a_trusted_check_that_refuses_with_http_exception_is_info_denied() -> None:
+    rig = Rig()
+
+    def refuse(request: Request) -> None:
+        raise HTTPException(status_code=401, detail="no")
+
+    rig.resolver._trusted_check = refuse
+    with capture_logs() as logs, pytest.raises(HTTPException):
+        await rig.resolve(trusted_only=True, **{"x-service-secret": SERVICE_SECRET})
+    (line,) = [e for e in logs if e["event"] == "access_denied"]
+    assert line["log_level"] == "info" and line["outcome"] == "denied"
+    assert line["category"] == "security" and line["reason"] == "trusted_check_failed"
+    assert "exc_info" not in line
 
 
 async def test_a_trusted_check_refusal_may_name_its_own_reason() -> None:
@@ -366,7 +389,9 @@ async def test_a_trusted_check_refusal_may_name_its_own_reason() -> None:
     with capture_logs() as logs, pytest.raises(Refused):
         await rig.resolve(trusted_only=True, **{"x-service-secret": SERVICE_SECRET})
     assert denials(logs) == ["service_token_rejected"]  # exactly one line
-    assert [e["error"] for e in logs if e["event"] == "access_denied"] == ["Refused"]
+    (line,) = [e for e in logs if e["event"] == "access_denied"]
+    assert line["error"] == "Refused" and line["log_level"] == "info"
+    assert line["outcome"] == "denied"
 
 
 async def test_async_trusted_check_is_refused() -> None:

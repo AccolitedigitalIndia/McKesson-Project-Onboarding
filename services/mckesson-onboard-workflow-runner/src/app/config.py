@@ -12,16 +12,26 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from integration_core import AuditConfig, OAuthConfig, RetryPolicy, Timeouts, worst_case_seconds
+from mckesson_logging import get_logger
 
 from app.callers import KNOWN_CALLERS
 from app.event_source_oidc import EventSourceOidc
+from app.ingest.settings import runner_url
 from app.temporal.models import MAX_SEND_TIMEOUT_SECONDS
+
+log = get_logger(__name__)
 
 MIN_TOKEN_LENGTH = 24
 # Where the Workflow Test Console (the test page) may be switched on: where no real customer is.
 RUNNER_ENVIRONMENTS = ("local", "dev", "qa")
 DEFAULT_MAX_PAYLOAD_BYTES = 1_000_000
 DEFAULT_FALLBACK_SCAN_SECONDS = 30.0
+DEFAULT_SERVICE_TIMEOUT_SECONDS = 5.0
+# Flow v2.1, step 1: a lookup that does not answer in 60 s is asked once more, then it is
+# marked not enriched.
+DEFAULT_LOOKUP_TIMEOUT_SECONDS = 60.0
+DEFAULT_INTAKE_WAIT_SECONDS = 5.0
+DEFAULT_ORPHAN_CASE_AGE_SECONDS = 3600.0
 
 
 NPI_DEFAULT_TIMEOUTS = Timeouts(connect=3.0, request=10.0, response=5.0, total=8.0)
@@ -83,8 +93,14 @@ class Settings:
     # FastAPI's own /docs, /redoc and /openapi.json are open to anyone: off unless asked for.
     enable_docs: bool = False
     # A send that runs longer is a failed attempt. The row's claim lasts twice this, or a slow send
-    # is claimed again while it still runs and goes out twice.
-    executor_send_timeout_seconds: int = 60
+    # is claimed again while it still runs and goes out twice. A lookup is tried twice inside one
+    # send, so this is more than twice ``lookup_timeout_seconds``.
+    executor_send_timeout_seconds: int = 150
+    # How long one try of a lookup (LexisNexis, HIBCC, NPI) may take. It is tried a second time.
+    lookup_timeout_seconds: float = DEFAULT_LOOKUP_TIMEOUT_SECONDS
+    # A case with no start event in the inbox after this long is reported (PR 89 review, item 5):
+    # its intake failed after case-service committed it, and no re-send may be coming.
+    orphan_case_age_seconds: float = DEFAULT_ORPHAN_CASE_AGE_SECONDS
     # What holds a scheduled event until it is due. ``none``: nothing (the saved row is delivered by
     # the polling scheduler). ``servicebus``: a scheduled Azure Service Bus message, delivered by
     # the timer-listener service. A deployed worker signs in with its managed identity
@@ -125,6 +141,10 @@ class Settings:
     invitation_service_url: str = ""
     invitation_service_api_key: str = field(default="", repr=False)  # a secret: never in a repr
     invitation_service_timeout_seconds: float = 20.0
+    # ``manual`` mode only: the invitation does not wait for a person to approve a task, the system
+    # answers it itself (the same as the mock, or the invitation service when it is set). The other
+    # adapters stay manual. Development and QA only (``INVITATION_AUTO_APPROVE``).
+    invitation_auto_approve: bool = False
     # How often the runner passes on invitation bounces that are on record (the BFF's record on the
     # contact) but never reached their case, for example because the runner was down when the BFF
     # called. Once at start-up as well. 0 switches it off. See ``runtime/bounces.py``.
@@ -153,10 +173,39 @@ class Settings:
     temporal_tls_cert_file: str = ""
     temporal_tls_key_file: str = ""
     temporal_api_key: str = field(default="", repr=False)
+    # Scheduled jobs (MPL-1172, packages/python/mckesson-onboard-jobs): a Temporal Schedule for each
+    # job, created when the worker starts. Off by default: a job writes to the database on a clock,
+    # so an environment opts in. The cron is in UTC; ``INACTIVE_USER_DAYS`` (the job's limit) is
+    # read from the environment by the job, not here.
+    scheduled_jobs_enabled: bool = False
+    inactive_users_cron: str = "0 2 * * *"
+    # Only an explicit ``SCHEDULED_JOBS_ENABLED=false`` deletes a Schedule that exists. With the
+    # flag unset (QA, stage, prod, a developer's runner) no Schedule is touched at all.
+    scheduled_jobs_remove_when_off: bool = False
     # How often the worker looks for department tasks that wait too long for an assignee, and for
     # assignees who left (seconds, more than 0; 0 here means off, which ``ASSIGNMENT_ALERTS=false``
     # sets). See ``app/task_types.py``.
     assignment_alert_seconds: float = 0.0
+
+    # The services the runner asks to make the tenant, the case and the records of an onboarding.
+    # Empty in a Settings built by hand (tests inject their own clients); get_settings() requires
+    # all four, so a deployed runner never starts without them.
+    case_service_url: str = ""
+    case_service_token: str = ""
+    # How long one call to either service may take. Intake makes the calls while it holds a database
+    # connection (and, for a start event, the opportunity lock), so a service that never answers
+    # holds them for this long, per call. Short on purpose: the sender and the Kafka ingest retry a
+    # 503.
+    service_timeout_seconds: float = DEFAULT_SERVICE_TIMEOUT_SECONDS
+    # How many events POST /events works on at once. ``None``: the pool size, which leaves the
+    # overflow connections for /ready, the consumer and the executor. One more waits up to
+    # ``intake_wait_seconds`` for a slot and is then turned away with a 503 ``runner_busy``.
+    intake_concurrency: int | None = None
+    intake_wait_seconds: float = DEFAULT_INTAKE_WAIT_SECONDS
+
+    @property
+    def intake_slots(self) -> int:
+        return self.intake_concurrency or self.pool_size
 
     @property
     def listen_dsn(self) -> str:
@@ -300,6 +349,26 @@ def _service_tokens(raw: str) -> dict[str, str]:
     return tokens
 
 
+def _required(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(
+            f"{name} is required: the runner asks case-service and user-service to make the "
+            "tenant, the case and its records, and cannot take a start event without them"
+        )
+    return value
+
+
+def _service(url_name: str, token_name: str) -> tuple[str, str]:
+    """A service the runner calls: its address (http only inside the cluster or on this machine,
+    as the ingest requires of the runner's) and its key (long enough), checked at start-up."""
+    url = runner_url(_required(url_name), url_name)
+    token = _required(token_name)
+    if len(token) < MIN_TOKEN_LENGTH:
+        raise RuntimeError(f"{token_name} must be at least {MIN_TOKEN_LENGTH} characters")
+    return url, token
+
+
 def _invitation_service(send_timeout_seconds: int) -> tuple[str, str, float]:
     """INVITATION_SERVICE_URL, INVITATION_SERVICE_API_KEY and the per-call timeout, checked.
 
@@ -329,6 +398,10 @@ def _event_source_oidc() -> EventSourceOidc | None:
         raise RuntimeError(str(exc)) from None
 
 
+# The environments that may let the system answer the invitation task itself.
+AUTO_APPROVE_ENVS = frozenset({"local", "dev", "development", "qa"})
+
+
 def _flag(name: str, default: str = "false") -> bool:
     return os.environ.get(name, default).strip().lower() == "true"
 
@@ -338,7 +411,13 @@ def get_settings() -> Settings:
     if not url:
         raise RuntimeError("DATABASE_URL is required")
     tokens = _service_tokens(os.environ.get("WORKFLOW_RUNNER_TOKENS", ""))
-    send_timeout = _whole_number("EXECUTOR_SEND_TIMEOUT_SECONDS", "60")
+    send_timeout = _whole_number("EXECUTOR_SEND_TIMEOUT_SECONDS", "150")
+    lookup_timeout = _seconds("LOOKUP_TIMEOUT_SECONDS", DEFAULT_LOOKUP_TIMEOUT_SECONDS)
+    if send_timeout <= 2 * lookup_timeout:
+        raise RuntimeError(
+            "EXECUTOR_SEND_TIMEOUT_SECONDS must be more than twice LOOKUP_TIMEOUT_SECONDS: "
+            "a lookup is tried twice inside one send"
+        )
     if send_timeout > MAX_SEND_TIMEOUT_SECONDS:
         # a claim lasts twice the send timeout, the workflow gives a send EXECUTE_TIMEOUT_SECONDS:
         # a longer claim lets a retry start while the first send may still run
@@ -413,6 +492,7 @@ def get_settings() -> Settings:
             raise RuntimeError(
                 f"{removed}=true: the loop was removed; set WORKER_ENGINE=temporal instead"
             )
+    case_service = _service("CASE_SERVICE_URL", "CASE_SERVICE_TOKEN")
     on_temporal = engine == "temporal" or _flag("WORKER_TEMPORAL_ENABLED")
     carrier = _choice("WORKER_TIMER_CARRIER", "none", ("none", "servicebus"))
     sb_namespace = os.environ.get("WORKER_SERVICEBUS_NAMESPACE", "").strip() or None
@@ -459,16 +539,48 @@ def get_settings() -> Settings:
             "INVITATION_SERVICE_URL is required when the executor is on and WORKER_ADAPTERS is "
             "off, outside ENVIRONMENT=local: the invitation would otherwise be a mock"
         )
+    jobs_flag = os.environ.get("SCHEDULED_JOBS_ENABLED", "").strip().lower()
+    scheduled_jobs = jobs_flag == "true"
+    if jobs_flag not in ("", "true", "false"):
+        # "0", "no", "off" and typos are not "false": say so, or a Schedule would stay unexplained
+        log.warning("scheduled_jobs_flag_unrecognised", value=jobs_flag[:20], outcome="ignored")
+    jobs_cron = _text("INACTIVE_USERS_CRON", "0 2 * * *")
+    if scheduled_jobs and len(jobs_cron.split()) != 5:
+        # a cron the server would refuse is found at start, not as one log line at the first connect
+        raise RuntimeError("INACTIVE_USERS_CRON must be a cron of five fields, e.g. 0 2 * * *")
+    auto_approve = _flag("INVITATION_AUTO_APPROVE")
+    if auto_approve and adapters != "manual":
+        raise RuntimeError(
+            "INVITATION_AUTO_APPROVE=true only means something with WORKER_ADAPTERS=manual "
+            "(in the other modes the invitation does not wait for a person)"
+        )
+    if auto_approve and os.environ.get("ENVIRONMENT", "").strip().lower() not in AUTO_APPROVE_ENVS:
+        raise RuntimeError(
+            "INVITATION_AUTO_APPROVE=true is allowed only in ENVIRONMENT=local|dev|development|qa"
+        )
     return Settings(
         database_url=url,
         pool_size=_whole_number("DB_POOL_SIZE", "5"),
         service_tokens=tokens,
+        case_service_url=case_service[0],
+        case_service_token=case_service[1],
+        service_timeout_seconds=_seconds(
+            "SERVICE_TIMEOUT_SECONDS", DEFAULT_SERVICE_TIMEOUT_SECONDS
+        ),
+        intake_concurrency=(
+            _whole_number("INTAKE_CONCURRENCY", "1") if "INTAKE_CONCURRENCY" in os.environ else None
+        ),
+        intake_wait_seconds=_seconds("INTAKE_WAIT_SECONDS", DEFAULT_INTAKE_WAIT_SECONDS),
         event_source_oidc=_event_source_oidc(),
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",
         console_api_enabled=console_api,
         executor_send_timeout_seconds=send_timeout,
+        lookup_timeout_seconds=lookup_timeout,
+        orphan_case_age_seconds=_seconds(
+            "ORPHAN_CASE_AGE_SECONDS", DEFAULT_ORPHAN_CASE_AGE_SECONDS
+        ),
         timer_carrier=carrier,
         servicebus_namespace=sb_namespace,
         servicebus_queue=sb_queue,
@@ -485,6 +597,7 @@ def get_settings() -> Settings:
         invitation_service_url=invitation_url,
         invitation_service_api_key=invitation_key,
         invitation_service_timeout_seconds=invitation_timeout,
+        invitation_auto_approve=auto_approve,
         bounce_reconcile_seconds=_seconds_or_off("BOUNCE_RECONCILE_SECONDS", 300.0),
         npi=npi,
         audit=_audit_config(),
@@ -504,4 +617,7 @@ def get_settings() -> Settings:
         temporal_tls_cert_file=os.environ.get("TEMPORAL_TLS_CERT_FILE", "").strip(),
         temporal_tls_key_file=os.environ.get("TEMPORAL_TLS_KEY_FILE", "").strip(),
         temporal_api_key=os.environ.get("TEMPORAL_API_KEY", "").strip(),
+        scheduled_jobs_enabled=scheduled_jobs,
+        scheduled_jobs_remove_when_off=jobs_flag == "false",
+        inactive_users_cron=jobs_cron,
     )

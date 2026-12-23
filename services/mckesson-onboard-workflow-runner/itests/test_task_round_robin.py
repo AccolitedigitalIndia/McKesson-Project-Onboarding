@@ -13,6 +13,7 @@ import pytest_asyncio
 from mckesson_db import PROVIDER_SOLUTIONS_TENANT_UID
 
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -98,7 +99,9 @@ async def make_task(world: World, case: uuid.UUID, pool: str | None = POOL) -> u
     }
     row = await queue_row(world, case, payload=payload)
     await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters("off"))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("off", ServiceClients.unconnected())),
     )
     async with world.engine.connect() as conn:
         return uuid.UUID(
@@ -188,7 +191,7 @@ async def test_a_retried_row_makes_no_second_task(world: World, people: list[uui
             "assign_round_robin": POOL,
         },
     )
-    services = ExecutorServices(adapters=default_adapters("off"))
+    services = ExecutorServices(adapters=default_adapters("off", ServiceClients.unconnected()))
     await scan_outbox(world.sessions, default_factory(), services)
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(

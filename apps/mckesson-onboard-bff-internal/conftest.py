@@ -57,6 +57,7 @@ from testing.db_fixtures import (  # noqa: F401  (fixtures for every test module
     staff_backend,
 )
 from testing.seed import seed_permission_matrix
+from testing.staff_client import fresh_cases  # noqa: F401  (a fixture for the case tests)
 
 # The shared database sign-in helpers (FakeOkta, the backend, users) run on this app's own engine.
 use_engine(get_engine, get_sessionmaker, dispose_engine)
