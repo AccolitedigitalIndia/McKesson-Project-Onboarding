@@ -29,6 +29,8 @@ from app.config_client import StepInfo
 from app.config_client import current as current_catalog
 from app.identity import current as current_identity
 from app.repository.intake import SYSTEM
+from app.repository.step1_clock import STEP as STEP1_CODE
+from app.repository.step1_clock import Step1Clock
 
 log = get_logger(__name__)
 
@@ -100,6 +102,15 @@ class DecisionWriter:
                 case_uid, tenant_uid, instances.get(planned.step_code), planned, skipped=True
             )
         await self._write_clock_events(case_uid, tenant_uid, instances, decision)
+        for change in decision.changes:
+            if change.code == STEP1_CODE:
+                await Step1Clock(self.session).step_moved(
+                    case_uid,
+                    tenant_uid,
+                    change.status,
+                    decision.evaluated_at,
+                    instances.get(STEP1_CODE),
+                )
         if decision.status_change is not None:
             await self.apply_status(case_uid, tenant_uid, decision.status_change)
         await self._log(
@@ -164,6 +175,9 @@ class DecisionWriter:
                 "by": decided_by,
                 "note": note,
             },
+        )
+        await Step1Clock(self.session).status_moved(
+            case_uid, tenant_uid, change.previous, change.status
         )
         if change.status == "on_hold":
             await self._pause_task_clocks(case_uid)

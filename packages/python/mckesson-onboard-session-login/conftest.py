@@ -49,6 +49,10 @@ async def pg(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
                 "WHERE param_key = 'onboarding_settings_freeze_from'"
             )
         )
+        await conn.execute(  # seeded by CLOCK_0001, authored by the system user
+            text("DELETE FROM config.sla_milestone WHERE milestone_key LIKE 'step1\\_%'")
+        )
+        await conn.execute(text("DELETE FROM config.sla_clock WHERE clock_key = 'step1_time'"))
         await conn.execute(text('DELETE FROM onboard."user"'))
     yield
     async with get_engine().begin() as conn:
@@ -59,6 +63,10 @@ async def pg(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
                 "WHERE param_key = 'onboarding_settings_freeze_from'"
             )
         )
+        await conn.execute(  # seeded by CLOCK_0001, authored by the system user
+            text("DELETE FROM config.sla_milestone WHERE milestone_key LIKE 'step1\\_%'")
+        )
+        await conn.execute(text("DELETE FROM config.sla_clock WHERE clock_key = 'step1_time'"))
         await conn.execute(text('DELETE FROM onboard."user"'))
     await dispose_engine()
 
