@@ -72,9 +72,10 @@ async def test_the_roles_left_out_of_the_list_are_gone(conn: AsyncConnection) ->
         )
 
 
-# ROLE_0003 (it takes back what ROLE_0002 mapped) and CCD_0002 (case.release for Sales).
+# ROLE_0003 (it takes back what ROLE_0002 mapped), CCD_0002 (case.release for Sales) and
+# ROLE_0005 (the two onboarding roles).
 _MAPPED_SINCE = (
-    "('primary', 'secondary', 'bd.sales_ae', 'credit.team_lead', 'mdm.team_lead', 'gpo.team_lead', "
+    "('primary', 'secondary', 'onboarding.specialist', 'onboarding.team_lead', 'bd.sales_ae', 'credit.team_lead', 'mdm.team_lead', 'gpo.team_lead', "
     "'technology.team_lead', 'customer_success.team_lead', 'credit.specialist', 'mdm.specialist', "
     "'gpo.specialist', 'technology.specialist', 'customer_success.specialist')"
 )

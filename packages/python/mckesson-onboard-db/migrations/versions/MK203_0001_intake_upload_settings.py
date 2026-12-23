@@ -32,13 +32,13 @@ revision a second time on a database that already has the tables. The seed is in
 document type that has no version yet.
 
 Revision ID: MK203_0001
-Revises: ASSIGN_0001
+Revises: ROLE_0005
 """
 
 from alembic import op
 
 revision = "MK203_0001"
-down_revision = "ASSIGN_0001"
+down_revision = "ROLE_0005"
 branch_labels = None
 depends_on = None
 

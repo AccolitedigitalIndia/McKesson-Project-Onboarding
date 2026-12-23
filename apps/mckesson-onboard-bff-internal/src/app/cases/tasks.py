@@ -78,6 +78,25 @@ def is_open(t: TaskRecord) -> bool:
     return t.status in _OPEN
 
 
+# The Sales review of step 1: a task for the Sales rep whose answers include the release. The mock
+# engine knows it by this key; a real task is told apart by its release answer, never by a key
+# (the runner reports the step's code, "S01", which the Sales review shares with the mandatory
+# fields task).
+REVIEW_TASK_KEY = "S01-30"
+RELEASE_EVENT = "command_center.case.released"
+
+
+def is_release_review(t: TaskRecord) -> bool:
+    return any(a.event == RELEASE_EVENT for a in t.answers)
+
+
+def release_withheld(tasks: Sequence[TaskRecord]) -> bool:
+    """The case has tasks and the Sales review is not among the open ones (a mandatory field or
+    a failed lookup comes first): a release would be refused, so it is not offered. A source
+    that reports no tasks says nothing either way."""
+    return bool(tasks) and not any(is_open(t) and is_release_review(t) for t in tasks)
+
+
 def _function(t: TaskRecord) -> WorkFunction | None:
     """The function a task belongs to: it follows from the role the task is for."""
     for role, fn in ROLE_FUNCTION.items():

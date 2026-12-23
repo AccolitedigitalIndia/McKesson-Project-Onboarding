@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>McKesson Customer Onboarding: workflow engine components</title>
+<style>
+body{font:15px/1.55 system-ui,sans-serif;margin:0;color:#1a202c;background:#f7fafc}
+header{background:#1a2238;color:#fff;padding:1.4rem 2rem} header h1{margin:0;font-size:1.5rem} header p{margin:.3rem 0 0;color:#cbd5e0;max-width:62rem}
+header a{color:#90cdf4}
+main{max-width:1280px;margin:0 auto;padding:1.5rem 2rem 3rem}
+h2{margin:2rem 0 .5rem;font-size:1.2rem;border-bottom:1px solid #e2e8f0;padding-bottom:.25rem}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:1rem;margin-bottom:1.2rem;overflow-x:auto}
+.card svg{width:100%;height:auto;min-width:980px}
+table{border-collapse:collapse;width:100%;background:#fff} th,td{border:1px solid #e2e8f0;padding:.45rem .65rem;text-align:left;vertical-align:top} th{background:#edf2f7}
+tr.hl td{background:#fefcbf}
+code{background:#edf2f7;border-radius:4px;padding:.05em .3em;font-size:13px}
+td a{color:#0b5cad;text-decoration:none;display:block;word-break:break-all;font-size:13px} td a:hover{text-decoration:underline}
+.t{font:600 13px system-ui,sans-serif;fill:#1a202c;pointer-events:none} .s{font:11px system-ui,sans-serif;fill:#4a5568;pointer-events:none}
+.cap{font:700 11px system-ui,sans-serif;fill:#a0aec0;letter-spacing:.08em}
+.nb{cursor:pointer} .nb rect{stroke-width:1.6}
+.nb:hover rect{stroke-width:2.6}
+.lbl{font:11px system-ui,sans-serif;fill:#2d3748}
+.ac{fill:none;stroke:#2b6cb0;stroke-width:1.7} .ad{fill:none;stroke:#718096;stroke-width:1.6;stroke-dasharray:5 3} .aa{fill:none;stroke:#dd6b20;stroke-width:1.7;stroke-dasharray:2 3}
+.legend{font-size:13px;color:#4a5568;margin-top:.3rem}
+.dim{opacity:.18} .edge.on{stroke-width:3.4}
+@keyframes blink{0%,100%{filter:none}50%{filter:drop-shadow(0 0 7px #ed8936) brightness(1.15)}}
+.nb.hit{animation:blink .7s ease-in-out 4} .nb.sel rect{stroke:#dd6b20;stroke-width:3.4}
+.tag{display:inline-block;font-size:12px;border-radius:10px;padding:.05rem .6rem;white-space:nowrap}
+.b{background:#c6f6d5} .p{background:#feebc8} .m{background:#e9d8fd}
+nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;display:flex;gap:.3rem 1.1rem;flex-wrap:wrap;align-items:center} nav.pages b{color:#a0aec0;font-weight:600} nav.pages a{color:#90cdf4;text-decoration:none} nav.pages a:hover{text-decoration:underline} nav.pages span.cur{color:#fff;font-weight:700} nav.pages a.up{margin-left:auto}
+</style></head><body>
+<header><h1>Workflow engine: components</h1>
+<p>What the workflow runner is made of, and what it talks to. <b>Click a box</b>: it and everything linked to it blink and the rest fades; its row in the table below is highlighted. Click the background to clear. How the parts work together, step by step: <a href="2.How_A_Case_Runs.html">How a case runs</a>. The whole solution: <a href="../1.Overall/1.Solution_Component_Diagram.html">component diagram</a>.</p></header>
+<nav class="pages"><b>Workflow engine:</b> <span class="cur">Components</span><a href="2.How_A_Case_Runs.html">How a case runs</a><a href="3.Temporal_Vs_Rule_Engine.html">Temporal vs rule engine</a><a href="4.Facts_Steps_And_Rules.html">Facts, steps and rules</a><a href="Z_Workflow_Engine_Full_Design_Reference.html">Architecture and deployment</a><a href="0.Step_By_Step_Playback_For_All_Teams.html">Animated walkthrough</a> <a class="up" href="../1.Overall/1.Solution_Component_Diagram.html">Whole solution</a></nav>
+<main>
+<div class="card"><svg id="svg" viewBox="0 0 1260 600" role="img" aria-label="Workflow engine components"></svg>
+<div class="legend">Blue: call &nbsp;·&nbsp; grey dashed: reads and writes data &nbsp;·&nbsp; orange dotted: planned, not connected yet. Purple boxes: outside systems that are simulated today.</div></div>
+
+<h2>Components</h2>
+<table id="tbl"><thead><tr><th>Component</th><th>What it does</th><th>Called by</th><th>Calls</th><th>State</th><th>Code base</th></tr></thead><tbody></tbody></table>
+<p style="color:#4a5568;font-size:13px">Source: the workflow runner's README and code (<code>services/mckesson-onboard-workflow-runner</code>). The runner's own HTTP API, the Temporal worker and the signal bridge run in one process. The Kafka ingest is a second process built from the same image.</p>
+</main>
+<script>
+const REPO='https://github.com/AccolitedigitalIndia/McKesson-Project-Onboarding/';
+const RUN='services/mckesson-onboard-workflow-runner/src/app/';
+const d=p=>[REPO+'tree/dev/'+p,p], f=p=>[REPO+'blob/dev/'+p,p];
+const W=160,H=58,E=180,EH=46;
+const col={A:225,B:415,C:605,D:795},row={0:75,1:175,2:275,3:375};
+const N={}; const add=(id,o)=>N[id]=Object.assign({id,w:W,h:H},o);
+// callers
+add('ingest',{x:20,y:75,w:150,kind:'c',t:'Kafka ingest',s:'separate process',desc:'Reads Salesforce messages from Kafka (through MuleSoft), maps each to the runner\'s one event format and posts it. A message that can never be accepted goes to a dead-letter topic.',code:[d(RUN+'ingest/'),d('packages/python/mckesson-onboard-kafka')],state:['b','built: start event only']});
+add('bffcust',{x:20,y:175,w:150,kind:'c',t:'bff-customer',s:'customer back end',desc:'Passes on an invitation bounce (an email that came back) to the cases waiting on it.',code:[d('apps/mckesson-onboard-bff-customer')],state:['b','built']});
+add('bffint',{x:20,y:375,w:150,kind:'c',t:'bff-internal',s:'staff back end, test console',desc:'Passes staff requests to the runner: tasks, case views, the Workflow Test Console. It also raises events (for example from the Workflow Test Console, through its /wfr proxy), which go in through the event door. The browser never calls the runner directly.',code:[d('apps/mckesson-onboard-bff-internal')],state:['b','built']});
+// runner
+add('door',{x:col.A,y:row[0],kind:'r',t:'Event door',s:'POST /events',desc:'The one entry for events. Checks the envelope, stores each event once (a repeated <code>dedupe_key</code> changes nothing), starts the case on a start event and sends the wake-up signal.',code:[f(RUN+'routes/events.py'),f(RUN+'runtime/intake.py')],state:['b','built']});
+add('prereq',{x:col.A,y:row[1],kind:'r',t:'Prerequisite actions',s:'before the event is kept',desc:'Small checks and writes an event type needs first, set in configuration (<code>config.event_prerequisite_action</code>): check the start event, create the tenant and case, record a decision or values. All or nothing in the same transaction.',code:[d(RUN+'runtime/actions/'),f(RUN+'runtime/prerequisites.py')],state:['b','built']});
+add('clients',{x:col.A,y:row[2],kind:'r',t:'Service clients',s:'HTTP, service tokens',desc:'Calls to the other services: users and tenants, cases and their records, the workflow definition, invitations.',code:[d(RUN+'clients/'),f(RUN+'config_client.py'),f(RUN+'invitation_client.py'),f(RUN+'identity.py')],state:['b','built']});
+add('apis',{x:col.A,y:row[3],kind:'r',t:'Task and case APIs',s:'tasks, case views',desc:'Serve staff tasks, the case queue, the department case view and documents. One place decides who sees what (<code>visibility.py</code>).',code:[f(RUN+'routes/tasks.py'),f(RUN+'routes/case_queue.py'),f(RUN+'routes/case_views.py'),f(RUN+'visibility.py')],state:['b','built']});
+add('signal',{x:col.B,y:row[0],kind:'r',t:'Signal and scan',s:'NOTIFY + every 30 s',desc:'Listens for the database signal that an event was saved and wakes that case. A scan every 30 seconds finds anything a lost signal left behind, so no event is missed.',code:[f(RUN+'runtime/inbox_signal.py'),f(RUN+'temporal/bridge.py')],state:['b','built']});
+add('exec',{x:col.B,y:row[1],kind:'r',t:'Action executor',s:'outbox, retry',desc:'Takes the actions the controller queued (outbox rows), claims each, hands it to the right sender, retries with a growing delay, and after five tries marks it dead and tells the controller.',code:[f(RUN+'executor/outbox.py'),f(RUN+'executor/factory.py')],state:['b','built']});
+add('senders',{x:col.B,y:row[2],kind:'r',t:'Senders',s:'one per kind of action',desc:'Make a task, call an outside system, invite a user, send a notice, schedule an event, create a credit application, send a credit package. Notices and the credit actions are mocks today; the invitation is real when its service address is set.',code:[d(RUN+'executor/senders/')],state:['p','partly mocked']});
+add('adapters',{x:col.B,y:row[3],kind:'r',t:'Adapters',s:'lookups, outside systems',desc:'Each outside system has one connector and one reader, called through the shared integration framework (retry, timeout, rate limit). The NPI registry is live; LexisNexis, HIBCC and the SAP shell account are simulated.',code:[d(RUN+'adapters/'),d(RUN+'adapters/npi'),d('packages/python/mckesson-onboard-3party-integration-core')],state:['p','NPI live, rest simulated']});
+add('wf',{x:col.C,y:row[0],kind:'r',t:'Temporal workflow',s:'one for each case',desc:'The case\'s own long-running workflow. It waits for a wake-up, asks the evaluator what to do, runs each action, sets timers, and goes back to waiting. If the service restarts the case carries on.',code:[f(RUN+'temporal/workflows.py'),f(RUN+'temporal/worker.py'),f(RUN+'temporal/activities.py')],state:['b','built']});
+add('eval',{x:col.C,y:row[1],kind:'r',t:'Evaluator',s:'lock, decide, save',desc:'For one case: takes a row lock so only one evaluation runs, loads the pinned workflow and the case state, asks the controller for a Decision and saves it (steps, queued actions, the reason) in one transaction.',code:[f(RUN+'runtime/evaluation.py'),f(RUN+'runtime/claim.py'),f(RUN+'runtime/inbox.py')],state:['b','built']});
+add('engine',{x:col.C,y:row[2],kind:'r',t:'Workflow engine',s:'pure library, no I/O',desc:'The controller. Given the workflow, the case state and its new events it returns a Decision. It has no database and no network, so the same input always gives the same answer.',code:[d('packages/python/mckesson-onboard-workflow-engine')],state:['b','built']});
+add('sched',{x:col.D,y:row[0],kind:'r',t:'Scheduled events',s:'timers as events',desc:'Time is an event: a step asks for one to arrive later (a reminder after 48 hours). It is saved with its due time and, when due, enters through the event door like any other event.',code:[f(RUN+'runtime/scheduled.py'),d(RUN+'carriers/')],state:['b','built']});
+add('rules',{x:col.D,y:row[1],kind:'r',t:'Rules provider',s:'answers rule facts',desc:'Answers the facts that name a rule. Today it answers false for every rule (<code>NoRules</code>) or from a fixed table (<code>MockRules</code>), so a step that depends on a rule waits. It is to call the rule engine.',code:[f(RUN+'rules/mock.py')],state:['m','stub']});
+// externals
+const ex=(id,y,t,s,o)=>add('x_'+id,Object.assign({x:1060,y,w:E,h:EH,kind:'e',t,s},o));
+ex('temporal',37,'Temporal server','runs the workflows',{desc:'The orchestration engine (ADR-0010). Holds the state of every running case workflow.',code:[],state:['b','built (hosted)'],note:true});
+ex('rule',181,'Rule engine','CEL rules, not connected',{desc:'Planned: the rules provider asks it whether a rule is true for a case; it reads the approved rules from the rules service. Not connected today.',code:[d('rule-engine'),d('services/mckesson-onboard-rules')],state:['m','planned'],planned:true});
+ex('conf',245,'configurator-service','workflow definitions',{desc:'Owns the workflow definitions and catalogues the runner reads.',code:[d('services/mckesson-onboard-configurator-service')],state:['b','built']});
+ex('user',301,'user-service','users, tenants, roles',{desc:'Who a person is, their tenants and roles, who can be given a task.',code:[d('services/mckesson-onboard-user-service')],state:['b','built']});
+ex('case',357,'case-service','case and its records',{desc:'The case and its records: accounts, start values, identifiers, outside references.',code:[d('services/mckesson-onboard-case-service')],state:['b','built']});
+ex('inv',413,'invitation-service','invites a user',{desc:'Invites the customer\'s primary contact through Okta.',code:[d('services/mckesson-onboard-invitation-service')],state:['b','built']});
+ex('npi',469,'NPI registry','public, live',{desc:'The public provider registry. The only outside lookup that is live today.',code:[],state:['b','live'],note:true});
+ex('sim',525,'LexisNexis, HIBCC, SAP','simulated',{desc:'Outside systems the adapters call. Simulated today.',code:[],state:['m','simulated'],sim:true});
+// edges: manual points
+const EG=[
+['ingest','door',[[170,95],[225,95]],'c',''],
+['bffcust','door',[[170,204],[197,204],[197,115],[225,115]],'c',''],
+['bffint','apis',[[170,404],[225,404]],'c',''],
+['bffint','door',[[170,385],[185,385],[185,127],[225,127]],'c',''],
+['door','signal',[[385,104],[415,104]],'d',''],
+['signal','wf',[[575,104],[605,104]],'c',''],
+['wf','eval',[[685,133],[685,175]],'c',''],
+['wf','exec',[[640,133],[640,150],[495,150],[495,175]],'c',''],
+['wf','sched',[[765,104],[795,104]],'c',''],
+['wf','x_temporal',[[685,75],[685,58],[1060,58]],'c',''],
+['eval','engine',[[685,233],[685,275]],'c',''],
+['eval','rules',[[765,204],[795,204]],'c',''],
+['rules','x_rule',[[955,204],[1060,204]],'a','planned'],
+['door','prereq',[[305,133],[305,175]],'c',''],
+['prereq','clients',[[305,233],[305,275]],'c',''],
+['apis','clients',[[305,375],[305,333]],'c',''],
+['exec','senders',[[495,233],[495,275]],'c',''],
+['senders','adapters',[[495,333],[495,375]],'c',''],
+['senders','clients',[[415,304],[385,304]],'c',''],
+['clients','x_conf',[[385,304],[400,304],[400,350],[985,350],[1060,268]],'c',''],
+['clients','x_user',[[985,350],[1060,324]],'c',''],
+['clients','x_case',[[985,350],[1060,380]],'c',''],
+['clients','x_inv',[[985,350],[1060,436]],'c',''],
+['adapters','x_npi',[[575,404],[985,404],[1060,492]],'c',''],
+['adapters','x_sim',[[985,404],[1060,548]],'c','']
+];
+const svg=document.getElementById('svg'),NS='http://www.w3.org/2000/svg';
+const mk=(n,a,p)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e};
+const defs=mk('defs',{});defs.innerHTML='<marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#2b6cb0"/></marker><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#dd6b20"/></marker>';
+// containers
+mk('rect',{x:205,y:45,width:770,height:420,rx:14,fill:'#f1f5f9',stroke:'#94a3b8','stroke-dasharray':'6 4'});
+mk('text',{class:'cap',x:215,y:38}).textContent='WORKFLOW RUNNER (ONE SERVICE)';
+mk('text',{class:'cap',x:20,y:38}).textContent='CALLERS';
+mk('text',{class:'cap',x:1060,y:20}).textContent='OUTSIDE THE RUNNER';
+mk('rect',{x:205,y:490,width:770,height:50,rx:10,fill:'#e2e8f0',stroke:'#718096'});
+mk('text',{class:'t',x:590,y:512,'text-anchor':'middle'}).textContent='PostgreSQL: schema runtime (event inbox, outbox, case state, scheduled events, tasks)';
+mk('text',{class:'s',x:590,y:530,'text-anchor':'middle'}).textContent='Every part above reads and writes it through the repository. The runner runs no migrations.';
+const edgeEls=[];
+EG.forEach(([a,b,pts,k,lab])=>{
+ const d='M'+pts.map(p=>p.join(',')).join(' L');
+ const e=mk('path',{class:'edge '+(k==='c'?'ac':k==='d'?'ad':'aa'),d,'marker-end':k==='a'?'url(#m2)':'url(#m1)'});
+ edgeEls.push({a,b,e});
+ if(lab){const m=pts[Math.floor(pts.length/2)],n=pts[Math.floor(pts.length/2)-1]||m;const t=mk('text',{class:'lbl',x:(m[0]+n[0])/2,y:(m[1]+n[1])/2-5,'text-anchor':'middle'});t.textContent=lab;t.setAttribute('data-lbl',a+'|'+b)}
+});
+const fills={c:'#fefcbf',r:'#ebf8ff',e:'#fff'};
+const nodeEls={};
+Object.values(N).forEach(n=>{
+ const g=mk('g',{class:'nb',id:n.id});
+ const stroke=n.kind==='r'?'#2b6cb0':n.kind==='c'?'#b7791f':'#718096';
+ const fill=n.sim?'#e9d8fd':n.kind==='c'?'#fefcbf':n.kind==='r'?'#ebf8ff':'#fff';
+ mk('rect',{x:n.x,y:n.y,width:n.w,height:n.h,rx:9,fill,stroke,'stroke-dasharray':n.planned?'5 3':'0'},g);
+ mk('text',{class:'t',x:n.x+n.w/2,y:n.y+n.h/2-2,'text-anchor':'middle'},g).textContent=n.t;
+ mk('text',{class:'s',x:n.x+n.w/2,y:n.y+n.h/2+14,'text-anchor':'middle'},g).textContent=n.s;
+ g.addEventListener('click',ev=>{ev.stopPropagation();pick(n.id)});
+ nodeEls[n.id]=g;
+});
+svg.addEventListener('click',()=>pick(null));
+// table
+const tb=document.querySelector('#tbl tbody');const rowEls={};
+const link=(id,dir)=>EG.filter(e=>dir?e[1]===id:e[0]===id).map(e=>N[dir?e[0]:e[1]].t);
+const uniq=a=>[...new Set(a)].join(', ')||'-';
+Object.values(N).forEach(n=>{
+ const tr=document.createElement('tr');tr.id='r_'+n.id;
+ const codes=n.code.length?n.code.map(c=>`<a href="${c[0]}" target="_blank" rel="noopener">${c[1]}</a>`).join(''):'-';
+ const st=`<span class="tag ${n.state[0]}">${n.state[1]}</span>`;
+ tr.innerHTML=`<td><b>${n.t}</b></td><td>${n.desc}</td><td>${uniq(link(n.id,true))}</td><td>${uniq(link(n.id,false))}</td><td>${st}</td><td>${codes}</td>`;
+ tr.addEventListener('click',e=>{if(e.target.tagName!=='A')pick(n.id)});tb.appendChild(tr);rowEls[n.id]=tr;
+});
+function pick(id){
+ const on=new Set();if(id){on.add(id);EG.forEach(([a,b])=>{if(a===id)on.add(b);if(b===id)on.add(a)})}
+ Object.values(N).forEach(n=>{const g=nodeEls[n.id];g.classList.remove('hit','sel','dim');void g.getBBox();
+  if(id){if(on.has(n.id))g.classList.add('hit');else g.classList.add('dim');if(n.id===id)g.classList.add('sel')}
+  rowEls[n.id].classList.toggle('hl',n.id===id)});
+ edgeEls.forEach(x=>{const hit=id&&(x.a===id||x.b===id);x.e.classList.toggle('dim',!!id&&!hit);x.e.classList.toggle('on',!!hit)});
+ svg.querySelectorAll('[data-lbl]').forEach(t=>{const [a,b]=t.getAttribute('data-lbl').split('|');t.classList.toggle('dim',!!id&&!(a===id||b===id))});
+}
+</script></body></html>

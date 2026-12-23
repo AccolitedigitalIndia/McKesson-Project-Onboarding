@@ -64,7 +64,7 @@ design a task's role is set in the configurator, so the role is configuration, n
 engine-backed case source replaces the mock, `ACTION_ROLE` and the holders of these codes should
 come from the task's role.
 
-What the workflow design (WF v2.1, `WF_V2_Flow 10.html`) settles, and these rules follow:
+What the workflow design (WF v2.1, the Flow v2.1 tab of the playback page, `docs/public/3.Workflow_Engine/0.Step_By_Step_Playback_For_All_Teams.html`) settles, and these rules follow:
 
 - **Starting onboarding** puts the case In Progress at once and invites the customer in the same
   step. Assigning an owner happens alongside and nothing waits for it: the released case waits on
@@ -118,7 +118,9 @@ Guards every case route shares (`tests/test_case_guards.py`):
   inside their tenants (the workflow runner's rule). An Onboarding Specialist and Sales do not.
 - **A release needs the open Sales review.** "Start onboarding" is the review task's answer, so
   a case with something before the review (a missing mandatory field, a failed lookup) or one
-  cancelled at the review is refused (`review_not_open`, `not_live`). The review itself stays on
+  cancelled at the review is refused (`review_not_open`, `not_live`). The case page offers it
+  only while the review is open (`release_withheld` in `tasks.py`), and a cancelled case leaves
+  Sales' dashboard. The review itself stays on
   record after the release; what Sales wrote about a setting stays with the review, not in the
   case's history.
 - **The database source** (`CASE_SOURCE=db`) opens the page with what the queue row gives (no

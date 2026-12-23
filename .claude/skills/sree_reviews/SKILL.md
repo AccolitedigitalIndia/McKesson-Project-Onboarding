@@ -48,7 +48,7 @@ Things a script can decide are not left to a round's memory. For a PR number run
 `python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py <n>` (read-only; needs `pr-<n>` and `origin/dev` from step 0). It prints:
 the Alembic heads of `origin/dev` and of the PR, the revisions the PR adds, **the heads dev would have after the merge**
 (exactly one is required) and whether the PR's first revision revises dev's current head, markdown files outside the diff that
-name a changed file, **markdown lines (CLAUDE.md first) that mention a concept the diff adds or removes** (a permission or
+name a changed file, **markdown lines and `docs/public` page lines (CLAUDE.md first) that mention a concept the diff adds or removes** (a permission or
 role code, a route path, a CONSTANT; docs the PR edits are searched whole, because the stale sentence is usually outside the hunks),
 **the functions and classes the diff adds or changes that no test file mentions**, and changed markdown files whose first lines
 still read "draft", "design only" or "no code changed".

@@ -28,6 +28,8 @@ DEPARTMENT_SPECIALISTS = (
 )  # TASK_0001 maps queue.view_own and signoff.business_unit to each
 # CCD_0002 gave Sales case.release; SALES_0001 adds the queue and the sign-off
 AT_HEAD = {"bd.sales_ae": ["case.release", "queue.view_own", "signoff.business_unit"]}
+# ROLE_0005 maps the two onboarding roles
+ONBOARDING = ("onboarding.specialist", "onboarding.team_lead")
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -60,7 +62,7 @@ async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
         "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:skip)",
-        skip=[*CUSTOMER, *AT_HEAD, *TEAM_LEADS, *DEPARTMENT_SPECIALISTS],
+        skip=[*CUSTOMER, *AT_HEAD, *ONBOARDING, *TEAM_LEADS, *DEPARTMENT_SPECIALISTS],
     )
     assert others == 0
     for role, codes in AT_HEAD.items():

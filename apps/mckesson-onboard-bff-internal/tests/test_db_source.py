@@ -20,9 +20,11 @@ from app.cases.db_source import (
     to_case_record,
 )
 from app.cases.records import TaskAnswerDef, TaskRecord
+from app.cases.rules import is_closed
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError
+from app.cases.tasks import release_withheld
 from mckesson_db.constants import PROVIDER_SOLUTIONS_TENANT_UID, SES_TENANT_UID
-from shared_api import CaseStatus, StaffRole
+from shared_api import CaseOutcome, CaseStatus, StaffRole
 from structlog.testing import capture_logs
 
 ALICE = uuid.UUID("00000000-0000-0000-0000-00000000a11c")
@@ -68,7 +70,7 @@ def test_the_groups_the_source_relies_on_are_staff_roles() -> None:
         ("on_hold", CaseStatus.in_progress),
         ("postponed", CaseStatus.in_progress),
         ("complete", CaseStatus.complete),
-        ("cancelled", CaseStatus.declined),
+        ("cancelled", CaseStatus.in_progress),
     ],
 )
 def test_status_mapping(raw: str, expected: CaseStatus) -> None:
@@ -262,3 +264,25 @@ def test_release_review_shows_salesforce_values_and_lookup_answers():
     assert shown["HIBCC"][1] == "Not found"
     assert [i.field for i in review.issues] == ["HIBCC"]
     assert all(i.settled is None for i in review.issues)
+
+
+def test_a_cancelled_case_is_closed_and_shows_how_it_ended() -> None:
+    record = to_case_record(_case_row(status="cancelled"), TODAY)
+    assert record.archived is CaseOutcome.cancelled
+    assert is_closed(record)
+
+
+@pytest.mark.parametrize("raw", ["active", "on_hold", "postponed", "complete"])
+def test_only_a_cancelled_case_is_archived_as_cancelled(raw: str) -> None:
+    assert to_case_record(_case_row(status=raw), TODAY).archived is None
+
+
+def test_the_release_is_withheld_until_the_review_task_is_open_whatever_its_step_code() -> None:
+    now = datetime(2026, 12, 21, tzinfo=UTC)
+    release = TaskAnswerDef("release", "Release", event=RELEASE_EVENT)
+    fields = TaskRecord("t1", "c", "Fix", SALES_REP_GROUP, "internal", "open", now, "S01", "S01")
+    review = dataclasses.replace(fields, id="t2", title="Review", answers=(release,))
+    assert release_withheld([fields]) is True
+    assert release_withheld([fields, review]) is False
+    assert release_withheld([dataclasses.replace(review, status="done")]) is True
+    assert release_withheld([]) is False
