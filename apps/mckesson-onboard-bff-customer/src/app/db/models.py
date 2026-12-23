@@ -62,6 +62,8 @@ customers = Table(
     metadata,
     _uuid_pk(),
     Column("customer_code", Text, nullable=False, unique=True),
+    # The customer's tenant: a link to onboard.tenant (the foreign key is in migration MK203_0001).
+    Column("tenant_uid", UUID(as_uuid=True), unique=True),
     Column("archetype", Text, nullable=False),
     Column("legal_name", Text, nullable=False),
     Column("dba", Text),

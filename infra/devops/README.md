@@ -41,7 +41,7 @@ infra/devops/
   layering it deploys the staff app. It needs the `dev-staff-*` Key Vault secrets and `id-bff-internal-dev` to exist,
   and the host stays unreachable until its DNS record, TLS secret and Okta redirect URI exist. On dev it is installed as
   its own release (`onboarding-staff`, with the customer services switched off), so it cannot hold up the customer release.
-- **Configurator-service** (off by default): `services.configurator-service` owns the `config` schema (port 8010, internal only);
+- **Configurator-service** (off by default): `services.configurator-service` owns the `config` schema, except the three tables case-service writes for the onboarding settings (ADR-0013) (port 8010, internal only);
   `values/values-configurator-dev.yaml` is its own release (`onboarding-configurator`, in `EXTRA_RELEASES` of `dev.conf`; its
   identity and vault role exist, and it goes live when the push reaches `dev`). The workflow-runner and `bff-internal` call it (`CONFIGURATOR_SERVICE_URL`/`_TOKEN`); see
   `docs/workflow-runner-environments.md`.
@@ -97,4 +97,8 @@ Also needed: a Kubernetes Secret named in `bffCustomer.existingSecret` must exis
   does not run CI.
 - Stage and prod in the pipeline: they need a values file, an `environments/<env>.conf` and a protected `main`.
 - QA and prod values files, TLS and real DNS names, Key Vault wiring, a database for the API.
+- **Virus scan of customer documents (gate before production).** An uploaded file is stored with
+  `scan_status = not_scanned` and nothing scans it yet (MK2-03-02, AC3 is open; the work is the separate change
+  `clamav-upload-scan`). Do not set `documentStorage.accountUrl` in `values-prod.yaml` until the scan is deployed;
+  without it an upload for a case is a 503. Until then no screen or service may offer a stored file for download.
 - Manifest schema validation (kubeconform) and a policy check in CI.

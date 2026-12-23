@@ -906,8 +906,17 @@ async def intake_complete(
 ) -> None:
     """A member of the team answers the questionnaire and uploads: the validation passes and the
     team's step is done (no assignment before it, no approval after it)."""
+    # the questionnaire asks for the values the rules read: the license state (Licensing and
+    # compliance), the number of owners and whether the customer is existing (Accounts payable)
+    answers = (
+        {"license_state": "Texas"}
+        if team == LIC
+        else {"number_of_owners": 1, "existing_customer": False}
+    )
     assert (
-        await answer(client, db, case, f"{team}: answer the team's questionnaire", "submit")
+        await answer(
+            client, db, case, f"{team}: answer the team's questionnaire", "submit", values=answers
+        )
     ).status_code == 200
     await settle(db, case)
     await upload(client, db, case, doc)
@@ -940,6 +949,38 @@ async def test_step_3_starts_one_intake_step_per_external_team_and_the_secondary
     assert not any(s in status for s in ("S04", "S07"))  # the old Documents step is gone
 
 
+async def test_the_rule_engine_decides_the_documents_step_3_asks_for(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """S03's documents come from the rule required_documents, fed by the questionnaires (the team answers them straight away)."""
+    from app.rules.engine import EngineRules
+
+    rules = EngineRules()
+    case = await signed_in(client, db, "v22-s3-rules")
+    await settle(db, case, rules=rules)
+    before = sorted(t for t in await open_tasks(db, case) if t.startswith("Upload "))
+    for team, values in (
+        (LIC, {"license_state": "Texas"}),
+        (AP, {"number_of_owners": 1, "existing_customer": False}),
+    ):
+        assert (
+            await answer(
+                client,
+                db,
+                case,
+                f"{team}: answer the team's questionnaire",
+                "submit",
+                values=values,
+            )
+        ).status_code == 200
+        await settle(db, case, rules=rules)
+    after = sorted(t for t in await open_tasks(db, case) if t.startswith("Upload "))
+    assert before == ["Upload Bank statement", "Upload W-9"], before  # the customer type's own
+    assert set(after) > set(before), (before, after)  # the license state added documents
+
+
 async def test_a_member_answers_and_uploads_and_the_step_is_done_without_an_approval(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
@@ -949,7 +990,11 @@ async def test_a_member_answers_and_uploads_and_the_step_is_done_without_an_appr
     tasks = await open_tasks(db, case)
     (questionnaire,) = titled(tasks, f"{LIC}: answer the team's questionnaire")
     assert not titled(tasks, f"{AP}: upload")  # the other team is untouched
-    assert (await answer(client, db, case, questionnaire[:30], "submit")).status_code == 200
+    assert (
+        await answer(
+            client, db, case, questionnaire[:30], "submit", values={"license_state": "Texas"}
+        )
+    ).status_code == 200
     await settle(db, case)
     tasks = await open_tasks(db, case)
     (upload_task,) = titled(tasks, f"{LIC}: upload")

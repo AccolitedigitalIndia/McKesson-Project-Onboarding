@@ -132,6 +132,7 @@ FROM (VALUES
   ('command_center.customer_center.activated', 1, 'record_decision', '{"kind": "customer_center_activation", "outcome": "activated"}'),
   ('command_center.tech_setup.done', 1, 'record_decision', '{"kind": "tech_setup", "outcome": "done"}'),
   ('command_center.test_order.placed', 1, 'record_decision', '{"kind": "test_order", "outcome": "done"}'),
+  ('salesforce.opportunity.edited', 1, 'record_values', '{"source": "sales", "fields": ["specialty", "est_drug_spend", "services", "location_count", "existing_customer", "legal_name", "address"]}'),
   ('salesforce.pricing.approved', 1, 'record_values', '{"source": "sales", "fields": ["pricing_approved"]}'),
   ('command_center.gpo_enrollment.returned', 1, 'record_values', '{"source": "employee", "fields": ["gpo_status"]}'),
   ('hibcc.hin.issued', 1, 'record_identifier', '{"types": ["hin"], "status": "verified"}'),

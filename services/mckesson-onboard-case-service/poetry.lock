@@ -1725,6 +1725,30 @@ files = [
 ]
 
 [[package]]
+name = "mckesson-onboard-audit-core"
+version = "0.1.0"
+description = "The audit store for the McKesson backends: the @audited route decorator, the append-only writer, the case export"
+optional = false
+python-versions = "^3.11"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+asyncpg = ">=0.30"
+fastapi = ">=0.115"
+mckesson-onboard-db = {path = "../mckesson-onboard-db", develop = true}
+opentelemetry-api = ">=1.27"
+opentelemetry-sdk = ">=1.27"
+sqlalchemy = {version = ">=2.0", extras = ["asyncio"]}
+starlette = ">=0.40"
+structlog = ">=24.0"
+
+[package.source]
+type = "directory"
+url = "../../packages/python/mckesson-onboard-audit-core"
+
+[[package]]
 name = "mckesson-onboard-authz-core"
 version = "0.1.0"
 description = "Route authorization for the McKesson backends: declarations, one interceptor, start-up audit"
@@ -3364,4 +3388,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "f695c82c27f5d9b2792f8041ce5066592ccc2eb6cb36c1cfaa41f80922dd12d3"
+content-hash = "edfe013a5773697fd6adb0b75ec8625be42d740ac2a87a5ab50c0ed2ff87a87e"

@@ -1,4 +1,5 @@
-"""The matrix module and the migrations' frozen copies (0011, ROLE_0002, ROLE_0003 and CCD_0002)
+"""The matrix module and the migrations' frozen copies (0011, ROLE_0002, ROLE_0003, CCD_0002,
+PERM_0001 and PERM_0002)
 must say the same thing, and the matrix must match the grid of the requirement document (page 5)."""
 
 from __future__ import annotations
@@ -15,6 +16,11 @@ CASE_ACTIONS = VERSIONS / "CCD_0002_case_action_permissions.py"
 
 # The Command Center action CCD_0002 adds (not in 0011, not in ROLE_0002).
 CASE_ACTION_CODES = frozenset({"case.release"})
+HOLD_CANCEL = VERSIONS / "PERM_0002_team_lead_hold_cancel.py"
+# The case door's codes: PERM_0001 creates them, PERM_0002 gives them to the Team Lead.
+PERM_0002_CODES = frozenset({"case.hold", "case.cancel"})
+# Every code added after 0011 and ROLE_0002.
+LATER_CODES = CASE_ACTION_CODES | PERM_0002_CODES
 
 # Roles added by ROLE_0001 after the grid; ROLE_0002 maps the former credit.team_lead set to them.
 FORMER_CREDIT_TEAM_LEAD = {
@@ -57,6 +63,9 @@ GRID: dict[str, set[str]] = {
     # Not in the document: the Command Center action (CCD_0002), held by the role that takes it
     # on the dashboard today.
     "case.release": {"bd.sales_ae"},
+    # Not in the document either: the case door's hold and cancel (PERM_0002), the Team Lead's.
+    "case.hold": {"onboarding.team_lead"},
+    "case.cancel": {"onboarding.team_lead"},
 }
 
 
@@ -73,16 +82,19 @@ RENAMED_CODES = {"wizard.access": "access.send_invitation"}
 
 
 def test_the_migration_holds_the_same_permissions_as_the_matrix_module() -> None:
-    """0011's codes (wizard.access under its name since ROLE_0003), plus the one CCD_0002 adds."""
+    """0011's codes (wizard.access under its name since ROLE_0003), plus the one CCD_0002 adds and
+    the two of PERM_0001 that PERM_0002 maps (its document.upload is not in the module yet)."""
     seeded = {
         RENAMED_CODES.get(code, code): desc for code, desc in _migration()._PERMISSIONS.items()
     }
-    assert {**seeded, **_migration(CASE_ACTIONS)._PERMISSIONS} == ACTIONS
+    perm_0001 = _migration(VERSIONS / "PERM_0001_upload_cancel_hold_permissions.py")._PERMISSIONS
+    hold_cancel = {c: d for c, d in perm_0001.items() if c in PERM_0002_CODES}
+    assert {**seeded, **_migration(CASE_ACTIONS)._PERMISSIONS, **hold_cancel} == ACTIONS
 
 
 def test_the_migration_holds_the_same_roles_as_the_matrix_module() -> None:
-    # The case action is CCD_0002's, not 0011's or ROLE_0002's: leave it out to compare.
-    roles = {name: codes - CASE_ACTION_CODES for name, codes in ROLES.items()}
+    # The case actions are CCD_0002's and PERM_0002's, not 0011's or ROLE_0002's: leave them out.
+    roles = {name: codes - LATER_CODES for name, codes in ROLES.items()}
     frozen = {
         name: (desc, frozenset(RENAMED_CODES.get(c, c) for c in codes))
         for name, (desc, codes) in _migration()._ROLES.items()
@@ -162,6 +174,14 @@ def test_ccd_0002_gives_only_what_the_matrix_module_gives() -> None:
         assert set(codes) <= ROLES[_now(role)] & CASE_ACTION_CODES, role
     # It ran before ROLE_0004, so it names the role as it was then.
     assert module._GRANTS == {"sales.account_manager": ["case.release"]}
+
+
+def test_perm_0002_gives_only_what_the_matrix_module_gives() -> None:
+    """The Team Lead's hold and cancel: the only mapping PERM_0002 makes, and the module's."""
+    module = _migration(HOLD_CANCEL)
+    assert set(module._CODES) == PERM_0002_CODES
+    assert PERM_0002_CODES <= ROLES[module._GROUP]
+    assert [r for r, codes in ROLES.items() if codes & PERM_0002_CODES] == [module._GROUP]
 
 
 def test_role_0004_renames_the_role_the_matrix_module_names() -> None:

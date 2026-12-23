@@ -28,5 +28,6 @@
 !packages/python/blob-storage/mckesson-onboard-3party-integration-storage/pyproject.toml
 !packages/python/blob-storage/mckesson-onboard-3party-integration-storage/src/
 !packages/python/mckesson-onboard-logging/src/
+!packages/python/mckesson-onboard-shared-api/src/
 **/__pycache__/
 **/*.pyc

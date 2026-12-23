@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from app.callers import KNOWN_CALLERS
 
 MIN_TOKEN_LENGTH = 24
+# The runner's EXECUTOR_SEND_TIMEOUT_SECONDS (150) less the 15 s margin of its settings overlay
+# (BUDGET_MARGIN_SECONDS in the runner's onboarding_settings_overlay.py).
+DEFAULT_MAX_LOOKUP_BUDGET_SECONDS = 135
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,10 @@ class Settings:
     service_token_public_keys: Mapping[str, str] | None = None
     # Serve /docs, /redoc and /openapi.json. They sit outside the guard, so off unless asked for.
     enable_docs: bool = False
+    # The longest a lookup source (every try to its timeout, plus the waits between) may take
+    # when it is saved. It is the runner's send budget (EXECUTOR_SEND_TIMEOUT_SECONDS, default 150)
+    # less a margin of 5 seconds, so a setting can never make a lookup outlast the send.
+    max_lookup_budget_seconds: int = DEFAULT_MAX_LOOKUP_BUDGET_SECONDS
 
     def __post_init__(self) -> None:
         tokens = self.service_tokens
@@ -53,8 +60,8 @@ class Settings:
 
 
 def _service_tokens(raw: str) -> dict[str, str]:
-    """``{"workflow-runner": "<key>"}``: a key per calling service. The caller sends its key in
-    ``X-Service-Token`` (the runner reads its own from its ``CASE_SERVICE_TOKEN``)."""
+    """``{"workflow-runner": "<key>", "bff-internal": "<key>"}``: a key per calling service. The
+    caller sends its key in ``X-Service-Token`` (each reads its own from ``CASE_SERVICE_TOKEN``)."""
     problem = (
         "CASE_SERVICE_TOKENS is required: a JSON object of calling service -> its own key "
         '(for example {"workflow-runner": "<key>"})'
@@ -94,10 +101,22 @@ def get_settings() -> Settings:
             )
         public_keys = {str(k): str(v).replace("\\n", "\n") for k, v in parsed.items()}
     enable_docs = os.environ.get("ENABLE_DOCS", "false").strip().lower() == "true"
+    raw_budget = os.environ.get(
+        "ONBOARDING_MAX_LOOKUP_BUDGET_SECONDS", str(DEFAULT_MAX_LOOKUP_BUDGET_SECONDS)
+    )
+    try:
+        budget = int(raw_budget)
+    except ValueError:
+        budget = 0
+    if budget < 1:
+        raise RuntimeError(
+            "ONBOARDING_MAX_LOOKUP_BUDGET_SECONDS must be a whole number of seconds (1+)"
+        )
     return Settings(
         database_url=url,
         pool_size=pool_size,
         service_tokens=service_tokens,
         service_token_public_keys=public_keys,
         enable_docs=enable_docs,
+        max_lookup_budget_seconds=budget,
     )

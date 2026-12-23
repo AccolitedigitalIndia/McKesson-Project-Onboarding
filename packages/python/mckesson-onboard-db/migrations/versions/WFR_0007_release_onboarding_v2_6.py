@@ -20,6 +20,7 @@ Statements that change rows that may already exist (each is limited as shown):
 * 100_workflow_v2.sql: DELETE FROM config.dependency_fact: only a draft workflow version (the database refuses changes to a published one)
 * 100_workflow_v2.sql: DELETE FROM config.dependency: only a draft workflow version (the database refuses changes to a published one)
 * 100_workflow_v2.sql: DELETE FROM config.workflow_step_action: only a draft workflow version (the database refuses changes to a published one)
+* 100_workflow_v2.sql: UPDATE config.workflow_step: only a draft workflow version (the database refuses changes to a published one)
 
 Applied only when ``APPLY_WORKFLOW_RELEASES`` is true (the migrate Job sets it); otherwise it logs
 ``workflow_release_skipped`` and records the revision without loading anything. To load it later:
@@ -35,7 +36,7 @@ draft cannot appear between the check and the load.
 The downgrade does nothing: a published version cannot be withdrawn.
 
 Revision ID: WFR_0007
-Revises: ASSIGN_0001
+Revises: OPPEDIT_0001
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "WFR_0007"
-down_revision = "ASSIGN_0001"
+down_revision = "OPPEDIT_0001"
 branch_labels = None
 depends_on = None
 
@@ -189,7 +190,7 @@ def upgrade() -> None:
         # it as a warning) and infra/devops/jobs/workflow-release-retry.yaml loads the release once an admin exists.
         log.error(
             "workflow_release_skipped release=%s reason=no_approver workflow=%s version=%s "
-            "retry_from=ASSIGN_0001",
+            "retry_from=OPPEDIT_0001",
             _RELEASE,
             _WORKFLOW_KEY,
             _VERSION_NO,

@@ -51,13 +51,16 @@ services:
       TRUSTED_PROXY_COUNT: "1" # one proxy (the ingress) in front of the API
       COOKIE_SECURE: "true"
       WEB_ORIGIN: https://mck.staging-bounteous.com
-      # As in dev, the staff BFF signs in through the CUSTOMER Okta app (one app for now): its redirect URI below
-      # must stay on that app, and qa-staff-okta-client-secret is a copy of qa-okta-client-secret (rotate both).
-      OKTA_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-      OKTA_CLIENT_ID: 0oa1ai26kun3lS96Q698
+      # Staff sign in through their own Okta org (integrator-9210000), separate from the customer app's org
+      # (integrator-9693938, values-customer-okta-qa.yaml). The redirect URI below must be on the staff app in
+      # integrator-9210000. qa-staff-okta-client-secret is that app's own client secret (not a copy of
+      # qa-okta-client-secret). Staff are matched to their database user by email, so the address in
+      # integrator-9210000 must equal the one in the database.
+      OKTA_ISSUER: https://integrator-9210000.okta.com/oauth2/default
+      OKTA_CLIENT_ID: 0oa1b39pr63QlBvfF698
       OKTA_REDIRECT_URI: https://mck.staging-bounteous.com/auth/callback
-      OIDC_ISSUER: https://integrator-9693938.okta.com/oauth2/default
-      OIDC_JWKS_URL: https://integrator-9693938.okta.com/oauth2/default/v1/keys
+      OIDC_ISSUER: https://integrator-9210000.okta.com/oauth2/default
+      OIDC_JWKS_URL: https://integrator-9210000.okta.com/oauth2/default/v1/keys
       OIDC_AUDIENCE: api://default
       # A failed sign-in lands on the failure screen in the CUSTOMER app, and so does a staff member with no role
       # yet (with a support reference): STAFF_PENDING_URL is no longer used.
@@ -79,6 +82,10 @@ services:
       CONFIGURATOR_SERVICE_URL: http://configurator-service:8010
       # The staff queue reads cases from the database (runtime.onboarding_case), the one the workflow runner writes to.
       CASE_SOURCE: db
+      # The onboarding settings (Step 1) are the case service's: bff-internal forwards the staff's calls to it.
+      # Its key must exist BEFORE this is deployed: the deploy's "Case-service secrets" Job makes it
+      # (infra/devops/docs/case-service-wiring.md, "The staff API's key").
+      CASE_SERVICE_URL: http://case-service:8006
     # Its own session and service-token secrets (not bff-customer's).
     secrets:
       - { objectName: qa-database-url, envName: DATABASE_URL } # shared: same database
@@ -92,3 +99,5 @@ services:
       - { objectName: qa-staff-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
       # Its key at the configurator-service: the same value as the "bff-internal" entry of qa-configurator-service-tokens (JSON).
       - { objectName: qa-staff-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }
+      # Its key at the case service: the same value as the "bff-internal" entry of qa-case-service-tokens (JSON).
+      - { objectName: qa-staff-case-service-token, envName: CASE_SERVICE_TOKEN }

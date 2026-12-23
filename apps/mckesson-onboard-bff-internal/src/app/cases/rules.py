@@ -460,10 +460,11 @@ def stage(c: CaseRecord, role: StaffRole) -> CaseStage | None:
 
 def is_sales_rep(c: CaseRecord, me: StaffRecord) -> bool:
     """`me` is the case's sales rep. A case whose rep the source does not know (the database has no
-    opportunity owner yet) that waits for the Sales review is every Sales AE's of its tenant: the
-    caller's tenants are checked before any rule sees the case."""
+    opportunity owner yet) that waits for the Sales review, or has any other open Sales task, is
+    every Sales AE's of its tenant: the caller's tenants are checked before any rule sees the case.
+    """
     if c.sales_rep_id is None:
-        return c.awaiting_sales_review
+        return c.awaiting_sales_review or c.sales_task_open
     return c.sales_rep_id == me.id
 
 
@@ -474,6 +475,7 @@ def allowed_actions(c: CaseRecord, role: StaffRole, me: StaffRecord) -> list[Cas
     if (
         role is StaffRole.bd_sales_ae
         and c.status is CaseStatus.ready_for_review
+        and not is_closed(c)
         and is_sales_rep(c, me)
     ):
         return [CaseAction.release]
@@ -506,7 +508,10 @@ def tab_cases(tab: QueueTab, cases: Sequence[CaseRecord], me: StaffRecord) -> li
             and c.gpo.ready
             and not c.gpo.done
         ),
-        QueueTab.start_onboarding: lambda c: c.status is CaseStatus.ready_for_review and rep(c),
+        # A case cancelled while it waited for its release is closed: there is nothing to start.
+        QueueTab.start_onboarding: lambda c: (
+            c.archived is None and c.status is CaseStatus.ready_for_review and rep(c)
+        ),
         QueueTab.pending: lambda c: (
             c.archived is None and c.status is not CaseStatus.ready_for_review and rep(c)
         ),

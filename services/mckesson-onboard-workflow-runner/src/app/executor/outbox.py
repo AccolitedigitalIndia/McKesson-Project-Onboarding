@@ -38,20 +38,23 @@ types only (ADR-0005).
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import socket
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
+from mckesson_db.workflow_constants import ActionType
 from mckesson_logging import get_logger, log_context
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.adapters.base import AdapterError
 from app.channels import INBOX_CHANNEL, OUTBOX_CHANNEL
+from app.clients.errors import ServiceUnavailable
 from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
 from app.errors import OUTAGE_GIVE_UP_SECONDS, ApiError, is_outage, next_outage_note, outage_delay
@@ -60,6 +63,7 @@ from app.executor.factory import SenderFactory
 from app.executor.senders.adapter import answer_text
 from app.executor.services import ExecutorServices
 from app.identity import IdentityUnavailable
+from app.invitation_client import InvitationServiceError
 from app.repository.intake import SYSTEM, IntakeRepository
 from app.repository.parameters import whole_number
 from app.repository.tasks import TaskRepository
@@ -88,10 +92,15 @@ REPLAY_SUCCEEDED_EVENT_TYPE = "executor.replay.succeeded"
 # When an action that creates the onboarding's own entities (S01's ``onboard.*``) is dead-lettered
 # the onboarding cannot go on, so staff get a task. TODO: an exception type for it, too.
 STAFF_ROLE, STAFF_USER_TYPE = "onboarding.specialist", "internal"
+# Any other action that fails for a reason other than a connection failure alerts the Team Lead
+# (MPL-1064 AC8); see ``_why_no_lead_task``.
+LEAD_ROLE = "onboarding.team_lead"
 SETUP_OPERATION_PREFIX = "onboard."
 # The contact email check holds the release (Sales already answered): a check that can never answer
 # must be seen too, so it is raised like a setup failure.
 STAFF_TASK_OPERATIONS = frozenset({"contact_email.check"})
+# a case in one of these raises no Team Lead task for a failed action
+CLOSED_STATUSES = frozenset({"cancelled", "complete"})
 
 # A row the sweep could not make a task for is left alone for this long by this process (so a row
 # that can never make one, such as a case that is gone, is tried and logged once an hour).
@@ -237,6 +246,7 @@ async def _record_failure(
     permanent: bool,
     services: ExecutorServices | None = None,
     vendor_failure: bool = False,
+    connection_failure: bool = False,
 ) -> str:
     """Count the failed attempt in a new transaction. Returns ``failed`` or ``dead_letter``.
 
@@ -245,12 +255,16 @@ async def _record_failure(
     that is logged and left out (the event goes in without its definition), and so is any other
     error of those two steps: each runs in a savepoint and never rolls the recording back, or the
     row would stay ``processing`` until its claim goes stale and never reach ``dead_letter``. A
-    staff task left out here is made later by ``raise_missing_staff_tasks`` (the executor's scan
-    runs it), since a row that reached ``dead_letter`` is never sent again by itself.
+    setup row's staff task left out here is made later by ``raise_missing_staff_tasks`` (the
+    executor's scan runs it), since a row that reached ``dead_letter`` is never sent again by
+    itself.
 
     ``vendor_failure``: the outside system could not do it (not a mistake in our own data or
     configuration). When such a call is dead-lettered, the onboarding is told with an ``error``
-    answer, so its rules can raise the task for the team lead."""
+    answer, so its rules can raise the task for the team lead.
+
+    ``connection_failure``: the action failed because something could not be reached
+    (``is_connection_failure``). Such a dead letter raises no Team Lead task."""
     async with sessions() as session:
         attempts = item.retry_count + 1
         # a failure is recorded even when the configurator-service is down: the defaults apply
@@ -289,39 +303,75 @@ async def _record_failure(
             },
         )
         if dead:
-            await _after_dead_letter(session, item, error_type)
-            if vendor_failure and services is not None:
-                await _raise_failure_answer(session, item, services)
+            await _after_dead_letter(
+                session,
+                item,
+                error_type,
+                services=services,
+                vendor_failure=vendor_failure,
+                connection_failure=connection_failure,
+            )
         await session.commit()
         return "dead_letter" if dead else "failed"
 
 
-async def _after_dead_letter(session: AsyncSession, item: OutboxItem, error_type: str) -> None:
-    """The controller's event and the staff task of a dead letter, each in a savepoint (a failure
-    leaves no half work). An outage of a dependency is a warning, any other error is logged with
-    its traceback (ERROR); neither stops the recording of the dead letter."""
-    for name, step in (
-        ("controller_event", _tell_the_controller),
-        ("staff_task", _raise_staff_task),
-    ):
-        try:
-            async with session.begin_nested():
-                await step(session, item, error_type)
-        except Exception as exc:
-            if isinstance(exc, ConfigUnavailable | IdentityUnavailable) or is_outage(exc):
-                log.warning(
-                    f"{name}_not_raised",
-                    reason="dependency_unavailable",
-                    error=type(exc).__name__,
-                    outbox_action_uid=str(item.uid),
-                )
-            else:
-                log.exception(
-                    f"{name}_not_raised",
-                    reason="error",
-                    error=type(exc).__name__,
-                    outbox_action_uid=str(item.uid),
-                )
+async def _after_dead_letter(
+    session: AsyncSession,
+    item: OutboxItem,
+    error_type: str,
+    *,
+    services: ExecutorServices | None = None,
+    vendor_failure: bool = False,
+    connection_failure: bool = False,
+) -> None:
+    """The controller's event, the failure answer (a vendor failure the workflow models) and the
+    staff task of a dead letter, in that order, each in a savepoint (a failure leaves no half
+    work). An outage of a dependency is a warning, any other error is logged with its traceback
+    (ERROR); neither stops the recording of the dead letter.
+
+    The staff task is told whether a NEW failure answer went in (``modelled``): only then do the
+    workflow's rules raise the Team Lead's task. An answer that was refused, or dropped as a
+    duplicate (a second dead letter after a replay keeps the first answer's key), leaves the
+    generic Team Lead task to the executor."""
+    await _run_step(session, item, error_type, "controller_event", _tell_the_controller)
+    modelled = False
+    if vendor_failure and services is not None:
+        modelled = await _raise_failure_answer(session, item, services)
+    staff_task = functools.partial(
+        _raise_staff_task,
+        connection_failure=connection_failure,
+        modelled=modelled,
+        sender_task=sender_owns_task(item, services),
+    )
+    await _run_step(session, item, error_type, "staff_task", staff_task)
+
+
+async def _run_step(
+    session: AsyncSession,
+    item: OutboxItem,
+    error_type: str,
+    name: str,
+    step: Callable[[AsyncSession, OutboxItem, str], Awaitable[object]],
+) -> None:
+    """One step of ``_after_dead_letter`` in a savepoint; its failure is logged, never raised."""
+    try:
+        async with session.begin_nested():
+            await step(session, item, error_type)
+    except Exception as exc:
+        if isinstance(exc, ConfigUnavailable | IdentityUnavailable) or is_outage(exc):
+            log.warning(
+                f"{name}_not_raised",
+                reason="dependency_unavailable",
+                error=type(exc).__name__,
+                outbox_action_uid=str(item.uid),
+            )
+        else:
+            log.exception(
+                f"{name}_not_raised",
+                reason="error",
+                error=type(exc).__name__,
+                outbox_action_uid=str(item.uid),
+            )
 
 
 async def run_missing_staff_tasks(
@@ -448,21 +498,25 @@ async def raise_missing_staff_tasks(sessions: Sessions, limit: int = 20) -> int:
 
 async def _raise_failure_answer(
     session: AsyncSession, item: OutboxItem, services: ExecutorServices
-) -> None:
+) -> bool:
     """A lookup that failed for good answers ``error`` with its failure field set (``npi_failed``),
     through the same door as a real answer. The workflow's rules take it from there: the case is not
     stopped, and a task tells the team lead. An operation whose failure the workflow does not model
-    answers nothing. The answer is never allowed to stop the failure being recorded."""
+    answers nothing. The answer is never allowed to stop the failure being recorded.
+
+    Returns True only when a NEW answer went in (so the workflow will raise the Team Lead's task):
+    False for an operation the workflow does not model, a refused answer, or a duplicate (the key
+    is fixed per row, so a second dead letter after a replay is dropped)."""
     if item.action_type != "call_adapter":
-        return
+        return False
     operation = str(item.payload.get("operation", ""))
     modelled = services.adapters.failure_answer(operation)
     if modelled is None:
-        return
+        return False
     event_type, failed_field = modelled
     try:
         async with session.begin_nested():  # a refused answer leaves nothing behind
-            await accept_event(
+            accepted = await accept_event(
                 IntakeRepository(session),
                 EventIn(
                     event_type=event_type,
@@ -484,13 +538,22 @@ async def _raise_failure_answer(
             code=exc.code if isinstance(exc, ApiError) else None,
             outbox_action_uid=str(item.uid),
         )
-        return
+        return False
+    if accepted.duplicate or accepted.ignored:
+        log.info(
+            "adapter_failure_not_answered",
+            operation=operation,
+            reason="duplicate" if accepted.duplicate else "ignored",
+            outbox_action_uid=str(item.uid),
+        )
+        return False
     log.info(
         "adapter_failure_answered",
         operation=operation,
         outbox_action_uid=str(item.uid),
         onboarding_case_uid=str(item.onboarding_case_uid),
     )
+    return True
 
 
 _ACTION_NAMES = {
@@ -538,6 +601,11 @@ _STAFF_TASK_DEFAULT = (
     "The onboarding stays at S01 until it succeeds; it closes this task.",
     None,
 )
+_LEAD_TASK = (
+    "An action failed: {operation}",
+    "Fix the cause, then replay the action. The replay closes this task.",
+    None,
+)
 _STAFF_TASKS = {
     "contact_email.check": (
         "The contact email could not be checked: release waits",
@@ -563,25 +631,143 @@ def _is_setup(item: OutboxItem) -> bool:
     )
 
 
-async def _raise_staff_task(session: AsyncSession, item: OutboxItem, error_type: str) -> bool:
-    """A task for staff when an S01 action is dead-lettered: the onboarding sits at S01 until it
-    is replayed, and nobody would otherwise see it. Created once for the row (a second dead letter
-    after a replay finds it). It holds the operation, the error's type and the attempts: no
-    personal data. The caller keeps a failure here from stopping the failure being recorded.
-    Returns True when it made the task, False when it made none (not a setup row, the row has a
-    task already, or the onboarding is gone)."""
-    if not _is_setup(item):
+def is_connection_failure(exc: BaseException) -> bool:
+    """The action failed because something could not be reached: an internal service's outage
+    (``is_outage``), an outside system or a service that did not answer (``AdapterError``, such as
+    ``VendorUnavailable``; ``ServiceUnavailable``; a retryable ``InvitationServiceError``), or the
+    send ran out of time. A ``PermanentFailure`` never is one, even when its label says timeout
+    (``VendorFailure`` of a call that may not be repeated). Nor is a ``ServiceUnavailable`` that
+    is ``misconfigured`` (401, 403, or a 404 with no error code: our token, permission or URL is
+    wrong).
+    Limitation: ``guarded`` (adapters/onboarding.py) wraps a ``ServiceUnavailable`` in a plain
+    ``AdapterError`` and the flag is lost; it is used only by the ``onboard.*`` setup operations,
+    which get their staff task whatever the kind."""
+    if is_outage(exc):
+        return True
+    if isinstance(exc, PermanentFailure):
         return False
+    if isinstance(exc, ServiceUnavailable):
+        return not exc.misconfigured
+    if isinstance(exc, InvitationServiceError):
+        return exc.retryable  # timeout, unreachable, 5xx, 429
+    return isinstance(exc, AdapterError | TimeoutError)
+
+
+def sender_owns_task(item: OutboxItem, services: ExecutorServices | None) -> bool:
+    """The row's own sender may make a task keyed on the row (``runtime.task.outbox_action_uid`` is
+    unique, and the sender looks it up with ``for_outbox`` to make it once): ``create_task``
+    always; ``invite_user`` in manual mode (``senders/invite.py``); ``call_adapter`` in manual mode
+    for an operation that is not live (``senders/adapter.py``; whether the operation then asks a
+    person is known only when it is sent, so every such row counts). With no ``services`` the mode
+    is not known, so those two count too. The executor makes no Team Lead task for such a row (the
+    sender would find it on replay and skip the real task), and a successful replay never closes
+    the task of such a row (it is the sender's)."""
+    if item.action_type == ActionType.CREATE_TASK:
+        return True
+    if item.action_type == ActionType.INVITE_USER:
+        return services is None or services.adapters.manual
+    if item.action_type == ActionType.CALL_ADAPTER:
+        if services is None:
+            return True
+        operation = str(item.payload.get("operation", ""))
+        return services.adapters.manual and not services.adapters.is_live(operation)
+    return False
+
+
+def _why_no_lead_task(
+    *, connection_failure: bool, modelled: bool, case_closed: bool, sender_task: bool = False
+) -> str | None:
+    """Why a dead letter that is not a setup row raises no Team Lead task, or None when it raises
+    one (MPL-1064 AC8: a failure for a reason other than a connection failure tells the Team Lead).
+
+    * ``connection_failure``: something could not be reached; that is not an AC8 failure.
+    * ``modelled``: the workflow models the failure, and its rules already raise the Team Lead's
+      task (``_raise_failure_answer``): a second one would be a duplicate.
+    * ``case_closed``: the case is cancelled or complete; nobody has anything left to do.
+    * ``sender_task``: the row's sender owns the task keyed on the row (``sender_owns_task``)."""
+    if sender_task:
+        return "sender_owns_task"
+    if connection_failure:
+        return "connection_failure"
+    if modelled:
+        return "modelled_by_workflow"
+    if case_closed:
+        return "case_closed"
+    return None
+
+
+async def _case_closed(session: AsyncSession, case_uid: uuid.UUID) -> bool:
+    status = await session.scalar(
+        text("SELECT status FROM runtime.onboarding_case WHERE uid = :c"), {"c": case_uid}
+    )
+    return status in CLOSED_STATUSES
+
+
+async def _raise_staff_task(
+    session: AsyncSession,
+    item: OutboxItem,
+    error_type: str,
+    *,
+    connection_failure: bool = False,
+    modelled: bool = False,
+    sender_task: bool = False,
+) -> bool:
+    """A task for staff when an action is dead-lettered. A setup row (S01) gets one for
+    ``STAFF_ROLE``: the onboarding sits at S01 until it is replayed, and nobody would otherwise see
+    it. Any other row gets one for ``LEAD_ROLE``, unless ``_why_no_lead_task`` says otherwise.
+    Created once for the row (a second dead letter after a replay finds it, and opens it again if a
+    person had closed it). It holds the
+    operation, the error's type and the attempts: no personal data. The caller keeps a failure here
+    from stopping the failure being recorded. Nothing is re-run: a dead letter is replayed only by
+    a person. Returns True when it made the task, False when it made none (the row has a task
+    already, no Team Lead task is wanted, or the onboarding is gone)."""
     repo = TaskRepository(session)
+    setup = _is_setup(item)
+    operation = str(item.payload.get("operation") or item.action_type)
     if await repo.for_outbox(item.uid) is not None:
+        # The row has its task for good. Still open: that alert stands. Closed (a person answered
+        # it and the replay failed again): open it again, or nobody is told of the second failure.
+        # The same rules as for a first task apply (a closed case, an outage and so on).
+        if not setup and _why_no_lead_task(
+            connection_failure=connection_failure,
+            modelled=modelled,
+            sender_task=sender_task,
+            case_closed=await _case_closed(session, item.onboarding_case_uid),
+        ):
+            return False
+        if await repo.reopen_for_outbox(item.uid, "dead-lettered again after a replay"):
+            log.info(
+                "staff_task_reopened",
+                operation=operation,
+                outbox_action_uid=str(item.uid),
+                onboarding_case_uid=str(item.onboarding_case_uid),
+            )
         return False
-    operation = str(item.payload["operation"])
-    title, what_to_do, completion_event = _STAFF_TASKS.get(operation, _STAFF_TASK_DEFAULT)
+    if not setup:
+        reason = _why_no_lead_task(
+            connection_failure=connection_failure,
+            modelled=modelled,
+            sender_task=sender_task,
+            case_closed=await _case_closed(session, item.onboarding_case_uid),
+        )
+        if reason is not None:
+            log.info(
+                "staff_task_not_raised",
+                reason=reason,
+                operation=operation,
+                outbox_action_uid=str(item.uid),
+                onboarding_case_uid=str(item.onboarding_case_uid),
+            )
+            return False
+    if setup:
+        title, what_to_do, completion_event = _STAFF_TASKS.get(operation, _STAFF_TASK_DEFAULT)
+    else:
+        title, what_to_do, completion_event = _LEAD_TASK
     try:
         await repo.create(
             item.onboarding_case_uid,
             title.format(operation=operation),
-            role=STAFF_ROLE,
+            role=STAFF_ROLE if setup else LEAD_ROLE,
             user_type=STAFF_USER_TYPE,
             context={
                 "What failed": operation,
@@ -620,14 +806,24 @@ async def _generations(session: AsyncSession, item: OutboxItem, kind: str) -> in
     return int(count or 0)
 
 
-async def _tell_replay_succeeded(session: AsyncSession, item: OutboxItem) -> None:
+def executor_made_task(item: OutboxItem, services: ExecutorServices | None) -> bool:
+    """A task keyed on this row can only be the executor's own (a setup task or a Team Lead task),
+    never one its sender made (``sender_owns_task``): only then may a replay close it."""
+    return _is_setup(item) or not sender_owns_task(item, services)
+
+
+async def _tell_replay_succeeded(
+    session: AsyncSession, item: OutboxItem, services: ExecutorServices | None = None
+) -> None:
     """An ``executor.replay.succeeded`` event, if this row had been dead-lettered before: it is a
     replay that worked. A row that failed and then succeeded on a retry never reached dead letter,
     raised no failure event, and so raises no success event."""
     dead = await _generations(session, item, "dead_letter")
     if dead == 0 or await _generations(session, item, "replay_succeeded") >= dead:
         return  # never dead-lettered, or this dead letter's replay was already reported
-    if _is_setup(item):
+    # the executor's own task (setup or Team Lead) is closed; a sender's task (``create_task``,
+    # a manual-mode person's task) is the real work and is left open
+    if executor_made_task(item, services):
         await TaskRepository(session).resolve_for_outbox(
             item.uid, "The action was replayed and succeeded"
         )
@@ -728,7 +924,7 @@ async def execute_one(
             async with asyncio.timeout(send_timeout_seconds):
                 await sender.send(SendContext(session, item, services))
             await _mark_done(session, item.uid)
-            await _tell_replay_succeeded(session, item)
+            await _tell_replay_succeeded(session, item, services)
             await session.commit()
         except Exception as exc:
             await session.rollback()
@@ -765,6 +961,7 @@ async def execute_one(
                 permanent,
                 services,
                 vendor_failure=isinstance(exc, AdapterError | VendorFailure),
+                connection_failure=is_connection_failure(exc),
             )
             dead = outcome == "dead_letter"
             if is_outage(exc):

@@ -218,6 +218,8 @@ export const WfTaskSchema = z.object({
   asks_identifiers: z.array(z.string()).default([]),
   asks_values: z.array(z.string()).default([]),
   answer_options: z.array(WfAnswerOptionSchema).default([]),
+  // the note written when the task was completed (an override reason, a cancel's words)
+  note: z.string().nullable().default(null),
 });
 export type WfTask = z.infer<typeof WfTaskSchema>;
 

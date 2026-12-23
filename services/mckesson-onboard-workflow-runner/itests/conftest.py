@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.config_client import use as use_catalog
 from app.identity import use as use_identity
-from itests.helpers import SERVICE_SETTINGS, client, db, remember_baseline  # noqa: F401  (fixtures for every test)
+from itests.helpers import SERVICE_SETTINGS, STAFF_KEYS, client, db, remember_baseline  # noqa: F401  (fixtures for every test)
 from testing.fake_configurator_service import FakeConfiguratorService
 from testing.fake_user_service import FakeUserService
 from testing.services import ServiceUrls, running_services
@@ -135,8 +135,10 @@ def services(published: AsyncEngine, fresh_workflow_schema: str) -> Iterator[Ser
             user_service_url=urls.user_url,
             user_service_token=urls.user_token,
         )
+        STAFF_KEYS["case-service"] = urls.case_staff_token
         yield urls
     SERVICE_SETTINGS.clear()
+    STAFF_KEYS.clear()
 
 
 @pytest_asyncio.fixture(scope="module")

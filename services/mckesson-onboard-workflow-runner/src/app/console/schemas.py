@@ -205,6 +205,67 @@ class WorkflowDetail(BaseModel):
     scheduled_events: list[ScheduledEventOut] = Field(default_factory=list)
 
 
+class RuleStatementOut(BaseModel):
+    statement: int
+    text: str
+
+
+class RuleResultOut(BaseModel):
+    """What the engine decided for one rule: the outcome and the statement that decided it."""
+
+    rule_id: str
+    name: str
+    version: int | None = None
+    status: str  # decided, decided_without_all_facts, needs_facts, no_statement_applied, cannot_run
+    outputs: dict[str, object] = Field(default_factory=dict)
+    decided_by: list[RuleStatementOut] = Field(default_factory=list)
+    facts_not_given: list[str] = Field(default_factory=list)
+    reason: str | None = None
+
+
+class WorkflowRuleOut(BaseModel):
+    """A rule the workflow's own facts name, who answers it, and whether it is satisfied now."""
+
+    rule_key: str
+    answered_by: str  # engine, mock or none
+    satisfied: bool
+
+
+class RuleSimulationIn(BaseModel):
+    """Facts to try instead of the case's own. A blank value clears that fact."""
+
+    customer_type: str | None = None
+    values: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
+
+
+class DocumentWhyOut(BaseModel):
+    """A document the rules ask for, and which rule statement asked for it."""
+
+    type_key: str | None  # None: the rule names a document that has no type yet
+    label: str
+    rule: str
+    statement: int | None = None
+    why: str = ""
+
+
+class RuleSimulation(BaseModel):
+    facts: dict[str, object] = Field(default_factory=dict)
+    facts_dropped: list[str] = Field(default_factory=list)
+    rules: list[RuleResultOut] = Field(default_factory=list)
+    documents: list[DocumentWhyOut] = Field(default_factory=list)
+
+
+class RuleTrace(BaseModel):
+    """The rule engine's view of one onboarding (``GET /cases/{id}/rules``)."""
+
+    mode: str  # engine, or what WORKER_RULES is when the engine is not on
+    pinned_rules: int  # rule versions the pinned snapshot carries (the plan's Phase 4 fills these)
+    facts: dict[str, object] = Field(default_factory=dict)
+    facts_dropped: list[str] = Field(default_factory=list)
+    rules: list[RuleResultOut] = Field(default_factory=list)
+    workflow_rules: list[WorkflowRuleOut] = Field(default_factory=list)
+
+
 class ScheduledEventOut(BaseModel):
     """An event that is to arrive later (a reminder, an expiry, an SLA warning), and if it has."""
 

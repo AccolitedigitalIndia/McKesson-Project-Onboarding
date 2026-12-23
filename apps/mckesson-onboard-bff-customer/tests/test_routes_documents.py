@@ -114,6 +114,32 @@ def test_upload_rejects_oversized_file(mock_jwt_headers: dict[str, str]) -> None
     assert "MB limit" in r.json()["detail"]
 
 
+def test_the_customer_is_checked_before_the_document_type_is_looked_up(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    """A caller who may not use this customer gets the 404 for it, never the 422/503 of the
+    document type: the answer must not reveal which types exist or have a published rule."""
+    from fastapi import HTTPException
+
+    async def refused(customer_id: str, user: object) -> None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    looked_up: list[str | None] = []
+
+    async def must_not_run(document_type: str | None) -> None:
+        looked_up.append(document_type)
+        raise HTTPException(status_code=422, detail="Unknown document_type")
+
+    monkeypatch.setattr(documents_module, "require_customer_access", refused)
+    monkeypatch.setattr(documents_module, "upload_rule_for", must_not_run)
+    files = {"file": ("license.pdf", b"%PDF-1.4 stub", "application/pdf")}
+    data = {"customer_id": "cust-someone-else", "document_type": "no_such_type"}
+    with TestClient(app) as client:
+        r = client.post("/documents/upload", headers=mock_jwt_headers, files=files, data=data)
+    assert r.status_code == 404
+    assert looked_up == []
+
+
 def test_upload_requires_auth() -> None:
     files = {"file": ("license.pdf", b"%PDF", "application/pdf")}
     with TestClient(app) as client:
@@ -256,3 +282,144 @@ def test_get_evicts_then_returns_404_for_expired_record(
         r = client.get(f"/documents/{upload_id}", headers=mock_jwt_headers)
     assert r.status_code == 404
     assert upload_id not in documents_module._UPLOAD_STORE
+
+
+# ---------------------------------------------------------------------------
+# MK2-03-02: the limits are saved settings, not constants. The server checks the same rules the
+# browser was given (GET /settings/document-upload), because a browser check can be bypassed.
+# ---------------------------------------------------------------------------
+
+
+def _saved_rules(
+    monkeypatch: pytest.MonkeyPatch, *, max_file_bytes: int, content_types: tuple[str, ...]
+) -> list[str | None]:
+    """Replace the rule lookup. Returns the document types it was asked for."""
+    from app.settings_store import UploadRule
+    from mckesson_db.portal_settings import DocumentRule, rule_regex
+
+    rule = DocumentRule(
+        type_key="w_9",
+        name="W-9",
+        version_no=4,
+        max_file_bytes=max_file_bytes,
+        content_type_rule=rule_regex(content_types),
+    )
+    asked: list[str | None] = []
+
+    async def fake(document_type: str | None) -> UploadRule:
+        asked.append(document_type)
+        return UploadRule(rule=rule)
+
+    monkeypatch.setattr(documents_module, "upload_rule_for", fake)
+    return asked
+
+
+def test_the_rule_is_looked_up_by_the_document_type_of_the_upload(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    asked = _saved_rules(monkeypatch, max_file_bytes=1_000_000, content_types=("application/pdf",))
+    with TestClient(app) as client:
+        r = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            data={"document_type": "w_9"},
+            files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+        )
+    assert r.status_code == 200, r.text
+    assert asked == ["w_9"]
+
+
+def test_a_type_with_no_published_rule_refuses_the_upload(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    from fastapi import HTTPException
+
+    async def refuse(document_type: str | None) -> None:
+        raise HTTPException(
+            status_code=503, detail="Upload rules for this document type are not configured"
+        )
+
+    monkeypatch.setattr(documents_module, "upload_rule_for", refuse)
+    with TestClient(app) as client:
+        r = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            data={"document_type": "tddd_license"},
+            files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+        )
+    assert r.status_code == 503
+
+
+def test_upload_follows_the_saved_largest_file(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    _saved_rules(monkeypatch, max_file_bytes=100, content_types=("application/pdf",))
+    with TestClient(app) as client:
+        ok = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("a.pdf", b"%PDF-" + b"0" * 95, "application/pdf")},
+            data={"document_type": "w_9"},
+        )
+        too_big = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("b.pdf", b"%PDF-" + b"0" * 96, "application/pdf")},
+            data={"document_type": "w_9"},
+        )
+    assert ok.status_code == 200, ok.text  # exactly the limit is allowed
+    assert too_big.status_code == 413
+    assert too_big.json()["detail"] == "File exceeds 100 bytes limit"
+
+
+def test_upload_follows_the_saved_allowed_types(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    # PDF is no longer allowed: a real PDF is refused, and the message names what is allowed.
+    _saved_rules(monkeypatch, max_file_bytes=1_000_000, content_types=("image/png",))
+    with TestClient(app) as client:
+        refused = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+            data={"document_type": "w_9"},
+        )
+        png = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("a.png", b"\x89PNG\r\n\x1a\n0000", "image/png")},
+            data={"document_type": "w_9"},
+        )
+    assert refused.status_code == 415
+    assert refused.json()["detail"] == "Unsupported media type. Allowed: PNG."
+    assert png.status_code == 200, png.text
+
+
+def test_the_server_still_checks_the_contents_against_the_saved_type(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    # An allowed type is not enough: a file that only claims to be a PNG is still refused.
+    _saved_rules(monkeypatch, max_file_bytes=1_000_000, content_types=("image/png",))
+    with TestClient(app) as client:
+        r = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("evil.png", b"MZ\x90\x00 not a png", "image/png")},
+            data={"document_type": "w_9"},
+        )
+    assert r.status_code == 415
+    assert "do not match" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("size", "label"),
+    [
+        (10_000_000, "10 MB"),
+        (2_000_000, "2 MB"),
+        (500_000, "500 KB"),
+        (1_500, "1500 bytes"),
+        (100, "100 bytes"),
+    ],
+)
+def test_the_limit_is_worded_the_way_a_person_reads_it(size: int, label: str) -> None:
+    assert documents_module._size_label(size) == label

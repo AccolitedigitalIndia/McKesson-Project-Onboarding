@@ -20,10 +20,16 @@ from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
 )
+from workflow_engine.rules import RuleEvaluator
 
 from app.adapters.factory import default_adapters
 from app.callers import BFF_CUSTOMER, BFF_INTERNAL, EVENT_SOURCE, TIMER_LISTENER
-from app.clients import CaseServiceClient, ServiceClients, UserServiceClient
+from app.clients import (
+    CaseServiceClient,
+    OnboardingSettingsClient,
+    ServiceClients,
+    UserServiceClient,
+)
 from app.config import Settings
 from app.config_client import use as use_catalog
 from app.db import get_session
@@ -45,6 +51,10 @@ EMAIL = "dr.patel@example.com"
 # The URLs and keys of the running services (filled by the ``services`` fixture): the runner is
 # built with them, and clean() empties what they commit.
 SERVICE_SETTINGS: dict[str, str] = {}
+# The staff BFF's own keys of the services (the onboarding settings are saved through case-service
+# with
+# it); not a runner setting, so apart from SERVICE_SETTINGS.
+STAFF_KEYS: dict[str, str] = {}
 
 
 def live_clients() -> ServiceClients:
@@ -57,6 +67,20 @@ def live_clients() -> ServiceClients:
             SERVICE_SETTINGS["user_service_url"], SERVICE_SETTINGS["user_service_token"]
         ),
     )
+
+
+_CLIENTS: dict[str, OnboardingSettingsClient] = {}
+
+
+def settings_client() -> OnboardingSettingsClient:
+    """The onboarding settings as the runner reads them from the running case-service, with no cache
+    (a test that saves a setting sees it at once; the cache has its own unit tests)."""
+    url = SERVICE_SETTINGS["case_service_url"]
+    if url not in _CLIENTS:
+        _CLIENTS[url] = OnboardingSettingsClient(
+            url, SERVICE_SETTINGS["case_service_token"], cache_seconds=0.0
+        )
+    return _CLIENTS[url]
 
 
 # the tenants and users the seed (and the migrations) made: ``clean`` leaves exactly these
@@ -258,12 +282,14 @@ async def post(client: httpx.AsyncClient, body: dict[str, Any]) -> httpx.Respons
     return await client.post("/events", json=body)
 
 
-async def evaluate(db: AsyncConnection, case: str) -> int:  # noqa: F811
+async def evaluate(db: AsyncConnection, case: str, rules: RuleEvaluator | None = None) -> int:  # noqa: F811
     import uuid
 
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
         events = await pending_events(session, uuid.UUID(case))
-        await evaluate_onboarding(session, uuid.UUID(case), events)
+        await evaluate_onboarding(
+            session, uuid.UUID(case), events, rules, settings_source=settings_client()
+        )
         await session.commit()
     return len(events)
 
@@ -289,11 +315,16 @@ def sessions(conn: AsyncConnection) -> async_sessionmaker[AsyncSession]:
     )
 
 
-async def settle(conn: AsyncConnection, case: str, rounds: int = 12) -> None:
-    """Evaluate and send, over and over, until nothing is left to do."""
-    services = ExecutorServices(adapters=default_adapters("simulated", live_clients()))
+async def settle(
+    conn: AsyncConnection, case: str, rounds: int = 12, rules: RuleEvaluator | None = None
+) -> None:
+    """Evaluate and send, over and over, until nothing is left to do. ``rules``: the rule engine
+    the controller asks (none: ``NoRules``)."""
+    services = ExecutorServices(
+        adapters=default_adapters("simulated", live_clients()), settings_source=settings_client()
+    )
     for _ in range(rounds):
-        processed = await evaluate(conn, case)
+        processed = await evaluate(conn, case, rules)
         sent = (await scan_outbox(sessions(conn), default_factory(), services)).sent
         if processed == 0 and sent == 0:
             return

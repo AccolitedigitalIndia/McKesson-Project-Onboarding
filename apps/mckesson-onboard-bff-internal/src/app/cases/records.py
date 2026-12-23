@@ -192,6 +192,9 @@ class CaseRecord:
     # The workflow has an open Sales review task with a release answer (the database source: the
     # case then is `ready_for_review`). With no known rep, any Sales AE of the tenant may release.
     awaiting_sales_review: bool = False
+    # The workflow has any open task for Sales (e.g. the mandatory-fields task). With no known rep,
+    # that makes the case every Sales AE's of the tenant, so they can open it and answer.
+    sales_task_open: bool = False
     archived: CaseOutcome | None = None
     # When the next action on the case is due (the source says; None when nothing is dated).
     next_action_due: date | None = None
