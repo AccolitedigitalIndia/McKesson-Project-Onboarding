@@ -86,8 +86,15 @@ def concepts(diff: str) -> tuple[dict[str, str], dict[str, str]]:
     return added, removed
 
 
-def pages() -> dict[str, str]:
+def pages(ref: str | None = None) -> dict[str, str]:
+    """The pages of docs/public: from the working tree, or as they are at ``ref`` (a PR under
+    review: its own version of the pages, not the checkout's)."""
     found: dict[str, str] = {}
+    if ref:
+        for name in git("ls-tree", "-r", "--name-only", ref, "--", PUBLIC.as_posix()).splitlines():
+            if name.endswith((".html", ".md")):
+                found[name] = git("show", f"{ref}:{name}")
+        return found
     for path in sorted(PUBLIC.rglob("*")):
         if path.suffix in {".html", ".md"} and path.is_file():
             found[path.as_posix()] = path.read_text(encoding="utf-8", errors="replace")
@@ -105,6 +112,10 @@ def main() -> None:
         "--head",
         help="compare with this commit, not the working tree (a merged PR: its squash commit)",
     )
+    ap.add_argument(
+        "--docs-ref",
+        help="read the pages as they are at this ref, not in the working tree (a PR under review)",
+    )
     args = ap.parse_args()
     base, head = args.base, args.head
     base_commit = git("merge-base", base, head or "HEAD").strip()
@@ -114,7 +125,7 @@ def main() -> None:
         for n in git("diff", "--name-only", base_commit, *target).splitlines()
         if n and not n.startswith(SKIP_PREFIXES)
     ]
-    branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    branch = head or git("rev-parse", "--abbrev-ref", "HEAD").strip()
     print(
         f"branch {branch} against {base} (merge base {base_commit[:8]}): "
         f"{len(names)} files outside the docs"
@@ -128,7 +139,7 @@ def main() -> None:
         short = short_path(n)
         if short:
             added.setdefault(short, "file")  # a page naming a changed file may describe it
-    docs = pages()
+    docs = pages(args.docs_ref)
     hits_removed: dict[str, list[str]] = defaultdict(list)
     hits_added: dict[str, list[str]] = defaultdict(list)
     named_anywhere: set[str] = set()
