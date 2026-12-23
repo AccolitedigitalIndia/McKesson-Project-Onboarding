@@ -120,6 +120,23 @@ def test_every_staff_route_is_declared() -> None:
         expected[("/workflow/configurator/{path:path}", method)] = ("all", ("configurator.access",))
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
         expected[("/api/admin/access/{path:path}", method)] = admin
+    # The onboarding settings (case-service): every route is for a configurator, and nothing else.
+    configurator = ("all", ("configurator.access",))
+    for template, methods in (
+        ("/api/onboarding-settings", ("GET", "PATCH", "PUT")),
+        ("/api/onboarding-settings/current", ("GET",)),
+        ("/api/onboarding-settings/history", ("GET",)),
+        ("/api/onboarding-settings/versions/{version_no}", ("GET",)),
+        ("/api/onboarding-settings/held/{version_no}/release", ("POST",)),
+        ("/api/onboarding-settings/held/{version_no}/reject", ("POST",)),
+        ("/api/onboarding-settings/rejection-reasons", ("GET", "POST")),
+        ("/api/onboarding-settings/rejection-reasons/{scope}/{code_key}", ("PATCH",)),
+        ("/api/onboarding-settings/core-data-fields", ("GET",)),
+        ("/api/onboarding-settings/core-data-fields/{field_key}", ("PATCH",)),
+        ("/api/onboarding-settings/workflow-versions", ("GET",)),
+    ):
+        for method in methods:
+            expected[(template, method)] = configurator
     # The Command Center queue: its own cases for every role with a dashboard; assigning an owner
     # is a reassignment (the role rules in app.routes.queue then decide which role may act).
     view_queue = ("all", ("queue.view_own",))

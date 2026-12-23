@@ -124,6 +124,10 @@ def database() -> None:
 # migrated schema and stay.
 _CLEAN = (
     "DELETE FROM onboard.user_session",
+    # The onboarding settings migration seeds a version and a date, both authored by the system
+    # user.
+    "DELETE FROM config.onboarding_settings",
+    "DELETE FROM config.config_parameter WHERE param_key = 'onboarding_settings_freeze_from'",
     "DELETE FROM onboard.user_group",
     "DELETE FROM onboard.auth_group_permission",
     "DELETE FROM onboard.auth_group",

@@ -71,7 +71,7 @@ kubectl -n bounteous-mack-onboard-dev rollout restart deployment/user-service
 | --- | --- | --- |
 | `dev-workflow-runner-user-service-token` | workflow-runner (`USER_SERVICE_TOKEN`) | the `workflow-runner` key of `dev-user-service-tokens` |
 | `dev-workflow-runner-case-service-token` | workflow-runner (`CASE_SERVICE_TOKEN`) | the `workflow-runner` key of `dev-case-service-tokens` |
-| `dev-case-service-tokens` | case-service (`CASE_SERVICE_TOKENS`) | JSON `{"workflow-runner": "<key>"}` |
+| `dev-case-service-tokens` | case-service (`CASE_SERVICE_TOKENS`) | JSON `{"workflow-runner": "<key>", "bff-internal": "<key>"}` (the second entry: see "The staff API's key") |
 | `dev-database-url` | case-service (`DATABASE_URL`) | the shared database URL (already there) |
 
 Rotation today needs both sides restarted together (one key per caller); a two-key overlap is not built.
@@ -94,6 +94,51 @@ refuses the all-zero placeholder once enabled, so a missing ID fails the render,
 
 After the deploy, `kubectl -n bounteous-mack-onboard-dev get pods` shows `case-service` Ready (`/ready` checks the
 database) and the runner Running. A runner pod stuck in `ContainerCreating` with `SecretNotFound` means step 2 is incomplete.
+
+## The staff API's key (onboarding settings, MPL-1081 / MPL-1082)
+
+The onboarding settings API lives in case-service, and the staff API (`bff-internal`) calls it for the settings screen
+(`/api/onboarding-settings`, `configurator.access`). That is a second caller, with its own key. `bff-internal` calls
+case-service only when `CASE_SERVICE_URL` and `CASE_SERVICE_TOKEN` are set (unset: 503 on those routes only, the rest of
+the staff API is unaffected). `values-staff-<env>.yaml` mounts `<env>-staff-case-service-token` unconditionally: until
+that secret exists the bff-internal pod stays in `ContainerCreating` and the **whole** staff API is down, not only the
+settings routes.
+
+**The deploy makes the key.** The "Case-service secrets" step (`jobs/case-service-secrets.yaml`) runs before the Helm
+releases and, for dev and qa, creates `<env>-staff-case-service-token` if it is missing and adds the matching
+`bff-internal` entry to `<env>-case-service-tokens` (keeping the `workflow-runner` entry). It never overwrites a key,
+prints none, and stops if the secret and the JSON entry disagree. Because case-service reads the JSON at start, restart
+it once after the first run that added the entry:
+
+```powershell
+kubectl -n bounteous-mack-onboard-dev rollout restart deployment/case-service
+```
+
+Order of a release that brings the settings API: merge and deploy the case-service image (it knows `bff-internal`; an
+older image refuses that name at start-up) together with, or before, the staff API. The Job runs first inside the same
+deploy, so the secret is there when the staff pod starts. Without the Job (no `SECRETS_WRITER_CLIENT_ID`), create the
+secret by hand before the staff release:
+
+```powershell
+$kv = 'kv-mckesson-dev01'   # qa: kv-mckesson-onboard-qa, and qa- in the names
+function New-Key { [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) }
+$staffKey = New-Key
+az keyvault secret set --vault-name $kv -n dev-staff-case-service-token --value $staffKey -o none
+$cur = az keyvault secret show --vault-name $kv -n dev-case-service-tokens --query value -o tsv | ConvertFrom-Json
+$cur | Add-Member -NotePropertyName 'bff-internal' -NotePropertyValue $staffKey -Force   # keeps the workflow-runner entry
+$f = New-TemporaryFile
+[IO.File]::WriteAllText($f, ($cur | ConvertTo-Json -Compress))
+az keyvault secret set --vault-name $kv -n dev-case-service-tokens --file $f -o none; Remove-Item $f
+Remove-Variable staffKey, cur
+```
+
+| Secret | Used by | Content |
+| --- | --- | --- |
+| `dev-staff-case-service-token` | bff-internal (`CASE_SERVICE_TOKEN`; `CASE_SERVICE_URL` is in `values-staff-dev.yaml`) | the `bff-internal` key of `dev-case-service-tokens` |
+
+`ONBOARDING_MAX_LOOKUP_BUDGET_SECONDS` (case-service, default 135) is the longest a lookup source may be set to take
+(tries x timeout + waits). Keep it 15 seconds below the runner's `EXECUTOR_SEND_TIMEOUT_SECONDS` (default 150). The
+freeze date is the database parameter `onboarding_settings_freeze_from` (seeded 2027-02-03 by the migration), not a value here.
 
 ## QA
 
