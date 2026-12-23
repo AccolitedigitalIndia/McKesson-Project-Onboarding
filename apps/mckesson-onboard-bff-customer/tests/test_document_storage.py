@@ -443,7 +443,9 @@ async def test_the_upload_is_recorded_with_the_rule_version_and_the_blob_path(
     monkeypatch.setattr(ds, "get_sessionmaker", lambda: lambda: session)
     version = await ds.record_document(ds.UploadTarget(TENANT, CASE), **_record_kwargs())
     assert version == 2
-    retire, insert = session.statements
+    lock, retire, insert = session.statements
+    assert "pg_advisory_xact_lock" in lock[0]  # two uploads of one document cannot share a version
+    assert lock[1] == {"case_id": CASE, "key": "w_9"}
     assert "is_current = false" in retire[0]  # the earlier version stops being current
     assert "INSERT INTO runtime.onboarding_case_document" in insert[0]
     assert insert[1]["file_ref"] == f"{TENANT}/{CASE}/doc/a.pdf"
@@ -464,6 +466,28 @@ async def test_when_the_record_cannot_be_written_the_blob_is_removed_and_it_is_a
     with pytest.raises(HTTPException) as caught:
         await ds.record_document(ds.UploadTarget(TENANT, CASE), **_record_kwargs())
     assert caught.value.status_code == 503
+    assert container.deleted == [f"{TENANT}/{CASE}/doc/a.pdf"]
+
+
+@pytest.mark.anyio
+async def test_when_the_client_goes_away_before_the_record_is_saved_the_blob_is_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancelled request (the client disconnected) must not leave a file with no record."""
+    import asyncio
+
+    class CancelledSession(RecordSession):
+        async def execute(self, statement: Any, params: dict[str, Any]) -> Any:
+            if "INSERT" in str(statement):
+                raise asyncio.CancelledError
+            return await super().execute(statement, params)
+
+    container = FakeContainer()
+    _azure(monkeypatch)
+    ds.set_container(container)
+    monkeypatch.setattr(ds, "get_sessionmaker", lambda: lambda: CancelledSession())
+    with pytest.raises(asyncio.CancelledError):
+        await ds.record_document(ds.UploadTarget(TENANT, CASE), **_record_kwargs())
     assert container.deleted == [f"{TENANT}/{CASE}/doc/a.pdf"]
 
 

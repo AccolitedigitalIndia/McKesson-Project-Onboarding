@@ -114,6 +114,32 @@ def test_upload_rejects_oversized_file(mock_jwt_headers: dict[str, str]) -> None
     assert "MB limit" in r.json()["detail"]
 
 
+def test_the_customer_is_checked_before_the_document_type_is_looked_up(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    """A caller who may not use this customer gets the 404 for it, never the 422/503 of the
+    document type: the answer must not reveal which types exist or have a published rule."""
+    from fastapi import HTTPException
+
+    async def refused(customer_id: str, user: object) -> None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    looked_up: list[str | None] = []
+
+    async def must_not_run(document_type: str | None) -> None:
+        looked_up.append(document_type)
+        raise HTTPException(status_code=422, detail="Unknown document_type")
+
+    monkeypatch.setattr(documents_module, "require_customer_access", refused)
+    monkeypatch.setattr(documents_module, "upload_rule_for", must_not_run)
+    files = {"file": ("license.pdf", b"%PDF-1.4 stub", "application/pdf")}
+    data = {"customer_id": "cust-someone-else", "document_type": "no_such_type"}
+    with TestClient(app) as client:
+        r = client.post("/documents/upload", headers=mock_jwt_headers, files=files, data=data)
+    assert r.status_code == 404
+    assert looked_up == []
+
+
 def test_upload_requires_auth() -> None:
     files = {"file": ("license.pdf", b"%PDF", "application/pdf")}
     with TestClient(app) as client:

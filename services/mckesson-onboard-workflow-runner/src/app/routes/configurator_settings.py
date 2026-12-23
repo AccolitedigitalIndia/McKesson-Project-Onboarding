@@ -11,9 +11,10 @@ MK2-03-02. For an administrator, with no release:
 
 The size and the allowed file types depend on the **document type**, not on the portal
 (``mckesson_db.portal_settings``). A PUT saves a draft; publishing it makes it the rule of the type
-and retires the one before, so an earlier version stays readable. The person who publishes must not
-be the person who saved the draft (the Runner started without sign-in is exempt: there is only one
-actor). Each change also writes ``config.config_change_log``.
+and retires the one before, so an earlier version stays readable. The person who publishes must be
+neither the person who saved the draft nor the last person who changed it (the Runner started
+without sign-in is exempt: there is only one actor). Each change writes ``config.config_change_log``
+and, through ``@audited`` (ADR-0012), the append-only ``audit.audit_log``.
 
 Who may call: the staff BFF only (``@trusted_service_for``), for a person who holds
 ``configurator.access`` (the same gate as every other configurator route, read from the database
@@ -27,8 +28,9 @@ question: only ids, the customer type, the document type key, the version and co
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
+from audit_core import audited
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Path
 from mckesson_db.constants import SYSTEM_USER_UID
@@ -45,6 +47,7 @@ from mckesson_db.portal_settings import (
     unknown_data_fields,
 )
 from mckesson_logging import get_logger
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -83,6 +86,57 @@ def _author(actor: Actor | None) -> uuid.UUID:
     return actor.uid if actor is not None and actor.uid is not None else SYSTEM_USER_UID
 
 
+# What each audit record keeps (ADR-0012, MPL-1184): ids, versions and limits, never a label or a
+# name. The decorator reads these before and after the route and records only what changed.
+async def _wizard_for_audit(session: AsyncSession, customer_type: str) -> dict[str, Any] | None:
+    found = await load_wizard(session, customer_type)
+    if found is None:
+        return None
+    return {
+        "version_no": found.version_no,
+        "steps": [
+            {
+                "key": step["key"],
+                "kind": step["kind"],
+                "questions": [
+                    {"field_key": q["field_key"], "required": q["required"]}
+                    for q in step["questions"]
+                ],
+            }
+            for step in found.steps
+        ],
+    }
+
+
+async def _rule_for_audit(
+    session: AsyncSession, type_key: str, status: str
+) -> dict[str, Any] | None:
+    row = (
+        (
+            await session.execute(
+                text(
+                    "SELECT v.version_no, v.status, v.max_file_size_bytes, v.content_type_rule "
+                    "FROM config.document_type_version v "
+                    "JOIN config.document_type t ON t.uid = v.document_type_uid "
+                    "WHERE t.type_key = :k AND v.status = :s"
+                ),
+                {"k": type_key, "s": status},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    return None if row is None else dict(row)
+
+
+async def _draft_rule_for_audit(session: AsyncSession, type_key: str) -> dict[str, Any] | None:
+    return await _rule_for_audit(session, type_key, "draft")
+
+
+async def _published_rule_for_audit(session: AsyncSession, type_key: str) -> dict[str, Any] | None:
+    return await _rule_for_audit(session, type_key, "published")
+
+
 def _conflict() -> ApiError:
     return ApiError(
         409,
@@ -111,6 +165,13 @@ async def read_intake(
 
 @router.put("/intake/{customer_type}", response_model=IntakeSaved)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="intake_wizard",
+    action="publish",
+    load=_wizard_for_audit,
+    session=get_session,
+    entity_uid="customer_type",
+)
 async def save_intake(
     customer_type: CustomerType, body: IntakeSettingsIn, session: Session, actor: Who
 ) -> IntakeSaved:
@@ -184,6 +245,13 @@ async def read_document_rule_versions(
 
 @router.put("/document-types/{type_key}/rule", response_model=RuleDraftSaved)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="document_type_rule",
+    action="update",
+    load=_draft_rule_for_audit,
+    session=get_session,
+    entity_uid="type_key",
+)
 async def save_document_rule(
     type_key: TypeKey, body: DocumentRuleIn, session: Session, actor: Who
 ) -> RuleDraftSaved:
@@ -218,6 +286,13 @@ async def save_document_rule(
 
 @router.post("/document-types/{type_key}/rule/{version_no}/publish", response_model=RulePublished)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="document_type_rule",
+    action="publish",
+    load=_published_rule_for_audit,
+    session=get_session,
+    entity_uid="type_key",
+)
 async def publish_document_rule(
     type_key: TypeKey, version_no: VersionNo, session: Session, actor: Who
 ) -> RulePublished:

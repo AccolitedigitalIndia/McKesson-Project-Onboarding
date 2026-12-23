@@ -364,14 +364,16 @@ async def publish_rule(
     """Publish a draft: it becomes the rule of the document type and the previous one is retired.
 
     ``check_approver``: the data model asks that the person who approves is not the person who
-    created the row. It is True for a signed-in person. The local Workflow Runner has no sign-in and
-    acts as the system user, so the caller passes False there.
+    created the row, and CLAUDE.md that the approver is never an editor of the draft: so the
+    publisher is neither its creator nor its last editor. It is True for a signed-in person. The
+    local Workflow Runner has no sign-in and acts as the system user, so the caller passes False
+    there.
     """
     row = (
         await session.execute(
             text(
                 "SELECT v.uid, v.status, v.created_by, v.max_file_size_bytes, v.content_type_rule, "
-                "v.document_type_uid FROM config.document_type_version v "
+                "v.document_type_uid, v.updated_by FROM config.document_type_version v "
                 "JOIN config.document_type t ON t.uid = v.document_type_uid "
                 "WHERE t.type_key = :k AND v.version_no = :n"
             ),
@@ -382,9 +384,12 @@ async def publish_rule(
         raise RuleError("rule_not_found", "No such version of this document type's rule")
     if row[1] != "draft":
         raise RuleError("rule_not_draft", f"Only a draft can be published (this one is {row[1]})")
-    if check_approver and row[2] == actor:
+    # Four-eyes: neither the person who started the draft (created_by) nor the last person who
+    # changed it (updated_by: a re-save edits the draft in place) may publish it.
+    if check_approver and actor in (row[2], row[6]):
         raise RuleError(
-            "same_approver", "A different person than the one who saved the draft must publish it"
+            "same_approver",
+            "A different person than the one who saved or last changed the draft must publish it",
         )
     previous = (
         await session.execute(
@@ -507,9 +512,21 @@ async def save_wizard(
     ``steps`` are ``{"key", "title", "kind", "questions": [{"field_key", "required"}]}`` in the
     order they are shown. A documents page holds no document: they come from
     ``config.document_requirement``. The caller checks that every data field exists. Returns the
-    version number of the new set (1 for the first). Concurrent saves are handled as in
-    ``save_rule_draft``: the one-published-page index raises ``IntegrityError``.
+    version number of the new set (1 for the first).
+
+    Unlike a document rule, the intake pages have NO draft and no second approver: a save publishes
+    at once (``approved_by`` is the person saving). That is intended for this story (the intake
+    wizard is configuration of what is asked, not a limit that decides whether a document is
+    accepted); add a draft step here if the product asks for the same four-eyes.
+
+    Two saves for the same customer type are serialized by a lock held until the transaction ends,
+    so the second reads the version the first wrote and takes the next one: two sets can never
+    share a version number (the table has no unique key on it).
     """
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"wizard:{WIZARD_SCOPE}:{customer_type_uid}"},
+    )
     latest = (
         await session.execute(
             text(

@@ -268,19 +268,6 @@ async def upload_document(
     case_id: str | None = Form(default=None, max_length=64),
     document_type: str | None = Form(default=None, max_length=60),
 ) -> DocumentUploadResponse:
-    # The rule an administrator published for this document type (the built-in one when there is
-    # no database). 422 for a missing or unknown type, 503 if the type has no published rule or the
-    # rules cannot be read: an upload is never checked against rules nobody chose.
-    upload_rule = await upload_rule_for(document_type)
-    rules = upload_rule.rule
-    max_bytes = rules.max_file_bytes
-    content_type = file.content_type or "application/octet-stream"
-    if not rules.allows(content_type):
-        raise HTTPException(
-            status_code=415,
-            detail=f"Unsupported media type. Allowed: {', '.join(rules.type_labels)}.",
-        )
-
     # H1: this check fires before the file stream, so a garbage id gets a
     # fast 422 while a valid id with an oversized file gets a slow 413 — a
     # timing oracle for "is this customer_id real?" Negligible against
@@ -297,6 +284,21 @@ async def upload_document(
         await require_customer_access(customer_id, user)
         if not _customer_exists(customer_id):
             raise HTTPException(status_code=422, detail="Unknown customer_id")
+
+    # The rule an administrator published for this document type (the built-in one when there is
+    # no database). 422 for a missing or unknown type, 503 if the type has no published rule or the
+    # rules cannot be read: an upload is never checked against rules nobody chose. It runs AFTER the
+    # customer access check, so a caller who may not use this customer learns nothing about which
+    # document types exist or have a rule.
+    upload_rule = await upload_rule_for(document_type)
+    rules = upload_rule.rule
+    max_bytes = rules.max_file_bytes
+    content_type = file.content_type or "application/octet-stream"
+    if not rules.allows(content_type):
+        raise HTTPException(
+            status_code=415,
+            detail=f"Unsupported media type. Allowed: {', '.join(rules.type_labels)}.",
+        )
 
     # Where the file will be kept: the customer's tenant and the onboarding case, checked against
     # the database (404 if the case is not that tenant's). None when document storage is off

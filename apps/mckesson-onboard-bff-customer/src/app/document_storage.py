@@ -31,6 +31,7 @@ Logs carry ids, sizes and durations only: never a file name or content (ADR-0005
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import time
@@ -339,6 +340,13 @@ async def delete_document(path: str) -> None:
 
 # The record of an upload. A re-upload of the same document adds the next version and the earlier
 # one stops being the current one (the data model: "a new upload adds a row").
+# Two uploads of the same document at the same moment must not both take the next version number
+# (the table has no unique key on case, document and version): the second waits here until the
+# first has committed, then reads the new maximum.
+_LOCK_DOCUMENT = text(
+    "SELECT pg_advisory_xact_lock(hashtextextended("
+    "CAST(:case_id AS text) || ':' || CAST(:key AS text), 0))"
+)
 _RETIRE_PREVIOUS = text(
     "UPDATE runtime.onboarding_case_document SET is_current = false, "
     "updated_by = CAST(:by AS uuid) "
@@ -383,6 +391,7 @@ async def record_document(
     author = created_by or SYSTEM_USER_UID
     try:
         async with get_sessionmaker()() as session, session.begin():
+            await session.execute(_LOCK_DOCUMENT, {"case_id": target.case_id, "key": document_type})
             await session.execute(
                 _RETIRE_PREVIOUS,
                 {"by": str(author), "case_id": target.case_id, "key": document_type},
@@ -405,6 +414,18 @@ async def record_document(
                     },
                 )
             ).one()
+    except asyncio.CancelledError:
+        # The client went away after the file was stored and before the record was committed: the
+        # file would stay with nothing pointing at it. Remove it (shielded, so a second cancel
+        # does not stop the clean-up), then let the cancellation go on.
+        log.warning(
+            "document_record_cancelled",
+            tenant_uid=target.tenant_uid,
+            case_id=target.case_id,
+            document_type=document_type,
+        )
+        await asyncio.shield(delete_document(blob))
+        raise
     except (SQLAlchemyError, OSError) as exc:
         log.error(
             "document_record_failed",

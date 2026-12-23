@@ -115,6 +115,29 @@ async def test_the_person_who_saved_the_draft_cannot_publish_it(
     assert refused.json()["error"]["code"] == "same_approver"
 
 
+async def test_the_last_person_to_edit_the_draft_cannot_publish_it(
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    """A saves a draft, B changes it, B publishes: B would approve their own content. Refused;
+    a third person may publish it."""
+    editor = "00000000-0000-0000-0002-000000000102"  # seeded test users (itests/db/006)
+    third = "00000000-0000-0000-0002-000000000101"
+    permitted = frozenset({editor, third})
+    async with build_client(db) as author:
+        version = (await author.put(RULE, json=RULE_BODY)).json()["version_no"]
+    changed = {"max_file_bytes": 3_000_000, "allowed_content_types": ["application/pdf"]}
+    async with build_client(db, actor=editor, also_permitted=permitted) as b:
+        edited = await b.put(RULE, json=changed)
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["version_no"] == version  # the same draft, changed in place
+        refused = await b.post(f"{RULE}/{version}/publish")
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "same_approver"
+    async with build_client(db, actor=third, also_permitted=permitted) as c:
+        done = await c.post(f"{RULE}/{version}/publish")
+    assert done.status_code == 200, done.text
+
+
 async def test_publishing_retires_the_version_published_before(
     db: AsyncConnection,  # noqa: F811
 ) -> None:
