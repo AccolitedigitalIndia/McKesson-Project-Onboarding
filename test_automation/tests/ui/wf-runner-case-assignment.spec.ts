@@ -127,7 +127,7 @@ test.describe("workflow runner: start an onboarding, assign it, the specialist g
 
     await test.step("the case is in My Queue", async () => {
       await staffQueue.findCase("onboarding-specialist", customer, 30_000);
-      await expect(staffQueue.tab("My Queue")).toHaveAttribute("aria-selected", "true");
+      await staffQueue.expectQueue("My Queue"); // a selected tab on QA, a section of the page on dev
     });
 
     await test.step("the case is theirs: the next step is to continue onboarding, and they cannot reassign it", async () => {

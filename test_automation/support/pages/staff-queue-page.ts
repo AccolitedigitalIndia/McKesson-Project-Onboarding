@@ -41,6 +41,17 @@ export class StaffQueuePage {
     return this.page.getByRole("tab", { name: new RegExp(`^${escapeRegExp(name)} \\d+$`) });
   }
 
+  /**
+   * The queue is shown: QA draws it as a tab ("My Queue 1", and it must be the selected one), dev draws it as a
+   * section of the page named "My Queue" (no tabs). Either layout passes.
+   */
+  async expectQueue(name: string, timeout = 10_000): Promise<void> {
+    const tab = this.tab(name);
+    const region = this.page.getByRole("region", { name, exact: true });
+    await expect(tab.or(region).first()).toBeVisible({ timeout });
+    if (await tab.count()) await expect(tab).toHaveAttribute("aria-selected", "true");
+  }
+
   // ---- Cases ---------------------------------------------------------------------------------
 
   /** The table row of the customer's case (the practice link matches the name exactly). */

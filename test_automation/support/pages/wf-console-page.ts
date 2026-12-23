@@ -97,14 +97,19 @@ export class WfConsolePage {
    */
   async nextFreeCustomerName(prefix: string, maxTries = 20): Promise<string> {
     const pattern = new RegExp(`^${escapeRegExp(prefix)}\\s+(\\d+)$`, "i");
-    const used = (await this.customerNamesMatching(prefix))
-      .map((name) => Number(pattern.exec(name)?.[1] ?? 0))
-      .filter((n) => n > 0);
-    let n = Math.max(0, ...used) + 1;
-    await this.openStartTab();
-    for (let tries = 0; tries < maxTries; tries++, n++) {
-      const name = `${prefix} ${n}`;
-      if ((await this.enterCustomerName(name)) === "free") return name;
+    // The Workflows list can still be loading on the first look: it then holds no name, the count starts at 1 and
+    // every try is taken. So the list is read again (up to three rounds) before giving up.
+    for (let round = 0; round < 3; round++) {
+      const used = (await this.customerNamesMatching(prefix))
+        .map((name) => Number(pattern.exec(name)?.[1] ?? 0))
+        .filter((n) => n > 0);
+      let n = Math.max(0, ...used) + 1;
+      await this.openStartTab();
+      for (let tries = 0; tries < maxTries; tries++, n++) {
+        const name = `${prefix} ${n}`;
+        if ((await this.enterCustomerName(name)) === "free") return name;
+      }
+      await this.page.waitForTimeout(3_000);
     }
     throw new Error(`no free "${prefix} <n>" name found after ${maxTries} tries`);
   }
@@ -304,6 +309,39 @@ export class WfConsolePage {
     });
     expect(res.ok(), `the event door accepts ${eventType} (${res.status()})`).toBe(true);
     return String(((await res.json()) as { status?: string }).status);
+  }
+
+  /**
+   * Posts an event to the event door and returns what the door answered, without failing on a refusal
+   * (a hold or a resume is sent by the Command Center, so the door may refuse it for a staff console).
+   * `extra` adds the optional fields of the event (`actor`, `reason`, ...).
+   */
+  async postEvent(
+    customer: string,
+    eventType: string,
+    opts: { dedupeKey?: string; extra?: Record<string, unknown> } = {},
+  ): Promise<{ http: number; status: string; detail: string }> {
+    const res = await this.page.request.post(`${urls.staffWeb}/wfr/events`, {
+      data: {
+        event_type: eventType,
+        dedupe_key: opts.dedupeKey ?? `mpl-qa-${eventType}-${Date.now()}`,
+        subject: { onboarding_id: await this.onboardingId(customer) },
+        ...opts.extra,
+      },
+      headers: { Origin: new URL(urls.staffWeb).origin },
+    });
+    let body: { status?: string; detail?: unknown; error?: { code?: string } } = {};
+    try {
+      body = (await res.json()) as typeof body;
+    } catch {
+      /* not JSON */
+    }
+    return {
+      http: res.status(),
+      status: String(body.status ?? ""),
+      // a code or a short word only: never the body (it can hold ids or text from the service)
+      detail: String(body.error?.code ?? (typeof body.detail === "string" ? body.detail.slice(0, 80) : "")),
+    };
   }
 
   /** The events the "Play an event" card offers right now (what a started step waits for). */
