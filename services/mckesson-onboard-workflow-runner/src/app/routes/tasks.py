@@ -102,6 +102,8 @@ class AnswerOption(BaseModel):
     ask_values: list[str] = Field(default_factory=list)  # data fields to type in for this answer
     ask_owner: bool = False  # the person names the user who owns the case
     owner_role: str | None = None  # the role that user must hold (the list to pick from)
+    # the result field the person may give the data received from the system for (a lookup)
+    ask_data: str | None = None
     # The event the workflow raises with this answer, when the workflow named it (the staff app
     # needs it to ask for the permission an answer such as the release also takes).
     event: str | None = None
@@ -235,6 +237,7 @@ def _out(
             ask_values=[str(f) for f in o.get("ask_values") or []],
             ask_owner=bool(o.get("ask_owner")),
             owner_role=str(o["owner_role"]) if o.get("owner_role") else None,
+            ask_data=str(o["ask_data"]) if o.get("ask_data") else None,
             event=str(o["event"]) if o.get("event") else None,
         )
         for o in options or []
@@ -470,7 +473,15 @@ async def approve_task(
             if not task.answers:
                 status = str(chosen["status"])
             identifiers = {**identifiers, **(chosen.get("identifiers") or {})}
-            values = {**values, **(chosen.get("values") or {})}
+            fixed = dict(chosen.get("values") or {})
+            data_field = chosen.get("ask_data")
+            if data_field and isinstance(fixed.get(data_field), dict):
+                # a lookup answered by a person: the data the system returned is kept under "data"
+                given = values.pop(data_field, None)
+                if given is not None and not isinstance(given, dict):
+                    raise ApiError(422, "data_not_object", "The data received is a JSON object")
+                fixed[data_field] = {**fixed[data_field], "data": given or {}}
+            values = {**values, **fixed}
         accepted = await accept_event(
             IntakeRepository(session),
             EventIn(
