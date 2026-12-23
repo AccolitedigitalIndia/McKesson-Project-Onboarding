@@ -41,7 +41,7 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <div class="c p1"><h3>Problem 1: duplicate events</h3>
 <p>The same thing is sent more than once (a retry, a re-publish, two senders). The inbox keeps each <code>dedupe_key</code> once, and the event type's configuration says what decides a duplicate, the same for every sender.</p></div>
 <div class="c p2"><h3>Problem 2: events out of order</h3>
-<p>An event arrives before the event that creates its case. <b>Today</b> that is safe only for event types that need a case (the sender is told to retry). For the others the event is stored and <b>never picked up again</b>, and it also wakes a workflow with the case id <code>"None"</code>. <b>Proposed:</b> keep it, link it when the case appears, and expire it visibly if the case never comes.</p></div>
+<p>An event arrives before the event that creates its case. The runner keeps it, links it to the case when the case is created, and expires it visibly if the case never comes.</p></div>
 </div>
 
 <h2>2. Problem 1: duplicate events</h2>
@@ -72,63 +72,20 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 </ul>
 
 <h2>3. Problem 2: events that arrive before their case</h2>
-<h3>Today</h3>
-<table>
-<tr><th>Event arrives for a case that does not exist yet</th><th>What the runner does</th><th>Result</th></tr>
-<tr><td class="k">An event type whose prerequisite actions need a case<br><span class="tag ok">works if the start event is soon</span></td>
-<td>Refuses with <code>409 onboarding_not_found</code>. The Kafka ingest tries again: a 409 up to 5 times (1, 2, 4, 8 seconds, about 15 seconds), a 404 <code>onboarding_not_found</code> up to 8 times (1, 2, 4, 8, 16, 32 seconds, then every 60 seconds, a few minutes in all). Then the message goes to the dead-letter topic as <code>retries_exhausted_&lt;code&gt;</code>.</td>
-<td>Safe while the start event arrives within those minutes. After that a person has to replay the message (<code>python -m app.ingest.replay</code>). Today only E01 is mapped, and E01 creates its own case.</td></tr>
-<tr><td class="k">An event type with no prerequisite actions<br><span class="tag bad">lost silently</span></td>
-<td>Stored in <code>runtime.event_inbox</code> with <code>onboarding_case_uid = NULL</code> and status <code>new</code> (<code>runtime/intake.py</code>, step 4: "the consumer tries again").</td>
-<td>Nothing tries again. The consumer that comment means was removed with the move to Temporal, and the bridge wakes only cases. The event stays unlinked for ever, and the data or decision it carried never reaches the case.</td></tr>
-<tr><td class="k">A case that never gets its start event<br><span class="tag warn">logged only</span></td>
-<td><code>alert_orphan_cases</code> (<code>runtime/scheduled.py</code>) logs <code>onboarding_cases_without_start_event</code> after <code>ORPHAN_CASE_AGE_SECONDS</code> (default 3600).</td>
-<td>Nobody is told. This is the opposite problem (a case with no start event, not an event with no case) and stays as it is in this design.</td></tr>
-</table>
-
-<div class="card">
-<svg viewBox="0 0 960 250" role="img" aria-label="An event arrives before the start event and is never linked">
-<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4a5568"/></marker></defs>
-<line x1="40" y1="120" x2="920" y2="120" stroke="#4a5568" stroke-width="2" marker-end="url(#a)"/>
-<text x="900" y="145" font-size="12" fill="#4a5568">time</text>
-<rect x="80" y="40" width="250" height="56" rx="9" fill="#fed7d7" stroke="#c53030"/>
-<text x="205" y="62" text-anchor="middle" font-size="13" font-weight="700">1. Credit decision arrives</text>
-<text x="205" y="80" text-anchor="middle" font-size="12">no case for this opportunity yet</text>
-<line x1="205" y1="96" x2="205" y2="120" stroke="#c53030" stroke-width="2"/>
-<rect x="80" y="150" width="250" height="60" rx="9" fill="#fff" stroke="#c53030"/>
-<text x="205" y="172" text-anchor="middle" font-size="12">stored: case = NULL, status = new</text>
-<text x="205" y="190" text-anchor="middle" font-size="12" fill="#c53030">nothing will look at it again</text>
-<rect x="450" y="40" width="250" height="56" rx="9" fill="#c6f6d5" stroke="#2f855a"/>
-<text x="575" y="62" text-anchor="middle" font-size="13" font-weight="700">2. Start event arrives</text>
-<text x="575" y="80" text-anchor="middle" font-size="12">the case is created</text>
-<line x1="575" y1="96" x2="575" y2="120" stroke="#2f855a" stroke-width="2"/>
-<rect x="450" y="150" width="250" height="60" rx="9" fill="#fff" stroke="#2f855a"/>
-<text x="575" y="172" text-anchor="middle" font-size="12">case runs without the credit decision</text>
-<text x="575" y="190" text-anchor="middle" font-size="12" fill="#c53030">the decision is still unlinked</text>
-</svg></div>
-
-<h3>Findings from reading the code</h3>
-<div class="bug"><b>A bug next to the gap.</b> <code>due_cases</code> in <code>temporal/bridge.py</code> selects <code>status = 'new'</code> grouped by <code>onboarding_case_uid</code>, with no test for NULL. A stored event with no case therefore appears in the list as a NULL case. The bridge calls <code>wake_case</code> with the text <code>"None"</code>, which starts a workflow <code>case-None</code>, and the evaluation step fails on <code>uuid.UUID("None")</code>. It repeats on every bridge pass while such an event exists. This is read from the code, not run, and no existing test covers a case-less event.</div>
-<ul>
-<li>The case-creating action (<code>create_onboarding</code>) does not look for events of the same subject that arrived earlier.</li>
-<li>An inbox row carries its subject in <code>external_system</code> and <code>external_id</code>. That is what links an early event to the case a later start event creates.</li>
-<li>The inbox status check allows only <code>new</code>, <code>processed</code>, <code>ignored</code> and <code>failed</code>. <code>ignored</code> with a reason in <code>last_error</code> already means "kept for the record, nothing will be done".</li>
-<li>A task cannot be raised for an event that never found its case: tasks belong to a case.</li>
-</ul>
-
-<h3>Proposed: park, link when the case appears, expire visibly</h3>
+<p>An event can reach the runner before the event that starts its case. The runner keeps such an event, links it to the case as soon as the case is created, and gives up visibly if the case never comes. Events of a type that needs a case are refused with 409 or 404 and the ingest tries again, so only the others are kept.</p>
+<h3>Park, link when the case appears, expire visibly</h3>
 <div class="card">
 <svg viewBox="0 0 960 300" role="img" aria-label="Proposed flow: park, link on start, expire">
 <defs><marker id="b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4a5568"/></marker></defs>
 <rect x="20" y="30" width="200" height="70" rx="9" fill="#e9d8fd" stroke="#6b46c1"/>
 <text x="120" y="55" text-anchor="middle" font-size="13" font-weight="700">Event, no case yet</text>
-<text x="120" y="75" text-anchor="middle" font-size="12">stored as it is today</text>
+<text x="120" y="75" text-anchor="middle" font-size="12">stored with no case</text>
 <text x="120" y="91" text-anchor="middle" font-size="12">(parked, case = NULL)</text>
 <line x1="220" y1="65" x2="300" y2="65" stroke="#4a5568" stroke-width="2" marker-end="url(#b)"/>
 <rect x="300" y="30" width="200" height="70" rx="9" fill="#fff" stroke="#4a5568"/>
 <text x="400" y="55" text-anchor="middle" font-size="13" font-weight="700">Not woken</text>
 <text x="400" y="75" text-anchor="middle" font-size="12">the bridge skips events</text>
-<text x="400" y="91" text-anchor="middle" font-size="12">with no case (fix 1)</text>
+<text x="400" y="91" text-anchor="middle" font-size="12">with no case</text>
 <line x1="500" y1="65" x2="580" y2="65" stroke="#4a5568" stroke-width="2" marker-end="url(#b)"/>
 <rect x="580" y="30" width="170" height="70" rx="9" fill="#c6f6d5" stroke="#2f855a"/>
 <text x="665" y="55" text-anchor="middle" font-size="13" font-weight="700">Start event</text>
@@ -145,12 +102,12 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <text x="230" y="262" text-anchor="middle" font-size="12">shown in the Workflow Test Console inbox</text>
 </svg></div>
 <ol>
-<li><b>Fix the wake-up (bug).</b> <code>due_cases</code> only returns events whose case is set. A test sends an event with no case and checks the bridge starts nothing. This is worth doing even if the rest is not.</li>
-<li><b>Park, do not drop.</b> An event of a type with no prerequisite actions keeps being stored with no case, as today. Nothing changes at intake.</li>
+<li><b>No wake-up without a case.</b> <code>due_cases</code> only returns events whose case is set, so the bridge never starts a workflow for a missing case.</li>
+<li><b>Park, do not drop.</b> An event of a type with no prerequisite actions is stored with no case.</li>
 <li><b>Link when the case appears.</b> When an event creates a case (<code>ctx.created</code> in <code>accept_event</code>), one UPDATE in the same transaction gives that case and its tenant to every <code>new</code> inbox row with no case and the same <code>external_system</code> and <code>external_id</code>. This runs before <code>notify</code>, so the existing bridge wakes the case once. No timer and no polling.</li>
 <li><b>Order.</b> The consumer already reads a case's events by <code>received_at</code>. Parked events were received before the start event, so they are read first, in the order they arrived. <code>occurred_at</code> is optional on the envelope and is not used.</li>
 <li><b>Give up visibly.</b> A new setting <code>pending_event_max_age</code> (default 24 hours). The pass that already runs <code>alert_orphan_cases</code> marks older unlinked events <code>ignored</code> with <code>last_error = 'no_case_expired'</code> (no migration: the status already exists), logs <code>pending_event_expired</code> at ERROR with the event type and age, and the Workflow Test Console inbox shows them. Ids and event types only in the log (ADR-0005), never the payload.</li>
-<li><b>Leave the ingest as it is.</b> Event types that need a case keep the 409 and 404 retries, with their longer 404 budget. A long retry holds up the topic behind it, by design (order, no loss).</li>
+<li><b>Event types that need a case</b> keep the 409 and 404 retries of the ingest, with their longer 404 budget. A long retry holds up the topic behind it, by design (order, no loss).</li>
 </ol>
 
 <div class="q2"><b>Not decided here.</b> A case that never gets its start event stays a log line. If Product wants a task for it, that is a separate change, because a case with no start event has no tenant to route it by.</div>
@@ -168,9 +125,9 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <tr><th>#</th><th>Problem</th><th>Question</th><th>Suggested</th><th>Who decides</th></tr>
 <tr><td>1</td><td>Out of order</td><td>How long to wait for a start event before giving up?</td><td>24 hours</td><td>Product, with the runner's authors</td></tr>
 <tr><td>2</td><td>Out of order</td><td>Who is told when an event expires? A task needs a case, and there is none.</td><td>ERROR log and the console inbox now. A department queue for "orphan events" only if Product wants one.</td><td>Product</td></tr>
-<tr><td>3</td><td>Out of order</td><td>Which event types may park? Types with prerequisite actions stay refused with 409.</td><td>Keep the rule as it is</td><td>Runner's authors</td></tr>
+<tr><td>3</td><td>Out of order</td><td>Which event types may park? Types with prerequisite actions stay refused with 409.</td><td>Only types with no prerequisite actions park</td><td>Runner's authors</td></tr>
 <tr><td>4</td><td>Out of order</td><td>Link by <code>external_system</code> and <code>external_id</code> only, or also by an opportunity id on the payload?</td><td>The columns only, every event of that subject carries them</td><td>Runner's authors</td></tr>
-<tr><td>5</td><td>Out of order</td><td>Replay in <code>occurred_at</code> or <code>received_at</code> order?</td><td><code>received_at</code> (today's order)</td><td>Runner's authors</td></tr>
+<tr><td>5</td><td>Out of order</td><td>Replay in <code>occurred_at</code> or <code>received_at</code> order?</td><td><code>received_at</code> (the order the consumer reads)</td><td>Runner's authors</td></tr>
 <tr><td>6</td><td>Duplicates</td><td>Is it enough to say which fields make the key, or must a rule also say what to do with a repeat (<code>on_duplicate</code>)?</td><td>Fields plus <code>on_duplicate</code>, with <code>ignore</code> as the default</td><td>Product, with the runner's authors</td></tr>
 <tr><td>7</td><td>Duplicates</td><td>Should a corrected re-publish from Salesforce count as a correction (a new version) or still be dropped as a duplicate?</td><td>Per event type, in its rule. Start event: <code>ignore</code> (one case per opportunity).</td><td>Product</td></tr>
 <tr><td>8</td><td>Duplicates</td><td>Is a time window needed, or is "same fields, same event, for ever" enough?</td><td>Leave the window out of the first version</td><td>Decided: no window in the first version</td></tr>
@@ -193,5 +150,5 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <ul>
 <li>The behaviour is on the "How a case runs" page and in the runner README, which replaces its Open points entry. The <code>docs/TODO</code> page is removed in the same change.</li>
 </ul>
-<p class="note">Written from reading the README and the code (<code>runtime/intake.py</code>, <code>runtime/prerequisites.py</code>, <code>repository/intake.py</code>, <code>temporal/bridge.py</code>, <code>runtime/scheduled.py</code>, <code>ingest/mapper.py</code>, <code>ingest/processor.py</code>). Nothing was run to confirm the "wakes <code>case-None</code>" finding: a test comes first when the work starts.</p>
+<p class="note">Written from reading the README and the code (<code>runtime/intake.py</code>, <code>runtime/prerequisites.py</code>, <code>repository/intake.py</code>, <code>temporal/bridge.py</code>, <code>runtime/scheduled.py</code>, <code>ingest/mapper.py</code>, <code>ingest/processor.py</code>). Nothing was run to confirm this design.</p>
 </main></body></html>
