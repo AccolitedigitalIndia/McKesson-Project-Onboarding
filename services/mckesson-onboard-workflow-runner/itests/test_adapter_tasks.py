@@ -259,8 +259,7 @@ async def test_a_retried_send_raises_one_task_not_two(world: World) -> None:
     await run(world)
     async with world.engine.begin() as conn:  # the row is claimed again, as after a crash
         await conn.exec_driver_sql(
-            "UPDATE runtime.outbox_action SET status = 'pending', next_attempt_at = now() "
-            f"WHERE uid = '{uid}'"
+            f"UPDATE runtime.outbox_action SET status = 'pending' WHERE uid = '{uid}'"
         )
     await run(world)
     assert len(await tasks_of(world, case)) == 1
@@ -302,11 +301,10 @@ async def invite_row(world: World, case: uuid.UUID) -> uuid.UUID:
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(
             "INSERT INTO runtime.outbox_action (uid, created_by, updated_by, tenant_uid, "
-            "onboarding_case_uid, action_type, payload, idempotency_key, status, retry_count, "
-            "next_attempt_at) "
+            "onboarding_case_uid, action_type, payload, idempotency_key, status, retry_count) "
             f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', '{world.tenant}', '{case}', 'invite_user', "
             '\'{"what": "Invite the primary contact"}\'::jsonb, '
-            f"'test:{uid}', 'pending', 0, now() - interval '1 second')"
+            f"'test:{uid}', 'pending', 0)"
         )
     return uid
 

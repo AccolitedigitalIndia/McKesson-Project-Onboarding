@@ -48,15 +48,12 @@ async def until(check: Callable[[], bool | Awaitable[bool]], timeout: float = 4.
 
 
 async def finish(session: AsyncSession, case: uuid.UUID, events: list[PendingEvent]) -> None:
-    """What a handler must do: mark its events processed and move the wake-up on."""
+    """What a handler must do: mark its events processed."""
     if events:
         await session.execute(
             text("UPDATE runtime.event_inbox SET status = 'processed' WHERE uid = ANY(:u)"),
             {"u": [e.inbox_uid for e in events]},
         )
-    await session.execute(
-        text("UPDATE runtime.onboarding_case SET next_wake_up = NULL WHERE uid = :c"), {"c": case}
-    )
 
 
 class Recorder:
@@ -168,13 +165,6 @@ async def test_a_scan_of_an_empty_inbox_does_nothing(world: World) -> None:
     assert result.cases == 0 and recorder.calls == []
 
 
-async def test_an_onboarding_with_only_a_due_wake_up_is_not_handed_on(world: World) -> None:
-    await world.case(wake="-1 minute")
-    recorder = Recorder()
-    result = await scan_inbox(world.sessions, recorder)
-    assert result.cases == 0 and recorder.calls == []
-
-
 async def test_a_scan_can_be_limited(world: World) -> None:
     for _ in range(3):
         await world.event(await world.case())
@@ -256,9 +246,7 @@ async def test_a_handler_that_leaves_an_event_new_counts_as_a_failure(world: Wor
     event = await world.event(case)
 
     async def lazy(session: AsyncSession, c: uuid.UUID, events: list[PendingEvent]) -> None:
-        await session.execute(
-            text("UPDATE runtime.onboarding_case SET next_wake_up = NULL WHERE uid = :c"), {"c": c}
-        )
+        return None  # marks no event processed
 
     result = await scan_inbox(world.sessions, lazy)
     assert result.failed == [case] and result.cases == 0

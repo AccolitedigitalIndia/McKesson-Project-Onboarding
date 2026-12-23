@@ -20,14 +20,15 @@ died is claimed again after ``claim_timeout_seconds``.
 transaction, so a sender that makes one must be safe to repeat (the idempotency key is in the row).
 
 **A failure** (an exception from ``send``) rolls the sending transaction back, then, in a new one,
-counts the attempt (``retry_count``, ``last_error`` = the exception type, never its message) and
-sets ``next_attempt_at`` with an exponential backoff. After ``outbox_max_attempts`` attempts, or at
-once for a ``PermanentFailure``, the row is ``dead_letter`` and an ``executor.call.failed`` event is
-put in the inbox so the controller sees it. If the row is later replayed
-(``POST /outbox/{id}/retry``) and succeeds, an **``executor.replay.succeeded``** event is put in
-the inbox, in the transaction that marks it done. Both numbers are parameters of the
-configurator-service (``outbox_max_attempts``, ``outbox_retry_base_seconds``), read when a row
-fails.
+counts the attempt (``retry_count``, ``last_error`` = the exception type, never its message); when
+the row is sent again is not stored on the row: Temporal's activity retry decides (the back-off is
+``outbox_retry_base_seconds``, read by ``temporal/runner_activities.py``). After
+``outbox_max_attempts`` attempts, or at once for a ``PermanentFailure``, the row is
+``dead_letter`` and an ``executor.call.failed`` event is put in the inbox so the controller sees
+it. If the row is later replayed (``POST /outbox/{id}/retry``) and succeeds, an
+**``executor.replay.succeeded``** event is put in the inbox, in the transaction that marks it
+done. Both numbers are parameters of the configurator-service (``outbox_max_attempts``,
+``outbox_retry_base_seconds``), read when a row fails.
 
 A row whose kind has no sender registered is not claimed at all (see ``factory.py``), and a
 ``call_adapter`` row is claimed only for an operation that has an adapter
@@ -57,7 +58,7 @@ from app.channels import INBOX_CHANNEL, OUTBOX_CHANNEL
 from app.clients.errors import ServiceUnavailable
 from app.config_client import ConfigUnavailable
 from app.config_client import current as current_catalog
-from app.errors import OUTAGE_GIVE_UP_SECONDS, ApiError, is_outage, next_outage_note, outage_delay
+from app.errors import OUTAGE_GIVE_UP_SECONDS, ApiError, is_outage, next_outage_note
 from app.executor.base import OutboxItem, PermanentFailure, SendContext, VendorFailure
 from app.executor.factory import SenderFactory
 from app.executor.senders.adapter import answer_text
@@ -76,7 +77,6 @@ Sessions = async_sessionmaker[AsyncSession]
 
 DEFAULT_MAX_ATTEMPTS = 5  # used only if the configurator-service has no usable outbox_max_attempts
 DEFAULT_RETRY_BASE_SECONDS = 30
-MAX_BACKOFF_SECONDS = 3600
 # A row that waits after the user-service or the configurator-service was down (not an attempt)
 # keeps the count and the time of the first outage in ``last_error`` (see ``errors``): after
 # ``OUTAGE_GIVE_UP_SECONDS`` from THAT outage the failure counts as an ordinary attempt.
@@ -133,7 +133,11 @@ async def claim_next(
     exclude: Sequence[uuid.UUID] = (),
     adapter_operations: Sequence[str] = (),
 ) -> OutboxItem | None:
-    """Take the longest-waiting due row of a kind that can be sent, or None. Commits nothing."""
+    """Take the longest-waiting row of a kind that can be sent, or None. Commits nothing.
+
+    Only the one-shot driver ``scan_outbox`` (tests, local runs) uses this. A row has no "due at"
+    time: a failed row is sent again at the next scan; in the deployed runner Temporal runs the
+    action (``claim_one``) and its retry policy decides when."""
     row = (
         await session.execute(
             text(
@@ -142,10 +146,10 @@ async def claim_next(
                 "extract(epoch FROM now() - created_at), last_error FROM runtime.outbox_action "
                 "WHERE action_type = ANY(:types) AND uid <> ALL(:exclude) "
                 "AND (action_type <> 'call_adapter' OR payload->>'operation' = ANY(:ops)) AND ("
-                "(status IN ('pending', 'failed') AND next_attempt_at <= now()) "
+                "status IN ('pending', 'failed') "
                 "OR (status = 'processing' "
                 "AND claimed_at < now() - make_interval(secs => :stale))) "
-                "ORDER BY next_attempt_at, created_at, uid FOR UPDATE SKIP LOCKED LIMIT 1"
+                "ORDER BY created_at, uid FOR UPDATE SKIP LOCKED LIMIT 1"
             ),
             {
                 "types": list(types),
@@ -176,8 +180,8 @@ async def claim_one(
     """Take this one row, for the Temporal ``execute_action`` activity, or None if it cannot be
     taken (it is gone, already finished, or being sent by someone whose claim has not expired).
 
-    Unlike ``claim_next`` it does not look at ``next_attempt_at``: when Temporal runs the action it
-    decides when (its retry back-off), not the row. Commits nothing."""
+    When Temporal runs the action it decides when (its retry back-off), not the row.
+    Commits nothing."""
     row = (
         await session.execute(
             text(
@@ -215,28 +219,26 @@ async def _mark_done(session: AsyncSession, uid: uuid.UUID) -> None:
 
 async def _defer(
     sessions: Sessions, item: OutboxItem, error_type: str, note: str, count: int
-) -> tuple[int, int]:
-    """The user-service or the configurator-service was down: the row waits and goes again, and the
-    attempt is NOT counted (an outage must not dead-letter work that is fine). It reads no
-    parameter, so it cannot fail for the same reason. Returns (outage count, wait in seconds)."""
-    delay = outage_delay(count)
+) -> int:
+    """The user-service or the configurator-service was down: the row goes again, and the attempt
+    is NOT counted (an outage must not dead-letter work that is fine). It reads no parameter, so
+    it cannot fail for the same reason. Returns the outage count. When it goes again is up to
+    Temporal's retry, not the row."""
     async with sessions() as session:
         await session.execute(
             text(
                 "UPDATE runtime.outbox_action SET status = 'failed', last_error = :e, "
-                "claimed_at = NULL, claimed_by = NULL, "
-                "next_attempt_at = now() + make_interval(secs => :delay), updated_by = :sys "
+                "claimed_at = NULL, claimed_by = NULL, updated_by = :sys "
                 "WHERE uid = :u"
             ),
             {
                 "e": note,
-                "delay": delay,
                 "sys": SYSTEM,
                 "u": item.uid,
             },
         )
         await session.commit()
-    return count, delay
+    return count
 
 
 async def _record_failure(
@@ -275,29 +277,17 @@ async def _record_failure(
             DEFAULT_MAX_ATTEMPTS,
             default_when_unavailable=True,
         )
-        base = await whole_number(
-            session,
-            "outbox_retry_base_seconds",
-            item.onboarding_case_uid,
-            DEFAULT_RETRY_BASE_SECONDS,
-            default_when_unavailable=True,
-        )
         dead = permanent or attempts >= max_attempts
-        delay = min(base * 2 ** (attempts - 1), MAX_BACKOFF_SECONDS)
         await session.execute(
             text(
                 "UPDATE runtime.outbox_action SET status = :status, retry_count = :n, "
-                "last_error = :e, claimed_at = NULL, claimed_by = NULL, "
-                "next_attempt_at = CASE WHEN :dead THEN next_attempt_at "
-                "ELSE now() + make_interval(secs => :delay) END, updated_by = :sys "
+                "last_error = :e, claimed_at = NULL, claimed_by = NULL, updated_by = :sys "
                 "WHERE uid = :u"
             ),
             {
                 "status": "dead_letter" if dead else "failed",
                 "n": attempts,
                 "e": error_type,
-                "dead": dead,
-                "delay": delay,
                 "sys": SYSTEM,
                 "u": item.uid,
             },
@@ -937,7 +927,7 @@ async def execute_one(
             # first outage
             note, count, outage_age = next_outage_note(error_type, item.last_error)
             if is_outage(exc) and outage_age < OUTAGE_GIVE_UP_SECONDS:
-                count, delay = await _defer(sessions, item, error_type, note, count)
+                count = await _defer(sessions, item, error_type, note, count)
                 log.warning(
                     "action_send_deferred",
                     category="job",
@@ -949,7 +939,6 @@ async def execute_one(
                     error_type=error_type,
                     attempts=item.retry_count,  # unchanged: an outage is not an attempt
                     outage_count=count,
-                    retry_in_seconds=delay,
                 )
                 return "failed"
             # a failure after the give-up time keeps the note (the time of the first outage), so

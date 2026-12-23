@@ -35,9 +35,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.channels import INBOX_CHANNEL
 from app.errors import MAX_OUTAGE_RETRY_SECONDS, OUTAGE_RETRY_SECONDS
 
-# An onboarding is due when it has an event the controller has not seen. Nothing here looks at
-# ``next_wake_up``: time does not make an onboarding due by itself (there is no poller). A
-# scheduled event is delivered as an event (runtime/scheduled.py), and that makes it due.
+# An onboarding is due when it has an event the controller has not seen. Time does not make an
+# onboarding due by itself (there is no poller, and no wake-up column). A scheduled event is
+# delivered as an event (runtime/scheduled.py), and that makes it due.
 # A finished onboarding (cancelled, complete) may still get an event: the controller reads it and
 # marks it processed.
 #

@@ -195,8 +195,7 @@ async def test_a_retried_row_makes_no_second_task(world: World, people: list[uui
     await scan_outbox(world.sessions, default_factory(), services)
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(
-            f"UPDATE runtime.outbox_action SET status = 'pending', next_attempt_at = now() "
-            f"WHERE uid = '{row}'"
+            f"UPDATE runtime.outbox_action SET status = 'pending' WHERE uid = '{row}'"
         )
     await scan_outbox(world.sessions, default_factory(), services)
     async with world.engine.connect() as conn:

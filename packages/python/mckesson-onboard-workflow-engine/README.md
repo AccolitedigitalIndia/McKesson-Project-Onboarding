@@ -43,7 +43,6 @@ src/workflow_engine/
   clock.py             plan_clock_events
   case_status.py       apply_case_status
   reminders.py         plan_reminders
-  wakeup.py            compute_next_wake_up
   stuck.py             detect_stuck
   workflow_choice.py   select_workflow
 tests/

@@ -224,7 +224,7 @@ async def _back_to_pending(world: World, uid: uuid.UUID) -> None:
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(
             "UPDATE runtime.outbox_action SET status = 'pending', retry_count = 0, "
-            "last_error = NULL, next_attempt_at = now(), claimed_at = NULL, claimed_by = NULL "
+            "last_error = NULL, claimed_at = NULL, claimed_by = NULL "
             f"WHERE uid = '{uid}'"
         )
 
@@ -286,7 +286,7 @@ async def _replay(world: World, uid: uuid.UUID, inputs: dict[str, Any]) -> None:
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(
             "UPDATE runtime.outbox_action SET status = 'pending', retry_count = 0, "
-            "last_error = NULL, next_attempt_at = now(), claimed_at = NULL, claimed_by = NULL, "
+            "last_error = NULL, claimed_at = NULL, claimed_by = NULL, "
             f"payload = '{payload}'::jsonb WHERE uid = '{uid}'"
         )
     await scan_outbox(

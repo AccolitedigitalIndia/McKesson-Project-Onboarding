@@ -56,7 +56,6 @@ async def queue_row(
     payload: dict[str, Any] | None = None,
     status: str = "pending",
     retry_count: int = 0,
-    next_attempt: str = "-1 second",
     claimed: str | None = None,
     step_instance: uuid.UUID | None = None,
 ) -> uuid.UUID:
@@ -75,11 +74,11 @@ async def queue_row(
         await conn.exec_driver_sql(
             "INSERT INTO runtime.outbox_action (uid, created_by, updated_by, tenant_uid, "
             f"onboarding_case_uid, workflow_step_instance_uid, action_type, {columns}payload, "
-            "idempotency_key, status, retry_count, next_attempt_at, claimed_at) "
+            "idempotency_key, status, retry_count, claimed_at) "
             f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', '{world.tenant}', '{case}', "
             f"{instance_sql}, '{action_type}', {target}"
             f"'{json.dumps(payload or TASK_PAYLOAD)}'::jsonb, 'test:{uid}', '{status}', "
-            f"{retry_count}, now() + interval '{next_attempt}', {claimed_sql})"
+            f"{retry_count}, {claimed_sql})"
         )
     return uid
 
@@ -103,8 +102,7 @@ async def row(world: World, uid: uuid.UUID) -> dict[str, Any]:
             (
                 await conn.exec_driver_sql(
                     "SELECT status, retry_count, last_error, sent_at IS NOT NULL AS sent, "
-                    "claimed_at IS NOT NULL AS claimed, "
-                    "extract(epoch FROM next_attempt_at - now()) AS wait "
+                    "claimed_at IS NOT NULL AS claimed "
                     f"FROM runtime.outbox_action WHERE uid = '{uid}'"
                 )
             )
@@ -231,13 +229,6 @@ async def test_a_row_for_an_operation_with_no_adapter_is_left_pending_and_untouc
     assert got["status"] == "pending" and got["retry_count"] == 0 and not got["claimed"]
 
 
-async def test_a_row_that_is_not_due_yet_is_not_sent(world: World) -> None:
-    case = await world.case()
-    later = await queue_row(world, case, next_attempt="1 hour")
-    assert (await scan_outbox(world.sessions, default_factory())).uids == []
-    assert (await row(world, later))["status"] == "pending"
-
-
 async def test_a_row_claimed_a_moment_ago_is_left_and_a_stale_claim_is_taken_again(
     world: World,
 ) -> None:
@@ -252,8 +243,8 @@ async def test_a_row_claimed_a_moment_ago_is_left_and_a_stale_claim_is_taken_aga
 
 async def test_rows_are_sent_oldest_first(world: World) -> None:
     case = await world.case()
-    second = await queue_row(world, case, next_attempt="-1 minute")
-    first = await queue_row(world, case, next_attempt="-1 hour")
+    first = await queue_row(world, case)
+    second = await queue_row(world, case)
     result = await scan_outbox(world.sessions, default_factory())
     assert result.uids == [first, second]
 
@@ -267,7 +258,7 @@ async def test_the_scan_stops_after_the_limit(world: World) -> None:
 
 
 # ------------------------------------------------------------------------------ failures
-async def test_a_failed_send_is_counted_backed_off_and_leaves_no_write(world: World) -> None:
+async def test_a_failed_send_is_counted_and_leaves_no_write(world: World) -> None:
     case = await world.case()
     uid = await queue_row(world, case)
     result = await scan_outbox(world.sessions, only(Boom))
@@ -275,7 +266,6 @@ async def test_a_failed_send_is_counted_backed_off_and_leaves_no_write(world: Wo
     got = await row(world, uid)
     assert got["status"] == "failed" and got["retry_count"] == 1
     assert got["last_error"] == "RuntimeError", "the type, never the message"
-    assert 20 < got["wait"] <= 30, "the seeded base of 30 seconds"
     assert not got["claimed"] and not got["sent"]
     assert (
         await scalar(world, f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'")
@@ -283,17 +273,9 @@ async def test_a_failed_send_is_counted_backed_off_and_leaves_no_write(world: Wo
     )
 
 
-async def test_each_failure_waits_twice_as_long(world: World) -> None:
+async def test_a_failed_row_is_sent_again_at_the_next_scan(world: World) -> None:
     case = await world.case()
-    uid = await queue_row(world, case, status="failed", retry_count=2)
-    await scan_outbox(world.sessions, only(Boom))
-    got = await row(world, uid)
-    assert got["retry_count"] == 3 and 100 < got["wait"] <= 120, "30 * 2 * 2"
-
-
-async def test_a_failed_row_is_sent_when_its_time_comes(world: World) -> None:
-    case = await world.case()
-    uid = await queue_row(world, case, status="failed", retry_count=1, next_attempt="-1 second")
+    uid = await queue_row(world, case, status="failed", retry_count=1)
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(
             f"UPDATE runtime.outbox_action SET last_error = 'RuntimeError' WHERE uid = '{uid}'"
@@ -355,7 +337,7 @@ async def test_a_task_for_a_kind_of_user_that_does_not_exist_is_dead_at_once(wor
     assert (await row(world, uid))["status"] == "dead_letter"
 
 
-async def test_the_limit_and_the_backoff_are_config_parameters(world: World) -> None:
+async def test_the_attempt_limit_is_a_config_parameter(world: World) -> None:
     async def setting(key: str, value: str) -> None:
         async with world.engine.begin() as conn:
             await conn.exec_driver_sql(
@@ -366,11 +348,9 @@ async def test_the_limit_and_the_backoff_are_config_parameters(world: World) -> 
     case = await world.case()
     try:
         await setting("outbox_max_attempts", "2")
-        await setting("outbox_retry_base_seconds", "600")
         first = await queue_row(world, case)
         await scan_outbox(world.sessions, only(Boom))
-        got = await row(world, first)
-        assert got["status"] == "failed" and 500 < got["wait"] <= 600
+        assert (await row(world, first))["status"] == "failed"
         second = await queue_row(world, case, status="failed", retry_count=1)
         await scan_outbox(world.sessions, only(Boom))
         assert (await row(world, second))["status"] == "dead_letter", (
@@ -378,7 +358,6 @@ async def test_the_limit_and_the_backoff_are_config_parameters(world: World) -> 
         )
     finally:
         await setting("outbox_max_attempts", "5")
-        await setting("outbox_retry_base_seconds", "30")
 
 
 # ------------------------------------------------------------------------------ two executors
@@ -440,32 +419,13 @@ async def test_an_outage_is_not_an_attempt_the_row_waits_and_is_never_dead(world
     assert got["status"] == "failed", "waiting, not dead (the default limit is 5)"
     assert got["retry_count"] == 4, "an outage is not counted"
     assert re.fullmatch(OUTAGE_NOTE.format(count=1), got["last_error"]), "but the reason is shown"
-    assert 20 < got["wait"] <= 30 and not got["claimed"]
+    assert not got["claimed"]
     assert (
         await scalar(
             world, "SELECT count(*) FROM runtime.event_inbox WHERE event_type LIKE 'executor.%'"
         )
         == 0
     ), "the controller is not told of a dead letter that is not one"
-
-
-async def test_the_wait_after_an_outage_doubles_and_stops_at_ten_minutes(world: World) -> None:
-    case = await world.case()
-    uid = await queue_row(world, case, status="failed")
-    waits = []
-    for _ in range(7):
-        await scan_outbox(world.sessions, only(ServiceDown))
-        got = await row(world, uid)
-        waits.append(round(got["wait"] / 5) * 5)
-        async with world.engine.begin() as conn:  # due again
-            await conn.exec_driver_sql(
-                f"UPDATE runtime.outbox_action SET next_attempt_at = now() - interval '1 second' "
-                f"WHERE uid = '{uid}'"
-            )
-    assert waits == [30, 60, 120, 240, 480, 600, 600]
-    got = await row(world, uid)
-    assert got["retry_count"] == 0
-    assert re.fullmatch(OUTAGE_NOTE.format(count=7), got["last_error"])
 
 
 async def test_an_outage_that_lasts_over_an_hour_counts_as_an_attempt(world: World) -> None:
@@ -516,11 +476,6 @@ async def test_after_the_give_up_time_each_outage_counts_until_the_row_is_dead(
         await scan_outbox(world.sessions, only(ServiceDown))
         got = await row(world, uid)
         assert got["retry_count"] == expected and got["status"] == "failed"
-        async with world.engine.begin() as conn:  # due again
-            await conn.exec_driver_sql(
-                f"UPDATE runtime.outbox_action SET next_attempt_at = now() - interval '1 second' "
-                f"WHERE uid = '{uid}'"
-            )
     assert (await scan_outbox(world.sessions, only(ServiceDown))).dead == 1
 
 
@@ -565,4 +520,3 @@ async def test_a_failure_is_counted_with_the_defaults_when_the_configurator_is_d
     assert result.retried == 1
     got = await row(world, uid)
     assert got["status"] == "failed" and got["retry_count"] == 1
-    assert 20 < got["wait"] <= 30, "the default base of 30 seconds"
