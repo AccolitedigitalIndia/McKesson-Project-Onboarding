@@ -146,7 +146,7 @@ class CatalogRepository:
             params["u"] = list(uids)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         definitions = await self._rows(
-            "SELECT uid, event_type, source_system, description, statuses "
+            "SELECT uid, event_type, source_system, description, statuses, dedupe_rule "
             f"FROM config.event_definition{clause} ORDER BY event_type",
             **params,
         )
@@ -170,6 +170,7 @@ class CatalogRepository:
             )
         for d in definitions:
             d["statuses"] = list(d["statuses"]) if d["statuses"] else None
+            d["dedupe_rule"] = _json(d["dedupe_rule"]) or None
             d["prerequisite_actions"] = by_event.get(d["uid"], [])
         return definitions
 

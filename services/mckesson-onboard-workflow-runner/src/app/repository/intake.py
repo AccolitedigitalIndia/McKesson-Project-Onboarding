@@ -133,6 +133,7 @@ class Definition:
     source_system: str
     statuses: list[str] | None
     description: str | None = None
+    dedupe_rule: dict[str, Any] | None = None  # what makes a duplicate; None: the sender's key
 
 
 @dataclass(frozen=True)
@@ -230,7 +231,12 @@ class IntakeRepository:
         if found is None:
             return None
         return Definition(
-            found.uid, found.event_type, found.source_system, found.statuses, found.description
+            found.uid,
+            found.event_type,
+            found.source_system,
+            found.statuses,
+            found.description,
+            found.dedupe_rule,
         )
 
     async def prerequisite_actions(self, definition_uid: uuid.UUID) -> list[ConfiguredAction]:
@@ -304,6 +310,26 @@ class IntakeRepository:
             )
         ).one()
         return row[0], row[1], row[2]
+
+    async def count_keys(self, base_key: str) -> int:
+        """How many events were stored under this key or its ``#n`` corrections."""
+        return int(
+            (
+                await self.session.execute(
+                    text(
+                        "SELECT count(*) FROM runtime.event_inbox "
+                        "WHERE dedupe_key = :k OR starts_with(dedupe_key, :p)"
+                    ),
+                    {"k": base_key, "p": f"{base_key}#"},
+                )
+            ).scalar_one()
+        )
+
+    async def non_public_value_keys(self, keys: list[str]) -> list[str]:
+        """The data field keys that may not be part of a duplicate key: unknown ones and personal
+        data (``is_pii``)."""
+        found = await current_catalog().data_fields_by_key(keys)
+        return sorted(k for k in keys if k not in found or found[k].is_pii)
 
     async def attach_case(self, inbox_uid: uuid.UUID, case: CaseRef) -> None:
         """Tie the event to its onboarding and tenant (the database wants both or neither)."""

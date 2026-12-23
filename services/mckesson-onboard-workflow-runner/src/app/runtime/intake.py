@@ -6,6 +6,8 @@ layer. An event is accepted in one transaction:
 1. its definition is found by ``event_type`` (config.event_definition), or it is refused;
 2. its ``status`` is checked against the definition: required and allowed if the definition has
    statuses, refused if it has none;
+2b. if the definition has a duplicate rule (``runtime/dedupe.py``), the runner builds the
+   ``dedupe_key`` from the fields the rule names; without a rule the sender's key is used;
 3. a timer that was cancelled (its step finished or restarted) is answered and not stored;
    otherwise the event goes into the inbox once (the dedupe key), as the whole envelope;
 4. the **prerequisite actions** of the event type run, in order (``prerequisites.py``, built by the
@@ -36,6 +38,14 @@ from app.clients import ServiceUnavailable
 from app.errors import ApiError
 from app.repository.intake import CallerKind, Definition, IntakeRepository
 from app.runtime.actions import ActionFactory
+from app.runtime.dedupe import (
+    DedupeRule,
+    DedupeRuleInvalid,
+    build_key,
+    correction_key,
+    parse_rule,
+    value_part_keys,
+)
 from app.runtime.prerequisites import run_prerequisites
 from app.schemas import EventIn
 
@@ -67,6 +77,33 @@ def _check_status(definition: Definition, status: str | None) -> None:
 def _envelope(event: EventIn) -> dict[str, Any]:
     """What is kept in the inbox: the envelope as sent, without what has its own columns."""
     return event.model_dump(mode="json", exclude={"event_type", "dedupe_key"}, exclude_none=True)
+
+
+async def _apply_dedupe_rule(
+    repo: IntakeRepository, definition: Definition, event: EventIn
+) -> tuple[EventIn, DedupeRule | None]:
+    """The event with the ``dedupe_key`` its type's rule gives (the sender's key when there is no
+    rule), and the rule. A rule the runner cannot apply is a configuration fault: logged at ERROR
+    and answered 500, so it is noticed (the ingest retries a few times, then dead-letters)."""
+    try:
+        rule = parse_rule(definition.dedupe_rule)
+        if rule is None:
+            return event, None
+        bad = await repo.non_public_value_keys(value_part_keys(rule))
+        if bad:
+            raise DedupeRuleInvalid(f"not usable in a duplicate key: {', '.join(bad)}")
+    except DedupeRuleInvalid as exc:
+        log.error(
+            "dedupe_rule_invalid",
+            category="domain_event",
+            outcome="failure",
+            event_type=event.event_type,
+            reason=str(exc),
+        )
+        raise ApiError(
+            500, "dedupe_rule_invalid", "The duplicate rule of this event type cannot be applied"
+        ) from None
+    return event.model_copy(update={"dedupe_key": build_key(rule, event)}), rule
 
 
 async def accept_event(
@@ -101,6 +138,8 @@ async def accept_event(
         )
         raise
 
+    event, rule = await _apply_dedupe_rule(repo, definition, event)
+
     # A timer always names its onboarding. An event that does not (an outside system's, by its
     # own key) is never taken for a cancelled timer, and neither is one of another onboarding.
     if event.subject.onboarding_id is not None and await repo.is_cancelled_timer(
@@ -117,6 +156,26 @@ async def accept_event(
         _envelope(event),
         description,
     )
+    if inbox_uid is None and rule is not None and rule.corrects:
+        # the type counts a repeat as a correction: store it as a new event under the key and #n
+        corrected = correction_key(event.dedupe_key, await repo.count_keys(event.dedupe_key))
+        event = event.model_copy(update={"dedupe_key": corrected})
+        inbox_uid = await repo.insert_inbox(
+            definition,
+            event.dedupe_key,
+            event.subject.system,
+            event.subject.ident,
+            _envelope(event),
+            description,
+        )
+        if inbox_uid is not None:
+            log.info(
+                "event_repeat_accepted_as_correction",
+                category="domain_event",
+                outcome="success",
+                event_type=event.event_type,
+                inbox_uid=str(inbox_uid),
+            )
     if inbox_uid is None:
         existing, known_case, known_tenant = await repo.existing_inbox(event.dedupe_key)
         log.info(
@@ -124,6 +183,7 @@ async def accept_event(
             category="domain_event",
             outcome="skipped",
             event_type=event.event_type,
+            dedupe_rule_applied=rule is not None,
             inbox_uid=str(existing),
             onboarding_case_uid=str(known_case) if known_case else None,
         )

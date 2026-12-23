@@ -81,6 +81,9 @@ class EventDefinition:
     statuses: list[str] | None
     description: str | None
     actions: tuple[PrerequisiteAction, ...] = ()
+    # what makes two events of this type the same event (config.event_definition.dedupe_rule);
+    # None: the sender's dedupe_key is used
+    dedupe_rule: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -277,6 +280,7 @@ def _event_definition(raw: dict[str, Any]) -> EventDefinition:
         source_system=raw["source_system"],
         statuses=list(statuses) if statuses else None,
         description=raw.get("description"),
+        dedupe_rule=raw.get("dedupe_rule") if isinstance(raw.get("dedupe_rule"), dict) else None,
         actions=tuple(
             PrerequisiteAction(
                 int(a["position"]),
