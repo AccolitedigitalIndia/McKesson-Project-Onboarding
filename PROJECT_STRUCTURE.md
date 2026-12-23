@@ -36,7 +36,7 @@ McKesson customer onboarding transformation: AI-assisted onboarding for pharmace
 | `packages/python/` | Shared Python packages |
 | `infra/` | Dockerfiles, nginx config, local Kubernetes (kind) manifests |
 | `scripts/` | Workspace tooling (init, build, migrate, codegen, preflight, mypy) |
-| `docs/` | Okta setup, change requests, email templates, audit/traceability, CI notes |
+| `docs/` | Okta setup, change requests, email templates, audit/traceability, CI notes; `docs/public/` is published at `/public-docs` (dev and QA, no sign-in) |
 | `knowledge/` | ADRs (0005 logging, 0006 sessions), context notes, ER diagram |
 | `.claude/` | Agents (python/react/generic reviewers), `/review-code` command, skills (add-logging, github-security-fixer) |
 | `package.json`, `turbo.json`, `pnpm-workspace.yaml` | Workspace root (members: `apps/*`, `services/*`, `packages/js/*`, `scripts/*`) |
@@ -82,9 +82,9 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 | Service | Role |
 | --- | --- |
 | `mckesson-onboard-user-service` (port 8003) | CRUD for users, tenants (`onboard.user_tenant`), roles/permissions (`auth-groups`, `auth-permissions`, `user-groups`), staff access lookup, Okta linkage fields, soft delete. Runs no migrations. Has a Postman collection. |
-| `mckesson-onboard-case-service` (port 8006) | The onboarding case and what is recorded on it (`/cases...`), called by the workflow runner only. Same layering as user-service. |
+| `mckesson-onboard-case-service` (port 8006) | The onboarding case and what is recorded on it (`/cases...`), and the onboarding settings (`/onboarding-settings`; it writes `config.onboarding_settings`, `config.reason_code`, `config.data_field` and `config.config_change_log` for them, ADR-0013). Called by the workflow runner (cases, and a read of the settings) and by the staff API `bff-internal` (the settings only). Same layering as user-service. |
 | `mckesson-onboard-workflow-runner` | Runs the workflow controller (`packages/python/mckesson-onboard-workflow-engine`) for each onboarding: inbox consumer, evaluation, timer poller, daily sweep, outbox executor. It touches the `runtime` schema only: identity comes from the user-service and the workflow definition from the configurator-service. Its console APIs (`/cases`, `/inbox`, ...) serve the Workflow Test Console in web-internal. |
-| `mckesson-onboard-configurator-service` | Owns the `config` schema (port 8010): the Configurator (`/configurator/...`, for the staff BFF) and the read API the workflow runner uses at run time (published snapshots, event catalogue, parameters, data fields, adapters, templates; ETag + cache headers). Reads no other schema; who may configure is asked of the user-service. The workflow runner reads `config` only through this service (it touches `runtime` only). |
+| `mckesson-onboard-configurator-service` | Owns the `config` schema, except the three tables case-service writes for the onboarding settings (ADR-0013) (port 8010): the Configurator (`/configurator/...`, for the staff BFF) and the read API the workflow runner uses at run time (published snapshots, event catalogue, parameters, data fields, adapters, templates; ETag + cache headers). Reads no other schema; who may configure is asked of the user-service. The workflow runner reads `config` only through this service (it touches `runtime` only). |
 | `mckesson-onboard-invitation-service` | `POST /invitationService`: records an `invited` user via user-service, has Okta send the invitation email. No database; uses `okta-client`. |
 
 ## packages/

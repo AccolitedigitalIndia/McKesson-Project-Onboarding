@@ -34,6 +34,15 @@ bffCustomer:
     requests: { cpu: 100m, memory: 192Mi }
     limits: { memory: 512Mi }
 
+# Where the customer API keeps uploaded documents (Azure Blob). Path in the container:
+#   {tenant_uid}/{case_id}/{document_uid}/{safe_filename}
+# Nothing creates the "folders"; only the container must exist, and the customer API's workload
+# identity needs "Storage Blob Data Contributor" on it. Without accountUrl an upload is a 503.
+documentStorage:
+  accountUrl: "" # https://<account>.blob.core.windows.net (per environment)
+  container: mckesson-customer-documents
+  blobTier: Hot # Hot | Cool | Cold
+
 webCustomer:
   enabled: true
   image:
@@ -117,6 +126,9 @@ internalIngress:
   # Also send /temporal (the Temporal web UI, read only) to bff-internal, which checks the staff session and the runner
   # permission before it passes the request on. Only with bff-internal TEMPORAL_UI_PROXY=true.
   temporalUi: false
+  # Also send /public-docs (the docs/public folder, no sign-in) to bff-internal. Only with bff-internal PUBLIC_DOCS=true:
+  # dev and qa only.
+  publicDocs: false
   tls:
     enabled: false
     secretName: ""
@@ -173,7 +185,7 @@ services:
       LOG_FORMAT: json
       SERVICE_NAME: case-service
     # - { objectName: dev-database-url, envName: DATABASE_URL }
-    # - { objectName: dev-case-service-tokens, envName: CASE_SERVICE_TOKENS } # JSON: {"workflow-runner": <key>}, 24+ characters
+    # - { objectName: dev-case-service-tokens, envName: CASE_SERVICE_TOKENS } # JSON: {"workflow-runner": <key>, "bff-internal": <key>}, 24+ characters (bff-internal: the onboarding settings routes)
     # Enabling this needs, in the same change: the runner's CASE_SERVICE_URL/TOKEN and USER_SERVICE_URL/TOKEN
     # (values-workflow-dev.yaml) and a `workflow-runner` key in user-service's USER_SERVICE_TOKENS, or every runner call is a 403.
   # The configurator-service owns the `config` schema (the workflow definition and its catalogues). Internal-only;

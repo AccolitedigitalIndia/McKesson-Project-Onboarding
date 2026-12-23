@@ -1,6 +1,6 @@
 # Workflow engine: V2.1 requirements and decisions (draft)
 
-Source: the "Flow v2.1" tab of `designdocs/wf/WF_V2_Flow.html`, which is final. This file records what each
+Source: the "Flow v2.1" tab of `docs/public/3.Workflow_Engine/0.Step_By_Step_Playback_For_All_Teams.html` (the page was `designdocs/wf/WF_V2_Flow.html`), which is final. This file records what each
 V2.1 step needs from the engine and the product decisions taken so far. It replaces an earlier draft that
 wrongly said V2.1 repeats work in three places: only Step 4 repeats tasks (one per document).
 

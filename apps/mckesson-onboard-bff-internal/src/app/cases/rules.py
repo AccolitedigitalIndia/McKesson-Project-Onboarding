@@ -26,6 +26,7 @@ from app.cases.records import (
     IssueKind,
     StaffRecord,
 )
+from mckesson_db.access import TenantScope
 from shared_api import (
     CaseAction,
     CaseBlocker,
@@ -136,11 +137,21 @@ BROAD_VIEW_PERMISSIONS: frozenset[str] = frozenset({"queue.view_team", "case.vie
 # The tab that also lists the cases a role reaches through a task (a case in none of its tabs
 # that has an open task for the role): the Onboarding Team Lead's failed lookup on a case before
 # its release, the MDM Specialist's shell account on a case not yet handed to MDM. The case page
-# opens for them (`routes/cases.py`, `_through_a_task`); this is where they find it.
+# opens for them (`routes/cases.py`, `_through_a_task`); this is where they find it. Credit and
+# GPO are here too: the database holds no Credit or GPO flags, so a task is how their work reaches
+# their queue.
 TASK_TAB: dict[StaffRole, QueueTab] = {
     StaffRole.onboarding_team_lead: QueueTab.team_overview,
     StaffRole.mdm_specialist: QueueTab.mdm_queue,
+    StaffRole.credit_specialist: QueueTab.credit_queue,
+    StaffRole.gpo_specialist: QueueTab.gpo_queue,
 }
+# Roles whose tabs are decided by who the case belongs to (the sales rep, `is_sales_rep`), not by
+# an owner or a task. The runner's visible-case set (`GET /cases/visible`) knows only owner,
+# task and full view, so it must not narrow these queues: a Sales AE keeps the cases they started
+# after the Sales review task is answered (the Pending tab). Decision pending in
+# knowledge/context/task-driven-case-queue.md (the sales rep).
+REP_ROLES: frozenset[StaffRole] = frozenset({StaffRole.bd_sales_ae})
 TASK_NEXT_ACTION = "Respond to a task"
 
 
@@ -309,6 +320,8 @@ class _Ctx:
     permissions: frozenset[str]
     # The Onboarding Specialists the caller can see: who a case may be assigned to.
     specialists: tuple[StaffRecord, ...] = ()
+    # The caller's tenant scope: it decides which of them they may pick for a case.
+    assigner: TenantScope | None = None
     # The cases listed only because they have an open task for the role (`TASK_TAB`).
     task_only: frozenset[str] = frozenset()
 
@@ -447,10 +460,11 @@ def stage(c: CaseRecord, role: StaffRole) -> CaseStage | None:
 
 def is_sales_rep(c: CaseRecord, me: StaffRecord) -> bool:
     """`me` is the case's sales rep. A case whose rep the source does not know (the database has no
-    opportunity owner yet) that waits for the Sales review is every Sales AE's of its tenant: the
-    caller's tenants are checked before any rule sees the case."""
+    opportunity owner yet) that waits for the Sales review, or has any other open Sales task, is
+    every Sales AE's of its tenant: the caller's tenants are checked before any rule sees the case.
+    """
     if c.sales_rep_id is None:
-        return c.awaiting_sales_review
+        return c.awaiting_sales_review or c.sales_task_open
     return c.sales_rep_id == me.id
 
 
@@ -461,6 +475,7 @@ def allowed_actions(c: CaseRecord, role: StaffRole, me: StaffRecord) -> list[Cas
     if (
         role is StaffRole.bd_sales_ae
         and c.status is CaseStatus.ready_for_review
+        and not is_closed(c)
         and is_sales_rep(c, me)
     ):
         return [CaseAction.release]
@@ -493,7 +508,10 @@ def tab_cases(tab: QueueTab, cases: Sequence[CaseRecord], me: StaffRecord) -> li
             and c.gpo.ready
             and not c.gpo.done
         ),
-        QueueTab.start_onboarding: lambda c: c.status is CaseStatus.ready_for_review and rep(c),
+        # A case cancelled while it waited for its release is closed: there is nothing to start.
+        QueueTab.start_onboarding: lambda c: (
+            c.archived is None and c.status is CaseStatus.ready_for_review and rep(c)
+        ),
         QueueTab.pending: lambda c: (
             c.archived is None and c.status is not CaseStatus.ready_for_review and rep(c)
         ),
@@ -582,7 +600,7 @@ def to_queue_case(c: CaseRecord, ctx: _Ctx) -> QueueCase:
         actions=actions,
         # A case is assigned inside the tenant that owns it (the source enforces the same).
         assignee_ids=(
-            [s.id for s in ctx.specialists if s.assignable_in(c.tenant_uid)]
+            [s.id for s in ctx.specialists if s.assignable_in(c.tenant_uid, ctx.assigner)]
             if CaseAction.assign_owner in actions
             else []
         ),
@@ -601,6 +619,7 @@ def build_queue(
     now: datetime | None = None,
     stale_after_minutes: int = 60,
     task_cases: Collection[str] = (),
+    assigner: TenantScope | None = None,
 ) -> RoleQueueResponse:
     """`task_cases`: the ids of the cases that have an open task for the role (the source says
     which). Those in none of the role's tabs are added to the role's `TASK_TAB`."""
@@ -615,7 +634,9 @@ def build_queue(
         for c in cases
         if c.id in task_cases and c.id not in listed and not is_closed(c) and TASK_TAB.get(role)
     ]
-    ctx = queue_context(role, me, staff, permissions, task_only=[c.id for c in by_task])
+    ctx = queue_context(
+        role, me, staff, permissions, task_only=[c.id for c in by_task], assigner=assigner
+    )
     for tab in allowed:
         if tab is QueueTab.incoming:
             tabs.append(QueueTabView(id=tab, case_ids=[i.id for i in incoming]))
@@ -689,6 +710,7 @@ def queue_context(
     staff: Sequence[StaffRecord],
     permissions: Collection[str],
     task_only: Collection[str] = (),
+    assigner: TenantScope | None = None,
 ) -> _Ctx:
     return _Ctx(
         role=role,
@@ -697,4 +719,5 @@ def queue_context(
         permissions=frozenset(permissions),
         specialists=tuple(s for s in staff if StaffRole.onboarding_specialist in s.roles),
         task_only=frozenset(task_only),
+        assigner=assigner,
     )

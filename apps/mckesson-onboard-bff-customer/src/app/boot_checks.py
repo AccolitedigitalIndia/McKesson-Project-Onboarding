@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from app.auth import is_development_env
+from app.document_storage import settings_problem, storage_backend, storage_settings
 from app.logging import get_logger
 
 log = get_logger(__name__)
@@ -64,6 +65,35 @@ def assert_bounce_forwarding_configured() -> list[str]:
         )
     log.error("bounce_forwarding_not_configured", missing=missing, environment=environment)
     return missing
+
+
+def assert_document_storage_configured() -> None:
+    """Refuse to start with wrong document storage settings; log an ERROR when there are none.
+
+    Outside ``ENVIRONMENT=local`` (an unset ENVIRONMENT counts as production) the backend must be
+    ``azure`` (``DOCUMENT_STORAGE_BACKEND``, the default there), a set
+    ``DOCUMENT_STORAGE_ACCOUNT_URL`` must be an https URL and a set ``DOCUMENT_STORAGE_BLOB_TIER``
+    must be Hot, Cool or Cold. The container defaults to ``mckesson-customer-documents``.
+
+    A missing account URL does not stop the app: an environment whose storage is not created yet
+    must still serve everything else. An upload for a case is then a 503
+    (``resolve_upload_target``), never accepted and lost.
+    """
+    if is_development_env():
+        return
+    if storage_backend() != "azure":
+        raise RuntimeError(
+            "DOCUMENT_STORAGE_BACKEND must be 'azure' outside ENVIRONMENT=local: an uploaded "
+            "document must be kept."
+        )
+    settings = storage_settings()
+    assert settings is not None  # noqa: S101 - the backend is azure
+    if not settings.account_url:
+        log.error("document_storage_not_configured", missing=["DOCUMENT_STORAGE_ACCOUNT_URL"])
+        return
+    problem = settings_problem(settings)
+    if problem:
+        raise RuntimeError(problem)
 
 
 def check_okta_lifecycle_configured() -> list[str]:

@@ -68,6 +68,8 @@ class TaskRow:
     task_type: str | None = None
     unassigned_alert_count: int = 0
     unassigned_alert_at: datetime | None = None
+    # what the person (or the system) wrote when completing the task: an override reason, a cancel
+    completion_note: str | None = None
 
 
 _SELECT = (
@@ -76,7 +78,7 @@ _SELECT = (
     "t.completed_by, t.completed_at, t.created_at, t.completion_event_status, "
     "t.completion_event_data, t.outbox_action_uid, c.owning_tenant_uid, t.for_role, "
     "t.for_user_type, t.answers, t.for_user_uid, NULL, t.task_type, "
-    "t.unassigned_alert_count, t.unassigned_alert_at FROM runtime.task t "
+    "t.unassigned_alert_count, t.unassigned_alert_at, t.completion_note FROM runtime.task t "
     "JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
     "LEFT JOIN runtime.workflow_step_instance i ON i.uid = t.workflow_step_instance_uid "
 )
@@ -139,6 +141,7 @@ def _row(r: Any, step_code: str | None, for_user_name: str | None = None) -> Tas
         task_type=r[24],
         unassigned_alert_count=r[25] or 0,
         unassigned_alert_at=r[26],
+        completion_note=r[27],
     )
 
 
@@ -292,6 +295,23 @@ class TaskRepository:
         )
         return int(result.rowcount)  # type: ignore[attr-defined]
 
+    async def reopen_for_outbox(self, outbox_uid: uuid.UUID, note: str) -> int:
+        """Open again the task an outbox row made, when it was closed and the row has dead-lettered
+        once more (a person answered it, the action was replayed and failed again). A row has one
+        task for good (``task_outbox_action_uid_uk``), so a closed one is the only way to tell staff
+        again. Returns how many were opened (0 or 1); an open task is left as it is."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.task SET status = 'open', outcome = NULL, completed_by = NULL, "
+                "completed_at = NULL, completion_note = NULL, cancelled_at = NULL, "
+                "context = jsonb_set(context, '{reopened}', to_jsonb(CAST(:n AS text)), true), "
+                "updated_by = :sys WHERE outbox_action_uid = :u "
+                "AND status IN ('done', 'cancelled')"
+            ),
+            {"n": note, "sys": SYSTEM, "u": outbox_uid},
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
     async def link_to_step(self, step_instance_uid: uuid.UUID, task_uid: uuid.UUID) -> None:
         """Make the task the step instance's ``task_ref``."""
         await self.session.execute(
@@ -335,6 +355,7 @@ class TaskRepository:
         viewer: Viewer,
         limit: int = 100,
         assigned_to: uuid.UUID | None = None,
+        offset: int = 0,
     ) -> list[TaskRow]:
         """Tasks of the cases the viewer's tenant scope allows (an empty scope finds nothing, it is
         never read as "no filter"), narrowed by their roles (``app.visibility``), optionally only
@@ -342,7 +363,7 @@ class TaskRepository:
         scope_sql, scope_params = scope_condition(viewer)
         role_sql, role_params = task_condition(viewer)
         where: list[str] = [scope_sql, role_sql]
-        params: dict[str, Any] = {"n": limit, **scope_params, **role_params}
+        params: dict[str, Any] = {"n": limit, "off": offset, **scope_params, **role_params}
         if assigned_to is not None:
             where.append("t.for_user_uid = :au")
             params["au"] = assigned_to
@@ -356,7 +377,11 @@ class TaskRepository:
             params["s"] = status
         clause = ("WHERE " + " AND ".join(where) + " ") if where else ""
         rows = await self.session.execute(
-            text(_SELECT + clause + "ORDER BY t.priority DESC, t.created_at, t.uid LIMIT :n"),
+            text(
+                _SELECT
+                + clause
+                + "ORDER BY t.priority DESC, t.created_at, t.uid LIMIT :n OFFSET :off"
+            ),
             params,
         )
         return await _codes(list(rows))

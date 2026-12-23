@@ -19,10 +19,10 @@ other paths go to the worker. Each first segment is served with its own methods 
 
 from __future__ import annotations
 
-import os
 import re
 
 from app.deps import Staff
+from app.env_guard import switch_is_on
 from app.routes.workflow import CONFIGURATOR_PERMISSION, Client, _call
 from authz_core import requires_any
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -46,7 +46,7 @@ _ALLOWED: dict[str, frozenset[str]] = {
     "configurator": _ALL,  # the configurator-service's own routes
     # TODO: route /cases via mckesson-onboard-case-service once it is ready (PR 106 introduces that
     # service); today WFR owns the cases.
-    "cases": _READ_OR_ACT,  # GET /cases, /cases/{id}; POST /cases/{id}/trash, /restore, /move-time
+    "cases": _READ_OR_ACT,  # see _case_route_exists below
     "start-options": _READ,
     "salesforce-id": _READ,
     "customer-name": _READ,
@@ -55,8 +55,9 @@ _ALLOWED: dict[str, frozenset[str]] = {
     "onboardings": _READ,  # handoff readiness: GET /onboardings/{id}/milestones
     "staff": _READ,  # who holds a role, for the task owner picker: GET /staff?role=
 }
-# Below `cases` only these second-level routes exist: GET /cases, GET /cases/{id}, and POST on
-# /cases/{id}/trash, /restore and /move-time. Anything else under `cases` stops here.
+# Below `cases` only these routes exist: GET /cases, /cases/{id} and /cases/{id}/rules, POST on
+# /cases/{id}/trash, /restore and /move-time, and POST /cases/{id}/rules/simulate. Anything else
+# under `cases` stops here.
 _CASE_ACTIONS = frozenset({"trash", "restore", "move-time"})
 _BASE = "/wfr"
 
@@ -68,11 +69,15 @@ def _case_route_exists(method: str, segments: list[str]) -> bool:
         return method == "GET"  # the list
     if len(segments) == 2:
         return method == "GET"  # one case
-    return len(segments) == 3 and method == "POST" and segments[2] in _CASE_ACTIONS
+    if len(segments) == 3:
+        if method == "GET":
+            return segments[2] == "rules"  # the rule trace
+        return method == "POST" and segments[2] in _CASE_ACTIONS
+    return method == "POST" and segments[2:] == ["rules", "simulate"]  # what-if, read only
 
 
 def enabled() -> bool:
-    return (os.getenv("WF_RUNNER_UI") or "").strip().lower() == "true"
+    return switch_is_on("WF_RUNNER_UI")  # refuses to boot outside local, dev and qa
 
 
 @router.api_route(_BASE + "/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])

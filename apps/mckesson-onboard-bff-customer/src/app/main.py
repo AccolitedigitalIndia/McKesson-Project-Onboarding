@@ -10,9 +10,11 @@ from app.authz_wiring import build_interceptor
 from app.boot_checks import (
     assert_bounce_forwarding_configured,
     assert_customer_isolation_configured,
+    assert_document_storage_configured,
     check_okta_lifecycle_configured,
 )
 from app.db.engine import dispose_engine, get_sessionmaker
+from app.document_storage import close_document_store
 from app.limiter import limiter
 from app.logging import configure_logging, get_logger
 from app.routes.auth import router as auth_router
@@ -27,6 +29,7 @@ from app.routes.legal import router as legal_router
 from app.routes.okta_events import router as okta_events_router
 from app.routes.onboarding import router as onboarding_router
 from app.routes.requirements import router as requirements_router
+from app.routes.settings import router as settings_router
 from app.routes.validation import router as validation_router
 from app.signin import install_signin
 from auth_core.session_login import build_auth_router, init_session_login, install_session_login
@@ -80,6 +83,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         if archive is not None:
             await archive.aclose()
+        await close_document_store()
     await dispose_engine()
     log.info("shutdown")
 
@@ -87,6 +91,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     assert_customer_isolation_configured()
     assert_bounce_forwarding_configured()
+    assert_document_storage_configured()
     check_okta_lifecycle_configured()
 
     # /docs, /redoc, /openapi.json are attack surface in prod — they
@@ -168,6 +173,7 @@ def create_app() -> FastAPI:
     app.include_router(okta_events_router)
     app.include_router(validation_router)
     app.include_router(requirements_router)
+    app.include_router(settings_router)
     app.include_router(insights_router)
     app.include_router(intake_router)
     app.include_router(documents_router)

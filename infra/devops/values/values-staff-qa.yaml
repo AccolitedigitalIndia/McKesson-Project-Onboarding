@@ -31,6 +31,7 @@ internalIngress:
   enabled: true
   wfRunner: true # /wfr goes to bff-internal, not to the web app
   temporalUi: true # /temporal (the Temporal web UI, read only) goes to bff-internal too
+  publicDocs: true # /public-docs (docs/public, no sign-in) goes to bff-internal too
   className: onboarding-static # QA's own controller on the static IP (infra/devops/cluster/qa-ingress-static-ip.yaml)
   host: mck.staging-bounteous.com # the staff host; the customer app is on mck-customer.staging-bounteous.com
   tls:
@@ -74,11 +75,17 @@ services:
       # (values-temporal-server-qa.yaml sets its public path to /temporal); needs internalIngress.temporalUi.
       TEMPORAL_UI_PROXY: "true"
       TEMPORAL_UI_INTERNAL_URL: http://temporal-web:8080
+      # The docs/public folder, browsable without a sign-in at /public-docs; needs internalIngress.publicDocs.
+      PUBLIC_DOCS: "true"
       WORKFLOW_RUNNER_URL: http://workflow-runner:8004
       # The Configurator (/wfr/configurator and /workflow/configurator) is the configurator-service's.
       CONFIGURATOR_SERVICE_URL: http://configurator-service:8010
       # The staff queue reads cases from the database (runtime.onboarding_case), the one the workflow runner writes to.
       CASE_SOURCE: db
+      # The onboarding settings (Step 1) are the case service's: bff-internal forwards the staff's calls to it.
+      # Its key must exist BEFORE this is deployed: the deploy's "Case-service secrets" Job makes it
+      # (infra/devops/docs/case-service-wiring.md, "The staff API's key").
+      CASE_SERVICE_URL: http://case-service:8006
     # Its own session and service-token secrets (not bff-customer's).
     secrets:
       - { objectName: qa-database-url, envName: DATABASE_URL } # shared: same database
@@ -92,3 +99,5 @@ services:
       - { objectName: qa-staff-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
       # Its key at the configurator-service: the same value as the "bff-internal" entry of qa-configurator-service-tokens (JSON).
       - { objectName: qa-staff-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }
+      # Its key at the case service: the same value as the "bff-internal" entry of qa-case-service-tokens (JSON).
+      - { objectName: qa-staff-case-service-token, envName: CASE_SERVICE_TOKEN }

@@ -4,6 +4,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from audit_core import assert_audited_routes_declared
 from authz_core import assert_routes_declared, public
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -17,9 +18,11 @@ from sqlalchemy import text
 
 from app.config import Settings, get_settings
 from app.db import build_engine, build_session_factory
+from app.deps import staff_permissions
 from app.errors import register_error_handlers
 from app.guard import build_interceptor
-from app.routes import cases
+from app.onboarding_settings_service import utc_now
+from app.routes import cases, onboarding_settings
 
 VERSION = "0.1.0"
 
@@ -54,6 +57,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.service_tokens = dict(resolved.service_tokens)
+    # The onboarding settings routes: the longest a lookup may take when saved, the clock the freeze
+    # date is read against, and the permission lookup for the person a staff call is made for (the
+    # tests replace the last two).
+    app.state.max_lookup_budget_seconds = resolved.max_lookup_budget_seconds
+    app.state.clock = utc_now
+    app.state.permission_loader = staff_permissions
 
     register_error_handlers(app)
     # Every response carries x-request-id; a 403 gets the standard envelope with that reference
@@ -65,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.router.dependencies.append(Depends(build_interceptor(app, resolved)))
 
     app.include_router(cases.router)
+    app.include_router(onboarding_settings.router)
 
     @app.get("/ready")
     @public
@@ -88,4 +98,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Refuse to start with a route the interceptor cannot cover (undeclared, a mounted app...).
     assert_routes_declared(app, docs_ok=resolved.enable_docs)
+    assert_audited_routes_declared(app)
     return app

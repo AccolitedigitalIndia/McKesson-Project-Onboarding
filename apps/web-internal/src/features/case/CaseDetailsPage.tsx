@@ -1,4 +1,5 @@
 import {
+  CASE_OUTCOME_LABELS,
   CASE_STATUS_LABELS,
   type CaseDetailResponse,
   type CaseStatus,
@@ -79,6 +80,8 @@ const STATUS_PILL: Record<CaseStatus, { tone: PillTone; icon: ComponentType<Icon
   declined: { tone: "red", icon: ErrorIcon },
 };
 
+const CANCELLED_PILL = { tone: "gray", icon: ErrorIcon } as const;
+
 /** The way back to the dashboard the case was opened from, as it was left. Always reads "My Queue". */
 function BackLink({ role }: { role: QueueRole | null }) {
   const place = lastQueue();
@@ -105,7 +108,9 @@ function BackLink({ role }: { role: QueueRole | null }) {
 /** Practice name, case number, status, priority and what else stands out (the case header). */
 function CaseHeader({ detail, role }: { detail: CaseDetailResponse; role: QueueRole | null }) {
   const c = detail.case;
-  const status = STATUS_PILL[c.status];
+  // A closed case shows how it ended: a cancelled case keeps the status it was cancelled in.
+  const cancelled = c.outcome === "cancelled";
+  const status = cancelled ? CANCELLED_PILL : STATUS_PILL[c.status];
   return (
     <div className="flex flex-col gap-10">
       <BackLink role={role} />
@@ -113,7 +118,7 @@ function CaseHeader({ detail, role }: { detail: CaseDetailResponse; role: QueueR
         <SideNavTitle title={c.practice} eyebrow={CASE.caseNumber(c.caseNumber)} />
         <div className="flex flex-col items-start gap-3">
           <Pill tone={status.tone} icon={status.icon}>
-            {CASE_STATUS_LABELS[c.status]}
+            {cancelled ? CASE_OUTCOME_LABELS.cancelled : CASE_STATUS_LABELS[c.status]}
           </Pill>
           <div className="flex flex-wrap items-center gap-3">
             <PriorityValue c={c} />

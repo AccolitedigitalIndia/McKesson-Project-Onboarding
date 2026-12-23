@@ -58,11 +58,13 @@ async def db(published: AsyncConnection) -> AsyncIterator[AsyncConnection]:
 class FixedDirectory:
     """The user-service's stand-in: the permissions the test person holds."""
 
-    def __init__(self, granted: frozenset[str] = ALL_PERMISSIONS) -> None:
-        self.granted = granted
+    def __init__(
+        self, granted: frozenset[str] = ALL_PERMISSIONS, person: str | None = TEST_ACTOR
+    ) -> None:
+        self.granted, self.person = granted, person
 
     async def permission_codes(self, user_uid: uuid.UUID) -> frozenset[str]:
-        return self.granted if str(user_uid) == TEST_ACTOR else frozenset()
+        return self.granted if str(user_uid) == self.person else frozenset()
 
 
 def build_client(
@@ -70,16 +72,20 @@ def build_client(
     *,
     caller: str = BFF_INTERNAL,
     granted: frozenset[str] = ALL_PERMISSIONS,
+    actor: str | None = TEST_ACTOR,
     **settings: Any,
 ) -> httpx.AsyncClient:
-    """A client of the app over ``db``; it sends the key of ``caller`` (and the BFF's actor)."""
+    """A client of the app over ``db``; it sends the key of ``caller`` (and the BFF's actor).
+
+    ``actor`` is the person the BFF names; None names nobody. The directory is process-wide, so
+    with two clients open at once the last one built decides who is permitted."""
     app = create_app(
         Settings(
             database_url="postgresql://unused@localhost/none",
             service_tokens={BFF_INTERNAL: BFF_TOKEN, WORKFLOW_RUNNER: RUNNER_TOKEN},
             **settings,
         ),
-        identity=FixedDirectory(granted),
+        identity=FixedDirectory(granted, actor),
     )
 
     async def session() -> AsyncIterator[AsyncSession]:
@@ -91,10 +97,11 @@ def build_client(
                 raise
 
     app.dependency_overrides[get_session] = session
-    use_identity(FixedDirectory(granted))  # the transport runs no lifespan, which would set it
+    # The transport runs no lifespan, which would set it.
+    use_identity(FixedDirectory(granted, actor))
     headers = {"X-Service-Token": BFF_TOKEN if caller == BFF_INTERNAL else RUNNER_TOKEN}
-    if caller == BFF_INTERNAL:
-        headers["X-Actor-Uid"] = TEST_ACTOR
+    if caller == BFF_INTERNAL and actor is not None:
+        headers["X-Actor-Uid"] = actor
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
     )

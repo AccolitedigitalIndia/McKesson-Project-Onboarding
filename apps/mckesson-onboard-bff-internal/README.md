@@ -37,12 +37,41 @@ from the browser is never forwarded); `actor` on an approval is the signed-in pe
 mock document upload and event door are not exposed (the console is reached through `/wfr`). Permission pairings are proposed,
 pending product confirmation.
 
+## Onboarding settings (`/api/onboarding-settings`)
+
+A gated pass-through to the onboarding settings API of `services/mckesson-onboard-case-service` (MPL-1081 /
+MPL-1082): read, replace (`PUT`) and change (`PATCH`) the settings document, its history, release or reject a
+held version, the rejection reasons, the core data fields, and the read-only workflow versions. Every route
+needs `configurator.access` (read from the database on every call); there is no catch-all, each route has
+its own method and path, and only `base_version_no`, `limit`, `offset` and `include` are forwarded as query
+parameters. Set `CASE_SERVICE_URL` and `CASE_SERVICE_TOKEN` (this service's own key: the `bff-internal` entry
+of the case service's `CASE_SERVICE_TOKENS`); unset means 503 on these routes only. The signed-in person's
+uid goes on as `X-Actor-Uid` (the case service checks the permission again and records them as the author);
+browser headers are never forwarded, and the case service's status and body pass through (a save after the
+freeze date is a 202 `held`).
+
 ### The Workflow Test Console proxy (`/wfr/**`)
 
 With `WF_RUNNER_UI=true` here and `WORKER_CONSOLE_API=true` on the worker, an administrator (`roles.manage`)
 or a person with `wf_runner.access` uses the Workflow Test Console in `web-internal` (`/internal/admin/console`);
 its calls go through `/wfr/**` on this service (no token to paste; your tenants are added here). A
 dev and demo tool: off by default, the routes do not exist without the flag. This service serves no page.
+
+## Published documents (`/public-docs`)
+
+With `PUBLIC_DOCS=true` this service serves the `docs/public` folder of the repository at `/public-docs/`, with
+**no sign-in**, so the team and the customer's architects can browse the design documents in a browser. Folders
+are listed, Markdown is shown as a page, and HTML, images, PDF, text, CSV and JSON open as they are (HTML opens in a
+new tab from the listing); any other file type, a hidden file, a path that leaves the folder and a symlink out of it are
+a 404. Pages carry a restrictive Content-Security-Policy (no outbound calls).
+
+- **Dev, QA and local only**: the boot refuses `PUBLIC_DOCS=true` anywhere else (`env_guard`), and stops when the folder is missing.
+  Set in `values-staff-dev.yaml` / `values-staff-qa.yaml`; the staff ingress sends `/public-docs` here only with
+  `internalIngress.publicDocs: true`.
+- **Downloads**: `?download=1` sends a file as an attachment and a folder as a zip (the listing shows the links; the root is `docs.zip`). The zip has the same filter as the listing (no hidden names, no symlinks, only the served types) and a folder over 200 MB is a 413. On wherever `PUBLIC_DOCS` is on.
+- `PUBLIC_DOCS_DIR` moves the folder (default `docs/public`: `/app/docs/public` in the image, which `COPY`s it).
+- Everything in `docs/public` is public to anyone who can reach the staff host: put nothing confidential in it.
+- A change under `docs/` alone does not start the dev pipeline (`paths-ignore`): it reaches dev with the next build.
 
 ## Local development
 

@@ -34,6 +34,7 @@ from app.cases.rules import (
     TEAM_LABELS,
     is_live,
 )
+from mckesson_db.access import TenantScope
 from shared_api import (
     STAFF_ROLE_LABELS,
     CaseAction,
@@ -75,6 +76,25 @@ _OPEN = frozenset({TaskStatus.open.value, TaskStatus.in_progress.value})
 
 def is_open(t: TaskRecord) -> bool:
     return t.status in _OPEN
+
+
+# The Sales review of step 1: a task for the Sales rep whose answers include the release. The mock
+# engine knows it by this key; a real task is told apart by its release answer, never by a key
+# (the runner reports the step's code, "S01", which the Sales review shares with the mandatory
+# fields task).
+REVIEW_TASK_KEY = "S01-30"
+RELEASE_EVENT = "command_center.case.released"
+
+
+def is_release_review(t: TaskRecord) -> bool:
+    return any(a.event == RELEASE_EVENT for a in t.answers)
+
+
+def release_withheld(tasks: Sequence[TaskRecord]) -> bool:
+    """The case has tasks and the Sales review is not among the open ones (a mandatory field or
+    a failed lookup comes first): a release would be refused, so it is not offered. A source
+    that reports no tasks says nothing either way."""
+    return bool(tasks) and not any(is_open(t) and is_release_review(t) for t in tasks)
 
 
 def _function(t: TaskRecord) -> WorkFunction | None:
@@ -170,7 +190,10 @@ def to_case_task(
 
 
 def specialists(
-    case: CaseRecord, staff: Sequence[StaffRecord], cases: Sequence[CaseRecord]
+    case: CaseRecord,
+    staff: Sequence[StaffRecord],
+    cases: Sequence[CaseRecord],
+    assigner: TenantScope | None = None,
 ) -> list[QueueStaffMember]:
     """The Onboarding Specialists of the case's tenant, with how many live cases each owns."""
     load: dict[str, int] = {}
@@ -180,7 +203,7 @@ def specialists(
     return [
         QueueStaffMember(id=s.id, name=s.name, open_cases=load.get(s.id, 0))
         for s in staff
-        if StaffRole.onboarding_specialist in s.roles and s.assignable_in(case.tenant_uid)
+        if StaffRole.onboarding_specialist in s.roles and s.assignable_in(case.tenant_uid, assigner)
     ]
 
 
@@ -193,6 +216,7 @@ def build_case_tasks(
     cases: Sequence[CaseRecord],
     locked: bool,
     permissions: Collection[str],
+    assigner: TenantScope | None = None,
 ) -> CaseTasksResponse:
     shown = [
         to_case_task(t, role=role, locked=locked, permissions=permissions)
@@ -212,5 +236,5 @@ def build_case_tasks(
         function=ROLE_FUNCTION.get(role),
         open=open_,
         completed=done,
-        assignees=specialists(case, staff, cases) if needs_people else [],
+        assignees=specialists(case, staff, cases, assigner) if needs_people else [],
     )

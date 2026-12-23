@@ -55,6 +55,8 @@ from app.identity import use as use_identity
 from app.invitation_client import InvitationClient
 from app.mocks import set_live
 from app.routes import (
+    case_actions,
+    case_queue,
     case_views,
     documents,
     events,
@@ -113,7 +115,9 @@ def create_app(
     resolved = settings or get_settings()
     clients = service_clients or ServiceClients.from_settings(resolved)
     rules = default_rules(resolved.rules_mode)
-    handler = handler or partial(evaluate_onboarding, rules=rules)
+    handler = handler or partial(
+        evaluate_onboarding, rules=rules, settings_source=clients.settings_source
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -196,6 +200,8 @@ def create_app(
             timers=timers,
             invitations=invitations,
             auto_approve_invitation=resolved.invitation_auto_approve,
+            settings_source=clients.settings_source,
+            send_timeout_seconds=resolved.executor_send_timeout_seconds,
         )
         set_live(services.adapters.live_operations)  # the page must not call these mocks
         temporal: asyncio.Task[None] | None = None
@@ -351,7 +357,9 @@ def create_app(
     app.include_router(staff.router)
     app.include_router(outbox.router)
     app.include_router(milestones.router)
+    app.include_router(case_queue.router)
     app.include_router(case_views.router)
+    app.include_router(case_actions.router)
     app.include_router(documents.router)
     app.include_router(health.router)
     if resolved.console_api_enabled:

@@ -10,8 +10,14 @@ from collections.abc import AsyncIterator
 import pytest
 import pytest_asyncio
 from app.cases.acting import set_acting
-from app.cases.db_source import ASSIGNABLE_GROUP, SALES_REP_GROUP, DbCaseSource
+from app.cases.db_source import (
+    ASSIGNABLE_GROUP,
+    SALES_REP_GROUP,
+    DbCaseSource,
+    extra_pool_tenants,
+)
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError
+from mckesson_db.access import tenant_scope
 from mckesson_db.constants import (
     INTERNAL_TENANT_UID,
     PROVIDER_SOLUTIONS_TENANT_UID,
@@ -160,6 +166,7 @@ async def test_assign_sets_the_owner(world: dict[str, str]) -> None:
     source = DbCaseSource()
     case = await source.assign_owner(IDS["live"], world["alice"], actor_id=world["lead"])
     assert case.owner_id == world["alice"]
+    # The route answers with this record's owner (`ownerId`): it is what the database holds.
     [stored] = [c for c in await source.cases(EVERYTHING) if c.id == IDS["live"]]
     assert stored.owner_id == world["alice"]
 
@@ -191,6 +198,27 @@ async def test_a_trashed_or_missing_case_is_not_found_and_logged(
     with capture_logs() as logs, pytest.raises(CaseNotFoundError):
         await DbCaseSource().assign_owner(case_id, world["alice"], actor_id=world["lead"])
     assert [e["reason"] for e in logs if e["event"] == "case_assign_refused"] == ["not_found"]
+
+
+async def test_the_owner_pool_widens_to_the_mckesson_tenant_only_for_a_mckesson_assigner(
+    engine: AsyncEngine, world: dict[str, str]
+) -> None:
+    """A McKesson specialist may own a Provider Solutions case only when the assigner's scope is
+    the super tenant; a Provider Solutions scope or no scope at all refuses them."""
+    mck = await _user(engine, "mck@dbc.test", [(ASSIGNABLE_GROUP, str(INTERNAL_TENANT_UID))])
+    source = DbCaseSource()
+    for scope in (tenant_scope([PROVIDER_SOLUTIONS_TENANT_UID]), None):
+        with pytest.raises(CaseActionRefusedError) as refused:
+            await source.assign_owner(IDS["live"], mck, actor_id=world["lead"], assigner=scope)
+        assert refused.value.reason == "unknown_assignee"
+    case = await source.assign_owner(IDS["live"], mck, actor_id=world["lead"], assigner=EVERYTHING)
+    assert case.owner_id == mck
+
+
+def test_only_a_super_tenant_scope_adds_a_tenant_to_the_pool() -> None:
+    assert extra_pool_tenants(EVERYTHING) == {INTERNAL_TENANT_UID}
+    assert extra_pool_tenants(tenant_scope([PROVIDER_SOLUTIONS_TENANT_UID])) == frozenset()
+    assert extra_pool_tenants(None) == frozenset()
 
 
 async def test_the_case_page_opens_with_what_the_queue_row_gives(world: dict[str, str]) -> None:

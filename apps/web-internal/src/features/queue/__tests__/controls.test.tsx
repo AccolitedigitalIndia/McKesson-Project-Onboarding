@@ -115,7 +115,7 @@ describe("QueueToolbar search", () => {
       <QueueToolbar
         filters={{}}
         view="list"
-        ageLabel="Queue Time"
+        ageLabel="Tenure"
         showingArchived={false}
         canFilter
         onOpenFilters={() => {}}
@@ -216,7 +216,7 @@ describe("Review & Release", () => {
 });
 
 describe("Status badge", () => {
-  it("says the SLA is paused instead of a lateness", () => {
+  it("says SLA paused instead of a lateness when the clock is paused", () => {
     const c = { status: "credit_info_requested", health: "on_track", slaPaused: true } as QueueCase;
     render(<HealthBadge c={c} />);
     expect(screen.getByText("SLA paused")).toBeTruthy();

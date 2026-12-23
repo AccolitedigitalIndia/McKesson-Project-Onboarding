@@ -410,6 +410,9 @@ owner of a case) is kept 15 seconds for each (role, tenants) and shared by calle
 a role an administrator removes may still count for up to 15 seconds when an owner is assigned by an action. The
 approval of a task (`POST /tasks/{id}/approve`) always reads it fresh. `GET /staff` for a role of customer
 contacts needs `tenant_uid` for a caller who may see every tenant (422 `tenant_required_for_external_role`).
+`GET /staff?role=` lists only roles in `LISTABLE_ROLES` (`app/roles.py`: the onboarding, department, sales and customer roles); any other role (for
+example `portal.admin` or a `system.*` role) is 422 `role_not_listable`, logged as `staff_role_not_listable`. A task created for a role
+not in `KNOWN_TASK_ROLES` is still created, with a `task_role_unknown` warning.
 
 **An outage is not an attempt.** A 503 `config_unavailable` or `identity_unavailable` says nothing about
 the event or the action: the inbox event stays `new` and the outbox row waits (30 seconds, doubling), and neither
@@ -539,12 +542,13 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | `WORKER_ADAPTERS` | `off` (default), `simulated` or `manual`: which adapters the executor can call (see "The adapters") |
 | `INVITATION_SERVICE_URL`, `INVITATION_SERVICE_API_KEY` | Where the invitation service is and the key it admits this service with (its `INTERNAL_API_KEY`, from the secret store). Set together or not at all. Set: `invite_user` makes the real call. Unset: the mock, or in `manual` mode a task for a person. Outside `ENVIRONMENT=local`, the executor with `WORKER_ADAPTERS=off` refuses to start without them (the invitation would be a mock) |
 | `INVITATION_SERVICE_TIMEOUT_SECONDS` | One call to the invitation service (default 20); must be less than `EXECUTOR_SEND_TIMEOUT_SECONDS` |
-| `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`) |
+| `WORKER_RULES` | `off` (default: every fact that names a rule is false) or `mock`: `required_documents` answers from a table by customer type, `intake_requirements` is satisfied when every required document is verified, and these rules are always yes: `declarations_required`, `declaration_form_requirements`, `gpo_enrollment_needed`, `gpo_form_requirements`, `credit_requirements`, `sap_account_requirements`, `customer_center_requirements`, `tech_setup_requirements` (development only; `TODO(rules-engine)`), or `engine` (**`ENVIRONMENT=local` only**): the real rule engine (`rule-engine/live`) runs the seed rules. `GET /cases/{id}/rules` returns each rule, what it decided and by which statement, and `POST /cases/{id}/rules/simulate` tries other facts without writing anything (no console page calls them yet). A rule the engine lacks (`credit_requirements`...) still answers from the mock. Only status `decided` counts as an answer. |
 | `WORKER_CONSOLE_API` | default `false`. `true` serves the console APIs (`/cases`, `/inbox` and so on, see below) for the Workflow Test Console in web-internal; the service refuses to start unless `ENVIRONMENT` is `local`, `dev` or `qa`. It replaces `WORKER_TEST_UI` (the page is gone; a leftover `WORKER_TEST_UI=true` stops the start-up with a message) |
 | `WORKER_ENGINE` | `temporal` starts the workflows, the bridge and the activities in this process (unset: HTTP only; `WORKER_TEMPORAL_ENABLED=true` does the same). `legacy` and the old loop flags are refused. `TEMPORAL_ADDRESS` (`localhost:7233`), `TEMPORAL_NAMESPACE` (`default`), `TEMPORAL_TASK_QUEUE` (`onboarding`), `TEMPORAL_UI_URL` (link on the runner page), `TEMPORAL_TLS` with `TEMPORAL_TLS_CA_FILE`, `TEMPORAL_TLS_CERT_FILE`, `TEMPORAL_TLS_KEY_FILE` (mutual TLS) or `TEMPORAL_API_KEY` (Cloud), `TEMPORAL_ADOPT_ON_START` (default true: wake every open case at start). `EXECUTOR_SEND_TIMEOUT_SECONDS` (60) bounds one send. Retry limit and back-off come from `outbox_max_attempts` and `outbox_retry_base_seconds`. Local server: `temporal server start-dev`. See `infra/devops/docs/temporal-operations.md` |
 | `LOOKUP_TIMEOUT_SECONDS` / `EXECUTOR_SEND_TIMEOUT_SECONDS` | default 60 / 150. One try of a lookup (LexisNexis, HIBCC, NPI) is cut off after the first; it is tried twice, and a lookup that still does not answer ends as `{"not_enriched": true}`: the case goes on to the Sales review, marked not enriched (flow v2.1, MPL-1061 AC12). The send timeout must be more than twice the lookup timeout (refused at start-up otherwise); the send timeout is also capped (see `EXECUTE_TIMEOUT_SECONDS` in `app/temporal/models.py`, 330 s: a send may take at most 150 s) |
 | `BOUNCE_RECONCILE_SECONDS` | default `300`; `0` switches it off. Every this many seconds (and once at start-up) the runner passes on invitation bounces that are on record but never reached their case. The customer BFF records a bounce on the contact (`onboard.user_addon_info.invitation_bounced_at` and the Okta event id) and then calls `POST /invitation-bounces` with a few quick tries; if the runner was down for that moment the call is lost and Okta never sends the bounce again. The reconciler reads the record, finds the cases that still wait on that contact's invitation (Step 2 started, the run not newer than the bounce) and gives each the event with the same key as the route (`<Okta event id>:<case>`), so a bounce that was passed on is counted once. A contact who was sent a new invitation since (the record is cleared) is skipped (`runtime/bounces.py`) |
 | `WORKER_TIMER_CARRIER` | `none` (default) or `servicebus`. What holds a scheduled event (`schedule_event`: the 48 and 72 hour timers of Step 2) until it is due. `none`: the row in `runtime.scheduled_event` is the only record and the Temporal workflow's timers deliver it (ADR-0010). `servicebus`: the sender also publishes one scheduled Azure Service Bus message per timer (`app/carriers/servicebus.py`; `message_id` is the dedupe key, body `{"event_type", "onboarding_id", "dedupe_key"}`, no names or emails), and the **timer-listener** service (`services/mckesson-onboard-timer-listener`) posts it to `POST /timer-events` when the message is due (that door delivers only a timer the runner recorded: 409 `timer_not_recorded` otherwise, and the listener tries again; the `timer-listener` key opens that route and no other). The queue should have duplicate detection on. With Temporal driving the runner the carrier is **optional and redundant**: its timers and the workflow's arrive as the same event with the same key, and the door counts it once. Needs `WORKER_SERVICEBUS_QUEUE` and `WORKER_SERVICEBUS_NAMESPACE` (the runner signs in with its managed identity); `WORKER_SERVICEBUS_CONNECTION_STRING` is accepted only with `ENVIRONMENT=local`. **Cut-over:** rows saved while the carrier was `none` were never published and nothing re-publishes them. Start once with `WORKER_TIMER_REPUBLISH_ON_START=true` (every row still `scheduled` is published; repeating is harmless: the key is the message id and the door counts it once), then switch it off again. A `due_at` without a timezone is refused. The Service Bus message of a cancelled timer is not cancelled (its sequence number is not kept): it still arrives and is answered `ignored` |
+| `ONBOARDING_SETTINGS_CACHE_SECONDS` / `ONBOARDING_SETTINGS_SOURCE` | default 10 / `service`. The onboarding settings (below) are read from case-service and kept this long. `defaults`: no call is made, the built-in settings apply (local development and tests) |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
 **The attempt limit is a config parameter, not an environment variable.** `inbox_max_attempts` in
@@ -870,7 +874,7 @@ controller queued it.
 
 | API | What it does |
 | --- | --- |
-| `GET /tasks?onboarding_id=&status=` | tasks, highest priority first; `status` is `open` (open or in progress, the default), `in_progress`, `done` or `cancelled` |
+| `GET /tasks?onboarding_id=&status=&limit=&offset=` | tasks, highest priority first, one page: `limit` 1 to 500 (default 100), `offset` from 0; a full page means there may be more (log `task_list_page_full`); `status` is `open` (open or in progress, the default), `in_progress`, `done` or `cancelled` |
 | `POST /tasks/{task_id}/approve` | body `{"actor": "...", "note": "..."}` (note optional). Completes the task with the outcome `approved`; if the task names a completion event, raises it through the same door as every event (`accept_event`): that event type, `status = approved`, the onboarding as subject, the person as `actor`, `dedupe_key = task:{id}:approved`. The task and the event are saved together or not at all |
 
 Errors: **404** `task_not_found`; **409** `task_not_open` (it is already done or cancelled, so a second approval raises
@@ -953,6 +957,33 @@ DELETE /configurator/steps/{id}/task-clocks/{name}     remove one
 - Rows: `runtime.scheduled_event` with `source_kind = 'task_clock'` and status `paused` while on hold;
   `runtime.task.clock_name`. Migration `TCLK_0001`. Tests: `tests/test_task_clocks.py`,
   `itests/test_temporal_task_clocks.py`.
+
+## The onboarding settings (MPL-1081 / MPL-1082)
+
+case-service owns and serves the settings; the runner is only a client (`app/clients/onboarding_settings.py`:
+`GET /onboarding-settings/current`, kept in the process for `ONBOARDING_SETTINGS_CACHE_SECONDS`, one refresh at a time).
+A saved change reaches the next evaluation or send within that time: no restart, no release. On a failure
+the last good copy is served (`onboarding_settings_stale`). With no good copy at all the runner does not fall
+back to the built-in defaults (they could pass a field check or run a lookup an administrator switched off):
+the work that needs the settings (evaluation, lookup and notice sends, handoff readiness) is deferred with a
+503 `service_unavailable` and no attempt is counted, until case-service answers
+(`onboarding_settings_unavailable`). The defaults are used only with `ONBOARDING_SETTINGS_SOURCE=defaults`
+(local development and tests).
+
+Two things to know. The settings are read at each evaluation, so a changed required list also applies to
+an onboarding already running (its open "mandatory fields" task can appear or go away); they are not pinned
+at the case start. And after a restart with case-service down, the cases wait (they are not decided on
+defaults) until it answers: alert on `onboarding_settings_unavailable`.
+
+| Setting | Where it applies |
+|---|---|
+| `required_fields` | `runtime/evaluation.py` applies `app/onboarding_settings_overlay.py` after the cached snapshot is loaded: the fact `mandatory_fields_present`, and the lists of mandatory fields in the S01 task params (`missing`, `ask_values`), are replaced in a copy (the cached snapshot is never changed). A fact of another shape is logged (`onboarding_settings_overlay_failed`) and the published snapshot is served. The same overlay is used by `routes/milestones.py` |
+| `lookups.<source>` (replaces `LOOKUP_TIMEOUT_SECONDS` for a source that has a setting, and every source has one once case-service answers; the variable is only the fallback when no setting can be read) | `executor/senders/adapter.py`: `timeout_seconds` per try, `max_attempts` tries, `backoff_seconds` between them. A source that is off is not called: it is answered `not_enriched` and the case goes to the Sales review marked NOT ENRICHED (`lookup_source_skipped`). A setting is cut down at read time to fit `EXECUTOR_SEND_TIMEOUT_SECONDS - 15` (fewer tries first, then a shorter try; `lookup_setting_clamped`); case-service refuses such a setting at save time. A source with no setting keeps `LOOKUP_TIMEOUT_SECONDS` and two tries |
+| `notification_mappings` | `executor/senders/notice.py` sends the mapped template; one that no longer exists is ignored (`notice_mapping_ignored`) |
+| `release_check` | never read to skip a check: the workflow's facts always need the Sales release and a valid contact email. A copy with a flag off (a manual database edit) is logged (`release_check_setting_ignored`) and treated as on |
+| `lookups.dnb` | stored and shown only: there is no D&B adapter |
+
+Integration tests: `itests/test_onboarding_settings.py` (a real case-service, saved through its staff route).
 
 ## The Workflow Runner (development only)
 
@@ -1181,6 +1212,6 @@ A start event can carry the accounts of the onboarding, and name the customer's 
 - An `on_event` action keeps the payload it was first sent with: its idempotency key is its trigger (the `when` condition), not the payload, so a corrected input does not send it again.
 - A step whose action lacks an input waits in `needs_attention` (it does not finish). The case cannot complete, and the SLA clock keeps running, until the input arrives or a person overrides it.
 - `/events` for a person (BFF key): an empty scope is a 403; the case an event lands in (a start event, or the one a repeated `dedupe_key` names) must belong to a tenant the scope allows, or nothing is kept and the answer is 404.
-- The case owner must be an active internal user with a role who belongs to the tenant that works the case; approving a task checks the role inside that tenant.
+- The case owner must be an active internal user with a role who belongs to the tenant that works the case (a McKesson Team Lead may also pick a member of the McKesson tenant: `owner_pool_tenants`); approving a task checks the role inside that tenant.
 - WFE_0008's downgrade turns `failed` scheduled events back to `scheduled`: after a rollback they fire again (a customer reminder can be sent twice). Do not roll back with failed rows without looking at them.
 

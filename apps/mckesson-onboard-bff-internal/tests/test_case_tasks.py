@@ -12,7 +12,7 @@ import pytest
 from app.cases import get_case_source
 from app.cases.mock_source import MockCaseSource
 from app.cases.mock_tasks import ENGINE_TASKS
-from app.cases.records import TaskRecord
+from app.cases.records import CaseRecord, TaskRecord
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, CaseSource
 from app.cases.tasks import ANSWER_PERMISSIONS, open_task_count, visible_tasks
 from app.routes.workflow import ACT_PERMISSIONS
@@ -53,6 +53,10 @@ def _answer(email: str, role: StaffRole, case_id: str, task_id: str, **body: obj
     return client_for(email, role).post(
         f"/api/cases/{case_id}/tasks/{task_id}/answer", params={"role": role.value}, json=body
     )
+
+
+def _case(case_id: str) -> CaseRecord:
+    return next(c for c in asyncio.run(get_case_source().cases(EVERYTHING)) if c.id == case_id)
 
 
 def await_tasks(source: CaseSource, case_id: str) -> list[TaskRecord]:
@@ -141,9 +145,26 @@ def test_cancelling_needs_a_reason_and_closes_the_case() -> None:
     assert res.status_code == 422 and res.json()["detail"] == "note_required"
     res = _answer(SALES, SALES_ROLE, "c12", "c12-S01-30", answer="cancel", note="Duplicate")
     assert res.status_code == 200
-    detail = client_for(SALES, SALES_ROLE).get("/api/cases/c12").json()
-    assert detail["readOnly"] is True
-    assert detail["case"]["outcome"] == "cancelled"
+    assert _case("c12").archived is CaseOutcome.cancelled
+    # A closed case is no longer Sales' to start: it leaves the dashboard, with its page.
+    queue = _queue(SALES, SALES_ROLE)
+    assert all("c12" not in t["caseIds"] for t in queue["tabs"])
+    assert client_for(SALES, SALES_ROLE).get("/api/cases/c12").status_code == 404
+
+
+def test_start_onboarding_is_offered_only_while_the_review_is_open() -> None:
+    """c14 has a mandatory field to fill in before its review: a release would be refused, so
+    the page does not offer it. c12 waits at its review."""
+    sales = client_for(SALES, SALES_ROLE)
+    assert sales.get("/api/cases/c14").json()["case"]["actions"] == []
+    assert sales.get("/api/cases/c12").json()["case"]["actions"] == ["release"]
+
+
+def test_a_release_does_not_move_the_day_the_case_was_created() -> None:
+    sales = client_for(SALES, SALES_ROLE)
+    before = sales.get("/api/cases/c12").json()["dates"]["createdOn"]
+    assert sales.post("/api/cases/c12/release").status_code == 200
+    assert sales.get("/api/cases/c12").json()["dates"]["createdOn"] == before
 
 
 def test_an_unknown_answer_is_refused() -> None:

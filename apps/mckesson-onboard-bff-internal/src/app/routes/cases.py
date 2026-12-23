@@ -37,6 +37,7 @@ from app.cases.tasks import (
     is_open,
     may_give,
     open_task_count,
+    release_withheld,
     to_case_task,
     visible_tasks,
 )
@@ -48,7 +49,7 @@ from app.routes.queue import (
     Source,
     _me,
     _ms,
-    in_scope,
+    cases_for,
     queue_role,
     queue_roles,
     staff_in_scope,
@@ -137,9 +138,10 @@ async def _open_case(
     roles = [queue_role(staff, role)] if role else queue_roles(staff)
     if not roles:
         queue_role(staff, None)  # raises 403 no_queue_role
-    cases = in_scope(staff, await source.cases(staff.scope))
+    cases_by_role = await cases_for(staff, source, roles)
     no_record: HTTPException | None = None
     for candidate in roles:
+        cases = cases_by_role[candidate]
         try:
             me = await _me(source, candidate, staff)
         except HTTPException as exc:
@@ -218,6 +220,7 @@ async def _detail(
         # A case the role has only through a task: while that task is open it is the role's
         # next step, as on the dashboard.
         task_next=opened.by_task and any(is_open(t) and t.role == opened.role.value for t in tasks),
+        release_open=not release_withheld(tasks),
     )
 
 
@@ -263,6 +266,7 @@ async def case_tasks(
         cases=opened.cases,
         locked=read_only(opened.case, opened.role, opened.me),
         permissions=staff.permissions,
+        assigner=staff.scope,
     )
     log.info(
         "case_tasks_viewed",

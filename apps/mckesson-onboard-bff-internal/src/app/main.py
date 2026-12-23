@@ -13,7 +13,9 @@ from app.routes import (
     admin,
     cases,
     me,
+    onboarding_settings,
     password_users,
+    public_docs,
     queue,
     temporal_ui,
     wf_runner,
@@ -137,10 +139,16 @@ def create_app(
     app.include_router(queue.router)
     app.include_router(cases.router)
     app.include_router(workflow.router)
+    app.include_router(onboarding_settings.router)
     if wf_runner.enabled():  # a dev and demo tool: off unless WF_RUNNER_UI=true
         app.include_router(wf_runner.router)
     if temporal_ui.enabled():  # the Temporal web UI, read only: off unless TEMPORAL_UI_PROXY=true
         app.include_router(temporal_ui.router)
+    if (
+        public_docs.enabled()
+    ):  # docs/public at /public-docs, no sign-in: off unless PUBLIC_DOCS=true
+        public_docs.docs_root()  # a missing folder stops the boot here, not a later request
+        app.include_router(public_docs.router)
 
     @app.get("/api/access")
     @authenticated

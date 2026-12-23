@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from app.access import require_customer_access, require_internal
+from app.access import require_customer_access, require_super_tenant_staff
 from app.auth import CurrentUser
 from app.data import customer_repo
 from app.workflow import activation, state_machine
 from authz_core import requires, requires_any
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, HTTPException, Path, Request
 from shared_api.schemas import CurrentSubmission, CustomerProfile
 
 router = APIRouter()
@@ -178,8 +178,8 @@ def _project_current_submission(customer_id: str) -> CurrentSubmission | None:
     responses=_LIST_CUSTOMERS_RESPONSES,
 )
 @requires("case.view_cross_team")
-async def list_customers(user: CurrentUser) -> list[CustomerProfile]:
-    require_internal(user)
+async def list_customers(request: Request, user: CurrentUser) -> list[CustomerProfile]:
+    await require_super_tenant_staff(request, user)
     customers: list[CustomerProfile] = await customer_repo.list_all()
     return [
         c.model_copy(update={"current_submission": _project_current_submission(c.id)})

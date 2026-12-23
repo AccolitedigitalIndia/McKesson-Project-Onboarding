@@ -101,8 +101,10 @@ async def test_a_refusal_about_our_own_setup_is_an_outage_not_the_senders_error(
     client = make(
         CaseServiceClient, lambda r: httpx.Response(status, json={"code": "unauthorized"})
     )
-    with pytest.raises(ServiceUnavailable):
+    with pytest.raises(ServiceUnavailable) as caught:
         await client.init_workflow(CASE)
+    # 401/403: our token or permission is wrong (configuration); 429: overloaded (connection)
+    assert caught.value.misconfigured is (status in (401, 403))
 
 
 async def test_a_service_that_never_finishes_is_cut_off_by_the_total_timeout() -> None:
@@ -127,8 +129,9 @@ async def test_only_the_case_not_found_answer_means_no_case() -> None:
     )
     assert await missing.case_by_opportunity("006-1") is None
     wrong_route = make(CaseServiceClient, lambda r: httpx.Response(404, json={"detail": "x"}))
-    with pytest.raises(ServiceUnavailable):
+    with pytest.raises(ServiceUnavailable) as caught:
         await wrong_route.case_by_opportunity("006-1")
+    assert caught.value.misconfigured, "a route that is not there: a wrong URL"
 
 
 async def test_an_opportunity_id_cannot_change_the_path() -> None:
@@ -284,5 +287,6 @@ async def test_staff_in_tenant_is_none_for_an_unknown_user() -> None:
 
 async def test_staff_in_tenant_is_an_outage_when_user_service_is_down() -> None:
     client = make(UserServiceClient, lambda r: httpx.Response(503))
-    with pytest.raises(ServiceUnavailable):
+    with pytest.raises(ServiceUnavailable) as caught:
         await client.staff_in_tenant(TENANT, USER)
+    assert not caught.value.misconfigured

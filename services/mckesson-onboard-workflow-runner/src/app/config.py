@@ -118,6 +118,8 @@ class Settings:
     adapters_mode: str = "off"
     # Which rules the controller can answer. ``off``: none (every fact that names a rule is false).
     # ``mock``: the required_documents rule, from a table (development only; TODO(rules-engine)).
+    # ``engine``: the real rule engine on the seed rules, the mock for the rules it lacks
+    # (ENVIRONMENT=local only).
     rules_mode: str = "off"
     # The user-service, which owns tenants, users, roles and permissions (``onboard.*``): the runner
     # reads and writes them through its HTTP API, never in the database (it has no access to the
@@ -195,6 +197,11 @@ class Settings:
     # holds them for this long, per call. Short on purpose: the sender and the Kafka ingest retry a
     # 503.
     service_timeout_seconds: float = DEFAULT_SERVICE_TIMEOUT_SECONDS
+    # The onboarding settings (MPL-1081/1082) are read from case-service and kept this long (a saved
+    # change reaches the next case within it). ``defaults``: no call, the built-in settings (local
+    # development and tests).
+    onboarding_settings_cache_seconds: float = 10.0
+    onboarding_settings_source: str = "service"
     # How many events POST /events works on at once. ``None``: the pool size, which leaves the
     # overflow connections for /ready, the consumer and the executor. One more waits up to
     # ``intake_wait_seconds`` for a slot and is then turned away with a 503 ``runner_busy``.
@@ -463,6 +470,12 @@ def get_settings() -> Settings:
             f"{' or '.join(RUNNER_ENVIRONMENTS)}: "
             "the Workflow Test Console must never run where real customers are"
         )
+    rules_mode = _choice("WORKER_RULES", "off", ("off", "mock", "engine"))
+    if rules_mode == "engine" and os.environ.get("ENVIRONMENT", "").strip().lower() != "local":
+        raise RuntimeError(
+            "WORKER_RULES=engine is allowed only with ENVIRONMENT=local: it runs the seed rules, "
+            "not approved ones, and needs the rule-engine folder of a repo checkout"
+        )
     npi = _npi_settings()
     _check_npi_budget(npi, send_timeout)
     # Temporal drives the cases (ADR-0010); the inbox consumer, the action executor and the
@@ -564,6 +577,10 @@ def get_settings() -> Settings:
         ),
         intake_wait_seconds=_seconds("INTAKE_WAIT_SECONDS", DEFAULT_INTAKE_WAIT_SECONDS),
         event_source_oidc=_event_source_oidc(),
+        onboarding_settings_cache_seconds=_seconds("ONBOARDING_SETTINGS_CACHE_SECONDS", 10.0),
+        onboarding_settings_source=_choice(
+            "ONBOARDING_SETTINGS_SOURCE", "service", ("service", "defaults")
+        ),
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",
@@ -579,7 +596,7 @@ def get_settings() -> Settings:
         servicebus_connection_string=sb_connection,
         timer_republish_on_start=republish,
         adapters_mode=adapters,
-        rules_mode=_choice("WORKER_RULES", "off", ("off", "mock")),
+        rules_mode=rules_mode,
         user_service_url=user_service_url,
         user_service_token=user_service_token,
         user_service_timeout_seconds=_seconds("USER_SERVICE_TIMEOUT_SECONDS", 5.0),

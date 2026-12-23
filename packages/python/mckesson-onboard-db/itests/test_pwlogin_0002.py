@@ -8,10 +8,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testing.helpers import HEAD, alembic, column, revision_before, scalar
 
 _FILE = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "PWLOGIN_0002_users.py"
+
+
+def _admin_at_head(module: Any) -> list[str]:
+    """What portal.admin holds at head after PWLOGIN_0002's grant: that list, and the visibility
+    code VIS_0001 maps to a role that already holds something."""
+    return sorted([*module.PORTAL_ADMIN_PERMISSIONS, VIEW_ALL_IN_TENANT])
+
+
 _CLEAR_ADMIN_GRANTS = (
     "DELETE FROM onboard.auth_group_permission WHERE group_uid IN "
     "(SELECT uid FROM onboard.auth_group WHERE group_name = 'portal.admin')"
@@ -177,7 +186,7 @@ async def test_the_admin_role_gets_its_permissions_in_dev_and_qa_and_only_there(
         alembic("upgrade", "head", environment=environment, seed=True)
         async with engine.connect() as c:
             codes = await column(c, held)
-        assert codes == sorted(module.PORTAL_ADMIN_PERMISSIONS)
+        assert codes == _admin_at_head(module)
 
     # Any other environment records the revision and grants nothing.
     alembic("downgrade", revision_before("PWLOGIN_0002"), environment="dev")
@@ -195,14 +204,17 @@ async def test_upgrading_in_dev_creates_nobody(engine: AsyncEngine) -> None:
     try:
         alembic("upgrade", "head", environment="dev", seed=True)
         async with engine.connect() as c:
-            # PWLOGIN_0004 (the role test users, mckesson_*@mck.com) runs after this revision and
-            # makes its own users: only PWLOGIN_0002's entries are counted here.
+            # PWLOGIN_0004 (the role test users, mckesson_*@mck.com) and ASSIGN_0001 (the PS and SES
+            # test users, ps_onb_* and ses_onb_*@mck.com) run after this revision and make their own
+            # users: only PWLOGIN_0002's entries are counted here.
             assert (
                 await scalar(
                     c,
                     "SELECT count(*) FROM onboard.user_credential c "
                     'JOIN onboard."user" u ON u.uid = c.user_uid '
-                    "WHERE u.email NOT LIKE 'mckesson\\_%@mck.com'",
+                    "WHERE u.email NOT LIKE 'mckesson\\_%@mck.com' "
+                    "AND u.email NOT LIKE 'ps\\_onb\\_%@mck.com' "
+                    "AND u.email NOT LIKE 'ses\\_onb\\_%@mck.com'",
                 )
                 == 0
             )
@@ -262,7 +274,7 @@ async def test_the_grant_is_idempotent_and_the_downgrade_removes_only_those_mapp
             await c.run_sync(lambda sync: module.grant_portal_admin_permissions(sync))  # 2nd time
         async with engine.connect() as c:
             result = await c.exec_driver_sql(held.replace(":g", "'portal.admin'"))
-            assert [r[0] for r in result] == sorted(module.PORTAL_ADMIN_PERMISSIONS)
+            assert [r[0] for r in result] == _admin_at_head(module)
         alembic("downgrade", revision_before("PWLOGIN_0002"), environment="dev")
         async with engine.connect() as c:
             admin = await c.exec_driver_sql(held.replace(":g", "'portal.admin'"))

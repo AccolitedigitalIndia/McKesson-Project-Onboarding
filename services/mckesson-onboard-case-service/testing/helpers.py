@@ -13,12 +13,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Match
 
-from app.callers import WORKFLOW_RUNNER
+from app.callers import BFF_INTERNAL, WORKFLOW_RUNNER
 from app.config import MIN_TOKEN_LENGTH, Settings
 
 # One key per calling service, as in production.
-TEST_SERVICE_TOKENS = {WORKFLOW_RUNNER: "test-runner-key-" + "r" * MIN_TOKEN_LENGTH}
-# The workflow runner is the only caller.
+TEST_SERVICE_TOKENS = {
+    WORKFLOW_RUNNER: "test-runner-key-" + "r" * MIN_TOKEN_LENGTH,
+    BFF_INTERNAL: "test-staff-bff-key-" + "b" * MIN_TOKEN_LENGTH,
+}
+# The case routes are the workflow runner's.
 TEST_SERVICE_TOKEN = TEST_SERVICE_TOKENS[WORKFLOW_RUNNER]
 SERVICE_HEADERS = {"x-service-token": TEST_SERVICE_TOKEN}
 

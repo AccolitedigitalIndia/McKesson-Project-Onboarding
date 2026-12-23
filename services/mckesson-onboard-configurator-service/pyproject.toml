@@ -22,6 +22,8 @@ mckesson-onboard-db = {path = "../../packages/python/mckesson-onboard-db", devel
 mckesson-onboard-workflow-engine = {path = "../../packages/python/mckesson-onboard-workflow-engine", develop = true}
 # The shared interceptor: every route declares who may call it (ADR-0007).
 mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
+# The @audited route decorator and the append-only audit store (ADR-0012).
+mckesson-onboard-audit-core = {path = "../../packages/python/mckesson-onboard-audit-core", develop = true}
 
 [tool.poetry.group.dev.dependencies]
 ruff = ">=0.9"

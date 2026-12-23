@@ -3,8 +3,10 @@
 The tenant scope stays the first rule: a case outside the caller's tenants is never visible. Inside
 it, the caller's roles decide:
 
-* ``onboarding.team_lead`` and ``portal.admin`` (``FULL_VIEW_ROLES``), and a member of the super
-  tenant: every case and task of the tenants they may see.
+* A person who holds the permission ``case.view_all_in_tenant`` (migration VIS_0001 maps it to
+  ``onboarding.team_lead`` and ``portal.admin``; an administrator can map it to another role), and a
+  member of the super tenant: every case and task of the tenants they may see. The permission is
+  read from the database on each call (``Actor.permissions``), never from a role name written here.
 * The owner of a case (``owner_user_uid``), whatever role they hold: every task of that case. This
   is how an Onboarding Specialist sees the cases they own, and only those.
 * A department team lead (``credit.team_lead`` ...): every task of the department, assigned or not,
@@ -20,8 +22,9 @@ A caller with no roles, no tenants or no owned case sees nothing. The local Runn
 (``Actor.dev``) and sees everything its tenant scope allows. The rules live here only. The task
 routes (list, read, approve, assign), the outbox retry, ``GET /cases/{id}/view`` and the
 handoff-readiness route ask this module (a case or task the caller may not see is a 404, the same
-as one that does not exist). The events routes and the document upload still check only the tenant
-scope and the permission of the route: a role-level rule on them is not built yet.
+as one that does not exist). The document upload applies ``case_visible`` after its tenant scope
+(a department specialist with no task on the case gets the same 404). The events routes still check
+only the tenant scope and the permission of the route: a role-level rule on them is not built yet.
 
 A person's roles are added together over every internal tenant they belong to (ADR-0008), so a
 lead of a department in one tenant is a lead of it in every tenant of their scope. That is
@@ -41,6 +44,7 @@ from mckesson_db.departments import (
     department_of,
     is_team_lead,
 )
+from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,10 +62,15 @@ class Viewer:
     roles: frozenset[str]
     scope: TenantScope
     dev: bool = False  # the local Runner: no sign-in, no roles
+    # the permission codes the person holds now (read from the database on this call)
+    permissions: frozenset[str] = frozenset()
 
     @property
     def full(self) -> bool:
-        return self.dev or self.scope.everything or bool(self.roles & FULL_VIEW_ROLES)
+        """Sees every case and task of their tenant scope: the super tenant, the local Runner, or a
+        person holding ``case.view_all_in_tenant``. The tenant scope itself is never widened by a
+        permission (``scope_condition`` always applies)."""
+        return self.dev or self.scope.everything or VIEW_ALL_IN_TENANT in self.permissions
 
     @property
     def lead_departments(self) -> list[str]:
@@ -96,7 +105,7 @@ async def build_viewer(session: AsyncSession, person: Actor | None, scope: Tenan
     if person.uid is None:  # the local Runner
         return Viewer(uid=None, roles=frozenset(), scope=scope, dev=True)
     roles = await StaffRepository().roles_of(person.uid)
-    return Viewer(uid=person.uid, roles=roles, scope=scope)
+    return Viewer(uid=person.uid, roles=roles, scope=scope, permissions=person.permissions)
 
 
 def task_condition(viewer: Viewer) -> tuple[str, dict[str, Any]]:
@@ -151,6 +160,67 @@ def scope_condition(viewer: Viewer) -> tuple[str, dict[str, Any]]:
     return "c.owning_tenant_uid = ANY(CAST(:own AS uuid[]))", {
         "own": sorted(viewer.scope.tenant_uids)
     }
+
+
+@dataclass(frozen=True)
+class VisibleCase:
+    """A case the viewer may open, and why (``reasons``): ``full_view`` (a full-view role or the
+    super tenant), ``owner`` (the viewer owns it), ``open_task`` (a task they may see is open on
+    it) or ``task_history`` (none of those: it has, or once had, a task for their department or
+    role)."""
+
+    case_uid: uuid.UUID
+    reasons: tuple[str, ...]
+
+
+async def visible_cases(
+    session: AsyncSession,
+    viewer: Viewer,
+    limit: int = 500,
+    offset: int = 0,
+    case_uid: uuid.UUID | None = None,
+) -> list[VisibleCase]:
+    """The cases the viewer may open, newest first (a page: ``limit`` from ``offset``; the order
+    is stable; ``case_uid`` asks about that one case): the tenant scope first, then
+    ``case_condition``. A case in the trash is not listed. ``open_task`` is decided by
+    ``task_condition``, the same rule the task list applies, so the two cannot disagree."""
+    scope_sql, scope_params = scope_condition(viewer)
+    case_sql, case_params = case_condition(viewer)
+    task_sql, task_params = task_condition(viewer)
+    rows = await session.execute(
+        text(
+            "SELECT c.uid, "
+            "(c.owner_user_uid IS NOT NULL AND c.owner_user_uid = CAST(:viewer AS uuid)) AS owned, "
+            "EXISTS (SELECT 1 FROM runtime.task t WHERE t.onboarding_case_uid = c.uid "
+            f"AND t.status IN ('open', 'in_progress') AND {task_sql}) AS has_open_task "
+            "FROM runtime.onboarding_case c "
+            f"WHERE c.trashed_at IS NULL AND {scope_sql} AND {case_sql} "
+            "AND (CAST(:only AS uuid) IS NULL OR c.uid = CAST(:only AS uuid)) "
+            "ORDER BY c.started_at DESC, c.uid LIMIT :n OFFSET :off"
+        ),
+        {
+            "viewer": viewer.uid,
+            "n": limit,
+            "off": offset,
+            "only": case_uid,
+            **scope_params,
+            **case_params,
+            **task_params,
+        },
+    )
+    listed: list[VisibleCase] = []
+    for uid, owned, has_open_task in rows:
+        reasons = tuple(
+            reason
+            for reason, applies in (
+                ("full_view", viewer.full),
+                ("owner", bool(owned)),
+                ("open_task", bool(has_open_task)),
+            )
+            if applies
+        )
+        listed.append(VisibleCase(case_uid=uid, reasons=reasons or ("task_history",)))
+    return listed
 
 
 async def case_visible(session: AsyncSession, case_uid: uuid.UUID, viewer: Viewer) -> bool:
