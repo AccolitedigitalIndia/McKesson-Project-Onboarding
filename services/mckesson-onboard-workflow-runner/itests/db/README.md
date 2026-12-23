@@ -17,17 +17,17 @@ scripts stay the **drafts**: build and test the next version here (the runner UI
 
 ```bash
 cd packages/python/mckesson-onboard-db
-poetry run python -m mckesson_db.workflow_release --workflow onboarding_v2 --version 3 --name onboarding_v2_3 \
-    [--replaces 1] --note "Sprint 14"
+poetry run python -m mckesson_db.workflow_release --workflow onboarding_v2 --version 6 --name onboarding_v2_6 \
+    [--replaces 5] --note "Sprint 14"
 ```
 
-`100_workflow_v2.sql` must already build the version you release (`version_no = 3`). The command writes a frozen folder
-(`migrations/releases/onboarding_v2_3/`) and the revision `WFR_000n` that loads it. Review both, run the db package tests, commit them
+`100_workflow_v2.sql` must already build the version you release (`version_no = 6`). The command writes a frozen folder
+(`migrations/releases/onboarding_v2_6/`) and the revision `WFR_000n` that loads it. Review both, run the db package tests, commit them
 together. A frozen folder and an applied revision are never edited.
 
 | Case | Flag | What the release does |
 |---|---|---|
-| QA found a problem, same sprint | `--replaces 1` | Publishes the new version and makes it current; **retires** version 1. A published version cannot be edited (the database refuses it), so the old snapshot stays as a retired row. |
+| QA found a problem, same sprint | `--replaces 5` | Publishes the new version and makes it current; **retires** version 5. A published version cannot be edited (the database refuses it), so the old snapshot stays as a retired row. |
 | A new sprint | none | Publishes the new version and makes it current; the older versions **stay published**. |
 
 Cases keep the version they started on in both. Flow v2.1 is `WFR_0001_release_onboarding_v2_1`.
@@ -109,8 +109,8 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/mckesson-onboard-workflow-ru
 | `054_notifications.sql` | the **notification templates** and **audiences** |
 | `056_events.sql` | the **events** and their **prerequisite actions** (what the worker does before it passes an event on) |
 | `071_onboarding_entities.sql` | the `onboard` adapter (its operations), the `onboard.*` events and facts for creating the onboarding's records |
-| `v2/100_workflow_v2.sql` | the workflow `onboarding_v2`, its draft version 3, and its assignment to the five customer archetypes |
-| `v2/190_publish_v2.sql` | **not part of the normal run**: approve, build the snapshot, publish and make version 1 current |
+| `v2/100_workflow_v2.sql` | the workflow `onboarding_v2`, its draft version 6, and its assignment to the five customer archetypes |
+| `v2/190_publish_v2.sql` | **not part of the normal run**: approve, build the snapshot, publish and make version 6 current |
 
 ## The workflow (`v2/`)
 

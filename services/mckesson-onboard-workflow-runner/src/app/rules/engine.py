@@ -2,10 +2,9 @@
 
 LOCAL DEVELOPMENT ONLY. It runs the real engine (``rule-engine/live``) on the seed rules in
 ``services/mckesson-onboard-rules``, so a developer can see which rule decided what for an
-onboarding as it moves. It is not the production design (``docs/workflow-runner-credit-intake-rules-
-integration-plan.md``, Phase 1): that builds the rule set from the rules the workflow pinned in its
-snapshot, which no workflow does yet. Because it reads the seed files and not approved versions,
-``config.py`` refuses this mode outside ``ENVIRONMENT=local``.
+onboarding as it moves. It is not the production design, which would build the rule set from the
+rules the workflow pinned in its snapshot; this engine reads the seed files instead. Because
+they are not approved versions, ``config.py`` refuses this mode outside ``ENVIRONMENT=local``.
 
 * A rule the engine has answers from the engine, by the rule's real statements. Only status
   ``decided`` counts as an answer: a rule that lacked a fact, or could not be read, is not

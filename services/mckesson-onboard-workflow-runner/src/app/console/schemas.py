@@ -256,7 +256,7 @@ class RuleSimulation(BaseModel):
 
 
 class RuleTrace(BaseModel):
-    """The rule engine's view of one onboarding (the Workflow Runner's "Rule engine" card)."""
+    """The rule engine's view of one onboarding (``GET /cases/{id}/rules``)."""
 
     mode: str  # engine, or what WORKER_RULES is when the engine is not on
     pinned_rules: int  # rule versions the pinned snapshot carries (the plan's Phase 4 fills these)
