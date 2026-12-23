@@ -9,7 +9,9 @@ sales.account_manager case.release; ROLE_0004 renamed the role sales.account_man
 (the older migrations' frozen copies keep the name they ran with); PERM_0002 then gave
 onboarding.team_lead case.hold and case.cancel (codes PERM_0001 created), and PERM_0003 gave it
 back queue.view_own, queue.view_team and task.reassign (part of its 0011 set) so it can list
-and answer the tasks a failed action raises for it.
+and answer the tasks a failed action raises for it, and PERM_0004 gave it case.view_all_in_tenant
+(VIS_0001 had skipped the role while it held nothing) so hold and cancel reach every case of its
+tenants.
 Every other role holds nothing in the database until a mapping is applied; the role x action tests
 of the services read the matrix from here and grant it themselves.
 

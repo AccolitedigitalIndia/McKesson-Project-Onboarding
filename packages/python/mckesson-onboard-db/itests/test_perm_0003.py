@@ -45,7 +45,8 @@ async def test_the_team_lead_holds_the_three_codes_and_its_hold_and_cancel(
     alembic("upgrade", "head")
     async with engine.connect() as c:
         held = set(map(str, await column(c, _CODES_OF_LEAD, g=LEAD)))
-    assert held == CODES | {"case.hold", "case.cancel"}
+    # PERM_0004, after it, adds the view of every case of its tenants
+    assert held == CODES | {"case.hold", "case.cancel", "case.view_all_in_tenant"}
 
 
 async def test_running_the_upgrade_twice_changes_nothing(engine: AsyncEngine) -> None:

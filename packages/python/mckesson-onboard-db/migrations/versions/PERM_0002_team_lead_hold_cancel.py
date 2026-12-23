@@ -13,14 +13,14 @@ job. The insert is guarded (``ON CONFLICT DO NOTHING``), so running it twice cha
 The downgrade removes exactly these two mappings.
 
 Revision ID: PERM_0002
-Revises: JOBS_0001
+Revises: ASSIGN_0001
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "PERM_0002"
-down_revision = "JOBS_0001"
+down_revision = "ASSIGN_0001"
 branch_labels = None
 depends_on = None
 

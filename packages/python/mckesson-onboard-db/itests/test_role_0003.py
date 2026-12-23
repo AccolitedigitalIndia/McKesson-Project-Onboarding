@@ -32,6 +32,7 @@ AT_HEAD = {
     "bd.sales_ae": ["case.release", "queue.view_own", "signoff.business_unit"],
     "onboarding.team_lead": [
         "case.cancel",
+        "case.view_all_in_tenant",  # PERM_0004
         "case.hold",
         "queue.view_own",
         "queue.view_team",
@@ -66,8 +67,8 @@ async def test_the_permission_is_renamed_not_duplicated(conn: AsyncConnection) -
 async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
     """The three staff roles of ROLE_0002 hold nothing any more: only the customer roles do, Sales
     holds case.release, which CCD_0002 gave it after this migration, and the Onboarding Team Lead
-    holds case.hold and case.cancel (PERM_0002) and queue.view_own, queue.view_team and
-    task.reassign (PERM_0003)."""
+    holds case.hold and case.cancel (PERM_0002), queue.view_own, queue.view_team and
+    task.reassign (PERM_0003) and case.view_all_in_tenant (PERM_0004)."""
     others = await scalar(
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "

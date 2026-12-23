@@ -285,7 +285,7 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 |---|---|---|---|---|
 | GET | `/cases` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-workflow-runner/src/app/console/routes.py:83` |
 | GET | `/cases/visible` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*VIEW)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/case_queue.py:47` |
-| POST | `/cases/{case_id}/actions` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*CASE_ACTION)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/case_actions.py:190` |
+| POST | `/cases/{case_id}/actions` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*CASE_ACTION)` | yes | `services/mckesson-onboard-workflow-runner/src/app/routes/case_actions.py:233` |
 | GET | `/cases/{case_id}/view` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*VIEW)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/case_views.py:81` |
 | GET | `/cases/{onboarding_id}` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-workflow-runner/src/app/console/routes.py:91` |
 | POST | `/cases/{onboarding_id}/move-time` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-workflow-runner/src/app/console/routes.py:123` |

@@ -28,6 +28,8 @@ import time
 import uuid
 from typing import Annotated, Any, Literal
 
+from audit_core import audited
+from audit_core.decorator import REQUEST_PARAMETER
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Request
 from mckesson_db.access import TenantScope
@@ -185,8 +187,49 @@ def _status_refusal(action: str, status: str) -> tuple[str, str] | None:
     return None
 
 
+async def load_case_for_audit(session: AsyncSession, case_id: uuid.UUID) -> dict[str, Any] | None:
+    """The part of a case its audit record keeps: the status it stands at once its accepted request
+    is applied (``effective_status``, so a hold or cancel shows at once, not when the workflow
+    applies it) and the tenant that owns it. No name, no contact: those may hold personal data."""
+    row = (
+        (
+            await session.execute(
+                text(
+                    "SELECT c.uid AS case_uid, c.owning_tenant_uid AS tenant_uid, c.status, "
+                    "(SELECT d.outcome FROM runtime.onboarding_case_decision d "
+                    "WHERE d.onboarding_case_uid = c.uid AND d.kind = :k "
+                    "AND d.onboarding_case_account_uid IS NULL AND d.is_current) AS wanted "
+                    "FROM runtime.onboarding_case c WHERE c.uid = :c"
+                ),
+                {"c": case_id, "k": KIND},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return None
+    return {
+        "case_uid": row["case_uid"],
+        "tenant_uid": row["tenant_uid"],
+        "status": effective_status(str(row["status"]), row["wanted"]),
+    }
+
+
+# A hold, resume or cancel moves the case to another status: that is the record. The answer of a
+# task changes the task (``approve_task`` records it) and leaves the case's status as it is, so it
+# writes no case record (a record is written only when the value differs).
 @router.post("/cases/{case_id}/actions", response_model=CaseActionOut)
 @trusted_service_for(BFF_INTERNAL)
+@audited(
+    entity="case",
+    action="status_change",
+    load=load_case_for_audit,
+    session=get_session,
+    entity_uid="case_id",
+    case_ref="case_uid",
+    tenant_uid="tenant_uid",
+)
 async def case_action(
     case_id: uuid.UUID,
     body: CaseActionIn,
@@ -299,14 +342,16 @@ async def _answer_task(
             422, "invalid_answer", "The answer is not valid", action, case_id, person
         ) from None
     try:
-        # the same work as POST /tasks/{id}/approve; it commits its own write
+        # the same work as POST /tasks/{id}/approve; it commits its own write. The route is
+        # @audited: the decorator takes the request under its own name, and the task's record is
+        # written as it is when the route is called over HTTP.
         await approve_task(
             task_id=body.task_id,
             body=answer,
-            request=request,
             session=session,
             scope=scope,
             person=person,
+            **{REQUEST_PARAMETER: request},
         )
     except ApiError as exc:
         log.warning(

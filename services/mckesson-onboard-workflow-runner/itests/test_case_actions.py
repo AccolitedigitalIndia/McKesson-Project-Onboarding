@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.permissions import CANCEL, HOLD
@@ -23,6 +24,7 @@ from itests.helpers import (  # noqa: F401  (fixtures)
     db,
     evaluate,
     one,
+    post,
     rows,
     settle,
 )
@@ -34,10 +36,24 @@ from itests.test_task_visibility import (
     owning_tenant,
 )
 from itests.test_tasks import make_task
-from itests.test_workflow_v2 import MANDATORY, task_id
-from itests.test_workflow_v2 import begin as v2_begin
+from itests.test_workflow_v2 import MANDATORY, task_id, v2_start
 
-LEAD_PERMISSIONS = ALL_PERMISSIONS | {"task.reassign", *HOLD, *CANCEL}
+# What PERM_0002 to PERM_0004 give the Team Lead: hold and cancel, the task codes and the view of
+# every case of its tenants (without that one a lead sees only the cases it owns: 404 on the rest).
+LEAD_PERMISSIONS = ALL_PERMISSIONS | {"task.reassign", VIEW_ALL_IN_TENANT, *HOLD, *CANCEL}
+
+
+async def own_customer(client: httpx.AsyncClient, opportunity: str, **kw: Any) -> str:  # noqa: F811
+    """A v2 case with its own customer and contact (the name and contact checks refuse a repeat)."""
+    unique = uuid.uuid4().hex[:8]
+    email = f"dr.patel.{unique}@example.com"
+    body = v2_start(opportunity, **kw)
+    body["tenant"]["name"] = f"Patel Ophthalmology {unique}"
+    body["contact"]["email"] = email
+    body["values"]["primary_contact_email"] = email
+    response = await post(client, body)
+    assert response.status_code == 202, response.text
+    return str(response.json()["onboarding_case_uid"])
 
 
 def person(
@@ -105,6 +121,38 @@ async def test_hold_then_resume_changes_the_case_status(
         ("active", "on_hold", "awaiting_customer", "called twice"),
         ("on_hold", "active", "", ""),
     ]
+
+
+async def test_a_hold_resume_and_cancel_each_leave_one_audit_record(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+) -> None:
+    case = await started_case(client, db, "1064-audit-1")
+    scope = await owning_tenant(db, case)
+    async with person(db, ONBOARDING_LEAD, scope) as lead:
+        assert (await act(lead, case, "hold", reason="awaiting_customer")).status_code == 200
+        await evaluate(db, case)
+        assert (await act(lead, case, "resume")).status_code == 200
+        await evaluate(db, case)
+        # refused: nothing changes, nothing is recorded
+        assert (await act(lead, case, "resume")).status_code == 409
+        cancelled = await act(lead, case, "cancel", reason="not_eligible", note="no reply")
+        assert cancelled.status_code == 200, cancelled.text
+        await evaluate(db, case)
+    found = await rows(
+        db,
+        "SELECT action, old_values->>'status', new_values->>'status', actor_uid IS NOT NULL "
+        "FROM audit.audit_log "
+        f"WHERE entity_type = 'case' AND entity_uid = '{case}'",
+    )
+    # one transaction: the records share a timestamp, so compare them unordered
+    assert sorted(tuple(r) for r in found) == sorted(
+        [
+            ("status_change", "active", "on_hold", True),
+            ("status_change", "on_hold", "active", True),
+            ("status_change", "active", "cancelled", True),
+        ]
+    )
 
 
 async def test_cancel_ends_the_case_with_its_reason_and_note(
@@ -211,7 +259,7 @@ async def test_a_person_without_the_code_is_refused(
     case = await started_case(client, db, "1064-act-4")
     scope = await owning_tenant(db, case)
     task = await make_task(db, case, event_type=None)
-    perms = ALL_PERMISSIONS - {*HOLD, *CANCEL}
+    perms = (ALL_PERMISSIONS | {VIEW_ALL_IN_TENANT}) - {*HOLD, *CANCEL}
     async with person(db, ONBOARDING_LEAD, scope, perms) as approver:
         assert (await act(approver, case, "hold", reason="awaiting_customer")).status_code == 403
         assert (await act(approver, case, "resume")).status_code == 403
@@ -221,7 +269,7 @@ async def test_a_person_without_the_code_is_refused(
     assert await status(db, case) == "active"
     assert await history(db, case) == []
     # a holder of case.hold only may not answer a task, nor cancel
-    async with person(db, ONBOARDING_LEAD, scope, frozenset(HOLD)) as holder:
+    async with person(db, ONBOARDING_LEAD, scope, frozenset({*HOLD, VIEW_ALL_IN_TENANT})) as holder:
         other = await make_task(db, case, event_type=None)
         assert (await act(holder, case, "answer_task", task_id=other)).status_code == 403
         assert (await act(holder, case, "cancel", reason="not_eligible")).status_code == 403
@@ -247,7 +295,9 @@ async def test_a_case_the_viewer_may_not_open_is_not_found(
     """A credit specialist with the codes but no credit task on the case may not open it."""
     case = await started_case(client, db, "1064-act-6")
     scope = await owning_tenant(db, case)
-    async with person(db, CREDIT_SPECIALIST, scope) as specialist:
+    async with person(
+        db, CREDIT_SPECIALIST, scope, LEAD_PERMISSIONS - {VIEW_ALL_IN_TENANT}
+    ) as specialist:
         held = await act(specialist, case, "hold", reason="awaiting_customer")
         assert held.status_code == 404 and code(held) == "case_not_found"
         cancelled = await act(specialist, case, "cancel", reason="not_eligible")
@@ -300,8 +350,8 @@ async def test_answer_task_is_the_same_as_approve(
 ) -> None:
     """The Sales review of a case with a mandatory field missing, answered ``override`` with a
     note: once through ``/tasks/{id}/approve``, once through the case action door."""
-    by_approve = await v2_begin(client, "1078-answer-1", without=("specialty",))
-    by_action = await v2_begin(client, "1078-answer-2", without=("specialty",))
+    by_approve = await own_customer(client, "1078-answer-1", without=("specialty",))
+    by_action = await own_customer(client, "1078-answer-2", without=("specialty",))
     await settle(db, by_approve)
     await settle(db, by_action)
     approve_task = await task_id(db, by_approve, MANDATORY)
