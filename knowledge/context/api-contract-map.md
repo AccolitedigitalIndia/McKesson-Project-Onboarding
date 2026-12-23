@@ -7,7 +7,7 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 
 ## Routes and their declared authorization
 
-### bff-customer (56 routes)
+### bff-customer (58 routes)
 
 | Method | Path | Authz | Audited | Handler |
 |---|---|---|---|---|
@@ -52,8 +52,8 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | GET | `/brokers/dea/{license_number}` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/brokers.py:179` |
 | GET | `/customer/{customer_id}` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/customer.py:196` |
 | GET | `/customers` | `requires('case.view_cross_team')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/customer.py:181` |
-| POST | `/documents/upload` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/documents.py:247` |
-| GET | `/documents/{upload_id}` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/documents.py:442` |
+| POST | `/documents/upload` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/documents.py:262` |
+| GET | `/documents/{upload_id}` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/documents.py:516` |
 | GET | `/health` | `public` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/health.py:24` |
 | GET | `/insights/{customer_id}` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/insights.py:66` |
 | POST | `/intake/classify` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/intake.py:156` |
@@ -64,6 +64,8 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | POST | `/onboarding/{submission_id}/action` | `requires_any(*sorted(set(ACTION_PERMISSION.values())))` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:933` |
 | GET | `/onboarding/{submission_id}/status` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:870` |
 | GET | `/requirements/config` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/requirements.py:76` |
+| GET | `/settings/document-upload` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/settings.py:80` |
+| GET | `/settings/intake` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/settings.py:46` |
 | GET | `/validation/{customer_id}` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/validation.py:114` |
 | GET | `/webhooks/okta/events` | `public` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/okta_events.py:67` |
 | POST | `/webhooks/okta/events` | `public` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/okta_events.py:93` |
@@ -147,7 +149,7 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | GET | `/onboarding-settings/workflow-versions` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-case-service/src/app/routes/onboarding_settings.py:271` |
 | GET | `/ready` | `public` |  | `services/mckesson-onboard-case-service/src/app/main.py:81` |
 
-### configurator-service (55 routes)
+### configurator-service (61 routes)
 
 | Method | Path | Authz | Audited | Handler |
 |---|---|---|---|---|
@@ -163,6 +165,12 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | PATCH | `/configurator/facts/{fact_id}` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-configurator-service/src/app/routes/configurator.py:424` |
 | DELETE | `/configurator/milestones/{milestone_id}` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-configurator-service/src/app/routes/configurator.py:509` |
 | PATCH | `/configurator/milestones/{milestone_id}` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-configurator-service/src/app/routes/configurator.py:446` |
+| GET | `/configurator/settings/document-types` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-configurator-service/src/app/routes/portal_settings.py:226` |
+| GET | `/configurator/settings/document-types/{type_key}` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-configurator-service/src/app/routes/portal_settings.py:235` |
+| PUT | `/configurator/settings/document-types/{type_key}/rule` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-configurator-service/src/app/routes/portal_settings.py:254` |
+| POST | `/configurator/settings/document-types/{type_key}/rule/{version_no}/publish` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-configurator-service/src/app/routes/portal_settings.py:295` |
+| GET | `/configurator/settings/intake/{customer_type}` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-configurator-service/src/app/routes/portal_settings.py:150` |
+| PUT | `/configurator/settings/intake/{customer_type}` | `trusted_service_for(bff-internal)` | yes | `services/mckesson-onboard-configurator-service/src/app/routes/portal_settings.py:174` |
 | GET | `/configurator/step2-settings` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-configurator-service/src/app/routes/configurator.py:629` |
 | GET | `/configurator/step2-settings/history` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-configurator-service/src/app/routes/configurator.py:663` |
 | PUT | `/configurator/step2-settings/link-lifetime` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-configurator-service/src/app/routes/configurator.py:712` |

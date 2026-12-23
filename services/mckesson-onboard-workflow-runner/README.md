@@ -962,19 +962,23 @@ DELETE /configurator/steps/{id}/task-clocks/{name}     remove one
 
 case-service owns and serves the settings; the runner is only a client (`app/clients/onboarding_settings.py`:
 `GET /onboarding-settings/current`, kept in the process for `ONBOARDING_SETTINGS_CACHE_SECONDS`, one refresh at a time).
-A saved change reaches the next evaluation or send within that time: no restart, no release. Asking never
-stops a case: on a failure the last good copy is served (`onboarding_settings_stale`), and with none the
-defaults (`onboarding_settings_unavailable`).
+A saved change reaches the next evaluation or send within that time: no restart, no release. On a failure
+the last good copy is served (`onboarding_settings_stale`). With no good copy at all the runner does not fall
+back to the built-in defaults (they could pass a field check or run a lookup an administrator switched off):
+the work that needs the settings (evaluation, lookup and notice sends, handoff readiness) is deferred with a
+503 `service_unavailable` and no attempt is counted, until case-service answers
+(`onboarding_settings_unavailable`). The defaults are used only with `ONBOARDING_SETTINGS_SOURCE=defaults`
+(local development and tests).
 
 Two things to know. The settings are read at each evaluation, so a changed required list also applies to
 an onboarding already running (its open "mandatory fields" task can appear or go away); they are not pinned
-at the case start. And after a restart with case-service down the defaults apply until it answers: alert on
-`onboarding_settings_unavailable`.
+at the case start. And after a restart with case-service down, the cases wait (they are not decided on
+defaults) until it answers: alert on `onboarding_settings_unavailable`.
 
 | Setting | Where it applies |
 |---|---|
 | `required_fields` | `runtime/evaluation.py` applies `app/onboarding_settings_overlay.py` after the cached snapshot is loaded: the fact `mandatory_fields_present`, and the lists of mandatory fields in the S01 task params (`missing`, `ask_values`), are replaced in a copy (the cached snapshot is never changed). A fact of another shape is logged (`onboarding_settings_overlay_failed`) and the published snapshot is served. The same overlay is used by `routes/milestones.py` |
-| `lookups.<source>` (replaces `LOOKUP_TIMEOUT_SECONDS` for a source that has a setting, and every source has one once case-service answers; the variable is only the fallback when no setting can be read) | `executor/senders/adapter.py`: `timeout_seconds` per try, `max_attempts` tries, `backoff_seconds` between them. A source that is off is not called: it is answered `not_enriched` and the case goes to the Sales review marked NOT ENRICHED (`lookup_source_skipped`). A setting is cut down at read time to fit `EXECUTOR_SEND_TIMEOUT_SECONDS - 5` (fewer tries first, then a shorter try; `lookup_setting_clamped`); case-service refuses such a setting at save time. A source with no setting keeps `LOOKUP_TIMEOUT_SECONDS` and two tries |
+| `lookups.<source>` (replaces `LOOKUP_TIMEOUT_SECONDS` for a source that has a setting, and every source has one once case-service answers; the variable is only the fallback when no setting can be read) | `executor/senders/adapter.py`: `timeout_seconds` per try, `max_attempts` tries, `backoff_seconds` between them. A source that is off is not called: it is answered `not_enriched` and the case goes to the Sales review marked NOT ENRICHED (`lookup_source_skipped`). A setting is cut down at read time to fit `EXECUTOR_SEND_TIMEOUT_SECONDS - 15` (fewer tries first, then a shorter try; `lookup_setting_clamped`); case-service refuses such a setting at save time. A source with no setting keeps `LOOKUP_TIMEOUT_SECONDS` and two tries |
 | `notification_mappings` | `executor/senders/notice.py` sends the mapped template; one that no longer exists is ignored (`notice_mapping_ignored`) |
 | `release_check` | never read to skip a check: the workflow's facts always need the Sales release and a valid contact email. A copy with a flag off (a manual database edit) is logged (`release_check_setting_ignored`) and treated as on |
 | `lookups.dnb` | stored and shown only: there is no D&B adapter |

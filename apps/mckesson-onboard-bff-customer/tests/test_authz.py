@@ -269,6 +269,8 @@ EXPECTED: dict[tuple[str, str], set[str]] = {
     ("GET", "/insights/cust-1"): _EVERYONE,
     ("GET", "/validation/cust-1"): _EVERYONE,
     ("GET", "/requirements/config"): _EVERYONE,
+    ("GET", "/settings/intake"): _EVERYONE,
+    ("GET", "/settings/document-upload"): _EVERYONE,
     ("GET", "/onboarding/sub-1/status"): _EVERYONE,
     ("POST", "/onboarding/sub-1/action"): _STAFF,
     ("POST", "/onboarding/save"): _CUSTOMER,

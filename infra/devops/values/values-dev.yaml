@@ -23,6 +23,14 @@ bffCustomer:
     # tokens). The app refuses to start outside local without WORKFLOW_RUNNER_URL and WORKFLOW_RUNNER_TOKEN.
     WORKFLOW_RUNNER_URL: http://workflow-runner:8004
 
+# Customer documents (MK2-03-02): the same storage account as the Okta archive (Terraform:
+# storage_archive = stmckessondev01). The container must exist, and the customer API's identity
+# needs "Storage Blob Data Contributor" on it, or every upload for a case is a 503.
+documentStorage:
+  accountUrl: https://stmckessondev01.blob.core.windows.net
+  container: mckesson-customer-documents
+  blobTier: Hot
+
 ingress:
   name: onboarding
   hosts:

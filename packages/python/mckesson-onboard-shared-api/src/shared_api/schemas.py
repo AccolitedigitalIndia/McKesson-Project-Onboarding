@@ -548,6 +548,77 @@ class DocumentUploadResponse(BaseModel):
     updated_at: str
 
 
+class IntakeQuestionOut(BaseModel):
+    """One question of an intake step: ``field_key`` names a data field (``config.data_field``)."""
+
+    model_config = _CAMEL
+
+    field_key: str
+    label: str
+    required: bool = False
+    help_text: str | None = None
+
+
+class IntakeDocumentOut(BaseModel):
+    """One document an intake step asks for: ``document_type`` names a ``config.document_type``."""
+
+    model_config = _CAMEL
+
+    document_type: str
+    required: bool = True
+    # shown instead of the document type's own name, when set
+    label: str | None = None
+
+
+class IntakeStepOut(BaseModel):
+    """One step of the intake wizard: questions or documents, as ``kind`` says (MK2-03-02)."""
+
+    model_config = _CAMEL
+
+    key: str
+    title: str
+    description: str | None = None
+    kind: Literal["questions", "documents"]
+    questions: list[IntakeQuestionOut] = Field(default_factory=list)
+    documents: list[IntakeDocumentOut] = Field(default_factory=list)
+
+
+class IntakeSettingsResponse(BaseModel):
+    """The saved intake settings of a customer type: what the intake wizard shows (MK2-03-02)."""
+
+    model_config = _CAMEL
+
+    customer_type: ArchetypeEnum
+    version_no: int
+    steps: list[IntakeStepOut]
+
+
+class DocumentTypeRuleOut(BaseModel):
+    """The upload rule of one document type: the size and the types allowed for it (MK2-03-02)."""
+
+    model_config = _CAMEL
+
+    document_type: str
+    name: str
+    version_no: int
+    max_file_bytes: int
+    allowed_content_types: list[str]
+    allowed_extensions: list[str]
+
+
+class DocumentUploadSettingsResponse(BaseModel):
+    """What an upload is checked against, per document type (MK2-03-02).
+
+    The browser checks a file against the rule of the type it is uploading first; the server checks
+    it again, because a browser check can be bypassed. A type missing from the list has no published
+    rule yet, and an upload of it is refused.
+    """
+
+    model_config = _CAMEL
+
+    document_types: list[DocumentTypeRuleOut]
+
+
 class DeaLookupResponse(BaseModel):
     model_config = _CAMEL
 

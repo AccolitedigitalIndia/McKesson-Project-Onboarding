@@ -46,9 +46,10 @@ characters as JSON (422 `validation_error`).
 
 The onboarding settings routes hold no tenant data and never touch a case, so there is nothing to scope.
 Every case route takes a bare `case_uid` or opportunity id and does not check that the caller may act for
-the case's tenant. This is a decision, not an omission: the workflow runner is the only caller, it
-holds the case it is processing, and the service has no user identity to scope by. A second caller,
-or a route that serves a user, must add a tenant check first. The service still refuses what would
+the case's tenant. This is a decision, not an omission: the case routes are called only by the workflow
+runner, which holds the case it is processing, and they carry no user identity to scope by. A new caller
+of the case routes, or a case route that serves a user, must add a tenant check first. The settings routes
+have a second caller, bff-internal (`@trusted_service_for`), which names the staff member in `X-Actor-Uid`. The service still refuses what would
 corrupt data (an opportunity already held by another tenant, a primary user who is not an external
 primary member of the case's tenant). Unhandled errors return the shared envelope
 `{"error": {"code", "message", "reference"}}` (not `{"code", "message"}`).
@@ -96,7 +97,7 @@ is no longer N); saves are serialised in the database either way.
 values: `release_check_required` (either flag false), `intake_only_field` (a `config.data_field` the start
 event does not carry, collected later: it would hold every case), `unknown_field`, `unknown_template`,
 `lookup_exceeds_send_budget` (an enabled source whose `max_attempts` x `timeout_seconds` plus the waits
-exceeds `ONBOARDING_MAX_LOOKUP_BUDGET_SECONDS`: the runner's send budget less 5 s), and `validation_error`.
+exceeds `ONBOARDING_MAX_LOOKUP_BUDGET_SECONDS`: the runner's send budget less 15 s), and `validation_error`.
 
 **The freeze.** The parameter `onboarding_settings_freeze_from` (foundation, ISO date, seeded `2027-02-03`)
 starts at 00:00 UTC on that day. From then a PUT / PATCH is stored `held` and changes nothing until

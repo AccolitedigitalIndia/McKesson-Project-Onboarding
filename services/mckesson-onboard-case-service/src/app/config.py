@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from app.callers import KNOWN_CALLERS
 
 MIN_TOKEN_LENGTH = 24
+# The runner's EXECUTOR_SEND_TIMEOUT_SECONDS (150) less the 15 s margin of its settings overlay
+# (BUDGET_MARGIN_SECONDS in the runner's onboarding_settings_overlay.py).
 DEFAULT_MAX_LOOKUP_BUDGET_SECONDS = 135
 
 

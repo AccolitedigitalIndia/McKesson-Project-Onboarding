@@ -97,4 +97,8 @@ Also needed: a Kubernetes Secret named in `bffCustomer.existingSecret` must exis
   does not run CI.
 - Stage and prod in the pipeline: they need a values file, an `environments/<env>.conf` and a protected `main`.
 - QA and prod values files, TLS and real DNS names, Key Vault wiring, a database for the API.
+- **Virus scan of customer documents (gate before production).** An uploaded file is stored with
+  `scan_status = not_scanned` and nothing scans it yet (MK2-03-02, AC3 is open; the work is the separate change
+  `clamav-upload-scan`). Do not set `documentStorage.accountUrl` in `values-prod.yaml` until the scan is deployed;
+  without it an upload for a case is a 503. Until then no screen or service may offer a stored file for download.
 - Manifest schema validation (kubeconform) and a policy check in CI.

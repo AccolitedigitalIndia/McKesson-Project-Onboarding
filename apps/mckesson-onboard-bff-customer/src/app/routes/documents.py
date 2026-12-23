@@ -8,10 +8,17 @@ PoC behavior summary — the canonical reference is each operation's
     `issues_detected` terminal state for demo purposes.
 
 In-memory store; uploads vanish on restart. H1: DocuSign + Azure Blob.
+
+What an upload is checked against (the largest file, the allowed content types) is a setting an
+administrator saves (MK2-03-02, ``app.settings_store``). The browser checks the same rules first,
+from ``GET /settings/document-upload``; the server checks them again here, because a browser check
+can be bypassed. With no saved settings the built-in values apply (10 MB; PDF, DOC, DOCX, PNG,
+JPEG), which are the values that used to be written in this file.
 """
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,8 +27,10 @@ from typing import Any
 from app.access import require_customer_access
 from app.auth import CurrentUser
 from app.data.fixtures import load_customers
+from app.document_storage import record_document, resolve_upload_target, store_document
 from app.limiter import limiter
 from app.logging import get_logger
+from app.settings_store import rule_for_untyped_upload, upload_rule_for
 from authz_core import requires
 from fastapi import APIRouter, File, Form, HTTPException, Path, Request, Response, UploadFile
 from shared_api.schemas import DocumentUploadResponse, DocumentUploadStatusEnum
@@ -31,16 +40,6 @@ log = get_logger(__name__)
 router = APIRouter()
 
 _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-
-_ACCEPTED_MIME_TYPES = frozenset(
-    {
-        "application/pdf",
-        "application/msword",
-        _DOCX_MIME,
-        "image/png",
-        "image/jpeg",
-    }
-)
 
 # Magic-byte signatures for the accepted MIME types. The sniff happens on
 # the first ~64 bytes of the upload; if the detected MIME doesn't match the
@@ -62,7 +61,6 @@ _MIME_SIGNATURES: tuple[tuple[bytes, str], ...] = (
 )
 _SNIFF_BYTES = 64
 
-_MAX_BYTES = 10_000_000  # 10 MB
 _READ_CHUNK = 64_000
 _MAX_FILENAME_LEN = 255  # POSIX limit; caps log/echo bloat from crafted filenames.
 _MAX_CUSTOMER_ID_LEN = 64
@@ -96,6 +94,8 @@ class _UploadRecord:
     size_bytes: int
     created_at: datetime
     forced_outcome: str | None
+    # Where the file is in Azure Blob (None when storage is off, as in local development).
+    blob_path: str | None = None
 
 
 # Module-level so tests can clear it via an autouse fixture (see
@@ -114,6 +114,15 @@ def _evict_expired(now: datetime) -> None:
     stale = [k for k, v in _UPLOAD_STORE.items() if v.created_at.timestamp() < cutoff]
     for k in stale:
         del _UPLOAD_STORE[k]
+
+
+def _size_label(size_bytes: int) -> str:
+    """The limit as a person reads it: "10 MB", "500 KB" or, if it is neither, bytes."""
+    if size_bytes % 1_000_000 == 0:
+        return f"{size_bytes // 1_000_000} MB"
+    if size_bytes % 1_000 == 0:
+        return f"{size_bytes // 1_000} KB"
+    return f"{size_bytes} bytes"
 
 
 def _sniff_mime(head: bytes) -> str | None:
@@ -166,8 +175,9 @@ _UPLOAD_DEMO_DESCRIPTION = """
 Accepts a multipart upload and returns a stub processing record. State
 advances on subsequent `GET /documents/{upload_id}` calls.
 
-Limits: 10 MB; PDF / DOC / DOCX / PNG / JPEG. 415 on unsupported MIME
-types, 413 on size overflow.
+Limits: the saved document upload settings (built-in default: 10 MB;
+PDF / DOC / DOCX / PNG / JPEG). 415 on unsupported MIME types, 413 on
+size overflow.
 
 > **PoC demo paths**
 >
@@ -204,8 +214,13 @@ _DOCUMENT_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     413: {"description": "File exceeds 10 MB limit"},
     415: {"description": "Unsupported media type"},
+    503: {
+        "description": (
+            "The rules, the document type's rule or document storage are unavailable; try again"
+        )
+    },
     422: {
-        "description": "Form validation failed (customer_id too long, or unknown customer_id)",
+        "description": ("Form validation failed (customer_id too long, or unknown customer_id)"),
         "content": {
             "application/json": {
                 "examples": {
@@ -250,14 +265,9 @@ async def upload_document(
     user: CurrentUser,
     file: UploadFile = File(...),
     customer_id: str | None = Form(default=None, max_length=_MAX_CUSTOMER_ID_LEN),
+    case_id: str | None = Form(default=None, max_length=64),
+    document_type: str | None = Form(default=None, max_length=60),
 ) -> DocumentUploadResponse:
-    content_type = file.content_type or "application/octet-stream"
-    if content_type not in _ACCEPTED_MIME_TYPES:
-        raise HTTPException(
-            status_code=415,
-            detail="Unsupported media type. Allowed: PDF, DOC, DOCX, PNG, JPEG.",
-        )
-
     # H1: this check fires before the file stream, so a garbage id gets a
     # fast 422 while a valid id with an oversized file gets a slow 413 — a
     # timing oracle for "is this customer_id real?" Negligible against
@@ -275,10 +285,39 @@ async def upload_document(
         if not _customer_exists(customer_id):
             raise HTTPException(status_code=422, detail="Unknown customer_id")
 
+    # The rule an administrator published for this document type (the built-in one when there is
+    # no database). 422 for a missing or unknown type, 503 if the type has no published rule or the
+    # rules cannot be read: an upload is never checked against rules nobody chose. It runs AFTER the
+    # customer access check, so a caller who may not use this customer learns nothing about which
+    # document types exist or have a rule.
+    #
+    # The web page does not send a document type or a case yet: an upload with NEITHER keeps the
+    # behaviour it had before (built-in rule, nothing stored). One without the other is a 422.
+    # Remove this once the page sends both.
+    untyped = not document_type and not case_id
+    upload_rule = rule_for_untyped_upload() if untyped else await upload_rule_for(document_type)
+    rules = upload_rule.rule
+    max_bytes = rules.max_file_bytes
+    content_type = file.content_type or "application/octet-stream"
+    if not rules.allows(content_type):
+        raise HTTPException(
+            status_code=415,
+            detail=f"Unsupported media type. Allowed: {', '.join(rules.type_labels)}.",
+        )
+
+    # Where the file will be kept: the customer's tenant and the onboarding case, checked against
+    # the database (404 if the case is not that tenant's). None when document storage is off
+    # (local development).
+    # Done before the body is read, so a wrong case costs nothing.
+    target = None if untyped else await resolve_upload_target(customer_id, case_id)
+    if untyped:
+        log.warning("document_upload_not_stored", reason="no_document_type_or_case")
+
     # Stream-count bytes so we reject oversized uploads without retaining
     # them in memory. `file.size` would be cheaper but isn't populated by
     # all multipart parsers; reading is the portable check.
     total = 0
+    digest = hashlib.sha256()
     sniff_buffer = b""
     while True:
         chunk = await file.read(_READ_CHUNK)
@@ -287,10 +326,11 @@ async def upload_document(
         if len(sniff_buffer) < _SNIFF_BYTES:
             sniff_buffer += chunk[: _SNIFF_BYTES - len(sniff_buffer)]
         total += len(chunk)
-        if total > _MAX_BYTES:
+        digest.update(chunk)
+        if total > max_bytes:
             raise HTTPException(
                 status_code=413,
-                detail=f"File exceeds {_MAX_BYTES // 1_000_000} MB limit",
+                detail=f"File exceeds {_size_label(max_bytes)} limit",
             )
 
     detected_mime = _sniff_mime(sniff_buffer)
@@ -303,10 +343,41 @@ async def upload_document(
             detail="File contents do not match the declared media type.",
         )
 
+    filename = (file.filename or "unnamed")[:_MAX_FILENAME_LEN]
+    # Keep it: {tenant_uid}/{case_id}/{document_uid}/{safe_filename} in Azure Blob. The file is NOT
+    # virus-scanned yet (MK2-03-02 AC3 is open). A failed upload is a 503 and nothing below runs,
+    # so a document that was not kept is never "accepted".
+    stored_path = None
+    if target is not None:
+        stored_path = await store_document(
+            target,
+            file,
+            size_bytes=total,
+            content_type=detected_mime,
+            filename=filename,
+            uploaded_by=user.user_id,
+            customer_id=customer_id,
+            document_type=document_type,
+        )
+        # Keep a record of it, with the rule version that applied. If the record cannot be written
+        # the file is removed again and the answer is a 503.
+        if upload_rule.document_type_uid is not None and upload_rule.version_uid is not None:
+            await record_document(
+                target,
+                document_type=rules.type_key,
+                document_type_uid=upload_rule.document_type_uid,
+                version_uid=upload_rule.version_uid,
+                blob=stored_path,
+                size_bytes=total,
+                content_type=detected_mime,
+                sha256=digest.digest(),
+                uploaded_by=user.user_id,
+                created_by=user.user_uid,
+            )
+
     now = _now_utc()
     _evict_expired(now)
 
-    filename = (file.filename or "unnamed")[:_MAX_FILENAME_LEN]
     upload_id = f"upl-{uuid.uuid4().hex[:24]}"
     record = _UploadRecord(
         upload_id=upload_id,
@@ -319,6 +390,7 @@ async def upload_document(
         size_bytes=total,
         created_at=now,
         forced_outcome=_detect_forced_outcome(filename),
+        blob_path=stored_path,
     )
     _UPLOAD_STORE[upload_id] = record
 
@@ -333,6 +405,8 @@ async def upload_document(
         content_type=record.content_type,
         client_content_type=content_type,
         size_bytes=total,
+        document_type=document_type,
+        settings_version=rules.version_no,
         forced_outcome=record.forced_outcome,
         user_id=user.user_id,
     )
