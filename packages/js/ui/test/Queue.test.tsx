@@ -14,6 +14,7 @@ import {
   Pagination,
   ProgressBar,
   RadioList,
+  SearchField,
   SegmentedControl,
   Tabs,
   Toggletip,
@@ -143,6 +144,24 @@ describe("DataTable", () => {
     fireEvent.click(screen.getByRole("button", { name: "Collapse Whitfield Cardiology" }));
     expect(onToggle).toHaveBeenCalledWith(rows[0]);
   });
+
+  it("takes the action cell behind a call to action out of the tab order", () => {
+    render(
+      <DataTable
+        label="My Queue"
+        rows={rows}
+        rowKey={(r) => r.id}
+        columns={[{ key: "name", header: "Practice", width: "1fr", cell: (r) => r.name }]}
+        rowAction={(r) => <a href={`/cases/${r.id}`}>Open {r.name}</a>}
+        rowOverlay={(r) => (r.id === "1" ? <button type="button">Start Onboarding</button> : null)}
+      />,
+    );
+    const covered = screen.getByText("Open Whitfield Cardiology").closest('[role="cell"]');
+    const plain = screen.getByText("Open Reeves Family Medicine").closest('[role="cell"]');
+    expect(covered?.hasAttribute("inert")).toBe(true);
+    expect(plain?.hasAttribute("inert")).toBe(false);
+    expect(screen.getByRole("button", { name: "Start Onboarding" })).toBeTruthy();
+  });
 });
 
 describe("Drawer", () => {
@@ -156,6 +175,24 @@ describe("Drawer", () => {
     expect(screen.getByRole("dialog", { name: "Filters" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("starts with focus on the title, not on the close button", () => {
+    render(
+      <Drawer open onClose={() => {}} title="Filters">
+        Body
+      </Drawer>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Filters" }));
+  });
+
+  it("is the 372px sheet by default and the 607px sheet when wide", () => {
+    const { container, rerender } = render(<Drawer open onClose={() => {}} title="Filters" />);
+    const dialog = () => container.querySelector("dialog");
+    expect(dialog()?.className).toContain("w-(--drawer-width)");
+    rerender(<Drawer open size="wide" onClose={() => {}} title="Filters" />);
+    expect(dialog()?.className).toContain("w-(--drawer-width-wide)");
+    expect(dialog()?.className).not.toContain("w-(--drawer-width)");
   });
 
   it("stops the page behind from scrolling while it is open, and gives it back", () => {
@@ -252,7 +289,7 @@ describe("Toggletip placement", () => {
   const at = (top: number, left = 400) => ({ top, bottom: top + 20, left, width: 20 });
 
   it("goes under the button when it fits there", () => {
-    expect(placeToggletip(at(100), note, viewport)).toEqual({ top: 128, left: 270 });
+    expect(placeToggletip(at(100), note, viewport)).toEqual({ top: 128, left: 400 });
   });
 
   it("flips above the button when it would run past the bottom", () => {
@@ -265,8 +302,68 @@ describe("Toggletip placement", () => {
     expect(placeToggletip(at(40), note, short).top).toBe(68);
   });
 
+  it("lines up with the button's left edge, or its right edge when there is no room to the right", () => {
+    expect(placeToggletip(at(100, 300), note, viewport).left).toBe(300);
+    // The button spans 600 to 620: its left edge leaves room for only 200 of the 280px note.
+    expect(placeToggletip(at(100, 600), note, viewport).left).toBe(620 - 280);
+  });
+
   it("is kept inside the sides of the viewport", () => {
     expect(placeToggletip(at(100, 0), note, viewport).left).toBe(8);
     expect(placeToggletip(at(100, 780), note, viewport).left).toBe(800 - 280 - 8);
+  });
+});
+
+const visibleNote = () => document.querySelector("[aria-hidden='true'].fixed");
+
+describe("Toggletip opens on click only", () => {
+  it("does not open on hover, and a second click closes it and clears aria-expanded", () => {
+    render(<Toggletip text="Note" />);
+    const button = screen.getByRole("button", { name: "More information" });
+    fireEvent.pointerOver(button);
+    fireEvent.mouseEnter(button);
+    expect(visibleNote()).toBeNull();
+    fireEvent.click(button);
+    expect(visibleNote()).toBeTruthy();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(button);
+    expect(visibleNote()).toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("closes on Escape and on a click elsewhere", () => {
+    render(<Toggletip text="Note" />);
+    const button = screen.getByRole("button", { name: "More information" });
+    fireEvent.click(button);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(visibleNote()).toBeNull();
+    fireEvent.click(button);
+    fireEvent.pointerDown(document.body);
+    expect(visibleNote()).toBeNull();
+  });
+});
+
+describe("SearchField state", () => {
+  const stateOf = (input: HTMLElement) => input.closest("label")!.getAttribute("data-state");
+
+  it("tells a click from a Tab, even on a field that already has keyboard focus", () => {
+    render(<SearchField label="Search" />);
+    const input = screen.getByRole("searchbox", { name: "Search" });
+    expect(stateOf(input)).toBe("idle");
+    fireEvent.focus(input);
+    expect(stateOf(input)).toBe("focus");
+    fireEvent.pointerDown(input);
+    expect(stateOf(input)).toBe("active");
+    fireEvent.blur(input);
+    expect(stateOf(input)).toBe("idle");
+  });
+
+  it("counts typed text as filled when the field is not controlled", () => {
+    render(<SearchField label="Search" onClear={() => {}} />);
+    const input = screen.getByRole("searchbox", { name: "Search" });
+    expect(input.closest("label")!.getAttribute("data-filled")).toBe("false");
+    fireEvent.change(input, { target: { value: "reeves" } });
+    expect(input.closest("label")!.getAttribute("data-filled")).toBe("true");
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeTruthy();
   });
 });

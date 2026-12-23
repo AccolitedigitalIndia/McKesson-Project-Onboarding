@@ -23,15 +23,15 @@ import { Chevron, type ChevronDirection } from "./Chevron";
 import { cx } from "./cx";
 
 /**
- * Primary: 16/24 (Shared Styles/L). Secondary: 14/24 (Shared Styles/M). Both Medium.
- * Inline: inside a sentence, inherits its size and weight, always underlined.
+ * Primary: 14/24 (Shared Styles/M). Secondary: 12/16 (Shared Styles/S). Both Medium; hover looks
+ * like the resting link (DS Links page, 7280:503).
+ * Inline: inside a sentence, inherits its size, always underlined; Semibold on hover (7422:3294).
  */
 export type TextLinkVariant = "primary" | "secondary" | "inline";
 
 const BASE = cx(
   "cursor-pointer text-(--link-fg) no-underline",
   "rounded-(--link-focus-radius)",
-  "not-data-disabled:hover:underline not-data-disabled:active:underline",
   "focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-(--focus-ring-offset) focus-visible:outline-(--link-focus-ring)",
   "data-disabled:cursor-not-allowed data-disabled:text-(--link-fg-disabled)",
 );
@@ -39,9 +39,12 @@ const BASE = cx(
 const STANDALONE = "inline-flex items-center gap-(--link-gap) font-medium";
 
 const VARIANTS: Record<TextLinkVariant, string> = {
-  primary: cx(STANDALONE, "type-body-l"),
-  secondary: cx(STANDALONE, "type-body-m"),
-  inline: "underline",
+  primary: cx(STANDALONE, "text-(length:--link-primary-font-size)/(--link-primary-line-height)"),
+  secondary: cx(
+    STANDALONE,
+    "text-(length:--link-secondary-font-size)/(--link-secondary-line-height)",
+  ),
+  inline: "underline not-data-disabled:hover:font-semibold not-data-disabled:active:font-semibold",
 };
 
 /** The classes for a link of the given variant, for the rare element neither component fits. */
@@ -65,7 +68,7 @@ export type TextAnchorProps = Omit<ComponentPropsWithRef<"a">, "children"> & {
   chevron?: ChevronDirection;
   /** Renders without an href and ignores clicks; announced as a disabled link. */
   disabled?: boolean;
-  /** Always underlined (default: underlined on hover). */
+  /** Always underlined (standalone links are not underlined, even on hover). */
   underline?: boolean;
   /** Open in a new tab. Defaults to true for https:, http: and mailto: links. */
   newTab?: boolean;

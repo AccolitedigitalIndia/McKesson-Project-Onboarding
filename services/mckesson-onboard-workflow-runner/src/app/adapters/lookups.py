@@ -51,15 +51,38 @@ class NpiNumber(BaseModel):
     npi: str = Field(min_length=1)
 
 
+def _plain(value: Any) -> str:
+    """A text as a person would compare it: no case, no repeated or surrounding spaces."""
+    return " ".join(str(value).split()).casefold()
+
+
+def _differences(entered: dict[str, Any], answer: dict[str, Any]) -> list[str]:
+    """The fields (``legal_name``, ``address``) the system's answer gives and that differ from what
+    Sales entered. A field the answer does not give is not compared, and an address is compared on
+    the parts both give. Only the names of the fields come back, never their values (ADR-0005)."""
+    differing: list[str] = []
+    name = answer.get("legal_name")
+    ours_name = entered.get("legal_name")
+    if name is not None and ours_name is not None and _plain(name) != _plain(ours_name):
+        differing.append("legal_name")
+    theirs, ours = answer.get("address"), entered.get("address")
+    if isinstance(theirs, dict) and isinstance(ours, dict):
+        shared = theirs.keys() & ours.keys()
+        if any(_plain(theirs[k]) != _plain(ours[k]) for k in shared):
+            differing.append("address")
+    return differing
+
+
 class _Lookup(AdapterOperation):
     response_event = "adapters.lookup.responded"
+    timed = True
     system: ClassVar[str]
     label: ClassVar[str]  # the system as a person says it
     # numbers the person must type to say "found" (the HIN HIBCC holds)
     ask_on_found: ClassVar[tuple[str, ...]] = ()
     client: LookupClient
 
-    def human_task(self, ctx: AdapterContext) -> HumanTask:
+    def human_task(self, ctx: AdapterContext) -> HumanTask | None:
         """TODO(adapter): HARD-CODED human task, in place of the system (see ``HumanTask``). The
         person says whether the system knows the customer; the answer is recorded in the lookup's
         result field, as the simulated answer would have been."""
@@ -97,7 +120,10 @@ class _Lookup(AdapterOperation):
         )
         if answer is None:
             return AdapterResult("not_found", {"found": False})
-        return AdapterResult("found", {"found": True, **answer}, self.identifiers_of(answer))
+        data: dict[str, Any] = {"found": True, **answer}
+        if differing := _differences(self.inputs.model_dump(), answer):
+            data["mismatch"] = differing
+        return AdapterResult("found", data, self.identifiers_of(answer))
 
     def identifiers_of(self, answer: dict[str, Any]) -> dict[str, str]:
         """The numbers of the customer in the answer. None for most systems."""

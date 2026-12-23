@@ -1,0 +1,221 @@
+"""Case Details "Tasks": which of a case's tasks a role sees, and what it may do with each.
+
+Author: Mehzabeen Malik
+
+Pure functions over the `TaskRecord`s a `CaseSource` returns, like `app.cases.detail`, so they work
+the same whichever source supplied them (the mock today, the workflow runner later).
+
+The tasks are those of steps 1 and 2 of the published workflow (release `onboarding_v2` version
+2). They are worked exactly as the engine works them: a task is for a role (its role key), the
+person picks one of its answers, and the answer's event moves the case. A task goes to its
+role's queue; the engine assigns no one, so it cannot be handed off or reassigned here.
+
+Who sees which:
+
+| Role                   | Tasks                                                              |
+| ---------------------- | ------------------------------------------------------------------ |
+| Specialist / Team Lead | every team's (the customer's own tasks too, to follow them)        |
+| Sales                  | their own (engine tasks for `bd.sales_ae`: review, mandatory data) |
+| Credit / GPO / MDM     | their own function's                                               |
+
+Sales has no Tasks page in the prototype; the engine gives Sales tasks of its own (step 1), so it
+has one here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Sequence
+
+from app.cases.records import CaseRecord, StaffRecord, TaskAnswerDef, TaskRecord
+from app.cases.rules import (
+    ACTION_PERMISSION,
+    ONBOARDING_ROLES,
+    ROLE_FUNCTION,
+    TEAM_LABELS,
+    is_live,
+)
+from mckesson_db.access import TenantScope
+from shared_api import (
+    STAFF_ROLE_LABELS,
+    CaseAction,
+    CaseTask,
+    CaseTaskAnswer,
+    CaseTasksResponse,
+    QueueStaffMember,
+    StaffRole,
+    TaskStatus,
+    WorkFunction,
+)
+
+# Answering a task needs one of the codes the workflow runner's proxy asks for on
+# `POST /workflow/tasks/{id}/approve` (`ACT_PERMISSIONS` in `app.routes.workflow`), so the page and
+# the engine agree on who may act. Pending product confirmation, as there.
+ANSWER_PERMISSIONS = (
+    "document.review",
+    "signoff.business_unit",
+    "task.reassign",
+    "validation.override",
+)
+# An answer whose event is one of the dashboard's actions also needs that action's own code, so
+# the Tasks page and the dashboard agree: releasing a case is "Start onboarding" (`case.release`,
+# CCD_0002), assigning its owner is "Assign owner" (`task.reassign`). The runner does not ask for
+# these yet (see the cases README).
+EVENT_PERMISSION: dict[str, str] = {
+    "command_center.case.released": ACTION_PERMISSION[CaseAction.release],
+    "command_center.case.assigned": ACTION_PERMISSION[CaseAction.assign_owner],
+}
+
+# The engine's own stand-in for outside systems: never a person's task.
+SIMULATED_ROLE = "simulated_systems"
+_STEP_LABELS = {
+    "S01": "Step 1",
+    "S02": "Step 2",
+}
+_OPEN = frozenset({TaskStatus.open.value, TaskStatus.in_progress.value})
+
+
+def is_open(t: TaskRecord) -> bool:
+    return t.status in _OPEN
+
+
+def _function(t: TaskRecord) -> WorkFunction | None:
+    """The function a task belongs to: it follows from the role the task is for."""
+    for role, fn in ROLE_FUNCTION.items():
+        if t.role == role.value:
+            return fn
+    return None
+
+
+def visible_tasks(tasks: Sequence[TaskRecord], role: StaffRole) -> list[TaskRecord]:
+    shown = [t for t in tasks if t.role != SIMULATED_ROLE]
+    if role in ONBOARDING_ROLES:
+        return shown
+    own = ROLE_FUNCTION.get(role)
+    if own is not None:
+        return [t for t in shown if _function(t) is own]
+    return [t for t in shown if t.role == role.value]
+
+
+def open_task_count(tasks: Sequence[TaskRecord], role: StaffRole) -> int:
+    return sum(1 for t in visible_tasks(tasks, role) if is_open(t))
+
+
+def team_label(t: TaskRecord) -> str:
+    if t.user_type == "external":
+        return TEAM_LABELS[WorkFunction.customer]
+    try:
+        return STAFF_ROLE_LABELS[StaffRole(t.role)]
+    except ValueError:
+        return t.role
+
+
+def answers_for(t: TaskRecord, permissions: Collection[str]) -> list[TaskAnswerDef]:
+    """The task's answers the caller may give: one whose event is a dashboard action also needs
+    that action's code (`EVENT_PERMISSION`)."""
+    return [a for a in t.answers if may_give(a, permissions)]
+
+
+def may_give(a: TaskAnswerDef, permissions: Collection[str]) -> bool:
+    needed = EVENT_PERMISSION.get(a.event or "")
+    return needed is None or needed in permissions
+
+
+def can_answer(
+    t: TaskRecord,
+    role: StaffRole,
+    *,
+    locked: bool,
+    permissions: Collection[str],
+) -> bool:
+    if locked or not is_open(t) or t.user_type != "internal":
+        return False
+    if not any(p in permissions for p in ANSWER_PERMISSIONS):
+        return False
+    # A task is for its role: whoever holds that role and opened the case in it.
+    return t.role == role.value and bool(answers_for(t, permissions))
+
+
+def to_case_task(
+    t: TaskRecord,
+    *,
+    role: StaffRole,
+    locked: bool,
+    permissions: Collection[str],
+) -> CaseTask:
+    open_ = is_open(t)
+    answerable = can_answer(t, role, locked=locked, permissions=permissions)
+    return CaseTask(
+        id=t.id,
+        title=t.title,
+        step=_STEP_LABELS.get(t.step),
+        team=team_label(t),
+        status=TaskStatus(t.status),
+        open_question=t.open_question,
+        note=t.note,
+        answers=[
+            CaseTaskAnswer(
+                status=a.status,
+                label=a.label,
+                requires_note=a.requires_note,
+                ask_values=list(a.ask_values),
+                ask_owner=a.ask_owner,
+                ends_case=a.reason == "terminated_by_person",
+            )
+            for a in (answers_for(t, permissions) if answerable else [])
+        ],
+        can_answer=answerable,
+        outcome=None if open_ else t.outcome,
+        completed_by=None if open_ else t.completed_by,
+        completed_at=None if open_ else t.completed_at,
+    )
+
+
+def specialists(
+    case: CaseRecord,
+    staff: Sequence[StaffRecord],
+    cases: Sequence[CaseRecord],
+    assigner: TenantScope | None = None,
+) -> list[QueueStaffMember]:
+    """The Onboarding Specialists of the case's tenant, with how many live cases each owns."""
+    load: dict[str, int] = {}
+    for c in cases:
+        if c.owner_id and is_live(c):
+            load[c.owner_id] = load.get(c.owner_id, 0) + 1
+    return [
+        QueueStaffMember(id=s.id, name=s.name, open_cases=load.get(s.id, 0))
+        for s in staff
+        if StaffRole.onboarding_specialist in s.roles and s.assignable_in(case.tenant_uid, assigner)
+    ]
+
+
+def build_case_tasks(
+    *,
+    role: StaffRole,
+    case: CaseRecord,
+    tasks: Sequence[TaskRecord],
+    staff: Sequence[StaffRecord],
+    cases: Sequence[CaseRecord],
+    locked: bool,
+    permissions: Collection[str],
+    assigner: TenantScope | None = None,
+) -> CaseTasksResponse:
+    shown = [
+        to_case_task(t, role=role, locked=locked, permissions=permissions)
+        for t in visible_tasks(tasks, role)
+    ]
+    open_ = [t for t in shown if t.status in (TaskStatus.open, TaskStatus.in_progress)]
+    # Newest first, as a history reads.
+    done = sorted(
+        (t for t in shown if t not in open_),
+        key=lambda t: t.completed_at.timestamp() if t.completed_at else 0,
+        reverse=True,
+    )
+    needs_people = any(a.ask_owner for t in open_ for a in t.answers)
+    return CaseTasksResponse(
+        role=role,
+        read_only=locked,
+        function=ROLE_FUNCTION.get(role),
+        open=open_,
+        completed=done,
+        assignees=specialists(case, staff, cases, assigner) if needs_people else [],
+    )

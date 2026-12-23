@@ -39,12 +39,16 @@ Outcome = Literal[
     "satisfied",
     "not_satisfied",
     "classified",
+    "ignored",
+    "valid",
+    "invalid",
+    "free_domain",
 ]
 
 
 # Who the human tasks that stand in for an outside system are for (see ``HumanTask``): whoever
 # plays the system's part in a test. This is not a role of ``onboard.auth_group``: nobody holds it,
-# so no person's list has these tasks, and only the Workflow Runner shows them (as "Needs your
+# so no person's list has these tasks, and only the Workflow Test Console shows them (as "Needs your
 # choice"). Nothing in a workflow definition sends work to it. In production the system answers
 # and none exist.
 ADAPTER_ROLE, ADAPTER_USER_TYPE = "simulated_systems", "internal"
@@ -52,6 +56,15 @@ ADAPTER_ROLE, ADAPTER_USER_TYPE = "simulated_systems", "internal"
 
 class AdapterError(Exception):
     """The outside system could not answer now (a timeout, an outage). The executor tries again."""
+
+
+class VendorUnavailable(AdapterError):
+    """A real system could not answer now. ``label`` is the class of the integration error and its
+    short code (``RetryableError: http_503``), kept as the row's ``last_error``; never a value."""
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+        super().__init__(label)
 
 
 @dataclass(frozen=True)
@@ -69,6 +82,9 @@ class AdapterContext:
     # ``Idempotency-Key`` header or the system's own field) so an attempt that is repeated, after a
     # timeout or a re-claim, is applied once. A simulation ignores it.
     idempotency_key: str | None = None
+    # From ``config.adapter_operation.idempotent``: whether calling again does no harm. A real
+    # client passes it on, so a lost answer is repeated only when it is true (ADR-0011 D4).
+    idempotent: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,14 +171,35 @@ class AdapterOperation(ABC):
     inputs_model: ClassVar[type[BaseModel]]
     response_event: ClassVar[str | None] = None
     result_field: ClassVar[str | None] = None
-    # True until the operation is real: it is simulated, so the Workflow Runner highlights it. An
+    # True until the operation is real: it is simulated, so the Test Console highlights it. An
     # operation that writes real records (S01's ``onboard.*``) sets it False. A new operation is
     # a mock until someone says otherwise.
     mock: ClassVar[bool] = True
+    # True for a lookup the executor times out and tries once more (see the adapter sender).
+    # What still does not answer ends as ``not_enriched()``. Only an operation that can be asked
+    # twice may be timed: a request that creates something (a HIN, an account) is not.
+    timed: ClassVar[bool] = False
 
     def __init__(self, inputs: BaseModel, client: Any) -> None:
         self.inputs = inputs
         self.client = client
+
+    def not_enriched(self) -> AdapterResult:
+        """The answer of a timed operation whose system did not answer in time, even on the second
+        try: a marker in place of the result, so the case goes on to Sales review (flow v2.1: "No
+        dead end"). The value is exactly this: the workflow's facts compare it as a whole."""
+        return AdapterResult("ignored", {"not_enriched": True})
+
+    @classmethod
+    def failed_field(cls) -> str | None:
+        """The data field that says "this call failed" (``npi_failed``, for ``npi_result``), or None
+        for an operation whose failure the workflow does not model. When a real call fails for
+        good, the answer ``error`` is raised with this field set, and the workflow's rules take it
+        from there (a task for the team lead)."""
+        field = cls.result_field
+        if field is not None and field.endswith("_result"):
+            return field[: -len("_result")] + "_failed"
+        return None
 
     def event_data(self) -> dict[str, str]:
         """What the answer event carries besides the status and the result (a document type)."""

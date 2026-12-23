@@ -109,6 +109,13 @@ def test_every_staff_route_is_declared() -> None:
     expected[("/workflow/onboardings/{onboarding_id}/milestones", "GET")] = view
     expected[("/workflow/tasks/{task_id}/approve", "POST")] = act
     expected[("/workflow/outbox/{action_id}/retry", "POST")] = retry
+    expected[("/workflow/tasks/{task_id}/assign", "POST")] = ("all", ("task.reassign",))
+    expected[("/workflow/cases/{case_id}/view", "GET")] = view
+    manage = admin
+    expected[("/workflow/case-views", "GET")] = manage
+    expected[("/workflow/case-views/{code}", "GET")] = manage
+    expected[("/workflow/case-views/{code}/draft", "PUT")] = manage
+    expected[("/workflow/case-views/{code}/publish", "POST")] = manage
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
         expected[("/workflow/configurator/{path:path}", method)] = ("all", ("configurator.access",))
     for method in ("DELETE", "GET", "PATCH", "POST", "PUT"):
@@ -119,12 +126,21 @@ def test_every_staff_route_is_declared() -> None:
     expected[("/api/queue", "GET")] = view_queue
     expected[("/api/notifications", "GET")] = view_queue
     expected[("/api/notifications/read", "POST")] = view_queue
+    expected[("/api/cases/{case_id}", "GET")] = view_queue
     # "Start onboarding" needs its own code as well.
     expected[("/api/cases/{case_id}/release", "POST")] = (
         "all",
         ("queue.view_own", "case.release"),
     )
     expected[("/api/cases/{case_id}/assign", "POST")] = ("all", ("task.reassign",))
+    # Case Details tasks: reading them is viewing the queue; answering one needs what the
+    # runner's approve needs (the role rules in app.cases.tasks then decide which task).
+    expected[("/api/cases/{case_id}/tasks", "GET")] = view_queue
+    expected[("/api/cases/{case_id}/tasks/{task_id}/answer", "POST")] = act
+    # Sales' review before the release: the same codes as the release itself.
+    release = ("all", ("queue.view_own", "case.release"))
+    expected[("/api/cases/{case_id}/release-review/issues/{issue_id}", "POST")] = release
+    expected[("/api/cases/{case_id}/release-review/config/{key}", "POST")] = release
     for path in ("/auth/login", "/auth/callback", "/auth/session", "/auth/me"):
         expected[(path, "GET")] = public
     expected[("/auth/logout", "POST")] = public
@@ -292,7 +308,7 @@ async def test_a_staff_member_who_lost_every_role_is_not_treated_as_having_permi
                 continue
             outcome = await _call(client, call.method, call.path)
             assert outcome.status == 403 and outcome.reasons == ("missing_permission",), call
-        # They are still signed in: the screens that say "your role is being set up" work.
+        # They are still signed in: the screen for a role that no longer gives access works.
         access = (await client.get("/api/access")).json()
         assert access["status"] == "role_pending" and access["roles"] == []
         assert access["groups"] == [] and access["permissions"] == []

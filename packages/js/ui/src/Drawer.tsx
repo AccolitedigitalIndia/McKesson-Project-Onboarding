@@ -1,6 +1,7 @@
 // Author: Mehzabeen Malik
 //
-// Drawer: a sheet from the right edge (Figma "UI – Dashboard" Filters, 2237:39891: 372px white,
+// Drawer: a sheet from the right edge (Figma "UI – Dashboard" Filters, 2237:39891: 372px white;
+// size="wide" is the 607px sheet of "UI – case details", 239:49897),
 // an H4 title with a round 32px close button, 24px padding, buttons pinned to the bottom). Built like Modal on the native
 // <dialog> with showModal(): the page behind is inert, focus stays inside and returns to where it
 // was. Escape, the close button or a click on the scrim ask the parent to close it (onClose);
@@ -21,8 +22,17 @@ export interface DrawerProps {
   /** Buttons pinned to the bottom. */
   footer?: ReactNode;
   closeLabel?: string;
+  /** "wide" is the 607px sheet of the case details page; the default is the 372px filter sheet. */
+  size?: DrawerSize;
   children?: ReactNode;
 }
+
+export type DrawerSize = "default" | "wide";
+
+const WIDTH: Record<DrawerSize, string> = {
+  default: "w-(--drawer-width)",
+  wide: "w-(--drawer-width-wide)",
+};
 
 export function Drawer({
   open,
@@ -31,6 +41,7 @@ export function Drawer({
   description,
   footer,
   closeLabel = "Close",
+  size = "default",
   children,
 }: DrawerProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -43,6 +54,9 @@ export function Drawer({
     if (open && !dialog.open) {
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
+      // Focus starts on the title, not the close button (which would show its focus ring as the
+      // drawer opens); the next Tab reaches the close button.
+      dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     } else if (!open && dialog.open) {
       if (typeof dialog.close === "function") dialog.close();
       else dialog.removeAttribute("open");
@@ -85,14 +99,20 @@ export function Drawer({
       onClick={onClick}
       className={cx(
         "bg-(--drawer-bg) shadow-(--drawer-shadow) backdrop:bg-(--drawer-scrim) text-(--table-fg)",
-        "w-(--drawer-width) rounded-l-(--drawer-radius) fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none max-w-full p-0",
+        WIDTH[size],
+        "rounded-l-(--drawer-radius) fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none max-w-full p-0",
       )}
     >
       {open && (
         <div className="flex h-full flex-col">
           <div className="flex items-start justify-between gap-4 px-6 pb-10 pt-6">
             <div>
-              <h2 id={titleId} className="m-0 text-2xl font-medium leading-8">
+              <h2
+                id={titleId}
+                tabIndex={-1}
+                data-autofocus
+                className="m-0 text-2xl font-medium leading-8 outline-none"
+              >
                 {title}
               </h2>
               {description && (
@@ -105,12 +125,12 @@ export function Drawer({
               type="button"
               aria-label={closeLabel}
               onClick={onClose}
-              className="border-(--icon-button-border) bg-(--icon-button-bg) text-(--icon-button-fg) hover:bg-(--icon-button-hover-bg) hover:text-(--icon-button-hover-fg) focus-visible:outline-(--link-focus-ring) mt-1 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2"
+              className="text-(--icon-button-fg) hover:bg-(--app-header-bell-bg) focus-visible:outline-(--link-focus-ring) -mr-1.5 mt-0.5 inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2"
             >
               <CloseGlyph />
             </button>
           </div>
-          <div className="flex-1 overflow-auto px-6">{children}</div>
+          <div className="-mt-1.5 flex-1 overflow-auto px-6 pt-1.5">{children}</div>
           {footer && <div className="flex items-center gap-3 px-6 pb-6 pt-4">{footer}</div>}
         </div>
       )}

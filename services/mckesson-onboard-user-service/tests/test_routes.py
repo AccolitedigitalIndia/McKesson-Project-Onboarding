@@ -71,6 +71,16 @@ class FakeRepository:
         changed = before is not None and before.status != status
         return StatusResult(await self.update(uid, {"status": status}, actor), changed)
 
+    async def mark_invited(self, uid: uuid.UUID, actor: uuid.UUID | None) -> StatusResult:
+        user = self.users.get(uid)
+        if user is None or user.user_type != "external":
+            return StatusResult(None, False)
+        self.last_actor = actor
+        if user.status != "pending_approval":
+            return StatusResult(user, False)
+        user.status = "invited"
+        return StatusResult(user, True)
+
     async def add_tenant(
         self, uid: uuid.UUID, tenant_uid: uuid.UUID, actor: uuid.UUID | None
     ) -> FakeUser | None:
@@ -355,3 +365,140 @@ def test_clearing_the_bounce_of_an_unknown_user_is_404(client: TestClient) -> No
     response = client.delete(f"/users/{uuid.uuid4()}/invitation-bounce")
     assert response.status_code == 404
     assert response.json()["code"] == "not_found"
+
+
+def _external(repo: FakeRepository, status: str) -> FakeUser:
+    user = FakeUser(uuid.uuid4(), "external", "contact@acme.com", "Contact", status=status)
+    repo.users[user.uid] = user
+    return user
+
+
+def test_inviting_a_pending_user_marks_them_invited(
+    client: TestClient, repo: FakeRepository
+) -> None:
+    user = _external(repo, "pending_approval")
+    actor = uuid.uuid4()
+
+    response = client.post(f"/users/{user.uid}/invite", headers={"X-Actor-Uid": str(actor)})
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "invited"
+    assert user.status == "invited"
+    assert repo.last_actor == actor
+
+
+def test_inviting_an_already_invited_user_is_a_200_and_changes_nothing(
+    client: TestClient, repo: FakeRepository
+) -> None:
+    user = _external(repo, "invited")
+
+    response = client.post(f"/users/{user.uid}/invite")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "invited"
+
+
+@pytest.mark.parametrize("status", ["active", "disabled"])
+def test_inviting_a_user_who_is_not_waiting_for_an_invitation_is_a_409(
+    client: TestClient, repo: FakeRepository, status: str
+) -> None:
+    user = _external(repo, status)
+
+    response = client.post(f"/users/{user.uid}/invite")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "not_pending_approval"
+    assert user.status == status
+
+
+def test_inviting_an_unknown_user_is_a_404(client: TestClient) -> None:
+    response = client.post(f"/users/{uuid.uuid4()}/invite")
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+
+
+def test_inviting_an_internal_user_is_a_404(client: TestClient, repo: FakeRepository) -> None:
+    staff = FakeUser(
+        uuid.uuid4(), "internal", "staff@mckesson.com", "Staff", status="pending_approval"
+    )
+    repo.users[staff.uid] = staff
+
+    response = client.post(f"/users/{staff.uid}/invite")
+
+    assert response.status_code == 404
+    assert staff.status == "pending_approval"
+
+
+# --- the audit record of a change (MPL-1184) --------------------------------------------------
+
+
+def test_a_status_change_is_audited_with_old_and_new_status_and_who(
+    client: TestClient, repo: FakeRepository, audit_records: list[Any]
+) -> None:
+    user = _external(repo, "pending_approval")
+    actor = uuid.uuid4()
+
+    client.post(f"/users/{user.uid}/invite", headers={"X-Actor-Uid": str(actor)})
+
+    (record,) = audit_records
+    assert (record.action, record.entity_type, record.entity_uid) == (
+        "status_change",
+        "user",
+        str(user.uid),
+    )
+    assert record.old_values["status"] == "pending_approval"
+    assert record.new_values["status"] == "invited"
+    assert "status" in record.changed_fields
+    assert record.actor.user_uid == actor
+    assert record.actor.service is not None
+
+
+def test_personal_data_is_not_stored_in_the_audit_record(
+    client: TestClient, repo: FakeRepository, audit_records: list[Any]
+) -> None:
+    user = _external(repo, "active")
+
+    response = client.patch(f"/users/{user.uid}", json={"display_name": "Someone Else"})
+
+    assert response.status_code == 200
+    (record,) = audit_records
+    assert record.changed_fields == ["display_name"]
+    assert record.old_values["display_name"] == record.new_values["display_name"] == "[redacted]"
+    assert record.old_values["email"] == "[redacted]"
+
+
+def test_nothing_is_audited_when_the_request_changes_nothing_or_fails(
+    client: TestClient, repo: FakeRepository, audit_records: list[Any]
+) -> None:
+    invited = _external(repo, "invited")
+    client.post(f"/users/{invited.uid}/invite")  # already invited: a retry
+    client.patch(f"/users/{uuid.uuid4()}", json={"display_name": "x"})  # unknown user: 404
+
+    assert audit_records == []
+
+
+def test_no_email_or_okta_id_is_stored_in_the_audit_record(
+    client: TestClient, repo: FakeRepository, audit_records: list[Any]
+) -> None:
+    user = _external(repo, "pending_approval")
+    user.addon_info = SimpleNamespace(
+        okta_login=user.email,  # the Okta login is the email address
+        okta_user_id="00uSECRETID",
+        okta_status=None,
+        okta_created_at=None,
+        okta_activated_at=None,
+        sync_state="pending",
+        last_synced_at=None,
+        is_primary=True,
+        invitation_bounced_at=None,
+        invitation_bounce_event_id="evt-123",
+    )
+
+    client.post(f"/users/{user.uid}/invite")
+
+    (record,) = audit_records
+    stored = f"{record.old_values} {record.new_values}"
+    assert user.email not in stored
+    assert "00uSECRETID" not in stored
+    assert "evt-123" not in stored
+    assert record.new_values["is_primary"] is True

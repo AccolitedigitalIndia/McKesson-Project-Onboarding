@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from testing.support import SERVICES
 
 TOKEN = "t" * 24
 URL = "postgresql://x@localhost:1/none"
@@ -20,7 +21,7 @@ URL = "postgresql://x@localhost:1/none"
 
 def app_with(token: str | None = TOKEN, **settings: bool) -> FastAPI:
     tokens = {} if token is None else {"bff-internal": token, "event-source": "e" * 24}
-    return create_app(Settings(database_url=URL, service_tokens=tokens, **settings))
+    return create_app(Settings(database_url=URL, service_tokens=tokens, **SERVICES, **settings))
 
 
 def endpoints(app: FastAPI) -> list[tuple[str, Any]]:
@@ -30,21 +31,21 @@ def endpoints(app: FastAPI) -> list[tuple[str, Any]]:
 
 
 def test_every_route_declares_who_may_call_it() -> None:
-    app = app_with(test_ui_enabled=True)
+    app = app_with(console_api_enabled=True)
     routes = endpoints(app)
-    assert len(routes) > 30
+    assert len(routes) > 15  # the runner has no /configurator any more
     assert all(declaration_of(handler) is not None for _, handler in routes)
     assert_routes_declared(app)
 
 
-def test_only_health_readiness_and_the_runner_page_are_public() -> None:
-    app = app_with(test_ui_enabled=True)
+def test_only_health_and_readiness_are_public() -> None:
+    app = app_with(console_api_enabled=True)
     public = {
         path
         for path, handler in endpoints(app)
         if (d := declaration_of(handler)) is not None and d.kind == "public"
     }
-    assert public == {"/health", "/ready", "/wf-runner", "/test-ui"}
+    assert public == {"/health", "/ready"}
 
 
 def test_a_route_added_without_a_declaration_stops_the_service_starting() -> None:
@@ -113,7 +114,7 @@ def test_the_bounce_route_admits_only_the_customer_bff() -> None:
 
 
 def test_every_trusted_route_names_its_callers() -> None:
-    app = app_with(test_ui_enabled=True)
+    app = app_with(console_api_enabled=True)
     unnamed = [
         path
         for path, handler in endpoints(app)

@@ -22,6 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from mckesson_logging.config import get_logger
+from mckesson_logging.contract import Category, Outcome
 from mckesson_logging.errors import ACCESS_DENIED, error_envelope
 from mckesson_logging.middleware import LOG_CONTEXT_KEY
 
@@ -67,8 +68,12 @@ async def _handle(request: Request, exc: Exception) -> Response:
     state: dict[str, Any] = request.scope.get("state") or {}
     if not getattr(exc, "logged", False):
         route = request.scope.get("route")
-        get_logger(__name__).bind(**state.get(LOG_CONTEXT_KEY, {})).warning(
+        # TODO(CM): also send this refusal to CM once that process is defined; the log stays.
+        # INFO, not WARNING: a refused request is the system working as designed (MPL-1183).
+        get_logger(__name__).bind(**state.get(LOG_CONTEXT_KEY, {})).info(
             "access_denied",
+            category=Category.SECURITY,
+            outcome=Outcome.DENIED,
             reason=_reason(exc),
             method=request.method,
             route=getattr(route, "path_format", None) or "unmatched",

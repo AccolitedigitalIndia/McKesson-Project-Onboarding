@@ -37,6 +37,7 @@ from app.repository.tasks import TaskRepository
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import accept_event
 from app.schemas import KEY, EventIn, Subject
+from app.visibility import build_viewer, case_visible
 
 log = get_logger(__name__)
 router = APIRouter(tags=["documents"])
@@ -47,12 +48,17 @@ CHECKED_EVENT = "document_ai.document.checked"
 INFECTED_WORDS = ("virus", "infected")
 
 
+LOCAL_UPLOADER = "local runner (no sign-in)"  # the upload of a call with no person behind it
+
+
 class UploadIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     onboarding_id: uuid.UUID
     document_type: str = Field(pattern=KEY, max_length=60)
     file_name: str = Field(min_length=1, max_length=200, pattern=r"^[^/\\]+$")
+    # accepted for older callers, never stored: who uploaded is the signed-in person (or, for the
+    # local Runner with no sign-in, a fixed label), not what the body says
     actor: str = Field(default="customer", min_length=1, max_length=200)
 
 
@@ -74,14 +80,31 @@ async def upload(
     person: Annotated[Actor | None, Depends(needs_any(*ACT))],
 ) -> Uploaded:
     # who uploaded: the signed-in person, never what the body says (the local Runner has none)
-    uploader = person.name if person is not None and person.name else body.actor
+    uploader = person.name if person is not None and person.name else LOCAL_UPLOADER
     intake = IntakeRepository(session)
     case = await intake.case_by_uid(body.onboarding_id)
-    owner = await intake.case_owner(case.uid) if case is not None else None
+    owner = await intake.owning_tenant_uid(case.uid) if case is not None else None
     if case is None or owner is None or not scope.allows(owner):
         # the same answer for a case that is not there and one the caller's tenants may not see
         if case is not None:
-            log.warning("access_denied", reason="upload_case_out_of_scope")
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="upload_case_out_of_scope",
+            )
+        raise ApiError(404, "onboarding_not_found", "No such onboarding")
+    # Inside the tenant scope the caller's roles still decide (app.visibility): a department
+    # specialist who has no task on this case may not upload to it, or close its document tasks.
+    viewer = await build_viewer(session, person, scope)
+    if not await case_visible(session, case.uid, viewer):
+        log.info(
+            "access_denied",
+            category="security",
+            outcome="denied",
+            reason="case_not_visible",
+            onboarding_id=str(case.uid),
+        )
         raise ApiError(404, "onboarding_not_found", "No such onboarding")
     if await DocumentRepository(session).type_uid(body.document_type) is None:
         raise ApiError(422, "unknown_document_type", "No document type has this key")
@@ -101,6 +124,7 @@ async def upload(
         ),
         factory,
         commit=False,
+        caller_kind="scoped_person",
         description=f"{uploader} uploaded {body.document_type} (a mock upload)",
     )
     completed = await TaskRepository(session).complete_document_requests(
@@ -119,6 +143,7 @@ async def upload(
         ),
         factory,
         commit=False,
+        caller_kind="system",
         description=f"Virus scan of {body.document_type}: {scan} (simulated)",
     )
     version = next(

@@ -49,13 +49,16 @@ ARG VITE_SIGNIN_TRANSPORT=gateway
 # email screen; the customer app only hands staff off to the staff app's origin.
 ARG VITE_CUSTOMER_APP_URL=
 ARG VITE_STAFF_APP_URL=
+# web-internal only: shows the Test console menu entry (dev and QA builds set true; production leaves it empty).
+ARG VITE_WF_CONSOLE=
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL} \
     VITE_AUTH_PROVIDER=${VITE_AUTH_PROVIDER} \
     VITE_OKTA_ISSUER=${VITE_OKTA_ISSUER} \
     VITE_OKTA_CLIENT_ID=${VITE_OKTA_CLIENT_ID} \
     VITE_SIGNIN_TRANSPORT=${VITE_SIGNIN_TRANSPORT} \
     VITE_CUSTOMER_APP_URL=${VITE_CUSTOMER_APP_URL} \
-    VITE_STAFF_APP_URL=${VITE_STAFF_APP_URL}
+    VITE_STAFF_APP_URL=${VITE_STAFF_APP_URL} \
+    VITE_WF_CONSOLE=${VITE_WF_CONSOLE}
 
 # The staff app cannot start without the customer app's URL; fail the build
 # here rather than ship an image that renders a blank page.
@@ -70,6 +73,13 @@ COPY . .
 # (@mckesson/api-types, @mckesson/auth), which are built in dependency order.
 RUN pnpm install --frozen-lockfile --offline --filter "@mckesson/${APP}..." \
  && pnpm --filter "@mckesson/${APP}..." build
+
+# Design documents, served without sign-in at /docs/ (web-internal only). Off unless the environment's values file
+# turns it on (webInternal.designDocs): dev and QA only, never production (deploy.yml refuses it there).
+ARG INCLUDE_DESIGN_DOCS=false
+RUN if [ "$INCLUDE_DESIGN_DOCS" = true ] && [ "$APP" = web-internal ]; then \
+      mkdir -p "apps/${APP}/dist/docs" && cp designdocs/wf/WF_V2_Flow.html "apps/${APP}/dist/docs/WF_V2_Flow.html"; \
+    fi
 
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime

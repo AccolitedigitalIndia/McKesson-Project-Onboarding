@@ -10,20 +10,27 @@ and the event are saved together or not at all.
 
 from __future__ import annotations
 
+import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Annotated, Any
 
+from audit_core import audited
 from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
-from mckesson_db.access import TenantScope
-from mckesson_logging import get_logger
+from mckesson_db.access import TenantScope, owner_pool_tenants
+from mckesson_db.departments import department_of, specialist_role, team_lead_role
+from mckesson_logging import AccessDenied, get_logger
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.base import ADAPTER_ROLE, AdapterContext
 from app.adapters.factory import default_adapters
 from app.callers import BFF_INTERNAL
+from app.clients import ServiceClients, ServiceUnavailable
+from app.clients.user_service import StaffInTenant, staff_in_pool
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
@@ -36,6 +43,7 @@ from app.repository.tasks import OPEN_STATUSES, TaskRepository, TaskRow
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import accept_event
 from app.schemas import EventAccepted, EventIn, Subject
+from app.visibility import build_viewer
 
 log = get_logger(__name__)
 router = APIRouter(tags=["tasks"])
@@ -43,6 +51,47 @@ router = APIRouter(tags=["tasks"])
 OUTCOME_APPROVED = "approved"
 Session = Annotated[AsyncSession, Depends(get_session)]
 Scope = Annotated[TenantScope, Depends(required_scope)]
+
+
+# One plain read of the columns the record keeps: no call to the configurator or the user-service
+# (``TaskRepository.get`` makes them), so the audit read cannot fail on another service after the
+# change is made, and it is the database's current answer (no object kept by the session).
+_AUDIT_SELECT = (
+    "SELECT t.uid, t.onboarding_case_uid, c.owning_tenant_uid AS tenant_uid, t.status, t.outcome, "
+    "t.for_role, t.for_user_uid, t.task_type, t.completion_event_type, t.completion_event_status "
+    "FROM runtime.task t JOIN runtime.onboarding_case c ON c.uid = t.onboarding_case_uid "
+)
+
+
+async def load_task_for_audit(session: AsyncSession, task_id: uuid.UUID) -> dict[str, Any] | None:
+    """The part of a task its audit record keeps (MPL-1184): who has it, where it stands and the
+    case it belongs to. Not the title, the context or a name: those may hold personal data."""
+    row = (
+        (
+            await session.execute(
+                text(_AUDIT_SELECT + "WHERE t.uid = :u"),
+                {"u": task_id},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    return None if row is None else dict(row)
+
+
+def audited_task(
+    action: str,
+) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
+    """``@audited`` for a task route: the case is the record's ``case_ref``."""
+    return audited(
+        entity="task",
+        action=action,
+        load=load_task_for_audit,
+        session=get_session,
+        entity_uid="task_id",
+        case_ref="onboarding_case_uid",
+        tenant_uid="tenant_uid",
+    )
 
 
 class AnswerOption(BaseModel):
@@ -53,6 +102,9 @@ class AnswerOption(BaseModel):
     ask_values: list[str] = Field(default_factory=list)  # data fields to type in for this answer
     ask_owner: bool = False  # the person names the user who owns the case
     owner_role: str | None = None  # the role that user must hold (the list to pick from)
+    # The event the workflow raises with this answer, when the workflow named it (the staff app
+    # needs it to ask for the permission an answer such as the release also takes).
+    event: str | None = None
 
 
 class TaskOut(BaseModel):
@@ -63,6 +115,9 @@ class TaskOut(BaseModel):
     # who the task is for: a role key, and "internal" or "external"
     role: str | None = None
     user_type: str | None = None
+    # the person it was given to (round robin), when there is one: then it is theirs
+    assigned_to: uuid.UUID | None = None
+    assigned_to_name: str | None = None
     # True for a task that stands in for an outside system (it is for ``ADAPTER_ROLE``): not a
     # workflow task. In production the system answers by itself and none exist.
     simulated: bool = False
@@ -81,6 +136,11 @@ class TaskOut(BaseModel):
     completed_by: str | None
     completed_at: datetime | None
     created_at: datetime
+    # The kind of task (config.task_type) and how often the team lead was alerted that it waits
+    # unassigned (0: not yet).
+    task_type: str | None = None
+    unassigned_alert_count: int = 0
+    unassigned_alert_at: datetime | None = None
 
 
 class ApproveIn(BaseModel):
@@ -156,7 +216,7 @@ async def _options(session: AsyncSession, t: TaskRow) -> list[dict[str, Any]]:
 
 
 # The operations by key, for ``human_task`` only: no client is called to build an answer list.
-_OPERATIONS = default_adapters("simulated")
+_OPERATIONS = default_adapters("simulated", ServiceClients.unconnected())
 
 
 def _out(
@@ -175,6 +235,7 @@ def _out(
             ask_values=[str(f) for f in o.get("ask_values") or []],
             ask_owner=bool(o.get("ask_owner")),
             owner_role=str(o["owner_role"]) if o.get("owner_role") else None,
+            event=str(o["event"]) if o.get("event") else None,
         )
         for o in options or []
     ]
@@ -188,6 +249,8 @@ def _out(
         step=t.step_code,
         role=t.for_role,
         user_type=t.for_user_type,
+        assigned_to=t.for_user_uid,
+        assigned_to_name=t.for_user_name,
         simulated=t.for_role == ADAPTER_ROLE,
         title=t.title,
         context={k: v for k, v in t.context.items() if k != OPEN_QUESTION_KEY},
@@ -200,20 +263,38 @@ def _out(
         completed_by=t.completed_by,
         completed_at=t.completed_at,
         created_at=t.created_at,
+        task_type=t.task_type,
+        unassigned_alert_count=t.unassigned_alert_count,
+        unassigned_alert_at=t.unassigned_alert_at,
     )
 
 
-@router.get("/tasks", response_model=list[TaskOut], dependencies=[Depends(needs_any(*VIEW))])
+@router.get("/tasks", response_model=list[TaskOut])
 @trusted_service_for(BFF_INTERNAL)
 async def list_tasks(
     session: Session,
     scope: Scope,
+    person: Annotated[Actor | None, Depends(needs_any(*VIEW))],
     onboarding_id: Annotated[uuid.UUID | None, Query()] = None,
     status: Annotated[str | None, Query(pattern="^(open|in_progress|done|cancelled)$")] = "open",
+    assigned_to: Annotated[uuid.UUID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[TaskOut]:
-    """Tasks, highest priority first. ``status`` is ``open`` (open or in progress) by default.
-    Only the tasks of cases the caller's tenants own (``X-Tenant-Scope``, ADR-0008); no scope,
-    none."""
+    """Tasks, highest priority first, one page of ``limit`` (default 100, at most 500) from
+    ``offset``: a full page means there may be more, so ask for the next one. ``status`` is
+    ``open`` (open or in progress) by default.
+    ``assigned_to`` keeps only the tasks given to that person (round robin, or the department's
+    team lead, gives a task to one person: ``TaskOut.assigned_to``). Only the tasks of cases the
+    caller's tenants own (``X-Tenant-Scope``, ADR-0008; no scope, none), narrowed by the caller's
+    roles: see ``app.visibility`` (a department specialist sees only the tasks given to them, the
+    department's team lead all of the department's tasks)."""
+    viewer = await build_viewer(session, person, scope)
+    found = await TaskRepository(session).find(
+        onboarding_id, status, viewer, limit=limit, assigned_to=assigned_to, offset=offset
+    )
+    if len(found) == limit:
+        log.info("task_list_page_full", limit=limit, offset=offset)
     return [
         _out(
             t,
@@ -221,12 +302,50 @@ async def list_tasks(
             await _asks_values(session, t.completion_event_type),
             await _options(session, t),
         )
-        for t in await TaskRepository(session).find(onboarding_id, status, scope)
+        for t in found
     ]
+
+
+# A task given to one person (round robin: ``for_user_uid``) is theirs to complete. Someone who may
+# reassign tasks (the Team Lead) can still complete it, for the person who is away. A task given
+# to no one (its role only) is open to everyone who may act on tasks, as before. The local Runner
+# has no person and no permissions: it is not held to this.
+REASSIGN_PERMISSION = "task.reassign"
+
+
+def _check_assignee(task: TaskRow, person: Actor | None) -> None:
+    if task.for_user_uid is None or person is None or person.uid is None:
+        return
+    if person.uid == task.for_user_uid or REASSIGN_PERMISSION in person.permissions:
+        return
+    log.info(
+        "access_denied",
+        category="security",
+        outcome="denied",
+        reason="task_assigned_to_someone_else",
+        task_id=str(task.uid),
+        user_id=str(person.uid),
+    )
+    raise AccessDenied(reason="task_assigned_to_someone_else", logged=True)
+
+
+async def owner_in_pool(
+    users: Any,
+    case_tenant: uuid.UUID,
+    assigner: TenantScope,
+    owner: uuid.UUID,
+    role: str,
+) -> StaffInTenant | None:
+    """What user-service says about ``owner`` in the pool the assigner may pick from: the case's
+    own tenant first, then (a McKesson assigner only) the McKesson tenant. A Provider Solutions or
+    SES lead never reaches a McKesson-tenant specialist (``owner_pool_tenants``)."""
+    pool = sorted(owner_pool_tenants(case_tenant, assigner), key=lambda t: t != case_tenant)
+    return await staff_in_pool(users, pool, owner, role)
 
 
 @router.post("/tasks/{task_id}/approve", response_model=Approved)
 @trusted_service_for(BFF_INTERNAL)
+@audited_task("approve")
 async def approve_task(
     task_id: uuid.UUID,
     body: ApproveIn,
@@ -242,13 +361,28 @@ async def approve_task(
     # who approved: the signed-in person, never what the body says (the local Runner has none)
     approver = person.name if person is not None and person.name else body.actor
     repo = TaskRepository(session)
-    task = await repo.get(task_id, lock=True)
-    if task is None or task.owning_tenant_uid is None or not scope.allows(task.owning_tenant_uid):
+    # Everything that asks another service (who holds the owner's role, the viewer's roles) is
+    # checked on an unlocked read; the row is locked only afterwards, to close the task once.
+    task = await repo.get(task_id)
+    viewer = await build_viewer(session, person, scope)
+    if (
+        task is None
+        or task.owning_tenant_uid is None
+        or not scope.allows(task.owning_tenant_uid)
+        or not await repo.is_visible(task_id, viewer)
+    ):
         if task is not None:
-            log.warning("access_denied", reason="task_out_of_scope", task_id=str(task_id))
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="task_not_visible",
+                task_id=str(task_id),
+            )
         raise ApiError(404, "task_not_found", "No such task")
     if task.status not in OPEN_STATUSES:
         raise ApiError(409, "task_not_open", f"The task is already {task.status}")
+    _check_assignee(task, person)
     options = await _options(session, task)
     chosen: dict[str, Any] | None = None
     if options:
@@ -265,13 +399,32 @@ async def approve_task(
         if chosen.get("ask_owner") and body.owner_user_uid is None:
             raise ApiError(422, "owner_required", "This answer needs the user who owns the case")
         if chosen.get("ask_owner") and chosen.get("owner_role"):
-            # the owner works the case, so belongs to the case's own tenant (not just any tenant)
-            case_scope = TenantScope(
-                everything=False, tenant_uids=frozenset({task.owning_tenant_uid})
-            )
-            if not await StaffRepository(session).holds(
-                body.owner_user_uid, chosen["owner_role"], case_scope
-            ):
+            # the owner works the case, so belongs to the case's own tenant (a McKesson-tenant
+            # assigner may also pick from the McKesson tenant: ``owner_pool_tenants``); user-service
+            # answers, the same as when the assignment itself runs
+            clients: ServiceClients = request.app.state.service_clients
+            owner_uid = body.owner_user_uid
+            try:
+                staff = (
+                    await owner_in_pool(
+                        clients.users,
+                        task.owning_tenant_uid,
+                        scope,
+                        owner_uid,
+                        str(chosen["owner_role"]),
+                    )
+                    if owner_uid is not None
+                    else None
+                )
+            except ServiceUnavailable as exc:  # the user-service is away: 503, the person retries
+                raise exc.to_api_error() from None
+            if staff is None or not staff.may_own(str(chosen["owner_role"])):
+                log.warning(
+                    "owner_refused",
+                    task_id=str(task_id),
+                    owner_user_uid=str(owner_uid),
+                    reason="role_not_held",
+                )
                 raise ApiError(
                     422, "owner_not_allowed", f"The owner must hold the role {chosen['owner_role']}"
                 )
@@ -285,6 +438,15 @@ async def approve_task(
             )
     elif body.answer is not None:
         raise ApiError(422, "answer_not_expected", "This task has no answers to choose from")
+    # Now the row is locked (the step's name is asked for before the lock, in ``get``) and the
+    # state read again: two approvals at once close the task once, the second one is a 409. The
+    # completion event below still makes calls (the user-service for the contact) inside this
+    # transaction: they belong to the event's own actions and cannot be moved out of it.
+    locked = await repo.get(task_id, lock=True)
+    if locked is None or locked.status not in OPEN_STATUSES:
+        raise ApiError(
+            409, "task_not_open", f"The task is already {locked.status if locked else 'gone'}"
+        )
     await repo.complete(
         task_id, str(chosen["status"]) if chosen else OUTCOME_APPROVED, approver, body.note
     )
@@ -332,6 +494,7 @@ async def approve_task(
                 values=values,
             ),
             factory,
+            caller_kind="scoped_person",
         )
         event = EventAccepted(
             inbox_uid=accepted.inbox_uid,
@@ -361,3 +524,92 @@ async def approve_task(
         ),
         event=event,
     )
+
+
+class AssignIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # the person who takes the task; null puts it back in the department team lead's queue
+    assigned_user_uid: uuid.UUID | None
+
+
+@router.post("/tasks/{task_id}/assign", response_model=TaskOut)
+@trusted_service_for(BFF_INTERNAL)
+@audited_task("update")
+async def assign_task(
+    task_id: uuid.UUID,
+    body: AssignIn,
+    session: Session,
+    scope: Scope,
+    person: Annotated[Actor | None, Depends(needs_any("task.reassign"))],
+) -> TaskOut:
+    """Assign a department task to a person, or put it back in the lead's queue.
+
+    Only the department's team lead (``<department>.team_lead``) may do it, not the case owner and
+    not another department's lead. 404: no such task, or one the caller may not see. 409: the task
+    is not open. 422: not a department task, or the person is not an active internal user who holds
+    the department's specialist role in the case's tenant. Nothing in the answer names a person."""
+    started = time.perf_counter()
+    if person is None or person.uid is None:
+        raise ApiError(400, "actor_required", "A signed-in person is required")
+    repo = TaskRepository(session)
+    task = await repo.get(task_id, lock=True)
+    viewer = await build_viewer(session, person, scope)
+    if (
+        task is None
+        or task.owning_tenant_uid is None
+        or not scope.allows(task.owning_tenant_uid)
+        or not await repo.is_visible(task_id, viewer)
+    ):
+        if task is not None:
+            log.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="task_not_visible",
+                task_id=str(task_id),
+            )
+        raise ApiError(404, "task_not_found", "No such task")
+    department = department_of(task.for_role)
+    if department is None:
+        raise ApiError(422, "task_not_assignable", "Only a department task can be assigned")
+    if team_lead_role(department) not in viewer.roles:
+        log.info(
+            "access_denied",
+            category="security",
+            outcome="denied",
+            reason="not_department_team_lead",
+            task_id=str(task_id),
+            department=department,
+            user_id=str(person.uid),
+        )
+        raise AccessDenied(logged=True)
+    if task.status not in OPEN_STATUSES:
+        raise ApiError(409, "task_not_open", f"The task is already {task.status}")
+    target = body.assigned_user_uid
+    if target is not None:
+        case_scope = TenantScope(everything=False, tenant_uids=frozenset({task.owning_tenant_uid}))
+        if not await StaffRepository().holds(
+            target, specialist_role(department), case_scope, fresh=True
+        ):
+            raise ApiError(
+                422,
+                "assignee_not_allowed",
+                f"The assignee must hold {specialist_role(department)} in the case's tenant",
+            )
+    previous = task.for_user_uid
+    await repo.assign(task_id, target, person.uid)
+    await session.commit()  # the session never commits by itself (app.db.get_session)
+    log.info(
+        "task_assigned" if target is not None else "task_unassigned",
+        task_id=str(task_id),
+        onboarding_id=str(task.onboarding_case_uid),
+        department=department,
+        assigned_by=str(person.uid),
+        assignee_id=str(target) if target is not None else None,
+        previous_assignee_id=str(previous) if previous is not None else None,
+        duration_ms=round((time.perf_counter() - started) * 1000),
+    )
+    updated = await repo.get(task_id)
+    assert updated is not None
+    return _out(updated)

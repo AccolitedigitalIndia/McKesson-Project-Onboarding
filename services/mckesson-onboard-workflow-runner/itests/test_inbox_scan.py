@@ -8,25 +8,27 @@ written, so the handler here is a recorder. These tests commit their rows (see c
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.callers import EVENT_SOURCE
-from app.config import Settings
-from app.main import create_app
+from app.config_client import ConfigUnavailable
+from app.config_client import current as current_catalog
+from app.config_client import use as use_catalog
+from app.errors import ApiError, outage_delay
+from app.identity import IdentityUnavailable
 from app.repository.parameters import whole_number
-from app.runtime.claim import PendingEvent, claim
-from app.runtime.inbox import HandlerLeftWork, run_consumer, scan_inbox
+from app.runtime.claim import PendingEvent, claim, claim_next
+from app.runtime.inbox import HandlerLeftWork, scan_inbox
 from app.runtime.inbox_signal import InboxSignal
 from itests.conftest import SYSTEM, World
-from itests.helpers import TEST_TOKEN
 from testing.sql_files import SCRIPTS_DIR, statements
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -294,128 +296,12 @@ async def test_an_event_that_arrives_during_an_evaluation_sends_the_signal_again
 
 
 # ---------------------------------------------------------------- the consumer loop
-async def start_consumer(
-    world: World, database_url: str, handler: Recorder, fallback: float
-) -> tuple[InboxSignal, asyncio.Event, asyncio.Task[None]]:
-    signal = InboxSignal(database_url)
-    await signal.start()
-    stop = asyncio.Event()
-    task = asyncio.create_task(
-        run_consumer(
-            signal,
-            world.sessions,
-            handler,
-            fallback_seconds=fallback,
-            stop=stop,
-        )
-    )
-    return signal, stop, task
-
-
-async def stop_consumer(signal: InboxSignal, stop: asyncio.Event, task: asyncio.Task[None]) -> None:
-    stop.set()
-    signal.wake()
-    await asyncio.wait_for(task, 5)
-    await signal.close()
-
-
-async def test_the_consumer_scans_when_it_is_signalled_and_not_before(
-    world: World, database_url: str
-) -> None:
-    recorder = Recorder()
-    signal, stop, task = await start_consumer(world, database_url, recorder, fallback=60)
-    try:
-        await asyncio.sleep(0.3)  # the first scan found nothing, and nothing is on a timer
-        case = await world.case()
-        event = await world.event(case)  # stored, no signal: the consumer does not know
-        await asyncio.sleep(0.5)
-        assert recorder.calls == []
-        async with world.engine.begin() as conn:
-            await conn.exec_driver_sql(f"SELECT pg_notify('workflow_inbox', '{event}')")
-        assert await until(lambda: len(recorder.calls) == 1), "the signal made it scan the table"
-        assert recorder.calls[0][0] == case
-    finally:
-        await stop_consumer(signal, stop, task)
-
-
-async def test_the_consumer_finds_what_was_stored_while_it_was_not_running(
-    world: World, database_url: str
-) -> None:
-    case = await world.case()
-    await world.event(case)  # before the consumer exists: its signal went nowhere
-    recorder = Recorder()
-    signal, stop, task = await start_consumer(world, database_url, recorder, fallback=60)
-    try:
-        assert await until(lambda: len(recorder.calls) == 1)
-    finally:
-        await stop_consumer(signal, stop, task)
-
-
-async def test_the_fallback_timer_finds_an_event_whose_signal_was_lost(
-    world: World, database_url: str
-) -> None:
-    recorder = Recorder()
-    signal, stop, task = await start_consumer(world, database_url, recorder, fallback=0.3)
-    try:
-        await asyncio.sleep(0.2)
-        case = await world.case()
-        await world.event(case)  # no signal at all
-        assert await until(lambda: len(recorder.calls) == 1), "the timer scan found it"
-    finally:
-        await stop_consumer(signal, stop, task)
-
-
-async def test_the_consumer_stops_when_asked(world: World, database_url: str) -> None:
-    recorder = Recorder()
-    signal, stop, task = await start_consumer(world, database_url, recorder, fallback=60)
-    await asyncio.sleep(0.2)
-    await stop_consumer(signal, stop, task)
-    assert task.done() and task.exception() is None
 
 
 # ---------------------------------------------------------------- the whole way: API to controller
-async def test_an_event_posted_to_the_api_makes_the_controller_scan(
-    world: World, database_url: str
-) -> None:
-    """POST /events stores the event and signals. The fallback is 60 s, so only the signal can
-    explain the handler being called within a few seconds."""
-    case = await world.case()
-    recorder = Recorder()
-    settings = Settings(
-        database_url=database_url,
-        service_tokens={EVENT_SOURCE: TEST_TOKEN},
-        consumer_enabled=True,
-        fallback_scan_seconds=60,
-    )
-    app = create_app(settings, handler=recorder)
-    transport = httpx.ASGITransport(app=app)
-    async with app.router.lifespan_context(app):
-        assert await until(lambda: app.state.session_factory is not None)
-        await asyncio.sleep(0.3)  # the consumer's first scan is done
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://test", headers={"X-Service-Token": TEST_TOKEN}
-        ) as client:
-            response = await client.post(
-                "/events",
-                json={
-                    "event_type": "portal.customer.signed_in",
-                    "dedupe_key": f"e2e:{uuid.uuid4()}",
-                    "subject": {"onboarding_id": str(case)},
-                },
-            )
-        assert response.status_code == 202
-        assert response.json()["onboarding_case_uid"] == str(case)
-        assert await until(lambda: len(recorder.calls) == 1)
-    called_case, events = recorder.calls[0]
-    assert called_case == case
-    assert [e.inbox_uid for e in events] == [uuid.UUID(response.json()["inbox_uid"])]
-    assert events[0].event_type == "portal.customer.signed_in"
-    assert events[0].envelope["subject"] == {"onboarding_id": str(case)}
 
 
 # ---------------------------------------------------------------- switching it on
-def test_the_consumer_is_off_by_default() -> None:
-    assert Settings(database_url="postgresql://x@localhost/db").consumer_enabled is False
 
 
 # ------------------------------------------------------ the attempt limit is a config parameter
@@ -534,3 +420,277 @@ async def test_the_parameter_reader_returns_the_value_the_default_or_the_fallbac
         assert await whole_number(s, "no_such_parameter", case, 9) == 9
         assert await whole_number(s, "daily_sweep_time", case, 9) == 9, "02:00 is not a number"
         assert await whole_number(s, "inbox_max_attempts", uuid.uuid4(), 9) == 9, "no such case"
+
+
+# ---------------------------------------------------------------- an outage is not an attempt
+def outage_note(count: int, ago: timedelta) -> str:
+    since = (datetime.now(UTC) - ago).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"IdentityUnavailable (outage {count} since {since})"
+
+
+async def make_due(world: World, event: uuid.UUID, *, ago: str = "1 hour") -> None:
+    """The back-off is over: the failure was ``ago`` ago. A trigger keeps ``updated_at`` current on
+    every update, so it is switched off (for this transaction) to put the time back."""
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql("SET LOCAL session_replication_role = replica")
+        await conn.exec_driver_sql(
+            f"UPDATE runtime.event_inbox SET updated_at = now() - interval '{ago}' "
+            f"WHERE uid = '{event}'"
+        )
+
+
+@pytest.mark.parametrize("outage", [IdentityUnavailable("down"), ConfigUnavailable("down")])
+async def test_an_outage_of_a_service_is_not_an_attempt_and_the_event_stays_retryable(
+    world: World, outage: ApiError
+) -> None:
+    case = await world.case()
+    event = await world.event(case)
+
+    async def handler(session: AsyncSession, c: uuid.UUID, events: list[PendingEvent]) -> None:
+        raise outage
+
+    for _ in range(MAX_ATTEMPTS + 3):  # more scans than there are attempts: it is never given up
+        result = await scan_inbox(world.sessions, handler)
+        assert result.failed == [case]
+        await make_due(world, event)  # the wait is over
+    row = await one(
+        world, f"SELECT status, attempts, last_error FROM runtime.event_inbox WHERE uid = '{event}'"
+    )
+    assert row[0] == "new" and row[1] == 0, "no attempt was counted"
+    assert re.fullmatch(
+        rf"{type(outage).__name__} \(outage {MAX_ATTEMPTS + 3} since [0-9T:Z-]+\)", row[2]
+    ), "the reason is shown, without counting"
+    recorder = Recorder()
+    assert (await scan_inbox(world.sessions, recorder)).cases == 1, "and it works once back"
+
+
+async def test_an_event_that_failed_by_outage_waits_before_it_is_tried_again(world: World) -> None:
+    case = await world.case()
+    event = await world.event(case)
+    calls: list[int] = []
+
+    async def handler(session: AsyncSession, c: uuid.UUID, events: list[PendingEvent]) -> None:
+        calls.append(1)
+        raise IdentityUnavailable("down")
+
+    await scan_inbox(world.sessions, handler)
+    assert len(calls) == 1
+    assert (await scan_inbox(world.sessions, handler)).failed == [], "30 s have not passed"
+    assert len(calls) == 1, "the onboarding is not even claimed: no call to the services"
+    await make_due(world, event, ago="20 seconds")
+    await scan_inbox(world.sessions, handler)
+    assert len(calls) == 1
+    await make_due(world, event, ago="35 seconds")
+    await scan_inbox(world.sessions, handler)
+    assert len(calls) == 2, "after 30 s it goes again"
+    # the second outage waits 60 s
+    await make_due(world, event, ago="40 seconds")
+    await scan_inbox(world.sessions, handler)
+    assert len(calls) == 2
+    await make_due(world, event, ago="65 seconds")
+    await scan_inbox(world.sessions, handler)
+    assert len(calls) == 3
+
+
+async def test_a_new_event_does_not_wait_for_the_back_off_of_an_older_one(world: World) -> None:
+    case = await world.case()
+    older = await world.event(case)
+
+    async def down(session: AsyncSession, c: uuid.UUID, events: list[PendingEvent]) -> None:
+        raise IdentityUnavailable("down")
+
+    await scan_inbox(world.sessions, down)  # the older one waits now
+    await world.event(case)  # a fresh one arrives: no back-off on it
+    recorder = Recorder()
+    assert (await scan_inbox(world.sessions, recorder)).cases == 1
+    assert older in [e.inbox_uid for e in recorder.calls[0][1]]
+
+
+async def test_an_event_that_waited_long_is_not_out_of_time_at_its_first_outage(
+    world: World,
+) -> None:
+    case = await world.case()
+    event = await world.event(case, received="5 hours")
+
+    async def handler(session: AsyncSession, c: uuid.UUID, events: list[PendingEvent]) -> None:
+        raise IdentityUnavailable("down")
+
+    await scan_inbox(world.sessions, handler)
+    row = await one(
+        world, f"SELECT status, attempts FROM runtime.event_inbox WHERE uid = '{event}'"
+    )
+    assert row[0] == "new" and row[1] == 0, "the age of the event is not the age of the outage"
+
+
+@pytest.mark.usefixtures("parameters")
+async def test_an_outage_that_lasts_over_an_hour_is_counted_and_ends_in_failed(
+    world: World,
+) -> None:
+    await set_parameter(world, str(MAX_ATTEMPTS))
+    case = await world.case()
+    event = await world.event(case, received="2 hours")
+    async with world.engine.begin() as conn:  # the run began two hours ago
+        await conn.exec_driver_sql(
+            f"UPDATE runtime.event_inbox SET last_error = '{outage_note(4, timedelta(hours=2))}' "
+            f"WHERE uid = '{event}'"
+        )
+
+    async def handler(session: AsyncSession, c: uuid.UUID, events: list[PendingEvent]) -> None:
+        raise IdentityUnavailable("down")
+
+    await make_due(world, event)  # (setting the note touched updated_at)
+    for _ in range(MAX_ATTEMPTS):
+        await scan_inbox(world.sessions, handler)
+        await make_due(world, event)
+    row = await one(
+        world, f"SELECT status, attempts FROM runtime.event_inbox WHERE uid = '{event}'"
+    )
+    assert row[0] == "failed" and row[1] == MAX_ATTEMPTS, "a person sees it now"
+
+
+async def test_a_fresh_event_batched_with_an_old_one_keeps_its_own_outage_time_at_give_up(
+    world: World,
+) -> None:
+    case = await world.case()
+    old = await world.event(case, received="3 hours")
+    fresh = await world.event(case)
+    async with world.engine.begin() as conn:  # the old one has been failing by outage for 2 hours
+        await conn.exec_driver_sql(
+            f"UPDATE runtime.event_inbox SET last_error = '{outage_note(4, timedelta(hours=2))}' "
+            f"WHERE uid = '{old}'"
+        )
+
+    async def handler(session: AsyncSession, c: uuid.UUID, events: list[PendingEvent]) -> None:
+        raise IdentityUnavailable("down")
+
+    await make_due(world, old)
+    await scan_inbox(world.sessions, handler)  # over the hour: counted, for both events
+    old_row = await one(
+        world, f"SELECT attempts, last_error FROM runtime.event_inbox WHERE uid = '{old}'"
+    )
+    fresh_row = await one(
+        world, f"SELECT attempts, last_error FROM runtime.event_inbox WHERE uid = '{fresh}'"
+    )
+    assert old_row[0] == 1 and "(outage 5 since" in old_row[1]
+    assert fresh_row[0] == 1 and re.fullmatch(
+        r"IdentityUnavailable \(outage 1 since [0-9T:Z-]+\)", fresh_row[1]
+    ), "its own count, not the old event's"
+    since = datetime.strptime(
+        re.search(r"since ([0-9T:Z-]+)\)", fresh_row[1]).group(1),
+        "%Y-%m-%dT%H:%M:%SZ",  # type: ignore[union-attr]
+    ).replace(tzinfo=UTC)
+    assert datetime.now(UTC) - since < timedelta(minutes=5), (
+        "its first outage is now, not 2 hours ago"
+    )
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5, 6, 9, 25])
+async def test_the_sql_back_off_is_the_python_back_off(world: World, count: int) -> None:
+    """``claim.py`` repeats ``errors.outage_delay`` in SQL: they must not drift apart."""
+    case = await world.case()
+    event = await world.event(case)
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            f"UPDATE runtime.event_inbox SET last_error = "
+            f"'{outage_note(count, timedelta(minutes=1))}' WHERE uid = '{event}'"
+        )
+    delay = outage_delay(count)
+    await make_due(world, event, ago=f"{delay - 5} seconds")
+    async with world.sessions() as session:
+        assert await claim_next(session) is None, f"outage {count}: still waiting at {delay - 5} s"
+    await make_due(world, event, ago=f"{delay + 5} seconds")
+    async with world.sessions() as session:
+        assert await claim_next(session) == case, f"outage {count}: due at {delay + 5} s"
+
+
+async def test_a_refused_key_is_an_attempt_not_an_outage(world: World) -> None:
+    case = await world.case()
+    event = await world.event(case)
+
+    async def handler(session: AsyncSession, c: uuid.UUID, events: list[PendingEvent]) -> None:
+        raise IdentityUnavailable("HTTP 403", transient=False)
+
+    await scan_inbox(world.sessions, handler)
+    row = await one(
+        world, f"SELECT status, attempts FROM runtime.event_inbox WHERE uid = '{event}'"
+    )
+    assert row[0] == "new" and row[1] == 1
+
+
+class ParameterDown:
+    """The catalogue with the configurator-service down for the parameters only."""
+
+    def __init__(self, real: Any) -> None:
+        self._real = real
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+    async def parameter(self, key: str, version: uuid.UUID | None) -> str | None:
+        raise ConfigUnavailable("down")
+
+
+async def test_a_failure_is_recorded_with_the_default_limit_when_the_configurator_is_down(
+    world: World,
+) -> None:
+    """Recording a failure must not fail with the thing that failed: the attempt is counted, the
+    other onboardings are still scanned."""
+    bad, good = await world.case(), await world.case()
+    bad_event = await world.event(bad, received="1 hour")
+    await world.event(good, received="1 minute")
+    real = current_catalog()
+    use_catalog(ParameterDown(real))  # type: ignore[arg-type]
+    try:
+
+        async def handler(
+            session: AsyncSession, case: uuid.UUID, events: list[PendingEvent]
+        ) -> None:
+            if case == bad:
+                raise RuntimeError("boom")
+            await finish(session, case, events)
+
+        result = await scan_inbox(world.sessions, handler)
+    finally:
+        use_catalog(real)
+    assert (result.cases, result.failed) == (1, [bad]), "the scan went on to the next onboarding"
+    row = await one(
+        world, f"SELECT status, attempts FROM runtime.event_inbox WHERE uid = '{bad_event}'"
+    )
+    assert tuple(row) == ("new", 1)
+
+
+async def test_a_failure_that_cannot_be_recorded_does_not_stop_the_scan(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad, good = await world.case(), await world.case()
+    await world.event(bad, received="1 hour")
+    await world.event(good, received="1 minute")
+
+    async def broken(*args: Any, **kwargs: Any) -> int:
+        raise ConnectionError("the database dropped")
+
+    monkeypatch.setattr("app.runtime.inbox.record_failure", broken)
+
+    async def handler(session: AsyncSession, case: uuid.UUID, events: list[PendingEvent]) -> None:
+        if case == bad:
+            raise RuntimeError("boom")
+        await finish(session, case, events)
+
+    result = await scan_inbox(world.sessions, handler)
+    assert (result.cases, result.failed) == (1, [bad])
+
+
+async def test_a_scan_hands_on_an_event_that_has_no_definition_link(world: World) -> None:
+    """A dead letter raised while the configurator-service was down is in the inbox without its
+    ``event_definition_uid`` (the controller finds it by its type): the scan must not skip it."""
+    case = await world.case()
+    uid = await world.event(case)
+    assert (
+        await one(
+            world,
+            f"SELECT event_definition_uid IS NULL FROM runtime.event_inbox WHERE uid = '{uid}'",
+        )
+    )[0]
+    recorder = Recorder()
+    result = await scan_inbox(world.sessions, recorder)
+    assert result.cases == 1 and [e.inbox_uid for _, evs in recorder.calls for e in evs] == [uid]

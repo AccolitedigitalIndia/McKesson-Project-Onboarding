@@ -329,6 +329,8 @@ async def test_the_data_dictionary_has_92_fields_of_valid_types(seeded: AsyncEng
     assert len(outcomes) == 27
     assert {"enhanced_docs_required", "priority", "credit_application", "path"} <= outcomes
     assert {k for k, *_, pii in found if pii} == {
+        "team_lic_member",
+        "team_ap_member",
         "primary_contact_email",
         "address",
         "npi",
@@ -448,7 +450,12 @@ async def test_every_configured_prerequisite_action_is_one_the_worker_can_run(
     from app.runtime.actions import default_factory
 
     kinds = {
-        r[0] for r in await rows(seeded, "SELECT action_type FROM config.event_prerequisite_action")
+        r[0]
+        for r in await rows(
+            seeded,
+            "SELECT action_type FROM config.event_prerequisite_action "
+            "WHERE enabled AND status IN ('approved', 'published')",
+        )
     }
     assert kinds <= {k.value for k in default_factory().types}, "a row the worker would refuse"
 

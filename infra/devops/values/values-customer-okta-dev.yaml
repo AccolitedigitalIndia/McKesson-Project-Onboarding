@@ -132,8 +132,27 @@ services:
     workloadIdentityClientId: aa2e350c-82a4-4589-be85-c04d473efa48 # id-user-service-dev
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL }
-      # One key per caller, JSON: {"bff-customer": <dev-user-service-token>, "invitation-service": <dev-invitation-user-service-token>}
+      # One key per caller, JSON: {"bff-customer": <dev-user-service-token>, "invitation-service": <dev-invitation-user-service-token>, "workflow-runner": <dev-workflow-runner-user-service-token>, "configurator-service": <dev-configurator-service-user-service-token>}
       - { objectName: dev-user-service-tokens, envName: USER_SERVICE_TOKENS }
+    config:
+      # Dev Postgres is a B1ms: 50 connections, 10 reserved. Every service held 5 idle, so the server sat at 39 of 40 and
+      # the migration pod could not connect (TooManyConnectionsError). 2 idle each; overflow still covers a burst.
+      DB_POOL_SIZE: "2"
+  # The case service: cases and their records. Only the workflow runner calls it (values-workflow-dev.yaml).
+  # ON. The deploy step "Case-service secrets" writes its two vault secrets before the releases (infra/devops/jobs/case-service-secrets.yaml,
+  # once SECRETS_WRITER_CLIENT_ID is set in environments/dev.conf); the runner's new values are in values-workflow-dev.yaml.
+  # Order and commands: infra/devops/docs/case-service-wiring.md.
+  case-service:
+    enabled: true
+    workloadIdentityClientId: bd98c28f-434f-48bb-8bab-2ab0665a153c # id-case-service-dev
+    secrets:
+      - { objectName: dev-database-url, envName: DATABASE_URL }
+      # One key per caller, JSON: {"workflow-runner": <dev-workflow-runner-case-service-token>}, 24+ characters
+      - { objectName: dev-case-service-tokens, envName: CASE_SERVICE_TOKENS }
+    config:
+      # Dev Postgres is a B1ms: 50 connections, 10 reserved. Every service held 5 idle, so the server sat at 39 of 40 and
+      # the migration pod could not connect (TooManyConnectionsError). 2 idle each; overflow still covers a burst.
+      DB_POOL_SIZE: "2"
   invitation-service:
     enabled: true
     workloadIdentityClientId: d6cff25e-6776-4036-99be-4cd8a8d01410 # id-invitation-service-dev
@@ -170,3 +189,5 @@ webCustomer:
 # from singleHost then). Kept, equal to singleHost, so a re-park of the customer app needs no extra edit.
 webInternal:
   customerAppUrl: https://mck-customer.dev-bounteous.com
+  # Serve the design documents at /docs/ without sign-in (dev and QA only; the build refuses it elsewhere)
+  designDocs: true

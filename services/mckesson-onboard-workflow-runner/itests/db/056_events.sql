@@ -36,7 +36,7 @@ VALUES
    'E11 LexisNexis, HIBCC and NPI respond. The data enrichment sources answer the lookups the step asked for.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'hibcc.hin.issued', 'hibcc', NULL, '$.request_id', NULL, NULL::text[],
    'E12 HIBCC issues the HIN. HIBCC issues a HIN for a ship-to site. It takes two to three weeks, and HIBCC phones the physician.'),
-  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'document_ai.document.checked', 'document_ai', NULL, '$.document_id', '$.result', ARRAY['clean', 'infected', 'passed', 'failed', 'resolved', 'error']::text[],
+  ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'document_ai.document.checked', 'document_ai', NULL, '$.document_id', '$.result', ARRAY['clean', 'infected', 'passed', 'failed', 'resolved', 'rejected', 'error']::text[],
    'E13 Document AI or the malware scan finishes. The scan and the AI check of an uploaded document are finished.'),
   ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'manufacturer.declaration.responded', 'manufacturer', NULL, '$.declaration_id', '$.response', ARRAY['accepted', 'rejected']::text[],
    'E14 Manufacturer responds. A manufacturer answers a declaration.'),
@@ -92,34 +92,42 @@ ON CONFLICT (event_type) DO UPDATE SET
 -- What the worker does before it passes an event on: config.event_prerequisite_action, in order, in the transaction that
 -- stores the event. DATA, NOT CODE: change a row and the next event follows it, with no deployment and no restart. enabled is
 -- the kill switch. A row counts only when it is approved (here by the dev approver, because an author cannot approve their own).
--- The kinds of action are a closed list in the worker (create_tenant, create_onboarding, create_user, create_account,
+-- The kinds of action are a closed list in the worker (check_start_event, create_tenant, create_onboarding, create_user, create_account,
 -- record_values, record_decision, record_document, add_external_ref); all but create_account and record_document are written, and
 -- a row for one of those is refused. Every runtime row carries the tenant of its onboarding.
 -- E01, the opportunity reaching Secure VOC (the event carries tenant.name and contact.email):
---   1 create_tenant       the customer's new tenant, external, its code made from the opportunity id (one tenant for each onboarding)
---   2 create_onboarding   the onboarding for the opportunity, in that tenant, on the published workflow of the customer type
---   3 record_values       the envelope's values, as version 1 of the onboarding's values, from Sales
---   4 add_external_ref    the opportunity id against the onboarding, so later events from Salesforce find it
---   5 create_user         the contact as the primary user of the tenant, in the status pending_approval: recorded, not invited
+--   1 check_start_event   the event's shape (tenant, its Salesforce Account, the contact), and the gate: an opportunity that already
+--                         has an onboarding is an existing customer, its event is kept as ignored and nothing more happens (WFE_0011)
+--   2 create_tenant       the customer's new tenant, external, its code made from the opportunity id (one tenant for each onboarding)
+--   3 create_onboarding   the onboarding for the opportunity, in that tenant, on the published workflow of the customer type
+-- The records of the onboarding (the values, the opportunity id, the contact's user, the numbers, the accounts) are made by
+-- step S01 (onboard.* operations), not here: the cut-over of MPL-1061. The old rows stay, DISABLED, at positions
+-- 13 to 17, so setting enabled back restores the old behaviour with no deployment:
+--   13 record_values       the envelope's values, as version 1 of the onboarding's values, from Sales
+--   14 add_external_ref    the opportunity id against the onboarding, so later events from Salesforce find it
+--   15 create_user         the contact as the primary user of the tenant, in the status pending_approval: recorded, not invited
+--   16 record_identifier   the numbers the event gives (the NPI)
+--   17 create_account      the parent account and the sites
 -- command_center.contact.decided (E37, S21 Contact approval): Sales Ops approves or rejects the contact.
 --   1 record_decision     a decision of kind contact_approval, its outcome the event's status (approved or rejected)
 -- The same value or decision sent again changes nothing, and a different one becomes the next version.
 INSERT INTO config.event_prerequisite_action
   (created_by, updated_by, event_definition_uid, position, action_type, params, enabled, status, approved_by, approved_at)
-SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, a.position, a.action_type, a.params::jsonb, true, 'approved', '00000000-0000-0000-0002-000000000001', now()
+SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', d.uid, a.position, a.action_type, a.params::jsonb, (a.position < 10), 'approved', '00000000-0000-0000-0002-000000000001', now()
 FROM (VALUES
   ('portal.document.uploaded', 1, 'record_document', '{"mode": "uploaded"}'),
   ('document_ai.document.checked', 1, 'record_document', '{"mode": "checked"}'),
   ('value_sources.value.checked', 1, 'record_value_check', '{}'),
   ('docusign.envelope.completed', 1, 'record_document', '{"mode": "signed"}'),
   ('manufacturer.declaration.responded', 1, 'record_document', '{"mode": "received", "document_type": "manufacturer_response"}'),
-  ('salesforce.opportunity.secure_voc', 1, 'create_tenant', '{}'),
-  ('salesforce.opportunity.secure_voc', 2, 'create_onboarding', '{}'),
-  ('salesforce.opportunity.secure_voc', 3, 'record_values', '{"source": "sales"}'),
-  ('salesforce.opportunity.secure_voc', 4, 'add_external_ref', '{}'),
-  ('salesforce.opportunity.secure_voc', 5, 'create_user', '{"is_primary": true}'),
-  ('salesforce.opportunity.secure_voc', 6, 'record_identifier', '{"types": ["npi"], "status": "unverified"}'),
-  ('salesforce.opportunity.secure_voc', 7, 'create_account', '{}'),
+  ('salesforce.opportunity.secure_voc', 1, 'check_start_event', '{}'),
+  ('salesforce.opportunity.secure_voc', 2, 'create_tenant', '{}'),
+  ('salesforce.opportunity.secure_voc', 3, 'create_onboarding', '{}'),
+  ('salesforce.opportunity.secure_voc', 13, 'record_values', '{"source": "sales"}'),
+  ('salesforce.opportunity.secure_voc', 14, 'add_external_ref', '{}'),
+  ('salesforce.opportunity.secure_voc', 15, 'create_user', '{"is_primary": true}'),
+  ('salesforce.opportunity.secure_voc', 16, 'record_identifier', '{"types": ["npi"], "status": "unverified"}'),
+  ('salesforce.opportunity.secure_voc', 17, 'create_account', '{}'),
   ('salesforce.account.number_returned', 1, 'record_values', '{"source": "system", "fields": ["sap_account_number"]}'),
   ('command_center.contact.decided', 1, 'record_decision', '{"kind": "contact_approval", "outcome_from": "status"}'),
   ('command_center.launch.confirmed', 1, 'record_decision', '{"kind": "launch", "outcome": "confirmed"}'),
@@ -141,4 +149,5 @@ JOIN config.event_definition d ON d.event_type = a.event_type
 ON CONFLICT (event_definition_uid, position) DO UPDATE SET
   action_type = EXCLUDED.action_type,
   params = EXCLUDED.params,
+  enabled = EXCLUDED.enabled,
   updated_by = EXCLUDED.updated_by;

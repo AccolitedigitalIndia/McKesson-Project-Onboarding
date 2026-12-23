@@ -6,22 +6,56 @@ Committed rows, so these use the ``world`` of ``conftest`` like ``test_executor`
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
+import structlog.testing
 
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
+from app.config_client import ConfigUnavailable
+from app.config_client import current as current_catalog
+from app.config_client import use as use_catalog
 from app.executor.factory import default_factory
-from app.executor.outbox import scan_outbox
+from app.executor.outbox import raise_missing_staff_tasks, scan_outbox
 from app.executor.services import ExecutorServices
+from app.identity import UserDirectory
+from app.identity import current as current_identity
+from app.identity import use as use_identity
 from app.repository.tasks import TaskRepository
 from itests.conftest import World
+from itests.helpers import live_clients
 from itests.test_executor import queue_row, row, scalar
 
-pytestmark = pytest.mark.usefixtures("clean")
+pytestmark = pytest.mark.usefixtures("clean", "services")
 
 
-def services() -> ExecutorServices:
-    return ExecutorServices(adapters=default_adapters("off"))
+class NobodyHere:
+    """The world's user-service, except that its tenant has no contact (the records check asks)."""
+
+    def __init__(self, inner: UserDirectory) -> None:
+        self._inner = inner
+
+    async def tenant_has_external_user(self, tenant_uid: uuid.UUID) -> bool:
+        return False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+@pytest.fixture(autouse=True)
+def _user_service(world: World) -> Iterator[None]:
+    inner = current_identity()
+    use_identity(NobodyHere(inner))  # type: ignore[arg-type]
+    yield
+    use_identity(inner)
+
+
+def services(live: bool = False) -> ExecutorServices:
+    """``live``: the operations call the real case-service and user-service (validation does)."""
+    clients = live_clients() if live else ServiceClients.unconnected()
+    return ExecutorServices(adapters=default_adapters("off", clients))
 
 
 async def failing_setup_row(
@@ -33,7 +67,9 @@ async def failing_setup_row(
     uid = await queue_row(
         world, case, action_type="call_adapter", payload={"operation": operation, "inputs": {}}
     )
-    await scan_outbox(world.sessions, default_factory(), services())
+    await scan_outbox(
+        world.sessions, default_factory(), services(live=operation.endswith("validate_records"))
+    )
     return case, uid
 
 
@@ -67,6 +103,20 @@ async def test_a_second_dead_letter_of_the_same_row_makes_no_second_task(world: 
     assert count == 1
 
 
+async def test_a_dead_lettered_email_check_makes_a_task_for_staff(world: World) -> None:
+    """The release is waiting on the check: if it can never answer, someone must know (MPL-1083)."""
+    case, uid = await failing_setup_row(world, "contact_email.check")  # no email input: permanent
+    assert (await row(world, uid))["status"] == "dead_letter"
+    task = await scalar(
+        world,
+        "SELECT t.for_role || '|' || t.title || '|' || t.status FROM runtime.task t "
+        f"WHERE t.onboarding_case_uid = '{case}' AND t.outbox_action_uid = '{uid}'",
+    )
+    assert (
+        task == "onboarding.specialist|The contact email could not be checked: release waits|open"
+    )
+
+
 async def test_a_dead_letter_of_an_outside_call_makes_no_staff_task(world: World) -> None:
     case = await world.case()
     await queue_row(
@@ -76,7 +126,9 @@ async def test_a_dead_letter_of_an_outside_call_makes_no_staff_task(world: World
         payload={"operation": "npi.lookup", "inputs": {}},  # inputs do not fit: a PermanentFailure
     )
     await scan_outbox(
-        world.sessions, default_factory(), ExecutorServices(adapters=default_adapters("simulated"))
+        world.sessions,
+        default_factory(),
+        ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected())),
     )
     count = await scalar(
         world, f"SELECT count(*) FROM runtime.task WHERE onboarding_case_uid = '{case}'"
@@ -112,3 +164,132 @@ async def test_a_failed_validation_is_dead_lettered_with_its_codes_and_makes_a_t
         f"WHERE t.onboarding_case_uid = '{case}' AND t.outbox_action_uid = '{uid}'",
     )
     assert task == "onboarding.specialist|The onboarding details need correcting|open"
+
+
+class CatalogDown:
+    """The configurator-service's stand-in, except that the event definitions and the steps (what a
+    dead letter needs to tell the controller and to make a task) are unreachable."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    async def event_definition(self, event_type: str) -> Any:
+        raise ConfigUnavailable("down")
+
+    async def steps(self, uids: Any) -> Any:
+        raise ConfigUnavailable("down")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+async def test_a_dead_letter_is_recorded_even_when_the_configurator_is_down(
+    world: World,
+) -> None:
+    """What a dead letter also does (the event for the controller, the staff task) needs the
+    configurator-service. If that is down the row still reaches ``dead_letter``: it must not stay
+    ``processing`` and loop until its claim goes stale."""
+    inner = current_catalog()
+    use_catalog(CatalogDown(inner))  # type: ignore[arg-type]
+    try:
+        _case, uid = await failing_setup_row(world)
+    finally:
+        use_catalog(inner)
+    found = await row(world, uid)
+    assert found["status"] == "dead_letter"
+    assert found["retry_count"] == 1
+    # the event went in without its definition link (the task does not need the catalogue here)
+    event = await scalar(
+        world,
+        "SELECT count(*) FROM runtime.event_inbox "
+        f"WHERE dedupe_key LIKE 'executor:{uid}:dead_letter:%' AND event_definition_uid IS NULL",
+    )
+    assert event == 1
+
+
+async def _delete_task(world: World, uid: uuid.UUID) -> None:
+    async with world.engine.begin() as conn:
+        await conn.exec_driver_sql(f"DELETE FROM runtime.task WHERE outbox_action_uid = '{uid}'")
+
+
+async def test_the_sweep_makes_the_missing_task_of_a_dead_lettered_setup_row(world: World) -> None:
+    """A row that dead-lettered while a dependency was down has no task and is never sent again by
+    itself: the executor's sweep makes it, once."""
+    case, uid = await failing_setup_row(world)
+    await _delete_task(world, uid)
+    assert await raise_missing_staff_tasks(world.sessions) == 1
+    count = f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'"
+    assert await scalar(world, count) == 1
+    assert await raise_missing_staff_tasks(world.sessions) == 0  # repeat-safe
+    assert await scalar(world, count) == 1
+    context = await scalar(
+        world, f"SELECT context::text FROM runtime.task WHERE outbox_action_uid = '{uid}'"
+    )
+    assert "Attempts" in context and "onboard.create_user" in context
+
+
+async def test_an_error_that_is_not_an_outage_still_records_the_dead_letter(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Any error of the staff-task step (not only an outage) is logged and left out: the row reaches
+    ``dead_letter`` and the sweep makes the task later."""
+    real = TaskRepository.create
+
+    async def broken(self: TaskRepository, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("a bug, not an outage")
+
+    monkeypatch.setattr(TaskRepository, "create", broken)
+    with structlog.testing.capture_logs() as logs:
+        _case, uid = await failing_setup_row(world)
+    monkeypatch.setattr(TaskRepository, "create", real)
+    assert (await row(world, uid))["status"] == "dead_letter"
+    broken = [e for e in logs if e["event"] == "staff_task_not_raised" and e["reason"] == "error"]
+    assert broken and broken[0]["log_level"] == "error"
+    assert (
+        await scalar(world, f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'")
+        == 0
+    )
+    assert await raise_missing_staff_tasks(world.sessions) == 1
+
+
+async def test_a_row_whose_task_cannot_be_made_goes_to_the_back_and_does_not_starve_the_rest(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep takes ``limit`` rows, oldest first. A row that fails every time (a bug, bad data)
+    is stamped and goes to the back of the line, so the rows behind it are reached."""
+    rows = []
+    for _ in range(3):
+        _case, uid = await failing_setup_row(world)
+        await _delete_task(world, uid)
+        rows.append(uid)
+    real = TaskRepository.create
+
+    async def broken(self: TaskRepository, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("a bug, not an outage")
+
+    monkeypatch.setattr(TaskRepository, "create", broken)
+    assert await raise_missing_staff_tasks(world.sessions, limit=2) == 0  # the first two fail
+    monkeypatch.setattr(TaskRepository, "create", real)
+    assert await raise_missing_staff_tasks(world.sessions, limit=1) == 1
+    count = "SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{}'"
+    assert await scalar(world, count.format(rows[2])) == 1, "the third row was reached first"
+    assert await scalar(world, count.format(rows[0])) == 0
+    assert await raise_missing_staff_tasks(world.sessions, limit=5) == 2  # and the rest follow
+
+
+async def test_two_sweeps_at_once_make_one_task_for_a_row(world: World) -> None:
+    """A row another replica is working on (locked until its pass commits) is skipped, not worked a
+    second time: one task, never two."""
+    _case, uid = await failing_setup_row(world)
+    await _delete_task(world, uid)
+    async with world.engine.connect() as other:
+        await other.exec_driver_sql(
+            f"SELECT uid FROM runtime.outbox_action WHERE uid = '{uid}' FOR UPDATE"
+        )
+        assert await raise_missing_staff_tasks(world.sessions) == 0, "the locked row is skipped"
+        await other.rollback()  # the other replica's pass ends
+    assert await raise_missing_staff_tasks(world.sessions) == 1
+    assert (
+        await scalar(world, f"SELECT count(*) FROM runtime.task WHERE outbox_action_uid = '{uid}'")
+        == 1
+    )

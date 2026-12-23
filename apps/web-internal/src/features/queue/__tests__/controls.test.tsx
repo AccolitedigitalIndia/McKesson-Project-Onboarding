@@ -1,9 +1,17 @@
 import type { QueueCase, QueueStaffMember } from "@mckesson/api-types";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssignOwnerDrawer } from "../CaseDialogs";
 import { useUserActive } from "../../../hooks/useUserActive";
-import { PrimaryAction, type CaseActionHandlers } from "../CaseActions";
+import { DetailsLink, PrimaryAction } from "../CaseActions";
 import { QueueToolbar } from "../QueueToolbar";
 import { HealthBadge } from "../columns";
 
@@ -14,6 +22,26 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
+
+/** Renders `ui` inside a router that knows the case route, so its links get their address. */
+async function renderInRouter(ui: ReactNode) {
+  const rootRoute = createRootRoute();
+  const routeTree = rootRoute.addChildren([
+    createRoute({ getParentRoute: () => rootRoute, path: "/", component: () => ui }),
+    createRoute({ getParentRoute: () => rootRoute, path: "/internal/cases/$caseId" }),
+  ]);
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  // The untyped test router stands in for the app's registered one.
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<RouterProvider router={router as never} />);
+    await router.load();
+  });
+  return view;
+}
 
 const assignees: QueueStaffMember[] = [
   { id: "sam", name: "Sam Specialist", openCases: 3 },
@@ -87,7 +115,7 @@ describe("QueueToolbar search", () => {
       <QueueToolbar
         filters={{}}
         view="list"
-        ageLabel="Queue Time"
+        ageLabel="Tenure"
         showingArchived={false}
         canFilter
         onOpenFilters={() => {}}
@@ -153,50 +181,42 @@ describe("useUserActive", () => {
   });
 });
 
-describe("Start Onboarding", () => {
-  const handlers = (role: CaseActionHandlers["role"], onRelease = vi.fn()): CaseActionHandlers => ({
-    role,
-    onRelease,
-    busyId: null,
-    pending: false,
-  });
+describe("Review & Release", () => {
   const aCase = (over: Partial<QueueCase>) =>
     ({ id: "c1", practice: "Whitfield", status: "in_progress", actions: [], ...over }) as QueueCase;
 
-  it("releases the case for Sales, in place", () => {
-    const onRelease = vi.fn();
+  it("takes Sales to the case to review it: nothing is released from the dashboard", async () => {
     const c = aCase({ status: "ready_for_review", actions: ["release"] });
-    render(<PrimaryAction c={c} handlers={handlers("bd.sales_ae", onRelease)} />);
-    fireEvent.click(screen.getByRole("button", { name: "Start Onboarding" }));
-    expect(onRelease).toHaveBeenCalledExactlyOnceWith(c);
-  });
-
-  it.each(["onboarding.specialist", "onboarding.team_lead"] as const)(
-    "is not offered to %s: onboarding starts by itself",
-    (role) => {
-      const { container } = render(
-        <PrimaryAction c={aCase({ status: "in_progress" })} handlers={handlers(role)} />,
-      );
-      expect(container.textContent).toBe("");
-    },
-  );
-
-  it("is offered while enrichment differences are open: they are shown, not blocking", () => {
-    const c = aCase({ status: "ready_for_review", actions: ["release"], releaseIssueCount: 2 });
-    render(<PrimaryAction c={c} handlers={handlers("bd.sales_ae")} />);
-    expect(screen.getByRole("button", { name: "Start Onboarding" })).toBeTruthy();
-  });
-
-  it("is not offered to a role with nothing to start", () => {
-    const { container } = render(
-      <PrimaryAction c={aCase({ status: "in_progress" })} handlers={handlers("gpo.specialist")} />,
+    await renderInRouter(<PrimaryAction c={c} />);
+    expect(screen.getByRole("link", { name: "Review & Release" }).getAttribute("href")).toBe(
+      "/internal/cases/c1",
     );
+    expect(screen.queryByRole("button", { name: "Start Onboarding" })).toBeNull();
+  });
+
+  it("stands in for the details link on a case to release, and not on any other", async () => {
+    const c = aCase({ status: "ready_for_review", actions: ["release"] });
+    const view = await renderInRouter(<DetailsLink c={c} label="full" />);
+    expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual(["Review & Release"]);
+    view.unmount();
+    await renderInRouter(<DetailsLink c={aCase({})} label="full" />);
+    expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual(["View Full Details"]);
+  });
+
+  it("is offered while enrichment differences are open: they are shown, not blocking", async () => {
+    const c = aCase({ status: "ready_for_review", actions: ["release"], releaseIssueCount: 2 });
+    await renderInRouter(<PrimaryAction c={c} />);
+    expect(screen.getByRole("link", { name: "Review & Release" })).toBeTruthy();
+  });
+
+  it("is not offered on a case with nothing to release", () => {
+    const { container } = render(<PrimaryAction c={aCase({ status: "in_progress" })} />);
     expect(container.textContent).toBe("");
   });
 });
 
 describe("Status badge", () => {
-  it("says the SLA is paused instead of a lateness", () => {
+  it("says SLA paused instead of a lateness when the clock is paused", () => {
     const c = { status: "credit_info_requested", health: "on_track", slaPaused: true } as QueueCase;
     render(<HealthBadge c={c} />);
     expect(screen.getByText("SLA paused")).toBeTruthy();

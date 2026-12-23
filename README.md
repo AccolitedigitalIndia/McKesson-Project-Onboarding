@@ -175,6 +175,39 @@ cp apps/mckesson-onboard-bff-internal/.env.local apps/mckesson-onboard-bff-inter
 # Edit .env files with your values (ANTHROPIC_API_KEY, your Okta dev-org settings, etc.)
 ```
 
+### Running the Workflow Test Console locally (profiles `local` and `local_mock`)
+
+Two ready-made profiles start every service the console needs (Temporal, user-service, configurator-service, the workflow runner, bff-internal and web-internal). Both run with `ENVIRONMENT=local`; they differ only in how bff-internal signs people in and where the dashboard cases come from.
+
+| | `local` (the default) | `local_mock` |
+|---|---|---|
+| What it is | The same setup as dev and QA, on your machine | A quick run with nothing real behind it |
+| Sign-in | Email + password at `http://localhost:5174/login/ba` (`PASSWORD_LOGIN=true`, ADR-0009) | Mock staff sign-in: `http://localhost:5174/auth/login?login_hint=admin@mckesson.example` |
+| Sessions | In the database (`SESSION_BACKEND=db`) | In memory |
+| Dashboard cases | From your database (`CASE_SOURCE=db`) | Mock cases (`CASE_SOURCE=mock`) |
+| Needs first | `reset-local-db` (creates the sign-in users and their permissions) | `reset-local-db` too (the `portal.admin` role and the McKesson tenant); the script then gives the mock administrator a database row, and stops before starting anything if they are missing |
+
+```bash
+# one-time: a clean local database (drops and recreates the database named exactly `mckasson_dev` on this machine, migrates, seeds, publishes the workflow)
+cd services/mckesson-onboard-workflow-runner
+poetry run python ../../.claude/skills/reset-local-db/reset_local_db.py --yes
+cd ../..
+
+python .claude/skills/start-wfc/start_wfc.py                        # profile local
+python .claude/skills/start-wfc/start_wfc.py --profile local_mock   # profile local_mock
+python .claude/skills/start-wfc/start_wfc.py --stop                 # stop what the script started
+```
+
+- Prerequisites: the Temporal CLI (`winget install Temporal.TemporalCLI`), a local PostgreSQL with `DATABASE_URL` set (in the environment or in `apps/mckesson-onboard-bff-internal/.env`), and `poetry install` done for the Python projects. The scripts never print or write the database URL, and refuse a database host that is not this machine (and a reset of any database not named `mckasson_dev`, unless `--confirm-name <name>` repeats the name: a port-forward to a shared database also looks like localhost, so close it first).
+- An existing local database must be recreated with `reset-local-db`: the `PWLOGIN_*` and `WFRUNNER_0001` revisions were edited to also run with `ENVIRONMENT=local`, and a database already at head never re-runs them.
+- `local` users: `sree_admin@mck.com` chooses a password on first sign-in (date of birth and two security answers); the `mckesson_<team>_<role>@mck.com` test users, including `mckesson_admin@mck.com` (`portal.admin`), have the shared dev/QA test password; `ASSIGN_0001` adds `ps_onb_tl`, `ps_onb_spec`, `ses_onb_tl` and `ses_onb_spec` (`@mck.com`, Team Lead and Specialist of Provider Solutions and SES) with the same password.
+- `local_mock`: only `admin@mckesson.example` can open the console; other mock users sign in but get 403 there.
+- The console is at `http://localhost:5174/internal/admin/console`. The workflow runner always listens on port 8004.
+- Logs are in `logs/wfc-<service>.log` (runner: `logs/worker-dev.log`). To change profile, stop first (`--stop`) and start again: a service that is already running is left as it is.
+- Lookups, document scans, invitations and most rules are simulated by the runner locally.
+
+The scripts and their rules are in `.claude/skills/start-wfc/SKILL.md` and `.claude/skills/reset-local-db/SKILL.md`.
+
 ### Running on local Kubernetes (multi-node)
 
 All four workloads (2 web apps, 2 BFFs) can run as separate Deployments (with PostgreSQL) on a local 3-node kind cluster, on the same ports as `pnpm dev`. Needs only Docker Desktop. See [infra/k8s/local/README.md](infra/k8s/local/README.md); quick start: `./infra/k8s/local/kind-local up` (macOS/Linux) or `infra\k8s\local\kind-local up` (Windows).

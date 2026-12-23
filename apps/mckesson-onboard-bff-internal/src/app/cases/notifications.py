@@ -115,7 +115,7 @@ def build_notifications(
     today = now.date()
     for c in queue:
         if c.health is CaseHealth.overdue:
-            days_late = max(1, (today - c.go_live).days)
+            days_late = max(1, (today - c.go_live).days) if c.go_live else 1
             add(c, "overdue", f"{c.practice} is past its go-live date.", days_late * 24)
     for c in queue:
         if has_overdue_issue(c):

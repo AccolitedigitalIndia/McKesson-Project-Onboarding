@@ -26,6 +26,36 @@ Email = Annotated[EmailStr, StringConstraints(strip_whitespace=True, max_length=
 TenantCode = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{1,24}$")]
 
 
+TenantName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class TenantCreate(BaseModel):
+    """Make a customer tenant (external) with this code and name; a repeat finds the one made."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_code: TenantCode
+    name: TenantName
+
+
+class TenantOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    uid: uuid.UUID
+    tenant_code: str
+    tenant_type: str
+    name: str
+    status: str
+    # True when this call made the tenant, False when it already existed (nothing was changed).
+    created: bool = False
+
+
+class TenantList(BaseModel):
+    """Tenants by uid (a batch read). A uid no tenant has is left out."""
+
+    items: list[TenantOut]
+
+
 class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -38,8 +68,9 @@ class UserCreate(BaseModel):
     is_primary: bool = False
     email: Email
     display_name: DisplayName
-    # Optional starting status: `invited` (an external user whose invitation was just sent) or
-    # `active` (the default). `disabled` is not a starting state.
+    # Optional starting status: `invited` (an external user whose invitation was just sent),
+    # `pending_approval` (recorded, not invited: the workflow runner) or `active` (the default).
+    # `disabled` is not a starting state.
     status: UserStatus | None = None
 
     @model_validator(mode="after")
@@ -110,6 +141,41 @@ class OktaDetailsUpdate(BaseModel):
         return self
 
 
+class DisplayNameOut(BaseModel):
+    uid: uuid.UUID
+    display_name: str
+
+
+class DisplayNameList(BaseModel):
+    items: list[DisplayNameOut]
+
+
+class BouncedInvitationOut(BaseModel):
+    """A contact whose invitation bounce is on record and not cleared: what the workflow runner
+    needs to give the bounce to the cases that wait on it (ids and times, never an address)."""
+
+    user_uid: uuid.UUID
+    okta_event_id: str
+    bounced_at: datetime
+    is_primary: bool
+    tenant_uids: list[uuid.UUID]
+
+
+class BouncedInvitationList(BaseModel):
+    items: list[BouncedInvitationOut]
+
+
+class ContactMembershipOut(BaseModel):
+    """Which customers a contact belongs to and whether they are the primary contact: the one thing
+    the workflow runner asks about a person it knows only by id (to find the cases that wait on
+    their invitation)."""
+
+    user_uid: uuid.UUID
+    status: str
+    is_primary: bool
+    tenant_uids: list[uuid.UUID]
+
+
 class InvitationBounceCreate(BaseModel):
     """A bounced invitation email Okta reported (bff-customer's Okta event hook sends it).
 
@@ -156,6 +222,8 @@ class TenantLinkCreate(BaseModel):
     tenant_code: TenantCode | None = None
     # Create the customer tenant when no tenant has this code (needs `tenant_code`).
     create_tenant: bool = False
+    # The name of a tenant this call creates (default: its code). Ignored for a tenant that exists.
+    tenant_name: TenantName | None = None
 
     @model_validator(mode="after")
     def _one_tenant(self) -> Self:
@@ -289,3 +357,59 @@ class OktaStatusEventResult(BaseModel):
     # When this event's factor reset was done; None until bff-customer records it.
     factors_reset_at: AwareDatetime | None = None
     user: UserOut
+
+
+class CustomerTenantCreate(BaseModel):
+    """A customer tenant, found or made by its Salesforce Account (one tenant per customer)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_code: TenantCode
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    salesforce_account_id: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    ]
+
+
+class CustomerTenantOut(BaseModel):
+    tenant_uid: uuid.UUID
+    created: bool
+
+
+class PrimaryContact(BaseModel):
+    """The person who leads the customer's onboarding. `current_user_uid` is the user an earlier
+    call made for this onboarding: it lets a changed email correct that user instead of adding a
+    second person."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: Email
+    first_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = (
+        None
+    )
+    last_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = (
+        None
+    )
+    current_user_uid: uuid.UUID | None = None
+
+
+class PrimaryContactOut(BaseModel):
+    user_uid: uuid.UUID
+    outcome: Literal["created", "member_added", "corrected", "unchanged"]
+    is_primary: bool
+
+
+class PrimaryUsersOut(BaseModel):
+    user_uids: list[uuid.UUID]
+    member_count: int
+
+
+class StaffInTenantOut(BaseModel):
+    """Whether a user is an active staff member of a tenant, and the roles they hold (the runner's
+    check before a case is given to them). Ids and role names only."""
+
+    user_uid: uuid.UUID
+    tenant_uid: uuid.UUID
+    active_internal: bool
+    member: bool
+    roles: list[str]

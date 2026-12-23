@@ -179,6 +179,12 @@ export const PauseIcon = materialIcon(
   "M520-200v-560h240v560H520Zm-320 0v-560h240v560H200Zm400-80h80v-400h-80v400Zm-320 0h80v-400h-80v400Zm0-400v400-400Zm320 0v400-400Z",
 );
 
+/** "pause", filled: the SLA paused status tag. */
+export const PauseFilledIcon = materialIcon(
+  "PauseFilled",
+  "M520-200v-560h240v560H520Zm-320 0v-560h240v560H200Z",
+);
+
 /** "radio_button_unchecked": not started. */
 export const CircleIcon = materialIcon(
   "Circle",
@@ -201,4 +207,34 @@ export const ShippingIcon = materialIcon(
 export const TaskAltIcon = materialIcon(
   "TaskAlt",
   "M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q65 0 123 19t107 53l-58 59q-38-24-81-37.5T480-800q-133 0-226.5 93.5T160-480q0 133 93.5 226.5T480-160q133 0 226.5-93.5T800-480q0-18-2-36t-6-35l65-65q11 32 17 66t6 70q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm-56-216L254-466l56-56 114 114 400-401 56 56-456 457Z",
+);
+
+/** "open_in_new": a link that opens another system. */
+export const OpenInNewIcon = materialIcon(
+  "OpenInNew",
+  "M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z",
+);
+
+/** "check_circle": the success alert (DS Iconography "16/success"). */
+export const CheckCircleIcon = materialIcon(
+  "CheckCircle",
+  "m424-296 282-282-56-56-226 226-114-114-56 56 170 170Zm56 216q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z",
+);
+
+/** "mail": email someone (an Icon Button beside their name). */
+export const MailIcon = materialIcon(
+  "Mail",
+  "M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm320-280L160-640v400h640v-400L480-440Zm0-80 320-200H160l320 200ZM160-640v-80 480-400Z",
+);
+
+/** "call": phone someone (an Icon Button beside their name). */
+export const CallIcon = materialIcon(
+  "Call",
+  "M798-120q-125 0-247-54.5T329-329Q229-429 174.5-551T120-798q0-18 12-30t30-12h162q14 0 25 9.5t13 22.5l26 140q2 16-1 27t-11 19l-97 98q20 37 47.5 71.5T387-386q31 31 65 57.5t72 48.5l94-94q9-9 23.5-13.5T670-390l138 28q14 4 23 14.5t9 23.5v162q0 18-12 30t-30 12ZM241-600l66-66-17-94h-89q5 41 14 81t26 79Zm358 358q39 17 79.500 27t81.500 13v-88l-94-19-67 67ZM241-600Zm358 358Z",
+);
+
+/** "more_horiz": the More button that opens a row's menu (DS Buttons, Icon Button "More"). */
+export const MoreHorizIcon = materialIcon(
+  "MoreHoriz",
+  "M240-400q-33 0-56.5-23.5T160-480q0-33 23.5-56.5T240-560q33 0 56.5 23.5T320-480q0 33-23.5 56.5T240-400Zm240 0q-33 0-56.5-23.5T400-480q0-33 23.5-56.5T480-560q33 0 56.5 23.5T560-480q0 33-23.5 56.5T480-400Zm240 0q-33 0-56.5-23.5T640-480q0-33 23.5-56.5T720-560q33 0 56.5 23.5T800-480q0 33-23.5 56.5T720-400Z",
 );

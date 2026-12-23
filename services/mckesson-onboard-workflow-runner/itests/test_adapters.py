@@ -16,6 +16,7 @@ from mckesson_db.workflow_constants import ActionType
 from app.adapters.base import AdapterContext, AdapterOperation, AdapterResult
 from app.adapters.factory import AdapterFactory, default_adapters
 from app.adapters.lookups import NameAndAddress
+from app.clients import ServiceClients
 from app.executor.factory import default_factory
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -57,7 +58,7 @@ ADDRESS = {"city": "Austin", "state": "TX"}
 
 
 def simulated() -> ExecutorServices:
-    return ExecutorServices(adapters=default_adapters("simulated"))
+    return ExecutorServices(adapters=default_adapters("simulated", ServiceClients.unconnected()))
 
 
 def lookup_payload(operation: str, name: str = "Patel Ophthalmology") -> dict[str, Any]:
@@ -86,7 +87,9 @@ async def events(world: World, case: uuid.UUID) -> list[tuple[str, str | None]]:
 async def values(world: World, case: uuid.UUID) -> dict[str, tuple[Any, str, int]]:
     async with world.engine.connect() as conn:
         found = await conn.exec_driver_sql(
-            "SELECT f.field_key AS field, v.value_json AS answer, v.source AS source, "
+            # a flag is stored in value_boolean, a structure in value_json: read whichever is set
+            "SELECT f.field_key AS field, "
+            "COALESCE(v.value_json, to_jsonb(v.value_boolean)) AS answer, v.source AS source, "
             "v.version_no AS version FROM runtime.onboarding_case_value v "
             "JOIN config.data_field f ON f.uid = v.data_field_uid "
             f"WHERE v.onboarding_case_uid = '{case}' AND v.is_current"
@@ -213,15 +216,19 @@ async def test_the_three_lookups_each_record_their_own_field(world: World) -> No
 
 
 # ------------------------------------------------------------------------------ failures
-async def test_a_system_that_cannot_answer_is_retried_and_records_nothing(world: World) -> None:
+async def test_a_system_that_cannot_answer_is_tried_twice_then_marked_not_enriched(
+    world: World,
+) -> None:
+    """Flow v2.1: no dead end. The case goes on to the Sales review, marked not enriched (the
+    timeouts and the marker are in ``test_lookup_not_enriched``)."""
     case = await world.case()
     uid = await lookup_row(world, case, "hibcc.lookup", "Acme [outage]")
     result = await scan_outbox(world.sessions, default_factory(), simulated())
-    assert result.retried == 1
-    got = await row(world, uid)
-    assert got["status"] == "failed" and got["retry_count"] == 1
-    assert got["last_error"] == "AdapterError" and 20 < got["wait"] <= 30
-    assert await events(world, case) == [] and await values(world, case) == {}
+    assert result.sent == 1 and result.retried == 0
+    assert (await row(world, uid))["status"] == "done"
+    assert await events(world, case) == [("adapters.lookup.responded", "ignored")]
+    answer, _, _ = (await values(world, case))["hibcc_result"]
+    assert answer == {"not_enriched": True}
 
 
 async def test_inputs_that_do_not_fit_are_dead_at_once_and_the_controller_is_told(

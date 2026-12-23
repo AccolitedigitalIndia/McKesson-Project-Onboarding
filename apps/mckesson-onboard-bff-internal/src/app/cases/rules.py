@@ -26,6 +26,7 @@ from app.cases.records import (
     IssueKind,
     StaffRecord,
 )
+from mckesson_db.access import TenantScope
 from shared_api import (
     CaseAction,
     CaseBlocker,
@@ -133,6 +134,27 @@ BROAD_TABS: frozenset[QueueTab] = frozenset(
 BROAD_VIEW_PERMISSIONS: frozenset[str] = frozenset({"queue.view_team", "case.view_cross_team"})
 
 
+# The tab that also lists the cases a role reaches through a task (a case in none of its tabs
+# that has an open task for the role): the Onboarding Team Lead's failed lookup on a case before
+# its release, the MDM Specialist's shell account on a case not yet handed to MDM. The case page
+# opens for them (`routes/cases.py`, `_through_a_task`); this is where they find it. Credit and
+# GPO are here too: the database holds no Credit or GPO flags, so a task is how their work reaches
+# their queue.
+TASK_TAB: dict[StaffRole, QueueTab] = {
+    StaffRole.onboarding_team_lead: QueueTab.team_overview,
+    StaffRole.mdm_specialist: QueueTab.mdm_queue,
+    StaffRole.credit_specialist: QueueTab.credit_queue,
+    StaffRole.gpo_specialist: QueueTab.gpo_queue,
+}
+# Roles whose tabs are decided by who the case belongs to (the sales rep, `is_sales_rep`), not by
+# an owner or a task. The runner's visible-case set (`GET /cases/visible`) knows only owner,
+# task and full view, so it must not narrow these queues: a Sales AE keeps the cases they started
+# after the Sales review task is answered (the Pending tab). Decision pending in
+# knowledge/context/task-driven-case-queue.md (the sales rep).
+REP_ROLES: frozenset[StaffRole] = frozenset({StaffRole.bd_sales_ae})
+TASK_NEXT_ACTION = "Respond to a task"
+
+
 def role_tabs(role: StaffRole, permissions: Collection[str]) -> tuple[QueueTab, ...]:
     """The tabs of `role` that a caller holding `permissions` may see, in the role's order."""
     broad = not BROAD_VIEW_PERMISSIONS.isdisjoint(permissions)
@@ -157,6 +179,28 @@ DECLINES_WINDOW_DAYS = 30  # Credit's "Declines This Month"
 
 
 # ── case facts ────────────────────────────────────────────────────────────────────────────────
+
+
+# One copy of each, for every Case Details page and the mock source.
+ONBOARDING_ROLES = frozenset({StaffRole.onboarding_specialist, StaffRole.onboarding_team_lead})
+# The function each function role works in.
+ROLE_FUNCTION: dict[StaffRole, WorkFunction] = {
+    StaffRole.credit_specialist: WorkFunction.credit,
+    StaffRole.gpo_specialist: WorkFunction.gpo,
+    StaffRole.mdm_specialist: WorkFunction.mdm,
+}
+
+
+def is_closed(c: CaseRecord) -> bool:
+    """Finished, declined, cancelled or otherwise archived: the engine cancels a closed case's
+    open tasks, so none is raised, none may be answered and nothing on the case changes."""
+    return c.archived is not None or c.status in (CaseStatus.complete, CaseStatus.declined)
+
+
+def returned_by_credit(c: CaseRecord) -> bool:
+    return c.status is CaseStatus.returned and bool(
+        c.blocker and c.blocker.team is WorkFunction.credit
+    )
 
 
 def is_live(c: CaseRecord) -> bool:
@@ -225,14 +269,14 @@ def _other_issues(c: CaseRecord) -> list[str]:
     """Issues besides the blocker, for the "+N" next to it."""
     blocker_team = c.blocker.team if c.blocker else None
     issues = [
-        f"{_issue_label(i.kind)}: {i.reason}"
+        f"{issue_label(i.kind)}: {i.reason}"
         for i in c.issues
         if not i.resolved and not (i.team is not None and i.team is blocker_team)
     ]
     return issues + [f"Missing document: {d}" for d in c.missing_documents]
 
 
-def _issue_label(kind: IssueKind) -> str:
+def issue_label(kind: IssueKind) -> str:
     return {
         IssueKind.data_discrepancy: "Data discrepancy",
         IssueKind.gpo_answers_conflict: "GPO answers conflict",
@@ -276,6 +320,10 @@ class _Ctx:
     permissions: frozenset[str]
     # The Onboarding Specialists the caller can see: who a case may be assigned to.
     specialists: tuple[StaffRecord, ...] = ()
+    # The caller's tenant scope: it decides which of them they may pick for a case.
+    assigner: TenantScope | None = None
+    # The cases listed only because they have an open task for the role (`TASK_TAB`).
+    task_only: frozenset[str] = frozenset()
 
     def owner_name(self, c: CaseRecord) -> str:
         return self.names.get(c.owner_id or "", "Unassigned")
@@ -326,6 +374,9 @@ def _specialist_next(c: CaseRecord, ctx: _Ctx) -> str:
 def next_action(c: CaseRecord, ctx: _Ctx) -> NextAction:
     role, me = ctx.role, ctx.me
     you = NextAction(label="", owner_label="You", mine=True)
+    # Listed for its task alone: the task is what there is to do.
+    if c.id in ctx.task_only:
+        return you.model_copy(update={"label": TASK_NEXT_ACTION})
 
     if role is StaffRole.onboarding_specialist:
         mine = c.owner_id == me.id
@@ -407,6 +458,15 @@ def stage(c: CaseRecord, role: StaffRole) -> CaseStage | None:
     return None
 
 
+def is_sales_rep(c: CaseRecord, me: StaffRecord) -> bool:
+    """`me` is the case's sales rep. A case whose rep the source does not know (the database has no
+    opportunity owner yet) that waits for the Sales review is every Sales AE's of its tenant: the
+    caller's tenants are checked before any rule sees the case."""
+    if c.sales_rep_id is None:
+        return c.awaiting_sales_review
+    return c.sales_rep_id == me.id
+
+
 def allowed_actions(c: CaseRecord, role: StaffRole, me: StaffRecord) -> list[CaseAction]:
     """Dashboard actions `me`, acting in `role`, may take on this case now."""
     if role is StaffRole.onboarding_team_lead and is_live(c):
@@ -414,7 +474,7 @@ def allowed_actions(c: CaseRecord, role: StaffRole, me: StaffRecord) -> list[Cas
     if (
         role is StaffRole.bd_sales_ae
         and c.status is CaseStatus.ready_for_review
-        and c.sales_rep_id == me.id
+        and is_sales_rep(c, me)
     ):
         return [CaseAction.release]
     return []
@@ -428,7 +488,7 @@ def tab_cases(tab: QueueTab, cases: Sequence[CaseRecord], me: StaffRecord) -> li
         return c.owner_id == me.id
 
     def rep(c: CaseRecord) -> bool:
-        return c.sales_rep_id == me.id
+        return is_sales_rep(c, me)
 
     selectors = {
         QueueTab.my_queue: lambda c: mine(c) and is_live(c),
@@ -497,7 +557,7 @@ def to_queue_case(c: CaseRecord, ctx: _Ctx) -> QueueCase:
         owner=owner,
         owner_is_me=c.owner_id == ctx.me.id,
         reassigned=c.reassigned and c.owner_id is None,
-        sales_rep=ctx.names.get(c.sales_rep_id, c.sales_rep_id),
+        sales_rep=ctx.names.get(c.sales_rep_id) if c.sales_rep_id else None,
         status=c.status,
         # A case whose clock is stopped for this role only (Credit waiting on Onboarding) is not
         # late for that role: its own lateness is counted where the work now sits.
@@ -535,7 +595,7 @@ def to_queue_case(c: CaseRecord, ctx: _Ctx) -> QueueCase:
         actions=actions,
         # A case is assigned inside the tenant that owns it (the source enforces the same).
         assignee_ids=(
-            [s.id for s in ctx.specialists if s.tenant_uid == c.tenant_uid]
+            [s.id for s in ctx.specialists if s.assignable_in(c.tenant_uid, ctx.assigner)]
             if CaseAction.assign_owner in actions
             else []
         ),
@@ -553,18 +613,32 @@ def build_queue(
     permissions: Collection[str],
     now: datetime | None = None,
     stale_after_minutes: int = 60,
+    task_cases: Collection[str] = (),
+    assigner: TenantScope | None = None,
 ) -> RoleQueueResponse:
+    """`task_cases`: the ids of the cases that have an open task for the role (the source says
+    which). Those in none of the role's tabs are added to the role's `TASK_TAB`."""
     now = now or datetime.now(UTC)
-    ctx = queue_context(role, me, staff, permissions)
     tabs: list[QueueTabView] = []
     shown: dict[str, CaseRecord] = {}
     allowed = role_tabs(role, permissions)
     sees_team = not BROAD_VIEW_PERMISSIONS.isdisjoint(permissions)
+    listed = {c.id for tab in allowed for c in tab_cases(tab, cases, me)}
+    by_task = [
+        c
+        for c in cases
+        if c.id in task_cases and c.id not in listed and not is_closed(c) and TASK_TAB.get(role)
+    ]
+    ctx = queue_context(
+        role, me, staff, permissions, task_only=[c.id for c in by_task], assigner=assigner
+    )
     for tab in allowed:
         if tab is QueueTab.incoming:
             tabs.append(QueueTabView(id=tab, case_ids=[i.id for i in incoming]))
             continue
         selected = tab_cases(tab, cases, me)
+        if tab is TASK_TAB.get(role):
+            selected = [*selected, *by_task]
         tabs.append(QueueTabView(id=tab, case_ids=[c.id for c in selected]))
         for c in selected:
             shown.setdefault(c.id, c)
@@ -630,6 +704,8 @@ def queue_context(
     me: StaffRecord,
     staff: Sequence[StaffRecord],
     permissions: Collection[str],
+    task_only: Collection[str] = (),
+    assigner: TenantScope | None = None,
 ) -> _Ctx:
     return _Ctx(
         role=role,
@@ -637,4 +713,6 @@ def queue_context(
         names={s.id: s.name for s in staff},
         permissions=frozenset(permissions),
         specialists=tuple(s for s in staff if StaffRole.onboarding_specialist in s.roles),
+        task_only=frozenset(task_only),
+        assigner=assigner,
     )

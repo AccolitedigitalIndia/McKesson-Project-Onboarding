@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
 from app.adapters.factory import default_adapters
+from app.clients import ServiceClients
 from app.executor.factory import default_factory as default_senders
 from app.executor.outbox import scan_outbox
 from app.executor.services import ExecutorServices
@@ -52,7 +53,8 @@ async def send(db: AsyncConnection) -> int:  # noqa: F811
         bind=db, join_transaction_mode="create_savepoint", expire_on_commit=False
     )
     services = ExecutorServices(
-        adapters=default_adapters("simulated"), event_actions=default_actions()
+        adapters=default_adapters("simulated", ServiceClients.unconnected()),
+        event_actions=default_actions(),
     )
     result = await scan_outbox(sessions, default_senders(), services)
     return len(result.uids)
@@ -270,9 +272,14 @@ async def test_the_test_screen_shows_where_each_required_document_stands(
     await send(db)
     assert (await upload(client, case, "w_9", "w9.pdf")).status_code == 201
     async with AsyncSession(bind=db, join_transaction_mode="create_savepoint") as session:
-        from app.testui.service import workflow_detail
+        from mckesson_db.access import TenantScope
 
-        detail = await workflow_detail(ViewRepository(session), uuid.UUID(case), MockRules())
+        from app.console.service import workflow_detail
+
+        everything = TenantScope(everything=True, tenant_uids=frozenset())
+        detail = await workflow_detail(
+            ViewRepository(session), uuid.UUID(case), MockRules(), scope=everything
+        )
     stages = {d.key: d.status for d in detail.required_documents}
     assert stages["w_9"] == "checking"
     assert set(stages) == set(await wanted(db, case))

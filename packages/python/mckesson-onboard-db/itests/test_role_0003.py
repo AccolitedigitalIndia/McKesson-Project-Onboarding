@@ -12,7 +12,22 @@ CUSTOMER = ("primary", "secondary")
 STAFF = ("sales.account_manager", "customer_success.specialist", "technology.specialist")
 RENAMED = {"sales.account_manager": "bd.sales_ae"}
 # What a staff role holds at head: only what CCD_0002 (after ROLE_0003) gave Sales.
-AT_HEAD = {"bd.sales_ae": ["case.release"]}
+TEAM_LEADS = (
+    "credit.team_lead",
+    "mdm.team_lead",
+    "gpo.team_lead",
+    "technology.team_lead",
+    "customer_success.team_lead",
+)  # TASK_0001 maps four permissions to each
+DEPARTMENT_SPECIALISTS = (
+    "credit.specialist",
+    "mdm.specialist",
+    "gpo.specialist",
+    "technology.specialist",
+    "customer_success.specialist",
+)  # TASK_0001 maps queue.view_own and signoff.business_unit to each
+# CCD_0002 gave Sales case.release; SALES_0001 adds the queue and the sign-off
+AT_HEAD = {"bd.sales_ae": ["case.release", "queue.view_own", "signoff.business_unit"]}
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -45,11 +60,11 @@ async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
         "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:skip)",
-        skip=[*CUSTOMER, *AT_HEAD],
+        skip=[*CUSTOMER, *AT_HEAD, *TEAM_LEADS, *DEPARTMENT_SPECIALISTS],
     )
     assert others == 0
     for role, codes in AT_HEAD.items():
-        assert await column(conn, _CODES_OF_ROLE, g=role) == codes, role
+        assert sorted(await column(conn, _CODES_OF_ROLE, g=role)) == sorted(codes), role
 
 
 async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_takes_it_away(
@@ -76,7 +91,13 @@ async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_ta
             assert set(await column(c, _CODES_OF_ROLE, g=role)) == ROLES[role]
         for role in STAFF:
             now = RENAMED.get(role, role)
-            assert await column(c, _CODES_OF_ROLE, g=now) == AT_HEAD.get(now, []), now
+            codes = await column(c, _CODES_OF_ROLE, g=now)
+            if now in DEPARTMENT_SPECIALISTS:  # TASK_0001
+                assert set(codes) == {"queue.view_own", "signoff.business_unit"}, now
+            else:
+                assert sorted(codes) == sorted(AT_HEAD.get(now, [])), (
+                    now
+                )  # row order is not defined
 
 
 async def test_a_mapping_added_since_is_not_touched(engine: AsyncEngine) -> None:
@@ -98,7 +119,9 @@ async def test_a_mapping_added_since_is_not_touched(engine: AsyncEngine) -> None
             # Under its name at head (ROLE_0004), next to what CCD_0002 gave it.
             assert sorted(map(str, await column(c, _CODES_OF_ROLE, g="bd.sales_ae"))) == [
                 "case.release",
+                "queue.view_own",
                 "roles.manage",
+                "signoff.business_unit",
             ]
         finally:  # the database is shared: remove only the mapping this test added
             await c.execute(

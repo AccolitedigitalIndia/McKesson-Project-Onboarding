@@ -92,12 +92,13 @@ export const PACKET_STATUS_LABELS: Record<PacketStatus, string> = {
   completed: "Completed",
 };
 
-export const CaseOutcomeEnum = z.enum(["completed", "declined"]);
+export const CaseOutcomeEnum = z.enum(["completed", "declined", "cancelled"]);
 export type CaseOutcome = z.infer<typeof CaseOutcomeEnum>;
 
 export const CASE_OUTCOME_LABELS: Record<CaseOutcome, string> = {
   completed: "Completed",
   declined: "Credit declined",
+  cancelled: "Cancelled",
 };
 
 export const CaseActionEnum = z.enum(["assign_owner", "release"]);
@@ -180,11 +181,13 @@ export const QueueCaseSchema = z.object({
   owner: QueueStaffMemberSchema.nullable().optional(),
   ownerIsMe: z.boolean().default(false),
   reassigned: z.boolean().default(false),
-  salesRep: z.string(),
+  // The sales rep's name; null when the case system does not know the rep.
+  salesRep: z.string().nullable().optional(),
   status: CaseStatusEnum,
   health: CaseHealthEnum,
   slaPaused: z.boolean().default(false),
-  goLiveDate: isoDate,
+  // Null until the case has a go-live date.
+  goLiveDate: isoDate.nullable().optional(),
   // When the case's next action is due; null when nothing on the case is dated.
   nextActionDate: isoDate.nullable().optional(),
   daysInQueue: z.number().int(),

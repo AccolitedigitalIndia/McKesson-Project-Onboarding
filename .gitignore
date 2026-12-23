@@ -64,6 +64,11 @@ Thumbs.db
 .claude/plans/
 .claude/memory/
 
+# document-validation skill: the memory ledger and its salt (per machine, never committed)
+.claude/document-validation/
+# document-validation playground: files uploaded for one run
+playground/.uploads/
+
 # cproj worktree-local files
 .cproj/.agent.json
 .cproj/ports.env
@@ -119,3 +124,6 @@ logs/
 docs/superpowers/specs/2026-12-04-lost-passkey-okta-design.md
 docs/testing/lost-passkey-live-check.md
 
+
+# a packed copy of a skill is never committed
+.claude/skills/*.zip

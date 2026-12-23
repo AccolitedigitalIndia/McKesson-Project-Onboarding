@@ -178,12 +178,16 @@ class SessionCoreBackend:
         # Raised only now: the transaction above has committed whatever the refusal recorded
         # (for example the sessions a user with no role loses).
         if issued_secret is None:
+            # A refused sign-in: the line carries the caller's address (`client_ip`) from the
+            # request context. Which database row, if any, the attempt matched stays in the
+            # audit record; the log names no person.
+            # TODO(CM): also send this refusal to CM once that process is defined; the log stays.
             log.warning("login_refused", reason=refusal)
             raise LoginRefused(refusal or "unknown")
         return issued_secret
 
     async def login_with_password(self, email: str, password: str, *, only_user_type: str) -> str:
-        """Start a session for an email and password (dev and QA only, see `password_login`).
+        """Start a session for an email and password (local, dev and QA only, see `password_login`).
 
         Returns the cookie value, like `login`. Raises `LoginRefused` (its text is the reason, for
         the log only) or 503 when the store cannot answer. Nothing is stored or logged about the
@@ -255,9 +259,9 @@ class SessionCoreBackend:
         return issued_secret
 
     async def password_status(self, email: str, *, only_user_type: str) -> CredentialStatus:
-        """Whether the address has chosen a password (dev and QA only). One read; 503 on a store
-        error. The answer says whether the account exists (the page shows its button only for one)
-        and gives the two questions when no password is set; the request limit guards it."""
+        """Whether the address has chosen a password (local, dev and QA only). One read; 503 on a
+        store error. The answer says whether the account exists (the page shows its button only for
+        one) and gives the two questions when no password is set; the request limit guards it."""
         try:
             async with self._sessionmaker() as db:
                 return await credential_status(db, email=email, only_user_type=only_user_type)
@@ -274,7 +278,7 @@ class SessionCoreBackend:
         answer_2: str,
         password: str,
     ) -> None:
-        """Choose the first password (dev and QA only): needs both answers recorded for the
+        """Choose the first password (local, dev and QA only): needs both answers recorded for the
         user. Raises `PasswordRefused` for a password that breaks the rules and
         `LoginRefused` (reason for the log only) for anything else; 503 on a store error. It does
         not sign the user in: the caller signs in with the new password as with any other."""

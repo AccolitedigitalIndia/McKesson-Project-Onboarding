@@ -382,10 +382,12 @@ export const ROLE_CONFIG: Record<
     ],
     hero: (d) => {
       const q = d.tab("team_overview");
-      const un = q.filter((c) => !c.owner && !c.reassigned).length;
+      const unassigned = (c: QueueCase) => !c.owner && !c.reassigned;
+      const un = q.filter(unassigned).length;
       const re = q.filter((c) => c.reassigned).length;
       const bl = q.filter((c) => c.stalled).length;
-      const need = un + re + bl;
+      // A case can be both reassigned and blocked: count each case once.
+      const need = q.filter((c) => unassigned(c) || c.reassigned || c.stalled).length;
       const late = q.filter((c) => c.health !== "on_track");
       return {
         sub: `Your team has ${plural(q.length, "open case", "open cases")}.${needLine(need)}`,

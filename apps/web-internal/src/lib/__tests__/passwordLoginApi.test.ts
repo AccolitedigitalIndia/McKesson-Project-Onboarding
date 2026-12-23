@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { postPasswordLogin, postChoosePassword, postPasswordStatus } from "../passwordLoginApi";
 
 // The call to the dev/QA-only password route, with fetch replaced. The browser must never show
-// server text: only a well-formed support reference and the "role being set up" answer are kept.
+// server text: only a well-formed support reference is kept.
 const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
 
 afterEach(() => {
@@ -40,7 +40,6 @@ describe("postPasswordLogin", () => {
       ok: false,
       status: 401,
       reference: "MCK-AUTH-12345",
-      rolePending: false,
     });
   });
 
@@ -65,17 +64,6 @@ describe("postPasswordLogin", () => {
     expect(result).toMatchObject({ ok: false, status: 401, reference: undefined });
   });
 
-  it("knows the role-being-set-up answer, and only that exact one", async () => {
-    answer(403, { detail: "role_pending" });
-    expect(await postPasswordLogin("a@example.com", "x")).toMatchObject({ rolePending: true });
-
-    answer(403, { detail: "Origin not allowed" });
-    expect(await postPasswordLogin("a@example.com", "x")).toMatchObject({
-      status: 403,
-      rolePending: false,
-    });
-  });
-
   it("copes with an error that has no JSON body", async () => {
     answer(502);
 
@@ -83,7 +71,6 @@ describe("postPasswordLogin", () => {
       ok: false,
       status: 502,
       reference: undefined,
-      rolePending: false,
     });
   });
 });

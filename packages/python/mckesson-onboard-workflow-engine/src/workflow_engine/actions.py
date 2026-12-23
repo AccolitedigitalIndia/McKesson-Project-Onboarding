@@ -8,6 +8,8 @@ and ``params``. ``params`` says how to fill the payload from the onboarding, as 
 ``{"case": "tenant_name"}``   a fact about the onboarding itself (``CASE_ATTRIBUTES``)
 ``{"identifier": "npi"}``      the customer's identifier of this type (verified, else unverified)
 ``{"value": "text"}``         a fixed value
+``{"optional": "f"}``       a field's value, or nothing (a task's context; never holds)
+``{"missing": ["f", ...]}``  the listed fields with no value, as text, or nothing (a task)
 
 ========================  ===========================================  ==========================
 action type               params                                       payload
@@ -22,7 +24,16 @@ action type               params                                       payload
                           ``priority`` (a number, 1 or more: higher    ``on_complete``
                           is more urgent, default 1), ``on_complete``
                           ({"event": type, and optionally "status"
-                          and "data"})
+                          and "data"}), ``assign_round_robin`` (a
+                          role key: the task is given to the person of
+                          that role who was given a task least
+                          recently; ``role`` is who it is for when
+                          nobody holds that role), ``auto_assign_owner``
+                          (a role key: the task asks a person to pick the
+                          case owner; the person of that role who owns
+                          the fewest open cases is made the owner
+                          instead, and the task is made only if nobody
+                          holds the role)
 ``send_notice``           ``variables``: name -> source                ``template``, ``audience``,
                                                                        ``variables``
 ``invite_user``           (none)                                       ``what``, ``goes_to``
@@ -39,6 +50,12 @@ action is planned, counted on the ``calendar`` (working time) or on the wall clo
 arrives it is an ordinary event: the controller reads it and responds through the ``on_event``
 actions that watch for it. ``due_at`` is in the payload but not in the key, so the action is queued
 once, with the due time of the first evaluation that planned it.
+
+``create_task`` may carry ``clock`` (the name of the task clock it runs) and ``schedule_event`` may
+carry ``task_clock`` (the name of the clock whose deadline this event is); ``clock_root``
+(on either)
+names the Configurator task clock that made the action. All three are set by the Configurator's task
+clocks (``app/task_clocks.py``) and say only which pending event belongs to which task.
 
 Any of ``create_task``, ``send_notice`` and ``schedule_event`` may carry ``rule`` and ``part``
 (text): they say the action belongs to an SLA rule of the configurator (``app/sla_rules.py``) and
@@ -82,6 +99,9 @@ from workflow_engine.snapshot.models import Action, Calendar, Step
 CASE_ATTRIBUTES = ("onboarding_id", "opportunity_id", "tenant_name", "customer_type")
 _MAPPING_KEY = {"call_adapter": "inputs", "create_task": "context", "send_notice": "variables"}
 WHILE_HELD = ("run", "skip")
+# Sources that are left out when they have no value, instead of holding the action: a task shows
+# what it has (a lookup result that never came, the fields that are missing).
+OPTIONAL_SOURCES = ("optional", "missing")
 # Who a task is for: the kinds of user, and the shape of a role key (like an auth group name).
 USER_TYPES = ("internal", "external")
 _ROLE_KEY = re.compile(r"^[a-z][a-z0-9_.]*$")
@@ -97,7 +117,7 @@ def current_role(role: str) -> str:
 
 
 _ALLOWED = {
-    "call_adapter": {"inputs", "only_if", "when", "fields"},
+    "call_adapter": {"inputs", "only_if", "when", "fields", "generation_of", "once"},
     "create_task": {
         "title",
         "context",
@@ -107,30 +127,53 @@ _ALLOWED = {
         "priority",
         "answers",
         "open_question",
+        "assign_round_robin",
+        "auto_assign_owner",
         "only_if",
         "when",
         "rule",
         "part",
+        "clock",
+        "clock_root",
+        "generation_of",
     },
     "send_notice": {"variables", "only_if", "when", "rule", "part"},
     "invite_user": {"only_if", "when"},
     "create_credit_application": {"only_if", "when"},
     "send_credit_package": {"only_if", "when"},
-    "schedule_event": {"event", "after", "calendar", "data", "only_if", "when", "rule", "part"},
+    "schedule_event": {
+        "event",
+        "after",
+        "calendar",
+        "data",
+        "only_if",
+        "when",
+        "rule",
+        "part",
+        "task_clock",
+        "clock_root",
+    },
 }
 _ALLOWED = {kind: {*params, "while_held"} for kind, params in _ALLOWED.items()}
 
 
 def _source_problems(src: Any, field_keys: set[str]) -> list[str]:
     if not isinstance(src, dict) or len(src) != 1:
-        return ["a source is an object with exactly one of field, case, identifier, value"]
+        return [
+            "a source is an object with exactly one of "
+            "field, case, identifier, missing, optional, value"
+        ]
     ((kind, arg),) = src.items()
-    if kind == "field":
+    if kind in ("field", "optional"):
         return [] if arg in field_keys else [f"no data field {arg!r}"]
     if kind == "case":
         return [] if arg in CASE_ATTRIBUTES else [f"no case attribute {arg!r}"]
     if kind == "identifier":
         return [] if isinstance(arg, str) and arg else ["an identifier source names a type"]
+    if kind == "missing":
+        if not isinstance(arg, list) or not arg or not all(isinstance(f, str) for f in arg):
+            return ["a missing source is a list of data fields"]
+        return [f"no data field {f!r}" for f in arg if f not in field_keys]
     if kind == "value":
         return []
     return [f"unknown source {kind!r}"]
@@ -216,9 +259,28 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
         question = action.params.get("open_question")
         if question is not None and (not isinstance(question, str) or not question.strip()):
             problems.append("open_question is text: what is not decided about this task")
+        pool = action.params.get("assign_round_robin")
+        if pool is not None and not (isinstance(pool, str) and _ROLE_KEY.match(pool)):
+            problems.append(
+                "assign_round_robin is a role key such as 'onboarding.specialist': the person of "
+                "that role who was given a task least recently gets this one"
+            )
+        owner_pool = action.params.get("auto_assign_owner")
+        if owner_pool is not None and not (
+            isinstance(owner_pool, str) and _ROLE_KEY.match(owner_pool)
+        ):
+            problems.append(
+                "auto_assign_owner is a role key such as 'onboarding.specialist': the person of "
+                "that role who owns the fewest open cases becomes the owner, and the task is only "
+                "needed when nobody holds the role"
+            )
     for marker in ("rule", "part"):
         if marker in action.params and not isinstance(action.params[marker], str):
             problems.append(f"{marker} must be text")
+    if "once" in action.params and not (
+        isinstance(action.params["once"], bool) and action.fires_when == "on_event"
+    ):
+        problems.append("once is true or false, on an on_event action")
     if action.action_type == "schedule_event":
         problems += _schedule_problems(action.params)
     fields = action.params.get("fields")
@@ -237,6 +299,10 @@ def params_problems(action: Action, field_keys: set[str]) -> list[str]:
         return [*problems, f"{key} must map a name to a source"]
     for name, src in sorted(mapping.items()):
         problems += [f"{key}.{name}: {p}" for p in _source_problems(src, field_keys)]
+        if key == "inputs" and isinstance(src, dict) and set(src) & set(OPTIONAL_SOURCES):
+            problems.append(
+                f"{key}.{name}: optional and missing are only for what a task or notice shows"
+            )
     schema = action.param_schema
     if action.action_type == "call_adapter" and schema is not None:
         required = set(schema.get("required", []))
@@ -279,10 +345,13 @@ def _plain(value: Any) -> Any:
 
 def _resolve(src: Mapping[str, Any], ctx: EvalContext) -> Any:
     ((kind, arg),) = src.items()
-    if kind == "field":
+    if kind in ("field", "optional"):
         return ctx.state.values.get(arg)
     if kind == "case":
         return ctx.state.attributes.get(arg)
+    if kind == "missing":
+        # the fields of the list with no value, as text; none missing is no value (left out)
+        return ", ".join(f for f in arg if ctx.state.values.get(f) is None) or None
     if kind == "identifier":
         found = ctx.state.identifiers.get(arg) or ctx.state.unverified_identifiers.get(arg)
         return found[0] if found else None
@@ -295,13 +364,21 @@ def _fill(mapping: Mapping[str, Any], ctx: EvalContext) -> tuple[dict[str, Any],
     for name, src in mapping.items():
         value = _resolve(src, ctx)
         if value is None:
-            missing.append(name)
+            # an ``optional`` or ``missing`` source with nothing to show is left out: it is not an
+            # input the action waits for (a held action would never reach the person)
+            if next(iter(src)) not in OPTIONAL_SOURCES:
+                missing.append(name)
         else:
             filled[name] = _plain(value)
     return filled, tuple(missing)
 
 
-def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> str:
+def _key(
+    step: Step, action: Action, run_no: int, payload: dict[str, Any], generation: int | None = None
+) -> str:
+    # ``once``: one send for the whole case, not one for each run of the step. A restart (a new run)
+    # does not send it again: a call that must not be repeated (a signing packet sent to the
+    # customer) is asked once, even when the step restarts to check a signature again.
     # An ``on_event`` action is one send for the event that triggers it: the key is the step, the
     # run, the position and the triggering condition, NOT the payload. Hashing the payload meant a
     # corrected input queued a second send. (What was sent first stands; a correction is a new run.)
@@ -314,7 +391,19 @@ def _key(step: Step, action: Action, run_no: int, payload: dict[str, Any]) -> st
     digest = hashlib.sha256(
         json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()[:16]
-    return f"{step.code}:{run_no}:{action.fires_when}:{action.position}:{digest}"
+    run = "once" if action.params.get("once") is True else run_no
+    key = f"{step.code}:{run}:{action.fires_when}:{action.position}:{digest}"
+    # a task that may be asked again (a restart): one send for each version of the decision
+    return key if generation is None else f"{key}:g{generation}"
+
+
+def _generation(action: Action, ctx: EvalContext) -> int | None:
+    """``generation_of``: a decision kind. The action is sent once for each version of that
+    decision, so a restart (a new version) raises a task that was raised before, again."""
+    kind = action.params.get("generation_of")
+    if not kind:
+        return None
+    return int(ctx.state.decision_versions.get(str(kind), 0))
 
 
 def _answers_problems(answers: Any) -> list[str]:
@@ -415,6 +504,16 @@ def plan_actions(
                 payload["answers"] = action.params["answers"]
             if action.params.get("open_question"):
                 payload["open_question"] = action.params["open_question"]
+            if action.params.get("assign_round_robin"):
+                payload["assign_round_robin"] = current_role(
+                    str(action.params["assign_round_robin"])
+                )
+            if action.params.get("auto_assign_owner"):
+                payload["auto_assign_owner"] = current_role(str(action.params["auto_assign_owner"]))
+            if action.params.get("clock"):
+                # the task runs a task clock of this name (app/task_clocks.py): completing the
+                # task stops the clock
+                payload["clock"] = action.params["clock"]
         elif action.action_type == "invite_user":
             # the person is the onboarding's primary contact: the sender finds them, so the
             # payload holds no email
@@ -449,8 +548,14 @@ def plan_actions(
                 payload["data"] = action.params["data"]
             # who asked: an SLA rule of the Configurator, or a schedule_event written by hand
             rule = action.params.get("rule")
-            payload["source_kind"] = "sla_rule" if rule else "step_action"
-            payload["source_name"] = rule
+            if action.params.get("task_clock"):
+                # the deadline of one task: the name is the clock the task runs (its ``clock``)
+                payload["source_kind"] = "task_clock"
+                payload["source_name"] = str(action.params["task_clock"])
+            else:
+                payload["source_kind"] = "sla_rule" if rule else "step_action"
+            if not action.params.get("task_clock"):
+                payload["source_name"] = rule
         elif action.action_type == "send_credit_package":
             target = "credit_team"
             payload = {"what": "Build and send the credit package", "goes_to": "credit team"}
@@ -470,7 +575,7 @@ def plan_actions(
                 target,
                 payload,
                 missing,
-                _key(step, action, run_no, payload),
+                _key(step, action, run_no, payload, _generation(action, ctx)),
                 action.params.get("while_held"),
             )
         )
