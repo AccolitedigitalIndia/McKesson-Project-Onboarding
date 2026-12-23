@@ -75,28 +75,6 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <li><b>No time window.</b> Two events with the same parts are the same event for ever. A window can be added later if a type needs one.</li>
 </ul>
 
-<h3>What it changes in the code</h3>
-<table>
-<tr><th>Where</th><th>Change</th></tr>
-<tr><td class="k">Database</td><td>Migration: <code>config.event_definition.dedupe_rule jsonb</code> (null = sender's key) with a check on its shape. The configurator-service owns the table.</td></tr>
-<tr><td class="k"><code>configurator-service</code></td><td>The event definition read (<code>/event-definitions</code>) returns <code>dedupe_rule</code>. No new edit route: event definitions are not edited through the service.</td></tr>
-<tr><td class="k"><code>app/runtime/dedupe.py</code> (new)</td><td>A pure function: envelope and rule in, key out. Unit tests with no database.</td></tr>
-<tr><td class="k"><code>runtime/intake.py</code></td><td>After the definition is found and before <code>insert_inbox</code>, the effective key is built from the rule. The rest of <code>accept_event</code> is unchanged.</td></tr>
-<tr><td class="k"><code>ingest/mapper.py</code></td><td>No change in this step. E01 has no rule yet and keeps the key the ingest builds; giving it one would change the key of events already stored, so that is a separate decision.</td></tr>
-<tr><td class="k">Tests</td><td><code>tests/test_dedupe_rule.py</code> (the key, with no database) and <code>itests/test_dedupe_rule_api.py</code> (through <code>POST /events</code>).</td></tr>
-<tr><td class="k">Docs</td><td>The runner README (<code>POST /events</code>, step 3), <a href="2.How_A_Case_Runs.html">How a case runs</a>, the ingest README.</td></tr>
-</table>
-
-<h3>Tests that would prove it</h3>
-<ul>
-<li>Two events with the same parts and different sender keys: one is stored, the second is a duplicate.</li>
-<li>Same parts but a different <code>status</code>, with <code>status</code> as a part: both are stored.</li>
-<li>A part missing in the envelope: 422 <code>dedupe_field_missing</code>, nothing stored.</li>
-<li>A rule the runner cannot apply: 500 <code>dedupe_rule_invalid</code>, nothing stored.</li>
-<li>A repeat stored as a correction gets the key and <code>#2</code>, <code>#3</code>.</li>
-<li>No rule: the sender's key is used.</li>
-</ul>
-
 <h2>3. Problem 2: events that arrive before their case</h2>
 <h3>Today</h3>
 <table>
@@ -179,24 +157,6 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <li><b>Leave the ingest as it is.</b> Event types that need a case keep the 409 and 404 retries, with their longer 404 budget. A long retry holds up the topic behind it, by design (order, no loss).</li>
 </ol>
 
-<h3>What it changes in the code</h3>
-<table>
-<tr><th>Where</th><th>Change</th></tr>
-<tr><td class="k"><code>temporal/bridge.py</code></td><td><code>due_cases</code> adds <code>AND onboarding_case_uid IS NOT NULL</code>.</td></tr>
-<tr><td class="k"><code>repository/intake.py</code></td><td>New <code>link_parked_events(case, external_system, external_id)</code>, one UPDATE. New <code>expire_parked_events(older_than)</code>, one UPDATE that returns what it changed.</td></tr>
-<tr><td class="k"><code>runtime/intake.py</code></td><td>Calls <code>link_parked_events</code> after the case exists and before <code>notify</code>. Logs <code>parked_events_linked</code> with the count. Corrects the "the consumer tries again" sentence.</td></tr>
-<tr><td class="k"><code>runtime/scheduled.py</code>, <code>config.py</code></td><td>The expiry pass and the setting <code>pending_event_max_age</code>.</td></tr>
-<tr><td class="k">Console</td><td>The inbox list shows an expired event with its reason.</td></tr>
-<tr><td class="k">Docs</td><td>The runner README (replace the Open points entry), <a href="2.How_A_Case_Runs.html">How a case runs</a>, and the <code>docs/TODO</code> page is removed.</td></tr>
-</table>
-
-<h3>Tests that would prove it</h3>
-<ul>
-<li>An event with no case, then the start event: the event is linked, the case sees both in the order they were received, nothing is processed twice.</li>
-<li>The same, with two parked events of one subject, and with a parked event of another subject (stays parked).</li>
-<li>An event with no case and no start event: the bridge starts no workflow, and after <code>pending_event_max_age</code> the event is <code>ignored</code> with <code>no_case_expired</code> and one ERROR line.</li>
-<li>A start event that is itself ignored (an existing customer) links nothing.</li>
-</ul>
 <div class="q2"><b>Not decided here.</b> A case that never gets its start event stays a log line. If Product wants a task for it, that is a separate change, because a case with no start event has no tenant to route it by.</div>
 
 <h2>4. How the two fit together</h2>
