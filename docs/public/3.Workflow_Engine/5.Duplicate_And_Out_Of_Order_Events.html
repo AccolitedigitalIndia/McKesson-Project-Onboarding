@@ -110,7 +110,23 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <li><b>Event types that need a case</b> keep the 409 and 404 retries of the ingest, with their longer 404 budget. A long retry holds up the topic behind it, by design (order, no loss).</li>
 </ol>
 
-<div class="q2"><b>Not decided here.</b> A case that never gets its start event stays a log line. If Product wants a task for it, that is a separate change, because a case with no start event has no tenant to route it by.</div>
+<h3>The opposite case: a case that never gets its start event</h3>
+<p>A case with no event in the inbox older than a set age is an orphan: the case exists (it has its customer tenant and its owning tenant), but its start event never followed. What happens is configuration, not code.</p>
+<h3>Configuration</h3>
+<p>Settings of the foundation scope in <code>config.config_parameter</code>, read through the configurator-service like <code>inbox_max_attempts</code>, so a change needs no deployment. The environment variable <code>ORPHAN_CASE_AGE_SECONDS</code> stays as the fallback when the parameter is not set.</p>
+<table>
+<tr><th>Parameter</th><th>Meaning</th><th>Default</th></tr>
+<tr><td class="k"><code>pending_event_max_age_seconds</code></td><td>How long an event with no case waits for its start event before it is expired (<code>ignored</code>, reason <code>no_case_expired</code>, ERROR log, console inbox).</td><td>86400 (24 hours)</td></tr>
+<tr><td class="k"><code>orphan_case_age_seconds</code></td><td>How old a case with no event in the inbox must be to count as an orphan.</td><td>3600 (1 hour)</td></tr>
+<tr><td class="k"><code>orphan_case_action</code></td><td><code>log</code> (a warning, as now) or <code>task</code> (the same warning, and a task for a person).</td><td><code>log</code></td></tr>
+<tr><td class="k"><code>orphan_case_task_role</code></td><td>The role that gets the task, within the case's owning tenant. Only read when the action is <code>task</code>.</td><td><code>onboarding.team_lead</code></td></tr>
+</table>
+<ul>
+<li><b>One task per orphan case,</b> raised the first time the case is found and never again while it is open. It names the case id only, no customer data.</li>
+<li><b>The lead decides:</b> wait longer (the task closes and the case is checked again after another <code>orphan_case_age_seconds</code>) or cancel the case.</li>
+<li><b>An expired event has no case,</b> so it cannot get a task: it is logged and shown in the console inbox only.</li>
+<li>A setting that is missing or not valid falls back to its default and logs a warning, so a bad value never stops the check.</li>
+</ul>
 
 <h2>4. How the two fit together</h2>
 <ul>
@@ -130,6 +146,7 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <li>An event sent before its start event is linked to the case and processed once the start event arrives, in received order, with a test that sends them in the wrong order.</li>
 <li>An event whose start event never arrives is expired after the configured time, logged at ERROR and visible in the console. None is left unlinked for ever.</li>
 <li>The bridge never starts a workflow for a missing case.</li>
+<li>What happens to a case that never gets its start event (a log line or a task for a role) is set by parameters, with no deployment.</li>
 </ul>
 <h3>Both</h3>
 <ul>
