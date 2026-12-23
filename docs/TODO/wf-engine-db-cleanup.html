@@ -24,17 +24,21 @@ Source of truth for the decisions: ADR-0010 (Temporal keeps <code>outbox_action<
 <h2>1. Summary</h2>
 <ul>
   <li><strong>Tables to drop: 0.</strong> Every <code>config.*</code> (38) and <code>runtime.*</code> (18) table is still read or written, directly or as the system of record.</li>
-  <li><strong>Columns:</strong> one is safe to drop now (<code>runtime.evaluation_log.next_wake_up</code>). The others are leftovers of the removed executor loop, but live code still uses them, so they need a code change first.</li>
+  <li><strong>Columns:</strong> one was safe to drop and is <strong>done</strong> (<code>runtime.evaluation_log.next_wake_up</code>, revision <code>WFEDB_0001</code>). The others are leftovers of the removed executor loop, but live code still uses them, so they need a code change first.</li>
   <li>The <code>config</code> and <code>runtime</code> schemas have foreign keys only to <code>onboard.tenant</code> and <code>onboard.user</code>. Nothing outside the two schemas points into them, so none of this touches business tables.</li>
 </ul>
 
 <h2>2. Candidates</h2>
 <table>
 <tr><th>Item</th><th>Why it looks dead</th><th>Still used by</th><th>Verdict</th></tr>
-<tr class="safe"><td><code>next_wake_up</code> on <strong>two tables</strong>: <code>runtime.evaluation_log</code> and <code>runtime.onboarding_case</code> (with index <code>onboarding_case_due</code>)</td>
+<tr class="safe"><td><code>runtime.evaluation_log.next_wake_up</code></td>
+  <td>The old scheduler polled it. Temporal timers replaced it; the evaluation log insert (<code>app/repository/writes.py</code>) does not name it, so it is NULL on every row, and the log is append-only.</td>
+  <td>Nothing reads it and nothing writes it. Only the <code>WFE_0001</code> schema creates it.</td>
+  <td><strong>Done:</strong> dropped by Alembic revision <code>WFEDB_0001</code> (idempotent; the downgrade adds the column back, empty).</td></tr>
+<tr class="risk"><td><code>runtime.onboarding_case.next_wake_up</code> (with index <code>onboarding_case_due</code>)</td>
   <td>The old scheduler polled it. Temporal timers replaced it; <code>runtime/claim.py</code> says nothing looks at it.</td>
-  <td>Only a comment in <code>claim.py</code>, <code>workflow_engine/wakeup.py</code>, the <code>WFE_0001</code> schema, <code>itests/conftest.py</code> and <code>itests/test_inbox_scan.py</code> (the tests set it on <code>onboarding_case</code>).</td>
-  <td>Not done: decided to keep until Temporal is proven in a cluster (the old engine may be restored). Drop later, on both tables and the index.</td></tr>
+  <td>Only a comment in <code>claim.py</code>, <code>workflow_engine/wakeup.py</code> (a docstring only), the <code>WFE_0001</code> schema, <code>itests/conftest.py</code> and <code>itests/test_inbox_scan.py</code> (the tests set it on <code>onboarding_case</code>).</td>
+  <td>Not done: decided to keep until Temporal is proven in a cluster (the old engine may be restored). Drop later, on the column and the index, together with the test changes.</td></tr>
 <tr class="risk"><td><code>runtime.outbox_action.next_attempt_at</code></td>
   <td>Back-off for the old executor loop. Temporal activity retry now decides timing.</td>
   <td><code>claim_next</code> in <code>executor/outbox.py</code>. Check whether anything still calls it.</td>
@@ -59,7 +63,7 @@ Source of truth for the decisions: ADR-0010 (Temporal keeps <code>outbox_action<
 
 <h2>3. Safe order</h2>
 <ol>
-  <li><strong>Code first (step A).</strong> Remove <code>next_wake_up</code> from the comment in <code>runtime/claim.py</code>, from <code>workflow_engine/wakeup.py</code> if it is only produced there, and from the two itests. Run the unit tests.</li>
+  <li><strong>Code first (step A).</strong> For <code>runtime.evaluation_log.next_wake_up</code> there was no code to change (nothing reads or writes it). For <code>runtime.onboarding_case.next_wake_up</code>, later: remove it from the comment in <code>runtime/claim.py</code>, from <code>workflow_engine/wakeup.py</code> if it is only produced there, and from the two itests. Run the unit tests.</li>
   <li><strong>Migration, not hand SQL.</strong> Add an Alembic revision in <code>packages/python/mckesson-onboard-db/migrations/versions/</code> with the <code>DROP COLUMN IF EXISTS</code>. Keep it idempotent: the workflow-release retry job replays later revisions.</li>
   <li><strong>Step B</strong> (only if <code>claim_next</code> is unused): delete <code>claim_next</code> and its tests, then drop <code>next_attempt_at</code> in a second revision.</li>
   <li>Run the verification in section 5 on a throwaway database, then on <code>wf_runner_dev</code>.</li>
