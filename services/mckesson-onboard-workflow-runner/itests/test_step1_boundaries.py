@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
-from app.repository.step1_clock import PAUSED, Step1Clock
+from app.repository.step1_clock import PAUSED, RESUMED, Step1Clock
 from itests.helpers import (  # noqa: F401  (fixtures)
     EMAIL,
     client,
@@ -240,8 +240,24 @@ async def test_a_clock_event_is_never_put_before_the_latest_one_and_a_repeat_kee
         past = datetime(2000, 1, 1, tzinfo=UTC)
         assert await step1.record(uuid.UUID(case), tenant, PAUSED, key="pause:1", at=past)
         assert not await step1.record(uuid.UUID(case), tenant, PAUSED, key="pause:1", at=past)
+        # a resume stamped with the same instant as the pause does not tie with it
+        assert await step1.record(uuid.UUID(case), tenant, RESUMED, key="resume:1", at=past)
         await session.commit()
-    assert [e[0] for e in await clock(db, case)] == ["step1_started", "step1_paused"]
+    assert [e[0] for e in await clock(db, case)] == [
+        "step1_started",
+        "step1_paused",
+        "step1_resumed",
+    ]
+    assert (
+        await one(
+            db,
+            "SELECT count(DISTINCT e.occurred_at) = count(*) FROM runtime.sla_clock_event e "
+            "JOIN config.sla_milestone m ON m.uid = e.sla_milestone_uid "
+            "JOIN config.sla_clock k ON k.uid = m.clock_uid "
+            f"WHERE e.onboarding_case_uid = '{case}' AND k.clock_key = 'step1_time'",
+        )
+        is True
+    )
     pause_at = await one(
         db,
         "SELECT e.occurred_at >= s.occurred_at FROM runtime.sla_clock_event e "

@@ -13,7 +13,7 @@ database without the migration behaves as before.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from mckesson_logging import get_logger
 from sqlalchemy import text
@@ -40,6 +40,8 @@ EFFECT = {
     RELEASED: "stop",
     CANCELLED: "stop",
 }
+# the least step between two events of a case's clock (the database keeps microseconds)
+_TICK = timedelta(microseconds=1)
 # the statuses in which a case waits and the clock is paused
 PAUSING = ("on_hold", "postponed")
 
@@ -65,13 +67,15 @@ class Step1Clock:
         if found is None:
             log.warning("step1_clock_milestone_missing", milestone=milestone)
             return False
-        # One order for the clock: an event is never put before the latest one already recorded, so
-        # a start stamped by the evaluation (``evaluated_at``) and a pause stamped now cannot be
-        # read back in the wrong order (a pause before its start is ignored by the summary).
+        # One order for the clock: an event is always LATER than the latest one already recorded
+        # (by a microsecond at least). A start stamped by the evaluation (``evaluated_at``) and a
+        # pause stamped now cannot be read back in the wrong order (a pause before its start is
+        # ignored by the summary), and two events written in one transaction never tie on
+        # ``occurred_at`` (``created_at`` is the transaction's ``now()``, the same for both).
         at = at or datetime.now(UTC)
         _, latest = await self._latest(case_uid)
-        if latest is not None and at < latest:
-            at = latest
+        if latest is not None and at <= latest:
+            at = latest + _TICK
         saved = await self.session.execute(
             text(
                 "INSERT INTO runtime.sla_clock_event (created_by, tenant_uid, "
