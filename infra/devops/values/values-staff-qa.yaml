@@ -76,6 +76,10 @@ services:
       CONFIGURATOR_SERVICE_URL: http://configurator-service:8010
       # The staff queue reads cases from the database (runtime.onboarding_case), the one the workflow runner writes to.
       CASE_SOURCE: db
+      # The onboarding settings (Step 1) are the case service's: bff-internal forwards the staff's calls to it.
+      # Its key must exist BEFORE this is deployed: the deploy's "Case-service secrets" Job makes it
+      # (infra/devops/docs/case-service-wiring.md, "The staff API's key").
+      CASE_SERVICE_URL: http://case-service:8006
     # Its own session and service-token secrets (not bff-customer's).
     secrets:
       - { objectName: qa-database-url, envName: DATABASE_URL } # shared: same database
@@ -89,3 +93,5 @@ services:
       - { objectName: qa-staff-workflow-runner-token, envName: WORKFLOW_RUNNER_TOKEN }
       # Its key at the configurator-service: the same value as the "bff-internal" entry of qa-configurator-service-tokens (JSON).
       - { objectName: qa-staff-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }
+      # Its key at the case service: the same value as the "bff-internal" entry of qa-case-service-tokens (JSON).
+      - { objectName: qa-staff-case-service-token, envName: CASE_SERVICE_TOKEN }

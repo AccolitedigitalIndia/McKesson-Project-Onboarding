@@ -34,9 +34,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from workflow_engine.case_status import plan_status
 from workflow_engine.controller import evaluate, evaluate_held
 from workflow_engine.rules import NoRules, RuleEvaluator
+from workflow_engine.snapshot import Snapshot
 from workflow_engine.steps import StepsDoNotSettle
 
+from app.clients.onboarding_settings import OnboardingSettingsSource
 from app.executor.outbox import notify_outbox
+from app.onboarding_settings_overlay import apply_onboarding_settings
 from app.repository.intake import SYSTEM
 from app.repository.snapshots import load_snapshot
 from app.repository.view import LoadedState, ViewRepository
@@ -44,6 +47,20 @@ from app.repository.writes import DecisionWriter
 from app.runtime.claim import PendingEvent
 
 log = get_logger(__name__)
+
+
+async def _snapshot(
+    repo: ViewRepository, case_uid: uuid.UUID, settings_source: OnboardingSettingsSource | None
+) -> Snapshot:
+    """The pinned snapshot, with the current onboarding settings applied (MPL-1081/1082).
+
+    ``settings_source`` None: the snapshot as published. With no copy of the settings ever read,
+    ``ServiceUnavailable`` is raised and the event is evaluated again later (see
+    ``OnboardingSettingsClient``)."""
+    snapshot = await load_snapshot(repo, case_uid)
+    if settings_source is None:
+        return snapshot
+    return apply_onboarding_settings(snapshot, await settings_source.current())
 
 
 async def _mark_processed(session: AsyncSession, events: list[PendingEvent]) -> None:
@@ -64,10 +81,11 @@ async def _evaluate_held(
     loaded: LoadedState,
     rules: RuleEvaluator | None,
     started: float,
+    settings_source: OnboardingSettingsSource | None = None,
 ) -> None:
     """An onboarding on hold: only the actions that say what to do while held (an expiry's
     response runs, a reminder that came due is dropped). Nothing starts or finishes."""
-    snapshot = await load_snapshot(ViewRepository(session), case_uid)
+    snapshot = await _snapshot(ViewRepository(session), case_uid, settings_source)
     decision = evaluate_held(snapshot, loaded.state, datetime.now(UTC), rules or NoRules())
     duration_ms = round((time.perf_counter() - started) * 1000)
     saved = await DecisionWriter(session).save(
@@ -91,6 +109,7 @@ async def evaluate_onboarding(
     case_uid: uuid.UUID,
     events: list[PendingEvent],
     rules: RuleEvaluator | None = None,
+    settings_source: OnboardingSettingsSource | None = None,
 ) -> None:
     started = time.perf_counter()
     repo = ViewRepository(session)
@@ -115,7 +134,7 @@ async def evaluate_onboarding(
                 status=change.status,
             )
         if change is None and case.status == "on_hold":
-            await _evaluate_held(session, case_uid, events, loaded, rules, started)
+            await _evaluate_held(session, case_uid, events, loaded, rules, started, settings_source)
             return
         if change is None or change.status != "active":
             await _mark_processed(session, events)
@@ -127,7 +146,7 @@ async def evaluate_onboarding(
             )
             return
         loaded = await repo.state(case_uid)  # now active: carry on and evaluate it
-    snapshot = await load_snapshot(repo, case_uid)
+    snapshot = await _snapshot(repo, case_uid, settings_source)
     # TODO(rules-engine): NoRules is a stub that answers False for every rule, and WORKER_RULES=mock
     # a mock of one rule. Pass the real rules engine here (see workflow_engine/rules.py).
     try:

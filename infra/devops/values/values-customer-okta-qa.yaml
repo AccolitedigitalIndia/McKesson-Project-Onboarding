@@ -157,7 +157,7 @@ services:
     workloadIdentityClientId: 6983e94b-f87f-4ee3-bfa6-5804ab6f106c # id-case-service-qa
     secrets:
       - { objectName: qa-database-url, envName: DATABASE_URL }
-      # One key per caller, JSON: {"workflow-runner": <qa-workflow-runner-case-service-token>}, 24+ characters
+      # One key per caller, JSON: {"workflow-runner": <qa-workflow-runner-case-service-token>, "bff-internal": <qa-staff-case-service-token>}, 24+ characters
       - { objectName: qa-case-service-tokens, envName: CASE_SERVICE_TOKENS }
   invitation-service:
     enabled: true

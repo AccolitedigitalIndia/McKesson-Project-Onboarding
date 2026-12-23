@@ -195,6 +195,11 @@ class Settings:
     # holds them for this long, per call. Short on purpose: the sender and the Kafka ingest retry a
     # 503.
     service_timeout_seconds: float = DEFAULT_SERVICE_TIMEOUT_SECONDS
+    # The onboarding settings (MPL-1081/1082) are read from case-service and kept this long (a saved
+    # change reaches the next case within it). ``defaults``: no call, the built-in settings (local
+    # development and tests).
+    onboarding_settings_cache_seconds: float = 10.0
+    onboarding_settings_source: str = "service"
     # How many events POST /events works on at once. ``None``: the pool size, which leaves the
     # overflow connections for /ready, the consumer and the executor. One more waits up to
     # ``intake_wait_seconds`` for a slot and is then turned away with a 503 ``runner_busy``.
@@ -564,6 +569,10 @@ def get_settings() -> Settings:
         ),
         intake_wait_seconds=_seconds("INTAKE_WAIT_SECONDS", DEFAULT_INTAKE_WAIT_SECONDS),
         event_source_oidc=_event_source_oidc(),
+        onboarding_settings_cache_seconds=_seconds("ONBOARDING_SETTINGS_CACHE_SECONDS", 10.0),
+        onboarding_settings_source=_choice(
+            "ONBOARDING_SETTINGS_SOURCE", "service", ("service", "defaults")
+        ),
         max_payload_bytes=_whole_number("MAX_PAYLOAD_BYTES", str(DEFAULT_MAX_PAYLOAD_BYTES)),
         fallback_scan_seconds=_seconds("SCAN_FALLBACK_SECONDS", DEFAULT_FALLBACK_SCAN_SECONDS),
         enable_docs=os.environ.get("WORKER_ENABLE_DOCS", "false").strip().lower() == "true",

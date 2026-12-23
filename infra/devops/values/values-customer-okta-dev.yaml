@@ -147,7 +147,7 @@ services:
     workloadIdentityClientId: bd98c28f-434f-48bb-8bab-2ab0665a153c # id-case-service-dev
     secrets:
       - { objectName: dev-database-url, envName: DATABASE_URL }
-      # One key per caller, JSON: {"workflow-runner": <dev-workflow-runner-case-service-token>}, 24+ characters
+      # One key per caller, JSON: {"workflow-runner": <dev-workflow-runner-case-service-token>, "bff-internal": <dev-staff-case-service-token>}, 24+ characters
       - { objectName: dev-case-service-tokens, envName: CASE_SERVICE_TOKENS }
     config:
       # Dev Postgres is a B1ms: 50 connections, 10 reserved. Every service held 5 idle, so the server sat at 39 of 40 and

@@ -60,15 +60,17 @@ RUN poetry install --only main --no-root --no-ansi
 # check below can import it the same way the runtime does.
 COPY packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 # Fail the build, not the container start, if an editable install of a shared package drifts.
-RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, audit_core, onboard_jobs.registry, integration_core, integration_storage, mckesson_kafka, mckesson_logging"
+COPY packages/python/mckesson-onboard-shared-api/src /srv/packages/python/mckesson-onboard-shared-api/src
+RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/packages/python/mckesson-onboard-shared-api/src .venv/bin/python -c "import mckesson_db, workflow_engine, authz_core, audit_core, onboard_jobs.registry, integration_core, integration_storage, mckesson_kafka, mckesson_logging, shared_api.onboarding_settings"
 
 
 FROM python:3.11-slim AS runtime
 
-# mckesson_logging (packages/python/mckesson-onboard-logging) is not installed as a package; it is put on the path.
+# mckesson_logging (packages/python/mckesson-onboard-logging) and shared_api (packages/python/mckesson-onboard-shared-api, the onboarding
+# settings models shared with case-service) are not installed as packages; they are put on the path.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/services/mckesson-onboard-workflow-runner/src \
+    PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/packages/python/mckesson-onboard-shared-api/src:/srv/services/mckesson-onboard-workflow-runner/src \
     PATH="/srv/services/mckesson-onboard-workflow-runner/.venv/bin:$PATH"
 
 RUN groupadd --system --gid 1001 onboard \
@@ -86,6 +88,7 @@ COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboar
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-3party-integration-core/src /srv/packages/python/mckesson-onboard-3party-integration-core/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/blob-storage/mckesson-onboard-3party-integration-storage/src /srv/packages/python/blob-storage/mckesson-onboard-3party-integration-storage/src
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
+COPY --chown=onboard:onboard packages/python/mckesson-onboard-shared-api/src /srv/packages/python/mckesson-onboard-shared-api/src
 COPY --chown=onboard:onboard services/mckesson-onboard-workflow-runner/src ./src
 
 USER onboard
