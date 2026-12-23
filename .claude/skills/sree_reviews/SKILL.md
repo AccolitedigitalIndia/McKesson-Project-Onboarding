@@ -22,7 +22,8 @@ How a run works (details in step 6):
 
 Never edit, commit or push repo files and never run tests/itests (the PR build runs them). The only write to GitHub (besides the
 notes of step 8) is the review of step 7: with findings it is submitted as **Request changes**; with **no** Critical or High
-finding it is submitted as **Approve**.
+finding it is submitted as **Approve**, but only when nothing is open on the PR: no unresolved review thread, no other
+reviewer's `CHANGES_REQUESTED`, no conflict, all checks passed (details in `references/posting.md` 7.5).
 
 ## Round rules
 
@@ -117,6 +118,8 @@ reply). This list is **never** put in a round's prompt (the rounds stay independ
    **answered** thread is not posted again: list it under "already answered" in the report to the user (with the thread's state),
    and it does not count toward the verdict. One that matches an **open, unanswered** thread is not posted twice either: say it
    is still open. Only a finding with new evidence (a new commit changed the code it names) is posted again.
+   A **resolved** thread is not proof the code was fixed: before dropping a finding because of it, check the PR's version of
+   the lines (step 3); if the problem is still there, post it again and say the thread was resolved.
 3. **Verify each merged finding yourself**: read the lines in the PR's version (`git show pr-<n>:<path>`), read the callee or caller the
    claim relies on, trace it with a concrete input to the wrong output, and drop what you cannot confirm. A finding a round marked
    `uncertain` that you cannot raise to confirmed is posted only if it is High or Critical when true, with `[uncertain]` in its heading;
