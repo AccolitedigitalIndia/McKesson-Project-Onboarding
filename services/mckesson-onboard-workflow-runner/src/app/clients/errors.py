@@ -14,10 +14,13 @@ class ServiceUnavailable(Exception):
     a 503 ``service_unavailable`` outage: the outbox defers the row without counting an attempt.
     """
 
-    def __init__(self, service: str, reason: str) -> None:
+    def __init__(self, service: str, reason: str, *, misconfigured: bool = False) -> None:
         super().__init__(f"{service} unavailable: {reason}")
         self.service = service
         self.reason = reason
+        # our side is wrong (401, 403, or a 404 with no error code: token, permission or URL), not
+        # the network: still retried, but not a connection failure (``executor.outbox``)
+        self.misconfigured = misconfigured
 
     def to_api_error(self) -> ApiError:
         return ApiError(503, "service_unavailable", f"{self.service} is not available")

@@ -24,13 +24,13 @@ revision a second time on a database that already has the table. The seeds are i
 missing.
 
 Revision ID: OSET_0001
-Revises: ROLE_0005
+Revises: PERM_0002
 """
 
 from alembic import op
 
 revision = "OSET_0001"
-down_revision = "ROLE_0005"
+down_revision = "PERM_0002"
 branch_labels = None
 depends_on = None
 

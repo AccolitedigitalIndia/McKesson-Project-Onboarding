@@ -255,7 +255,10 @@ export type RoleQueueResponse = z.infer<typeof RoleQueueResponseSchema>;
 export const AssignCaseRequestSchema = z.object({ ownerId: z.string().min(1).max(64) });
 export type AssignCaseRequest = z.infer<typeof AssignCaseRequestSchema>;
 
-export const CaseActionResultSchema = z.object({ caseId: z.string() });
+export const CaseActionResultSchema = z.object({
+  caseId: z.string(),
+  ownerId: z.string().nullish(),
+});
 export type CaseActionResult = z.infer<typeof CaseActionResultSchema>;
 
 export const StaffNotificationSchema = z.object({
