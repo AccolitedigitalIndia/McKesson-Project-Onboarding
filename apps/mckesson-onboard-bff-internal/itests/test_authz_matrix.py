@@ -111,6 +111,10 @@ def test_every_staff_route_is_declared() -> None:
     expected[("/workflow/outbox/{action_id}/retry", "POST")] = retry
     expected[("/workflow/tasks/{task_id}/assign", "POST")] = ("all", ("task.reassign",))
     expected[("/workflow/cases/{case_id}/view", "GET")] = view
+    expected[("/workflow/cases/{case_id}/actions", "POST")] = (
+        "any",
+        (*act[1], "case.hold", "case.cancel"),
+    )
     manage = admin
     expected[("/workflow/case-views", "GET")] = manage
     expected[("/workflow/case-views/{code}", "GET")] = manage

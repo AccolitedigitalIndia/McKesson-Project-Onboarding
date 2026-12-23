@@ -83,7 +83,9 @@
 
 `user-service`: user create, update, Okta details, invite, disable, enable, add and remove tenant;
 role assignment and revoke; a role's permissions (set, add, remove).
-`workflow-runner`: task approve and assign (the case is the `case_ref`).
+`workflow-runner`: task approve and assign (the case is the `case_ref`); the case action door
+(`POST /cases/{id}/actions`): hold, resume and cancel are a `case` `status_change` (the status as it
+stands once the accepted request is applied; an answer to a task writes only the task's record).
 A role assignment that is switched back on (it had been revoked) is recorded as a `create` with no
 old value. User rows have no `tenant_uid` (D6).
 Not yet: creating, changing or deleting a role or a permission itself, tenant create, the Okta status

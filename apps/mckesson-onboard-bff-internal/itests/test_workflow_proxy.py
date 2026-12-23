@@ -456,3 +456,43 @@ async def test_without_configurator_settings_the_definition_is_not_reachable(
     # the worker's calls are not affected
     assert (await client.get("/wfr/tasks")).status_code == 200
     assert all(r.url.host != "configurator.test" for r in worker)
+
+
+async def test_a_case_action_is_gated_relayed_and_a_404_stays_404(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    sign_in: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = "55555555-5555-5555-5555-555555555555"
+    url = f"/workflow/cases/{case}/actions"
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            404,
+            json={"error": {"code": "case_not_found", "message": "No such case"}},
+            headers={"content-type": "application/json"},
+        )
+
+    async def _client() -> AsyncIterator[httpx.AsyncClient]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            yield c
+
+    monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://worker.test")
+    monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", TOKEN)
+    app.dependency_overrides[get_worker_client] = _client
+    try:
+        uid = await provision(engine)
+        sign_in()
+        body = {"action": "hold", "reason": "customer_request", "actor": "x"}
+        assert (await client.post(url, json=body, headers=ORIGIN)).status_code == 403
+        assert seen == []
+        await _grant(engine, EMAIL, "case.hold")
+        assert (await client.post(url, json=body, headers=ORIGIN)).status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_worker_client, None)
+    assert seen[0].url.path == f"/cases/{case}/actions"
+    assert "actor" not in json.loads(seen[0].content)
+    assert seen[0].headers["x-actor-uid"] == uid

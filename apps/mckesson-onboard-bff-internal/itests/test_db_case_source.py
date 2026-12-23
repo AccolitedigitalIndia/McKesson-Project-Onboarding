@@ -166,6 +166,7 @@ async def test_assign_sets_the_owner(world: dict[str, str]) -> None:
     source = DbCaseSource()
     case = await source.assign_owner(IDS["live"], world["alice"], actor_id=world["lead"])
     assert case.owner_id == world["alice"]
+    # The route answers with this record's owner (`ownerId`): it is what the database holds.
     [stored] = [c for c in await source.cases(EVERYTHING) if c.id == IDS["live"]]
     assert stored.owner_id == world["alice"]
 

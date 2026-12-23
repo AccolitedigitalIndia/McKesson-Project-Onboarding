@@ -18,6 +18,7 @@ from app.adapters.factory import default_adapters
 from app.clients import ServiceClients
 from app.executor import outbox
 from app.executor.senders.adapter import answer_text
+from app.runtime.intake import Accepted
 
 
 class _Nested:
@@ -46,8 +47,9 @@ def _item(operation: str, action_type: str = "call_adapter") -> Any:
 def intake(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     calls: list[Any] = []
 
-    async def accept_event(repo: object, event: Any, factory: object, **kwargs: Any) -> None:
+    async def accept_event(repo: object, event: Any, factory: object, **kwargs: Any) -> Accepted:
         calls.append((event, kwargs))
+        return Accepted(uuid4(), False, None)
 
     monkeypatch.setattr(outbox, "accept_event", accept_event)
     monkeypatch.setattr(outbox, "IntakeRepository", lambda session: object())
@@ -62,7 +64,7 @@ def _services(mode: str) -> Any:
 
 async def test_a_simulated_lookup_that_failed_for_good_answers_error(intake: list[Any]) -> None:
     item = _item("hibcc.lookup")
-    await outbox._raise_failure_answer(_Session(), item, _services("simulated"))  # type: ignore[arg-type]
+    assert await outbox._raise_failure_answer(_Session(), item, _services("simulated"))  # type: ignore[arg-type]
     assert len(intake) == 1
     event, kwargs = intake[0]
     assert event.status == "error" and event.dedupe_key == f"adapter:{item.uid}:failed"
@@ -74,13 +76,13 @@ async def test_an_operation_whose_failure_is_not_modelled_answers_nothing(
     intake: list[Any],
 ) -> None:
     item = _item("no.such_operation")
-    await outbox._raise_failure_answer(_Session(), item, _services("simulated"))  # type: ignore[arg-type]
+    assert not await outbox._raise_failure_answer(_Session(), item, _services("simulated"))  # type: ignore[arg-type]
     assert intake == []
 
 
 async def test_an_action_that_is_not_an_adapter_call_answers_nothing(intake: list[Any]) -> None:
     item = _item("hibcc.lookup", action_type="send_email")
-    await outbox._raise_failure_answer(_Session(), item, _services("simulated"))  # type: ignore[arg-type]
+    assert not await outbox._raise_failure_answer(_Session(), item, _services("simulated"))  # type: ignore[arg-type]
     assert intake == []
 
 
@@ -92,4 +94,31 @@ async def test_a_refused_answer_never_stops_the_failure_being_recorded(
 
     monkeypatch.setattr(outbox, "accept_event", refuse)
     monkeypatch.setattr(outbox, "IntakeRepository", lambda session: object())
-    await outbox._raise_failure_answer(_Session(), _item("hibcc.lookup"), _services("simulated"))  # type: ignore[arg-type]
+    answered = await outbox._raise_failure_answer(
+        _Session(),  # type: ignore[arg-type]
+        _item("hibcc.lookup"),
+        _services("simulated"),
+    )
+    assert not answered, "a refused answer is no answer: the executor tells the Team Lead itself"
+
+
+@pytest.mark.parametrize(
+    "found", [Accepted(uuid4(), True, None), Accepted(None, True, None, ignored=True)]
+)
+async def test_a_duplicate_or_ignored_answer_is_not_a_new_answer(
+    monkeypatch: pytest.MonkeyPatch, found: Accepted
+) -> None:
+    """A second dead letter after a replay: the fixed key ``adapter:{uid}:failed`` is a duplicate,
+    so the workflow raises no new task, and the executor must not count it as one."""
+
+    async def duplicate(*args: object, **kwargs: object) -> Accepted:
+        return found
+
+    monkeypatch.setattr(outbox, "accept_event", duplicate)
+    monkeypatch.setattr(outbox, "IntakeRepository", lambda session: object())
+    answered = await outbox._raise_failure_answer(
+        _Session(),  # type: ignore[arg-type]
+        _item("hibcc.lookup"),
+        _services("simulated"),
+    )
+    assert not answered
