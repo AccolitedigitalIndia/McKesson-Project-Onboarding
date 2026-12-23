@@ -173,6 +173,8 @@ _CLEAN = (
     "DELETE FROM onboard.user_tenant",
     "DELETE FROM config.onboarding_settings",  # seeded by OSET_0001, authored by the system user
     "DELETE FROM config.config_parameter WHERE param_key = 'onboarding_settings_freeze_from'",
+    "DELETE FROM config.sla_milestone WHERE milestone_key LIKE 'step1\\_%'",  # CLOCK_0001
+    "DELETE FROM config.sla_clock WHERE clock_key = 'step1_time'",  # CLOCK_0001
     "DELETE FROM onboard.user_addon_info",
     'DELETE FROM onboard."user"',
     "DELETE FROM onboard.auth_group_permission",
