@@ -213,11 +213,11 @@ async def _bridge_passes(
 
     monkeypatch.setattr(bridge, "wake_due", _wake)
 
-    async def _orphans(sessions: Any, age: float) -> int:
-        return 0
+    async def _no_case(sessions: Any, age: float) -> None:
+        return None
 
     monkeypatch.setattr(bridge, "alert_overdue", _alert)
-    monkeypatch.setattr(bridge, "alert_orphan_cases", _orphans)
+    monkeypatch.setattr(bridge, "check_no_case", _no_case)
     monkeypatch.setattr(bridge, "release_cases_of_lost_owners", _release)
     stop = asyncio.Event()
     with structlog.testing.capture_logs() as logs:
