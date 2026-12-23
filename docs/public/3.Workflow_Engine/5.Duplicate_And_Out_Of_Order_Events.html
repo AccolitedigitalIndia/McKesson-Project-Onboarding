@@ -33,7 +33,7 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <span class="cur">5 Duplicate and out-of-order events</span>
 <a class="up" href="../README.md">All pages</a></nav>
 <header><h1>Duplicate events and events out of order</h1>
-<p>Status: <b>the duplicate rule (problem 1) is built; the out-of-order fix (problem 2) is a proposal</b>. Approach agreed, decisions 1 to 5 in section 5 still to confirm. Salesforce, MuleSoft and Kafka do not promise that an event arrives once, or that events about different things arrive in the order they happened. This page covers the two problems that follow, what the runner does today for each, and what we propose to change.</p></header>
+<p>Status: <b>the duplicate rule (problem 1) is built; the out-of-order fix (problem 2) is a proposal</b>. Approach agreed. Salesforce, MuleSoft and Kafka do not promise that an event arrives once, or that events about different things arrive in the order they happened. This page covers the two problems that follow, what the runner does today for each, and what we propose to change.</p></header>
 <main>
 
 <h2>1. The two problems</h2>
@@ -119,22 +119,7 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <li>Neither change touches the order inside a case, the 409 and 404 retries of the ingest, or the outbox.</li>
 </ul>
 
-<h2>5. Decisions for review</h2>
-<p>The suggested answers are what the design above assumes. Change one and the page changes with it.</p>
-<table>
-<tr><th>#</th><th>Problem</th><th>Question</th><th>Suggested</th><th>Who decides</th></tr>
-<tr><td>1</td><td>Out of order</td><td>How long to wait for a start event before giving up?</td><td>24 hours</td><td>Product, with the runner's authors</td></tr>
-<tr><td>2</td><td>Out of order</td><td>Who is told when an event expires? A task needs a case, and there is none.</td><td>ERROR log and the console inbox now. A department queue for "orphan events" only if Product wants one.</td><td>Product</td></tr>
-<tr><td>3</td><td>Out of order</td><td>Which event types may park? Types with prerequisite actions stay refused with 409.</td><td>Only types with no prerequisite actions park</td><td>Runner's authors</td></tr>
-<tr><td>4</td><td>Out of order</td><td>Link by <code>external_system</code> and <code>external_id</code> only, or also by an opportunity id on the payload?</td><td>The columns only, every event of that subject carries them</td><td>Runner's authors</td></tr>
-<tr><td>5</td><td>Out of order</td><td>Replay in <code>occurred_at</code> or <code>received_at</code> order?</td><td><code>received_at</code> (the order the consumer reads)</td><td>Runner's authors</td></tr>
-<tr><td>6</td><td>Duplicates</td><td>Is it enough to say which fields make the key, or must a rule also say what to do with a repeat (<code>on_duplicate</code>)?</td><td>Fields plus <code>on_duplicate</code>, with <code>ignore</code> as the default</td><td>Product, with the runner's authors</td></tr>
-<tr><td>7</td><td>Duplicates</td><td>Should a corrected re-publish from Salesforce count as a correction (a new version) or still be dropped as a duplicate?</td><td>Per event type, in its rule. Start event: <code>ignore</code> (one case per opportunity).</td><td>Product</td></tr>
-<tr><td>8</td><td>Duplicates</td><td>Is a time window needed, or is "same fields, same event, for ever" enough?</td><td>Leave the window out of the first version</td><td>Decided: no window in the first version</td></tr>
-<tr><td>9</td><td>Duplicates</td><td>Does the runner's key replace the sender's, or is the sender's key still stored?</td><td>The runner's replaces it; the sender's is not stored</td><td>Decided</td></tr>
-</table>
-
-<h2>6. Done when</h2>
+<h2>5. Done when</h2>
 <h3>Duplicates</h3>
 <ul>
 <li>An event type can say, in its definition, which fields make two events the same. Two senders giving the same fields get the same answer. An event type with no rule uses the sender's key.</li>
