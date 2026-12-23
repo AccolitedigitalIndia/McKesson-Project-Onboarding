@@ -28,6 +28,11 @@ WORKDIR /srv/packages/python/mckesson-onboard-authz-core
 COPY packages/python/mckesson-onboard-authz-core/pyproject.toml packages/python/mckesson-onboard-authz-core/README.md ./
 COPY packages/python/mckesson-onboard-authz-core/src ./src
 
+# audit-core (the @audited decorator, ADR-0012) is a path dependency too.
+WORKDIR /srv/packages/python/mckesson-onboard-audit-core
+COPY packages/python/mckesson-onboard-audit-core/pyproject.toml packages/python/mckesson-onboard-audit-core/README.md ./
+COPY packages/python/mckesson-onboard-audit-core/src ./src
+
 # session-core (who is calling) is a path dependency too and itself depends on db.
 WORKDIR /srv/packages/python/mckesson-onboard-session-core
 COPY packages/python/mckesson-onboard-session-core/pyproject.toml packages/python/mckesson-onboard-session-core/README.md ./
@@ -39,15 +44,17 @@ RUN poetry install --only main --no-root --no-ansi
 # authz_core imports mckesson_logging, which is put on the path (not installed): the check needs it.
 COPY packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
 # Fail the build, not the container start, if the editable install of mckesson_db drifts.
-RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src .venv/bin/python -c "import mckesson_db, session_core, authz_core"
+COPY packages/python/mckesson-onboard-shared-api/src /srv/packages/python/mckesson-onboard-shared-api/src
+RUN PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/packages/python/mckesson-onboard-shared-api/src .venv/bin/python -c "import mckesson_db, session_core, authz_core, audit_core, shared_api.onboarding_settings"
 
 
 FROM python:3.11-slim AS runtime
 
-# mckesson_logging (packages/python/mckesson-onboard-logging) is not installed as a package; it is put on the path.
+# mckesson_logging (packages/python/mckesson-onboard-logging) and shared_api (packages/python/mckesson-onboard-shared-api, the onboarding
+# settings models shared with the runner) are not installed as packages; they are put on the path.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src \
+    PYTHONPATH=/srv/packages/python/mckesson-onboard-logging/src:/srv/packages/python/mckesson-onboard-shared-api/src \
     PATH="/srv/services/mckesson-onboard-case-service/.venv/bin:$PATH"
 
 RUN groupadd --system --gid 1001 onboard \
@@ -59,7 +66,9 @@ COPY --from=builder --chown=onboard:onboard /srv/services/mckesson-onboard-case-
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-db/src /srv/packages/python/mckesson-onboard-db/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-session-core/src /srv/packages/python/mckesson-onboard-session-core/src
 COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-authz-core/src /srv/packages/python/mckesson-onboard-authz-core/src
+COPY --from=builder --chown=onboard:onboard /srv/packages/python/mckesson-onboard-audit-core/src /srv/packages/python/mckesson-onboard-audit-core/src
 COPY --chown=onboard:onboard packages/python/mckesson-onboard-logging/src /srv/packages/python/mckesson-onboard-logging/src
+COPY --chown=onboard:onboard packages/python/mckesson-onboard-shared-api/src /srv/packages/python/mckesson-onboard-shared-api/src
 COPY --chown=onboard:onboard services/mckesson-onboard-case-service/src ./src
 
 USER onboard

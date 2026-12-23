@@ -135,9 +135,9 @@ services/
   mckesson-onboard-user-service/ -- Internal service: users, tenants, roles/permissions in the `onboard` schema (port 8003; runs no migrations)
   mckesson-onboard-invitation-service/ -- Internal service: invites a user via user-service and Okta (no database of its own)
   mckesson-onboard-workflow-runner/ -- Internal service: runs the workflow controller for each onboarding on Temporal (one workflow per case) and sends the actions it decides on; touches the `runtime` schema only (identity from user-service, the workflow definition from configurator-service); its console APIs serve the Workflow Test Console (WFC) in web-internal
-  mckesson-onboard-case-service/ -- Internal service: the case and its records (accounts, start values, identifiers, external refs), REST, port 8006; the runner is its only caller. Tenants and the primary contact are made by user-service (`POST /tenant`, `PUT /tenants/{uid}/primary-contact`), not by the runner
+  mckesson-onboard-case-service/ -- Internal service: the case and its records (accounts, start values, identifiers, external refs), REST, port 8006; its callers are the workflow runner (cases, and a read of the onboarding settings) and the staff API `bff-internal` (the onboarding settings only, `/onboarding-settings`). It also owns the onboarding settings and writes three `config` tables for them (ADR-0013). Tenants and the primary contact are made by user-service (`POST /tenant`, `PUT /tenants/{uid}/primary-contact`), not by the runner
   mckesson-onboard-rules/ -- Internal service: the rule definitions (config.* tables) behind the rule editor
-  mckesson-onboard-configurator-service/ -- Internal service: owns the `config` schema (the Configurator and the read API of the workflow runner; port 8010)
+  mckesson-onboard-configurator-service/ -- Internal service: owns the `config` schema, except the three tables case-service writes for the onboarding settings (ADR-0013) (the Configurator and the read API of the workflow runner; port 8010)
   mckesson-onboard-mcp/ -- MCP server that gives Claude the rule and engine tools; holds no rules or business logic (port 8005)
 packages/
   js/

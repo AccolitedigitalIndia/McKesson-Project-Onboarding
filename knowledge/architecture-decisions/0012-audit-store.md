@@ -84,6 +84,9 @@
 `user-service`: user create, update, Okta details, invite, disable, enable, add and remove tenant;
 role assignment and revoke; a role's permissions (set, add, remove).
 `workflow-runner`: task approve and assign (the case is the `case_ref`).
+`case-service`: the onboarding settings writes (replace, change, release and reject a held version;
+add and rename a rejection reason; change a core data field). The staff API routes that relay them
+(`bff-internal`) are not audited themselves: the change is recorded once, where it is made.
 A role assignment that is switched back on (it had been revoked) is recorded as a `create` with no
 old value. User rows have no `tenant_uid` (D6).
 Not yet: creating, changing or deleting a role or a permission itself, tenant create, the Okta status
