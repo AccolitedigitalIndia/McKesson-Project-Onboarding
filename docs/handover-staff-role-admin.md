@@ -3,7 +3,7 @@
 Parked on 2026-12-14 so another agent can pick it up. Branch: `wf-engine/impl`. The role page itself is committed and pushed; the later
 changes (Runner role, review fixes) are listed under "Changes since" below and were committed after this file was
 written. The author is returning to the event-driven design document
-(`docs/public/3.Workflow Engine/Z_Workflow_Engine_Full_Design_(Reference).html`).
+(`docs/public/3.Workflow_Engine/Z_Workflow_Engine_Full_Design_Reference.html`).
 
 ## What was asked
 
@@ -59,7 +59,7 @@ State left on the author's machine (all local, throwaway; stop or drop when no l
 ## Not part of this work
 
 - Nothing was deployed. No Azure or Terraform change was made (the ingress needed none).
-- The earlier uncommitted-design-document thread is separate: see `docs/public/3.Workflow Engine/Z_Workflow_Engine_Full_Design_(Reference).html`.
+- The earlier uncommitted-design-document thread is separate: see `docs/public/3.Workflow_Engine/Z_Workflow_Engine_Full_Design_Reference.html`.
 
 ## Changes since this note was written
 

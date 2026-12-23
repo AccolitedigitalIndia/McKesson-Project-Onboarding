@@ -110,3 +110,43 @@ def test_folder_downloads_as_a_zip_of_allowed_files_only(client: TestClient) -> 
     assert response.headers["content-type"] == "application/zip"
     names = set(zipfile.ZipFile(io.BytesIO(response.content)).namelist())
     assert names == {"README.md", "page.html", "guides/setup.md"}
+
+
+def test_a_symlink_out_of_the_folder_is_a_404_and_not_listed_or_zipped(
+    client: TestClient, tmp_path: Path
+) -> None:
+    import io
+    import zipfile
+
+    link = tmp_path / "public" / "leak.md"
+    try:
+        link.symlink_to(tmp_path / "outside.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks cannot be created here")
+    assert client.get("/public-docs/leak.md").status_code == 404
+    assert client.get("/public-docs/leak.md?download=1").status_code == 404
+    assert "leak.md" not in client.get("/public-docs/").text
+    names = zipfile.ZipFile(io.BytesIO(client.get("/public-docs/?download=1").content)).namelist()
+    assert "leak.md" not in names
+
+
+def test_the_real_app_has_the_route_only_when_the_switch_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.main import create_app
+    from auth_core.session_login import InMemorySessionStore
+    from testing.support import settings
+
+    root = tmp_path / "public"
+    root.mkdir()
+    (root / "page.html").write_text("<h1>raw</h1>")
+    monkeypatch.setenv("PUBLIC_DOCS_DIR", str(root))
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+
+    monkeypatch.delenv("PUBLIC_DOCS", raising=False)
+    off = TestClient(create_app(settings=settings(), store=InMemorySessionStore()))
+    assert off.get("/public-docs/page.html").status_code == 404
+
+    monkeypatch.setenv("PUBLIC_DOCS", "true")
+    on = TestClient(create_app(settings=settings(), store=InMemorySessionStore()))
+    assert on.get("/public-docs/page.html").status_code == 200

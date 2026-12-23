@@ -32,7 +32,7 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
   workflow step, rule, fact or task type, a table, column or schema, the deployment. Then check the PR edits that page too. A PR that
   changes that behaviour and leaves the page unchanged is a finding (name the page and the sentence, diagram box or table row that is now wrong or
   missing, and say it must change in the same PR); a PR that adds a service, table or user-visible flow no page covers is a finding
-  when a page of that family exists (`1.Overall` for components, `2.User_Flows`, `3.Workflow_Engine`, `4.Database_&_Models`). Use
+  when a page of that family exists (`1.Overall` for components, `2.User_Flows`, `3.Workflow_Engine`, `4.Database_And_Models`). Use
   the "Markdown lines" part of the Facts, which also lists `docs/public` HTML lines, as the starting point and `grep -n` the
   rest by hand (a page is often one very long line: use `grep -o` with context). A change that touches only tests, comments or
   internals no page mentions needs no page edit: say nothing.

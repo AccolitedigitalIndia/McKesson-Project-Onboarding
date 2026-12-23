@@ -1,4 +1,4 @@
-"""Workflow v2.2 (designdocs/wf/WF_V2_Flow.html, tab Flow v2.2): Steps 1 to 4 of release 1.
+"""Workflow v2.2 (docs/public/3.Workflow_Engine/0.Step_By_Step_Playback_For_All_Teams.html, tab Flow v2.2): Steps 1 to 4 of release 1.
 
 Step 1 (ON SVOC): the entities, the mandatory fields, the three lookups, the HIN the system asks
 for itself, and the Sales review that is always raised (release, run the lookups again, cancel).

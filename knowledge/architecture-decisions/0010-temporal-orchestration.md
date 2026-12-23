@@ -18,7 +18,7 @@ workflows are data that staff change without a developer, cases stay pinned to t
 started on, and state is relational (Command Center, tenant scoping, audit).
 
 The comparison, with options A (custom), B (Temporal under actions and timers) and C (everything on
-Temporal), is the *Decision* tab of `docs/public/3.Workflow Engine/Z_Workflow_Engine_Full_Design_(Reference).html`.
+Temporal), is the *Decision* tab of `docs/public/3.Workflow_Engine/Z_Workflow_Engine_Full_Design_Reference.html`.
 
 ## 2. Decision (proposed)
 

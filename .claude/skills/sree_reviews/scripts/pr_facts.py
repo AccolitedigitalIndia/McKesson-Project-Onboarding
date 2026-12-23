@@ -39,7 +39,7 @@ def run(*args: str) -> str:
 
 def revisions(ref: str) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    for f in run("git", "ls-tree", "-r", "--name-only", ref, VERSIONS).split():
+    for f in run("git", "ls-tree", "-r", "--name-only", ref, VERSIONS).splitlines():
         if not f.endswith(".py"):
             continue
         src = run("git", "show", f"{ref}:{f}")
@@ -289,10 +289,10 @@ def main() -> int:
                 f"- {rev} revises {parent}, which is not dev's head {sorted(dev_head)}: "
                 "the PR is behind dev or forks the chain (Critical, check O)"
             )
-    changed = [f for f in run("git", "diff", "--name-only", f"{BASE}...{TARGET}").split() if f]
+    changed = [f for f in run("git", "diff", "--name-only", f"{BASE}...{TARGET}").splitlines() if f]
     print_areas(changed)
     code = [f for f in changed if not f.endswith(".md") and "/tests/" not in f and "/itests/" not in f]
-    docs = [f for f in run("git", "ls-tree", "-r", "--name-only", BASE).split() if f.endswith(".md")]
+    docs = [f for f in run("git", "ls-tree", "-r", "--name-only", BASE).splitlines() if f.endswith(".md")]
     print("\n## Markdown files outside the diff that name a changed file (read each hit; does it still hold?)")
     hits = 0
     for doc in docs:

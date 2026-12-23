@@ -25,7 +25,7 @@ branch under review may be ahead of it, so check its migrations and routes again
 
 - `docs/public/` - the published documents (README index; `1.Overall` components and component details, `2.User_Flows` invitation,
   sign-in, password reset and roles, `3.Workflow_Engine` component diagram, how a case runs, Temporal vs rule engine, facts-steps-rules,
-  event-driven deployment, the step-by-step playback, WFC docs, `4.Database_&_Models` ER diagram and data model). They are the shared
+  event-driven deployment, the step-by-step playback, WFC docs, `4.Database_And_Models` ER diagram and data model). They are the shared
   understanding of every team, so **use them as context**: read the page that matches the diff (the README says which) before judging
   a change to a flow, a component or the workflow, and **treat a page the change makes wrong as a finding** (check B; the page must
   change in the same PR). Items still to do live in `docs/TODO/` and are not published: do not use them as a standard.
@@ -51,7 +51,7 @@ Then, by what the diff touches:
 | security-relevant code (input, SQL, secrets, logs, error text) | `0005-application-logging.md`, `0007-shared-authorization-interceptor.md`, the `github-security-fixer` skill |
 | frontend pages and components | `packages/js/ui/` (shared components), `packages/js/design-tokens/` |
 | any behaviour a doc describes | `PROJECT_STRUCTURE.md`, `docs/`, `knowledge/`, the service's own `README.md`, `docs/design/*.html`, the matching page under `docs/public/` |
-| a service, component, user flow, role, workflow step or table | `docs/public/README.md`, then the page it names (`1.Overall`, `2.User_Flows`, `3.Workflow_Engine`, `4.Database_&_Models`) |
+| a service, component, user flow, role, workflow step or table | `docs/public/README.md`, then the page it names (`1.Overall`, `2.User_Flows`, `3.Workflow_Engine`, `4.Database_And_Models`) |
 
 A doc that is open to interpretation is not a violation: report a design violation only when you can quote the sentence that
 the change contradicts. If the change makes a doc wrong, that is a finding too (the doc must change in the same PR).
