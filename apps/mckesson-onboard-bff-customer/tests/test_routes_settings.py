@@ -14,22 +14,16 @@ import pytest
 from app.main import app
 from app.routes import settings as settings_routes
 from fastapi.testclient import TestClient
-from mckesson_db.portal_settings import IntakeSettings, UploadSettings
+from mckesson_db.portal_settings import DocumentRule, WizardSettings
 
 _STEPS = [
     {
         "key": "business_info",
         "title": "Business information",
-        "description": None,
         "kind": "questions",
         "questions": [
-            {"field_key": "legal_name", "label": "Legal name", "required": True, "help_text": None},
-            {
-                "field_key": "dea_number",
-                "label": "DEA number",
-                "required": False,
-                "help_text": "9 characters",
-            },
+            {"field_key": "legal_name", "label": "Legal name", "required": True},
+            {"field_key": "dea_number", "label": "DEA number", "required": False},
         ],
         "documents": [],
     },
@@ -38,59 +32,75 @@ _STEPS = [
         "title": "Licences",
         "kind": "documents",
         "questions": [],
-        "documents": [{"document_type": "state_license_copy", "required": True, "label": None}],
+        "documents": [
+            {"document_type": "state_license_copy", "required": True, "label": "State license copy"}
+        ],
     },
 ]
 
 
-def _saved_intake(settings: IntakeSettings | None) -> Callable[[str], object]:
-    async def fake(customer_type: str) -> IntakeSettings | None:
+def _saved_intake(settings: WizardSettings | None) -> Callable[[str], object]:
+    async def fake(customer_type: str) -> WizardSettings | None:
         return settings
 
     return fake
 
 
 # --------------------------------------------------------------------------------- upload rules
-def test_upload_rules_are_the_built_in_ones_with_no_saved_settings(
-    mock_jwt_headers: dict[str, str],
-) -> None:
+def test_upload_rules_are_empty_with_no_database(mock_jwt_headers: dict[str, str]) -> None:
+    # No database in the unit tests: there are no published rules to list.
     with TestClient(app) as client:
         r = client.get("/settings/document-upload", headers=mock_jwt_headers)
     assert r.status_code == 200
-    body = r.json()
-    assert body["versionNo"] == 0
-    assert body["maxFileBytes"] == 10_000_000
-    assert body["allowedContentTypes"] == [
-        "application/pdf",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "image/png",
-        "image/jpeg",
-    ]
-    assert body["allowedExtensions"] == [".pdf", ".doc", ".docx", ".png", ".jpg", ".jpeg"]
+    assert r.json() == {"documentTypes": []}
 
 
-def test_upload_rules_follow_what_was_saved(
+def test_upload_rules_are_listed_per_document_type(
     monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
 ) -> None:
-    saved = UploadSettings(
-        version_no=3,
-        max_file_bytes=2_000_000,
-        allowed_content_types=("application/pdf", "image/png"),
-    )
+    saved = [
+        DocumentRule(
+            type_key="w_9",
+            name="W-9",
+            version_no=3,
+            max_file_bytes=2_000_000,
+            content_type_rule="^(application/pdf|image/png)$",
+        ),
+        DocumentRule(
+            type_key="bank_statement",
+            name="Bank statement",
+            version_no=1,
+            max_file_bytes=10_000_000,
+            content_type_rule="^(application/pdf)$",
+        ),
+    ]
 
-    async def fake() -> UploadSettings:
+    async def fake() -> list[DocumentRule]:
         return saved
 
-    monkeypatch.setattr(settings_routes, "current_upload_settings", fake)
+    monkeypatch.setattr(settings_routes, "current_upload_rules", fake)
     with TestClient(app) as client:
         r = client.get("/settings/document-upload", headers=mock_jwt_headers)
     assert r.status_code == 200
     assert r.json() == {
-        "versionNo": 3,
-        "maxFileBytes": 2_000_000,
-        "allowedContentTypes": ["application/pdf", "image/png"],
-        "allowedExtensions": [".pdf", ".png"],
+        "documentTypes": [
+            {
+                "documentType": "w_9",
+                "name": "W-9",
+                "versionNo": 3,
+                "maxFileBytes": 2_000_000,
+                "allowedContentTypes": ["application/pdf", "image/png"],
+                "allowedExtensions": [".pdf", ".png"],
+            },
+            {
+                "documentType": "bank_statement",
+                "name": "Bank statement",
+                "versionNo": 1,
+                "maxFileBytes": 10_000_000,
+                "allowedContentTypes": ["application/pdf"],
+                "allowedExtensions": [".pdf"],
+            },
+        ]
     }
 
 
@@ -103,7 +113,7 @@ def test_upload_rules_need_a_signed_in_user() -> None:
 def test_intake_settings_are_returned_as_saved(
     monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
 ) -> None:
-    saved = IntakeSettings(customer_type="independent_pharmacy", version_no=2, steps=_STEPS)
+    saved = WizardSettings(customer_type="independent_pharmacy", version_no=2, steps=_STEPS)
     monkeypatch.setattr(settings_routes, "current_intake_settings", _saved_intake(saved))
     with TestClient(app) as client:
         r = client.get(
@@ -119,7 +129,7 @@ def test_intake_settings_are_returned_as_saved(
     first = body["steps"][0]
     assert first["kind"] == "questions"
     assert [q["fieldKey"] for q in first["questions"]] == ["legal_name", "dea_number"]
-    assert first["questions"][1]["helpText"] == "9 characters"
+    assert first["questions"][1]["helpText"] is None
     assert body["steps"][1]["documents"][0]["documentType"] == "state_license_copy"
 
 
@@ -128,9 +138,9 @@ def test_intake_settings_are_asked_for_by_customer_type(
 ) -> None:
     asked: list[str] = []
 
-    async def fake(customer_type: str) -> IntakeSettings | None:
+    async def fake(customer_type: str) -> WizardSettings | None:
         asked.append(customer_type)
-        return IntakeSettings(customer_type=customer_type, version_no=1, steps=_STEPS)
+        return WizardSettings(customer_type=customer_type, version_no=1, steps=_STEPS)
 
     monkeypatch.setattr(settings_routes, "current_intake_settings", fake)
     with TestClient(app) as client:
@@ -172,7 +182,7 @@ def test_intake_settings_need_a_signed_in_user() -> None:
 def test_saved_settings_that_no_longer_fit_the_contract_are_a_503_not_half_an_answer(
     monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
 ) -> None:
-    broken = IntakeSettings(
+    broken = WizardSettings(
         customer_type="gpo", version_no=1, steps=[{"key": "x", "kind": "not_a_kind"}]
     )
     monkeypatch.setattr(settings_routes, "current_intake_settings", _saved_intake(broken))

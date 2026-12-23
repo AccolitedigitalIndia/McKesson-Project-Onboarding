@@ -17,12 +17,13 @@ from typing import Annotated
 
 from app.auth import CurrentUser
 from app.logging import get_logger
-from app.settings_store import current_intake_settings, current_upload_settings
+from app.settings_store import current_intake_settings, current_upload_rules
 from authz_core import requires_any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import ValidationError
 from shared_api.schemas import (
     ArchetypeEnum,
+    DocumentTypeRuleOut,
     DocumentUploadSettingsResponse,
     IntakeSettingsResponse,
 )
@@ -77,10 +78,18 @@ async def get_intake_settings(
 )
 @requires_any("access.send_invitation", "queue.view_own")
 async def get_document_upload_settings(user: CurrentUser) -> DocumentUploadSettingsResponse:
-    settings = await current_upload_settings()
+    """The rule of each document type that has one (the size and the types allowed for it)."""
+    rules = await current_upload_rules()
     return DocumentUploadSettingsResponse(
-        version_no=settings.version_no,
-        max_file_bytes=settings.max_file_bytes,
-        allowed_content_types=list(settings.allowed_content_types),
-        allowed_extensions=list(settings.allowed_extensions),
+        document_types=[
+            DocumentTypeRuleOut(
+                document_type=r.type_key,
+                name=r.name,
+                version_no=r.version_no,
+                max_file_bytes=r.max_file_bytes,
+                allowed_content_types=list(r.allowed_content_types),
+                allowed_extensions=list(r.allowed_extensions),
+            )
+            for r in rules
+        ]
     )

@@ -45,6 +45,7 @@ from app.db.engine import get_sessionmaker, is_db_enabled
 from app.logging import get_logger
 from azure.core.exceptions import AzureError
 from fastapi import HTTPException, UploadFile
+from mckesson_db.constants import SYSTEM_USER_UID
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -199,6 +200,8 @@ class BlobContainer(Protocol):
 
     async def upload_blob(self, name: str, data: Any, **kwargs: Any) -> Any: ...
 
+    async def delete_blob(self, blob: str, **kwargs: Any) -> Any: ...
+
     async def close(self) -> None: ...
 
 
@@ -259,6 +262,7 @@ async def store_document(
     filename: str | None,
     uploaded_by: str,
     customer_id: str | None,
+    document_type: str | None = None,
 ) -> str:
     """Upload `file` under `target`; returns the blob path. 503 if the upload fails.
 
@@ -277,6 +281,7 @@ async def store_document(
         "original_filename": quote((filename or "unnamed")[:200], safe=""),
         "uploaded_by": quote(uploaded_by, safe=""),
         "customer_id": quote(customer_id or "", safe=""),
+        "document_type": quote(document_type or "", safe=""),
         # Honest label: nothing scans the file yet. A scanner (ClamAV, Defender) will set it later.
         "scan_status": "not_scanned",
     }
@@ -314,3 +319,110 @@ async def store_document(
         duration_ms=round((time.monotonic() - started) * 1000),
     )
     return path
+
+
+async def delete_document(path: str) -> None:
+    """Remove a blob that must not stay (its database record could not be written).
+
+    Best effort: a failure is logged, never raised: the caller is already answering an error.
+    """
+    settings = storage_settings()
+    if settings is None:
+        return
+    try:
+        await _get_container(settings).delete_blob(path)
+    except (AzureError, OSError) as exc:
+        log.error("document_cleanup_failed", error_type=type(exc).__name__)
+    else:
+        log.warning("document_cleaned_up", reason="record_failed")
+
+
+# The record of an upload. A re-upload of the same document adds the next version and the earlier
+# one stops being the current one (the data model: "a new upload adds a row").
+_RETIRE_PREVIOUS = text(
+    "UPDATE runtime.onboarding_case_document SET is_current = false, "
+    "updated_by = CAST(:by AS uuid) "
+    "WHERE onboarding_case_uid = CAST(:case_id AS uuid) AND document_key = CAST(:key AS text) "
+    "AND is_current"
+)
+_INSERT_DOCUMENT = text(
+    "INSERT INTO runtime.onboarding_case_document (created_by, updated_by, tenant_uid, "
+    "onboarding_case_uid, document_type_uid, document_type_version_uid, document_key, version_no, "
+    "file_ref, file_size, content_type, sha256, uploaded_by, scan_status, validation_status) "
+    "SELECT CAST(:by AS uuid), CAST(:by AS uuid), CAST(:tenant AS uuid), CAST(:case_id AS uuid), "
+    "CAST(:type_uid AS uuid), CAST(:version_uid AS uuid), CAST(:key AS text), "
+    "coalesce(max(version_no), 0) + 1, CAST(:file_ref AS text), CAST(:size AS bigint), "
+    "CAST(:content_type AS text), CAST(:sha256 AS bytea), CAST(:uploaded_by AS text), "
+    "'pending', 'pending' FROM runtime.onboarding_case_document "
+    "WHERE onboarding_case_uid = CAST(:case_id AS uuid) AND document_key = CAST(:key AS text) "
+    "RETURNING uid, version_no"
+)
+
+
+async def record_document(
+    target: UploadTarget,
+    *,
+    document_type: str,
+    document_type_uid: uuid.UUID,
+    version_uid: uuid.UUID,
+    blob: str,
+    size_bytes: int,
+    content_type: str,
+    sha256: bytes,
+    uploaded_by: str,
+    created_by: uuid.UUID | None,
+) -> int:
+    """Record the stored file in ``runtime.onboarding_case_document``; returns its version number.
+
+    The record says which rule version applied (``document_type_version_uid``) and keeps the blob
+    path (``file_ref``), the size, the type and the SHA-256, so a re-upload of the same file can be
+    told. ``scan_status`` is ``pending``: nothing scans the file yet. If the record cannot be
+    written the blob is removed again and the answer is a 503: a file nobody can find is not kept.
+    """
+    started = time.monotonic()
+    author = created_by or SYSTEM_USER_UID
+    try:
+        async with get_sessionmaker()() as session, session.begin():
+            await session.execute(
+                _RETIRE_PREVIOUS,
+                {"by": str(author), "case_id": target.case_id, "key": document_type},
+            )
+            row = (
+                await session.execute(
+                    _INSERT_DOCUMENT,
+                    {
+                        "by": str(author),
+                        "tenant": target.tenant_uid,
+                        "case_id": target.case_id,
+                        "type_uid": str(document_type_uid),
+                        "version_uid": str(version_uid),
+                        "key": document_type,
+                        "file_ref": blob,
+                        "size": size_bytes,
+                        "content_type": content_type,
+                        "sha256": sha256,
+                        "uploaded_by": uploaded_by,
+                    },
+                )
+            ).one()
+    except (SQLAlchemyError, OSError) as exc:
+        log.error(
+            "document_record_failed",
+            tenant_uid=target.tenant_uid,
+            case_id=target.case_id,
+            document_type=document_type,
+            error_type=type(exc).__name__,
+            duration_ms=round((time.monotonic() - started) * 1000),
+        )
+        await delete_document(blob)
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE) from exc
+    log.info(
+        "document_recorded",
+        tenant_uid=target.tenant_uid,
+        case_id=target.case_id,
+        document_type=document_type,
+        document_uid=str(row[0]),
+        version_no=row[1],
+        duration_ms=round((time.monotonic() - started) * 1000),
+    )
+    return int(row[1])

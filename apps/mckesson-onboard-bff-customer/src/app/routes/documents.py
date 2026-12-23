@@ -18,6 +18,7 @@ JPEG), which are the values that used to be written in this file.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,10 +27,10 @@ from typing import Any
 from app.access import require_customer_access
 from app.auth import CurrentUser
 from app.data.fixtures import load_customers
-from app.document_storage import resolve_upload_target, store_document
+from app.document_storage import record_document, resolve_upload_target, store_document
 from app.limiter import limiter
 from app.logging import get_logger
-from app.settings_store import current_upload_settings
+from app.settings_store import upload_rule_for
 from authz_core import requires
 from fastapi import APIRouter, File, Form, HTTPException, Path, Request, Response, UploadFile
 from shared_api.schemas import DocumentUploadResponse, DocumentUploadStatusEnum
@@ -213,7 +214,11 @@ _DOCUMENT_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     413: {"description": "File exceeds 10 MB limit"},
     415: {"description": "Unsupported media type"},
-    503: {"description": "Settings or document storage are unavailable; try again"},
+    503: {
+        "description": (
+            "The rules, the document type's rule or document storage are unavailable; try again"
+        )
+    },
     422: {
         "description": ("Form validation failed (customer_id too long, or unknown customer_id)"),
         "content": {
@@ -261,13 +266,16 @@ async def upload_document(
     file: UploadFile = File(...),
     customer_id: str | None = Form(default=None, max_length=_MAX_CUSTOMER_ID_LEN),
     case_id: str | None = Form(default=None, max_length=64),
+    document_type: str | None = Form(default=None, max_length=60),
 ) -> DocumentUploadResponse:
-    # The rules an administrator saved (or the built-in ones). 503 if they cannot be read: an
-    # upload is never checked against rules nobody chose.
-    rules = await current_upload_settings()
+    # The rule an administrator published for this document type (the built-in one when there is
+    # no database). 422 for a missing or unknown type, 503 if the type has no published rule or the
+    # rules cannot be read: an upload is never checked against rules nobody chose.
+    upload_rule = await upload_rule_for(document_type)
+    rules = upload_rule.rule
     max_bytes = rules.max_file_bytes
     content_type = file.content_type or "application/octet-stream"
-    if content_type not in rules.allowed_content_types:
+    if not rules.allows(content_type):
         raise HTTPException(
             status_code=415,
             detail=f"Unsupported media type. Allowed: {', '.join(rules.type_labels)}.",
@@ -300,6 +308,7 @@ async def upload_document(
     # them in memory. `file.size` would be cheaper but isn't populated by
     # all multipart parsers; reading is the portable check.
     total = 0
+    digest = hashlib.sha256()
     sniff_buffer = b""
     while True:
         chunk = await file.read(_READ_CHUNK)
@@ -308,6 +317,7 @@ async def upload_document(
         if len(sniff_buffer) < _SNIFF_BYTES:
             sniff_buffer += chunk[: _SNIFF_BYTES - len(sniff_buffer)]
         total += len(chunk)
+        digest.update(chunk)
         if total > max_bytes:
             raise HTTPException(
                 status_code=413,
@@ -338,7 +348,23 @@ async def upload_document(
             filename=filename,
             uploaded_by=user.user_id,
             customer_id=customer_id,
+            document_type=document_type,
         )
+        # Keep a record of it, with the rule version that applied. If the record cannot be written
+        # the file is removed again and the answer is a 503.
+        if upload_rule.document_type_uid is not None and upload_rule.version_uid is not None:
+            await record_document(
+                target,
+                document_type=rules.type_key,
+                document_type_uid=upload_rule.document_type_uid,
+                version_uid=upload_rule.version_uid,
+                blob=stored_path,
+                size_bytes=total,
+                content_type=detected_mime,
+                sha256=digest.digest(),
+                uploaded_by=user.user_id,
+                created_by=user.user_uid,
+            )
 
     now = _now_utc()
     _evict_expired(now)
@@ -370,6 +396,7 @@ async def upload_document(
         content_type=record.content_type,
         client_content_type=content_type,
         size_bytes=total,
+        document_type=document_type,
         settings_version=rules.version_no,
         forced_outcome=record.forced_outcome,
         user_id=user.user_id,

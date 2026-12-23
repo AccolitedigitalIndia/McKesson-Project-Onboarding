@@ -593,15 +593,30 @@ class IntakeSettingsResponse(BaseModel):
     steps: list[IntakeStepOut]
 
 
-class DocumentUploadSettingsResponse(BaseModel):
-    """What an upload is checked against: the browser checks first, the server again (MK2-03-02)."""
+class DocumentTypeRuleOut(BaseModel):
+    """The upload rule of one document type: the size and the types allowed for it (MK2-03-02)."""
 
     model_config = _CAMEL
 
+    document_type: str
+    name: str
     version_no: int
     max_file_bytes: int
     allowed_content_types: list[str]
     allowed_extensions: list[str]
+
+
+class DocumentUploadSettingsResponse(BaseModel):
+    """What an upload is checked against, per document type (MK2-03-02).
+
+    The browser checks a file against the rule of the type it is uploading first; the server checks
+    it again, because a browser check can be bypassed. A type missing from the list has no published
+    rule yet, and an upload of it is refused.
+    """
+
+    model_config = _CAMEL
+
+    document_types: list[DocumentTypeRuleOut]
 
 
 class DeaLookupResponse(BaseModel):

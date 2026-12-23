@@ -45,6 +45,7 @@ class FakeContainer:
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
         self.uploads: list[dict[str, Any]] = []
+        self.deleted: list[str] = []
         self.closed = False
 
     async def upload_blob(self, name: str, data: Any, **kwargs: Any) -> None:
@@ -54,6 +55,9 @@ class FakeContainer:
         async for chunk in data:
             body += chunk
         self.uploads.append({"name": name, "body": body, **kwargs})
+
+    async def delete_blob(self, blob: str, **kwargs: Any) -> None:
+        self.deleted.append(blob)
 
     async def close(self) -> None:
         self.closed = True
@@ -381,3 +385,125 @@ def test_a_failed_store_means_the_upload_is_not_accepted(
         response = _post(client, mock_jwt_headers, customer_id=CUSTOMER, case_id=CASE)
     assert response.status_code == 503
     assert not documents_module._UPLOAD_STORE
+
+
+# ── the record of an upload (runtime.onboarding_case_document) ───────────────────────────────────
+
+
+class RecordSession:
+    """Takes the two statements of ``record_document``; fails on the insert when told to."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.statements: list[tuple[str, dict[str, Any]]] = []
+
+    async def __aenter__(self) -> RecordSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    def begin(self) -> RecordSession:
+        return self
+
+    async def execute(self, statement: Any, params: dict[str, Any]) -> Any:
+        sql = str(statement)
+        self.statements.append((sql, params))
+        if self.fail and "INSERT" in sql:
+            from sqlalchemy.exc import SQLAlchemyError
+
+            raise SQLAlchemyError("insert failed")
+
+        class Result:
+            def one(self) -> tuple[str, int]:
+                return ("11111111-1111-1111-1111-111111111111", 2)
+
+        return Result()
+
+
+def _record_kwargs() -> dict[str, Any]:
+    return {
+        "document_type": "w_9",
+        "document_type_uid": uuid.UUID("22222222-2222-2222-2222-222222222222"),
+        "version_uid": uuid.UUID("33333333-3333-3333-3333-333333333333"),
+        "blob": f"{TENANT}/{CASE}/doc/a.pdf",
+        "size_bytes": 12,
+        "content_type": "application/pdf",
+        "sha256": b"\x01" * 32,
+        "uploaded_by": "user-123",
+        "created_by": None,
+    }
+
+
+@pytest.mark.anyio
+async def test_the_upload_is_recorded_with_the_rule_version_and_the_blob_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = RecordSession()
+    monkeypatch.setattr(ds, "get_sessionmaker", lambda: lambda: session)
+    version = await ds.record_document(ds.UploadTarget(TENANT, CASE), **_record_kwargs())
+    assert version == 2
+    retire, insert = session.statements
+    assert "is_current = false" in retire[0]  # the earlier version stops being current
+    assert "INSERT INTO runtime.onboarding_case_document" in insert[0]
+    assert insert[1]["file_ref"] == f"{TENANT}/{CASE}/doc/a.pdf"
+    assert insert[1]["key"] == "w_9"
+    assert insert[1]["version_uid"] == "33333333-3333-3333-3333-333333333333"
+    assert insert[1]["sha256"] == b"\x01" * 32
+    assert str(ds.SYSTEM_USER_UID) == insert[1]["by"]  # no signed-in user id: the system user
+
+
+@pytest.mark.anyio
+async def test_when_the_record_cannot_be_written_the_blob_is_removed_and_it_is_a_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container = FakeContainer()
+    _azure(monkeypatch)
+    ds.set_container(container)
+    monkeypatch.setattr(ds, "get_sessionmaker", lambda: lambda: RecordSession(fail=True))
+    with pytest.raises(HTTPException) as caught:
+        await ds.record_document(ds.UploadTarget(TENANT, CASE), **_record_kwargs())
+    assert caught.value.status_code == 503
+    assert container.deleted == [f"{TENANT}/{CASE}/doc/a.pdf"]
+
+
+def test_the_route_records_the_upload_with_its_sha256(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    import hashlib
+
+    from app.settings_store import UploadRule
+    from mckesson_db.portal_settings import DocumentRule, rule_regex
+
+    container = FakeContainer()
+    _route_env(monkeypatch, container)
+    rule = DocumentRule("w_9", "W-9", 1, 1_000_000, rule_regex(["application/pdf"]))
+    type_uid, version_uid = uuid.uuid4(), uuid.uuid4()
+
+    async def fake_rule(document_type: str | None) -> UploadRule:
+        return UploadRule(rule=rule, document_type_uid=type_uid, version_uid=version_uid)
+
+    recorded: list[dict[str, Any]] = []
+
+    async def fake_record(target: Any, **kwargs: Any) -> int:
+        recorded.append(kwargs)
+        return 1
+
+    monkeypatch.setattr(documents_module, "upload_rule_for", fake_rule)
+    monkeypatch.setattr(documents_module, "record_document", fake_record)
+    with TestClient(app) as client:
+        response = _post(
+            client,
+            mock_jwt_headers,
+            customer_id=CUSTOMER,
+            case_id=CASE,
+            document_type="w_9",
+        )
+    assert response.status_code == 200, response.text
+    assert len(recorded) == 1
+    body = container.uploads[0]["body"]
+    assert recorded[0]["sha256"] == hashlib.sha256(body).digest()
+    assert recorded[0]["document_type"] == "w_9"
+    assert recorded[0]["document_type_uid"] == type_uid
+    assert recorded[0]["version_uid"] == version_uid
+    assert recorded[0]["blob"] == container.uploads[0]["name"]

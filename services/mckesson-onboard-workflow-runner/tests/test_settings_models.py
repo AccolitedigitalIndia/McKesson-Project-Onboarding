@@ -1,4 +1,4 @@
-"""The shape of the intake settings and the document upload settings an administrator saves
+"""The shape of the intake pages and the document rules an administrator saves
 (MK2-03-02). Pure Pydantic, so the rules are checked here with no database; that a data field or a
 document type really exists is checked by the route (``itests/test_portal_settings.py``)."""
 
@@ -10,7 +10,7 @@ import pytest
 from mckesson_db.portal_settings import MAX_FILE_BYTES_CEILING, SUPPORTED_UPLOAD_TYPES
 from pydantic import ValidationError
 
-from app.settings_models import IntakeSettingsIn, UploadSettingsIn
+from app.settings_models import DocumentRuleIn, IntakeSettingsIn
 
 
 def questions_step(key: str = "business_info", *fields: str) -> dict[str, Any]:
@@ -18,19 +18,12 @@ def questions_step(key: str = "business_info", *fields: str) -> dict[str, Any]:
         "key": key,
         "title": "Business information",
         "kind": "questions",
-        "questions": [
-            {"field_key": f, "label": f.replace("_", " ")} for f in (fields or ("legal_name",))
-        ],
+        "questions": [{"field_key": f, "required": False} for f in (fields or ("legal_name",))],
     }
 
 
-def documents_step(key: str = "licences", *types: str) -> dict[str, Any]:
-    return {
-        "key": key,
-        "title": "Licences",
-        "kind": "documents",
-        "documents": [{"document_type": t} for t in (types or ("state_license_copy",))],
-    }
+def documents_step(key: str = "licences") -> dict[str, Any]:
+    return {"key": key, "title": "Licences", "kind": "documents"}
 
 
 # ------------------------------------------------------------------------------ intake settings
@@ -39,17 +32,17 @@ def test_a_valid_set_of_steps_is_accepted_and_stored_as_json() -> None:
         {"steps": [questions_step("business_info", "legal_name", "dea_number"), documents_step()]}
     )
     assert body.referenced_fields() == ["legal_name", "dea_number"]
-    assert body.referenced_documents() == ["state_license_copy"]
     stored = body.steps_json()
     assert [s["key"] for s in stored] == ["business_info", "licences"]
     # defaults are written out, so what is stored is the whole answer
-    assert stored[0]["questions"][0] == {
-        "field_key": "legal_name",
-        "label": "legal name",
-        "required": False,
-        "help_text": None,
+    assert stored[0]["questions"][0] == {"field_key": "legal_name", "required": False}
+    # a documents page holds no documents: they are the customer type's document requirements
+    assert stored[1] == {
+        "key": "licences",
+        "title": "Licences",
+        "kind": "documents",
+        "questions": [],
     }
-    assert stored[1]["documents"][0]["required"] is True
 
 
 def test_the_order_of_the_steps_is_kept() -> None:
@@ -65,12 +58,10 @@ def test_the_order_of_the_steps_is_kept() -> None:
         [],  # at least one step
         [questions_step("same"), documents_step("same")],  # step keys are unique
         [questions_step("a", "legal_name"), questions_step("b", "legal_name")],  # asked once
-        [documents_step("a", "w_9"), documents_step("b", "w_9")],  # asked for once
         [questions_step("Has Capitals")],  # keys are lower_snake
         [{**questions_step(), "questions": []}],  # a questions step needs questions
-        [{**questions_step(), "documents": [{"document_type": "w_9"}]}],  # and no documents
-        [{**documents_step(), "documents": []}],  # a documents step needs documents
-        [{**documents_step(), "questions": [{"field_key": "x", "label": "x"}]}],  # and no questions
+        [{**documents_step(), "questions": [{"field_key": "x"}]}],  # a documents step has none
+        [{**questions_step(), "documents": [{"document_type": "w_9"}]}],  # no documents stored
         [{**questions_step(), "kind": "essay"}],  # kind is one of two
         [{**questions_step(), "surprise": True}],  # nothing unknown is stored
     ],
@@ -86,16 +77,16 @@ def test_there_is_a_limit_on_how_many_steps() -> None:
         IntakeSettingsIn.model_validate({"steps": steps})
 
 
-# ------------------------------------------------------------------------------- upload settings
-def test_valid_upload_settings_are_accepted() -> None:
-    body = UploadSettingsIn.model_validate(
+# ----------------------------------------------------------------------------- document rules
+def test_a_valid_document_rule_is_accepted() -> None:
+    body = DocumentRuleIn.model_validate(
         {"max_file_bytes": 5_000_000, "allowed_content_types": ["application/pdf", "image/png"]}
     )
     assert body.max_file_bytes == 5_000_000
 
 
 def test_every_supported_type_can_be_allowed() -> None:
-    body = UploadSettingsIn.model_validate(
+    body = DocumentRuleIn.model_validate(
         {"max_file_bytes": 1, "allowed_content_types": list(SUPPORTED_UPLOAD_TYPES)}
     )
     assert len(body.allowed_content_types) == len(SUPPORTED_UPLOAD_TYPES)
@@ -118,12 +109,12 @@ def test_every_supported_type_can_be_allowed() -> None:
         {"max_file_bytes": 1_000, "allowed_content_types": ["application/pdf"], "extra": 1},
     ],
 )
-def test_upload_settings_that_cannot_be_enforced_are_refused(body: dict[str, Any]) -> None:
+def test_a_rule_that_cannot_be_enforced_is_refused(body: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
-        UploadSettingsIn.model_validate(body)
+        DocumentRuleIn.model_validate(body)
 
 
 def test_the_ceiling_itself_is_allowed() -> None:
-    UploadSettingsIn.model_validate(
+    DocumentRuleIn.model_validate(
         {"max_file_bytes": MAX_FILE_BYTES_CEILING, "allowed_content_types": ["application/pdf"]}
     )

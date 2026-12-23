@@ -1,15 +1,19 @@
-"""The Configurator's portal settings: the intake settings and the document upload settings.
+"""The Configurator's portal settings: the intake wizard and the document rules per document type.
 
-MK2-03-02. Read, save and update, for an administrator, with no release:
+MK2-03-02. For an administrator, with no release:
 
-``GET /configurator/settings/intake/{customer_type}``    the saved steps of the intake wizard
-``PUT /configurator/settings/intake/{customer_type}``    save the first version, or a new one
-``GET /configurator/settings/document-upload``           the largest file and the allowed types
-``PUT /configurator/settings/document-upload``           save the first version, or a new one
+``GET  /configurator/settings/intake/{customer_type}``  the published intake pages
+``PUT  /configurator/settings/intake/{customer_type}``  publish a new set of pages
+``GET  /configurator/settings/document-types``          the published rule of each type
+``GET  /configurator/settings/document-types/{key}``    every version of one type's rule
+``PUT  /configurator/settings/document-types/{key}/rule``              save a draft
+``POST /configurator/settings/document-types/{key}/rule/{n}/publish``  publish version ``n``
 
-Both are **versioned** (``mckesson_db.portal_settings``): a PUT never edits a row, it adds the next
-version and makes it current, so "save" and "update" are the same call and an earlier version
-stays readable. Each PUT also writes ``config.config_change_log``.
+The size and the allowed file types depend on the **document type**, not on the portal
+(``mckesson_db.portal_settings``). A PUT saves a draft; publishing it makes it the rule of the type
+and retires the one before, so an earlier version stays readable. The person who publishes must not
+be the person who saved the draft (the Runner started without sign-in is exempt: there is only one
+actor). Each change also writes ``config.config_change_log``.
 
 Who may call: the staff BFF only (``@trusted_service_for``), for a person who holds
 ``configurator.access`` (the same gate as every other configurator route, read from the database
@@ -17,7 +21,7 @@ on each call). Anyone else is refused with a 403, before the body is read as set
 
 The customer wizard and the upload checks read the same settings through the customer API
 (``GET /settings/intake``, ``GET /settings/document-upload``). Nothing here logs a label or a
-question: only ids, the customer type, the version and counts.
+question: only ids, the customer type, the document type key, the version and counts.
 """
 
 from __future__ import annotations
@@ -29,15 +33,16 @@ from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Path
 from mckesson_db.constants import SYSTEM_USER_UID
 from mckesson_db.portal_settings import (
-    DEFAULT_UPLOAD_SETTINGS,
-    UploadSettings,
+    DocumentRule,
+    RuleError,
     customer_type_uid,
-    load_intake_settings,
-    load_upload_settings,
-    save_intake_settings,
-    save_upload_settings,
+    load_document_rules,
+    load_rule_versions,
+    load_wizard,
+    publish_rule,
+    save_rule_draft,
+    save_wizard,
     unknown_data_fields,
-    unknown_document_types,
 )
 from mckesson_logging import get_logger
 from sqlalchemy.exc import IntegrityError
@@ -50,12 +55,15 @@ from app.errors import ApiError
 from app.permissions import CONFIGURATOR
 from app.settings_models import (
     KEY,
+    DocumentRuleIn,
+    DocumentRuleList,
+    DocumentRuleOut,
+    DocumentRuleVersions,
     IntakeSaved,
     IntakeSettingsIn,
     IntakeSettingsOut,
-    UploadSaved,
-    UploadSettingsIn,
-    UploadSettingsOut,
+    RuleDraftSaved,
+    RulePublished,
 )
 
 log = get_logger(__name__)
@@ -66,6 +74,8 @@ router = APIRouter(
 Session = Annotated[AsyncSession, Depends(get_session)]
 Who = Annotated[Actor | None, Depends(who)]
 CustomerType = Annotated[str, Path(pattern=KEY, max_length=60)]
+TypeKey = Annotated[str, Path(pattern=KEY, max_length=60)]
+VersionNo = Annotated[int, Path(ge=1)]
 
 
 def _author(actor: Actor | None) -> uuid.UUID:
@@ -89,7 +99,7 @@ async def read_intake(
 ) -> IntakeSettingsOut:
     if await customer_type_uid(session, customer_type) is None:
         raise ApiError(404, "unknown_customer_type", "No customer type has this key")
-    found = await load_intake_settings(session, customer_type)
+    found = await load_wizard(session, customer_type)
     if found is None:
         raise ApiError(
             404, "intake_settings_not_found", "No intake settings are saved for this customer type"
@@ -110,14 +120,9 @@ async def save_intake(
     missing_fields = await unknown_data_fields(session, body.referenced_fields())
     if missing_fields:
         raise ApiError(422, "unknown_data_field", f"No data field has the key {missing_fields[0]}")
-    missing_documents = await unknown_document_types(session, body.referenced_documents())
-    if missing_documents:
-        raise ApiError(
-            422, "unknown_document_type", f"No document type has the key {missing_documents[0]}"
-        )
     author = _author(actor)
     try:
-        version = await save_intake_settings(
+        version = await save_wizard(
             session,
             author,
             customer_type_uid=type_uid,
@@ -138,45 +143,106 @@ async def save_intake(
     return IntakeSaved(customer_type=customer_type, version_no=version, created=version == 1)
 
 
-# ---------------------------------------------------------------------------- document upload
-def _upload_out(found: UploadSettings) -> UploadSettingsOut:
-    return UploadSettingsOut(
+# ------------------------------------------------------------------------------- document rules
+def _rule_out(found: DocumentRule) -> DocumentRuleOut:
+    return DocumentRuleOut(
+        document_type=found.type_key,
+        name=found.name,
         version_no=found.version_no,
+        status=found.status,
         max_file_bytes=found.max_file_bytes,
         allowed_content_types=list(found.allowed_content_types),
         allowed_extensions=list(found.allowed_extensions),
-        is_default=found.is_default,
     )
 
 
-@router.get("/document-upload", response_model=UploadSettingsOut)
-@trusted_service_for(BFF_INTERNAL)
-async def read_document_upload(session: Session, actor: Who) -> UploadSettingsOut:
-    """The saved settings, or the built-in values (``is_default``) when none was ever saved."""
-    return _upload_out(await load_upload_settings(session) or DEFAULT_UPLOAD_SETTINGS)
+def _rule_error(exc: RuleError) -> ApiError:
+    status = {"unknown_document_type": 404, "rule_not_found": 404}.get(exc.code, 409)
+    return ApiError(status, exc.code, exc.message)
 
 
-@router.put("/document-upload", response_model=UploadSaved)
+@router.get("/document-types", response_model=DocumentRuleList)
 @trusted_service_for(BFF_INTERNAL)
-async def save_document_upload(body: UploadSettingsIn, session: Session, actor: Who) -> UploadSaved:
+async def read_document_rules(session: Session, actor: Who) -> DocumentRuleList:
+    """The published rule of every document type that has one."""
+    return DocumentRuleList(
+        document_types=[_rule_out(r) for r in await load_document_rules(session)]
+    )
+
+
+@router.get("/document-types/{type_key}", response_model=DocumentRuleVersions)
+@trusted_service_for(BFF_INTERNAL)
+async def read_document_rule_versions(
+    type_key: TypeKey, session: Session, actor: Who
+) -> DocumentRuleVersions:
+    """Every version (draft, published, retired) of one document type's rule, newest first."""
+    versions = await load_rule_versions(session, type_key)
+    if not versions:
+        raise ApiError(404, "unknown_document_type", "No document type has this key")
+    return DocumentRuleVersions(document_type=type_key, versions=[_rule_out(v) for v in versions])
+
+
+@router.put("/document-types/{type_key}/rule", response_model=RuleDraftSaved)
+@trusted_service_for(BFF_INTERNAL)
+async def save_document_rule(
+    type_key: TypeKey, body: DocumentRuleIn, session: Session, actor: Who
+) -> RuleDraftSaved:
+    """Save a draft of this document type's rule. It applies to nothing until it is published."""
     author = _author(actor)
     try:
-        version = await save_upload_settings(
+        version = await save_rule_draft(
             session,
             author,
+            type_key,
             max_file_bytes=body.max_file_bytes,
             allowed_content_types=body.allowed_content_types,
         )
         await session.commit()
+    except RuleError as exc:
+        await session.rollback()
+        raise _rule_error(exc) from None
     except IntegrityError:
         await session.rollback()
-        log.warning("document_upload_settings_conflict")
+        log.warning("document_rule_conflict", document_type=type_key)
         raise _conflict() from None
     log.info(
-        "document_upload_settings_saved",
+        "document_rule_draft_saved",
+        document_type=type_key,
         version_no=version,
         max_file_bytes=body.max_file_bytes,
         type_count=len(body.allowed_content_types),
         user_id=str(author),
     )
-    return UploadSaved(version_no=version, created=version == 1)
+    return RuleDraftSaved(document_type=type_key, version_no=version)
+
+
+@router.post("/document-types/{type_key}/rule/{version_no}/publish", response_model=RulePublished)
+@trusted_service_for(BFF_INTERNAL)
+async def publish_document_rule(
+    type_key: TypeKey, version_no: VersionNo, session: Session, actor: Who
+) -> RulePublished:
+    """Make a draft the rule of the document type. The one published before is retired."""
+    author = _author(actor)
+    try:
+        await publish_rule(
+            session,
+            author,
+            type_key,
+            version_no,
+            check_approver=actor is not None and actor.uid is not None,
+        )
+        await session.commit()
+    except RuleError as exc:
+        await session.rollback()
+        raise _rule_error(exc) from None
+    except IntegrityError:
+        await session.rollback()
+        log.warning("document_rule_conflict", document_type=type_key)
+        raise _conflict() from None
+    log.info(
+        "document_rule_published",
+        document_type=type_key,
+        version_no=version_no,
+        user_id=str(author),
+    )
+    return RulePublished(document_type=type_key, version_no=version_no)

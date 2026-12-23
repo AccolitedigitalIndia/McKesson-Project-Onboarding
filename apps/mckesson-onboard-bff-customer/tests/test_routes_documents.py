@@ -266,17 +266,62 @@ def test_get_evicts_then_returns_404_for_expired_record(
 
 def _saved_rules(
     monkeypatch: pytest.MonkeyPatch, *, max_file_bytes: int, content_types: tuple[str, ...]
-) -> None:
-    from mckesson_db.portal_settings import UploadSettings
+) -> list[str | None]:
+    """Replace the rule lookup. Returns the document types it was asked for."""
+    from app.settings_store import UploadRule
+    from mckesson_db.portal_settings import DocumentRule, rule_regex
 
-    rules = UploadSettings(
-        version_no=4, max_file_bytes=max_file_bytes, allowed_content_types=content_types
+    rule = DocumentRule(
+        type_key="w_9",
+        name="W-9",
+        version_no=4,
+        max_file_bytes=max_file_bytes,
+        content_type_rule=rule_regex(content_types),
     )
+    asked: list[str | None] = []
 
-    async def fake() -> UploadSettings:
-        return rules
+    async def fake(document_type: str | None) -> UploadRule:
+        asked.append(document_type)
+        return UploadRule(rule=rule)
 
-    monkeypatch.setattr(documents_module, "current_upload_settings", fake)
+    monkeypatch.setattr(documents_module, "upload_rule_for", fake)
+    return asked
+
+
+def test_the_rule_is_looked_up_by_the_document_type_of_the_upload(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    asked = _saved_rules(monkeypatch, max_file_bytes=1_000_000, content_types=("application/pdf",))
+    with TestClient(app) as client:
+        r = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            data={"document_type": "w_9"},
+            files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+        )
+    assert r.status_code == 200, r.text
+    assert asked == ["w_9"]
+
+
+def test_a_type_with_no_published_rule_refuses_the_upload(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    from fastapi import HTTPException
+
+    async def refuse(document_type: str | None) -> None:
+        raise HTTPException(
+            status_code=503, detail="Upload rules for this document type are not configured"
+        )
+
+    monkeypatch.setattr(documents_module, "upload_rule_for", refuse)
+    with TestClient(app) as client:
+        r = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            data={"document_type": "tddd_license"},
+            files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+        )
+    assert r.status_code == 503
 
 
 def test_upload_follows_the_saved_largest_file(
