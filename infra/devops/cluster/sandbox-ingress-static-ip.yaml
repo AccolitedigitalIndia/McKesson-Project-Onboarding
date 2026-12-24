@@ -1,0 +1,19 @@
+# Sandbox's ingress controller on sandbox's static public IP (pip-mckesson-onboarding-sandbox-ingress, 40.80.80.200,
+# created by infra/terraform-sandbox layer 40-platform). Front Door's origins point at this IP. Applied once by hand,
+# before the first Helm install:
+#   kubectl apply -f infra/devops/cluster/sandbox-ingress-static-ip.yaml
+#   kubectl get nginxingresscontroller onboarding-static     # wait until it shows the IP 40.80.80.200
+#
+# Same pattern as qa-ingress-static-ip.yaml. Web App Routing (the AKS add-on) also runs a default controller on a
+# random public IP in the node resource group; the Helm values for sandbox use this controller's ingress class
+# (ingress.className = onboarding-static). The frontend subnet's NSG, once restricted to Front Door, covers both IPs.
+apiVersion: approuting.kubernetes.azure.com/v1alpha1
+kind: NginxIngressController
+metadata:
+  name: onboarding-static
+spec:
+  ingressClassName: onboarding-static
+  controllerNamePrefix: nginx-static
+  loadBalancerAnnotations:
+    service.beta.kubernetes.io/azure-pip-name: pip-mckesson-onboarding-sandbox-ingress
+    service.beta.kubernetes.io/azure-load-balancer-resource-group: rg-mckesson-onboarding-account-sandbox

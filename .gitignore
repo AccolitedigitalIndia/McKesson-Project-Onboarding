@@ -92,8 +92,9 @@ infra/pulumi/Pulumi.*.yaml.bak
 *.tfstate
 *.tfstate.*
 *.tfplan
-infra/terraform/layers/*/tfplan
-infra/terraform/layers/*/plan.txt
+# infra/*/ covers infra/terraform and infra/terraform-sandbox (renamed to infra/terraform later).
+infra/*/layers/*/tfplan
+infra/*/layers/*/plan.txt
 override.tf
 override.tf.json
 *_override.tf
