@@ -34,7 +34,7 @@ draft cannot appear between the check and the load.
 The downgrade does nothing: a published version cannot be withdrawn.
 
 Revision ID: WFR_0005
-Revises: WFV22_0001
+Revises: PWLOGIN_0004
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "WFR_0005"
-down_revision = "WFV22_0001"
+down_revision = "PWLOGIN_0004"
 branch_labels = None
 depends_on = None
 
@@ -180,7 +180,7 @@ def upgrade() -> None:
         # it as a warning) and infra/devops/jobs/workflow-release-retry.yaml loads the release once an admin exists.
         log.error(
             "workflow_release_skipped release=%s reason=no_approver workflow=%s version=%s "
-            "retry_from=WFV22_0001",
+            "retry_from=PWLOGIN_0004",
             _RELEASE,
             _WORKFLOW_KEY,
             _VERSION_NO,

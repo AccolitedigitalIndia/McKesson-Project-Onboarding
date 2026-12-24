@@ -103,42 +103,31 @@ src/mckesson_db/
     access.py                           auth_group, auth_permission, auth_group_permission, user_group
 migrations/
   env.py                                async engine, models as the comparison target, advisory lock
-  versions/
-    0001_customers_and_users.py         customers, contacts, addresses, customer_users   (public schema)
-    0002_customer_insights.py           customer_insights                                (public schema)
-    0003_onboard_user_auth_schema.py    tenant, user, auth_* tables                      (onboard schema)
-    0004_add_invited_status_and_unique_email.py  invited status, unique external email, UNASSIGNED tenant
-    0005_user_tenant.py                 user_tenant; user.tenant_uid dropped, type-match triggers
-    0006_user_addon_info_okta_user_id.py  user_addon_info.okta_user_id
-    0007_drop_user_idp_columns.py       user.idp_issuer / idp_user_id dropped (the Okta id lives on user_addon_info)
-    0008_user_group.py                  user_group replaces user_permission (staff roles assigned in the portal)
-    0009_user_session.py                user_session (sessions of users of any type)
-    0011_permission_matrix.py           permission matrix of Epic E5 (proposed): staff roles, customer roles, permission codes
-    MTIS_0001_internal_tenants.py       more than one internal tenant: Provider Solutions (PS) and SES, staff copied into PS (its "only a primary external user in several tenants" rule was dropped by MPL971_0001)
-    OKTA_0001_user_okta_status_event.py user_okta_status_event: Okta lifecycle events applied to a user (MPL344-D1)
-    OKTA_0002_user_okta_status_event_factors_reset.py  factors_reset_at: when a reactivation's factor reset was done
-    MPL971_0001_drop_primary_only_tenant_triggers.py  any external user may belong to several tenants (drops the MTIS_0001 primary-only triggers; its downgrade refuses while a non-primary customer has several tenants)
-    WFE_0001_workflow_engine_schema.py  the workflow engine: the config and runtime schemas (follows MPL971_0001)
-    WFE_0002_case_owning_tenant.py      runtime.onboarding_case.owning_tenant_uid: the internal tenant that owns a case
-    WFE_0003_task_for_role_and_user_type.py  runtime.task.for_role / for_user_type: who a task is for (role, internal or external)
-    WFE_0004_retire_queue_part1.py      tasks are addressed by role, user type and priority, not by a queue: backfill, queue_uid optional, escalation tables dropped (part 2 drops config.queue)
-    WFE_0005_milestones.py              handoff readiness: config.milestone, the milestones each function needs and the fact that marks each
-    WFE_0006_scheduled_event_cancelled.py  a restarted step cancels the events it had scheduled (status cancelled)
-    WFE_0007_case_owner_user.py            a case can have an owner (a person), set by the assign_owner action
-    CCD_0002_case_action_permissions.py the permission code case.release, for the Command Center's "Start onboarding" (runs after WFRUNNER_0001)
-    ROLE_0004_rename_sales_role.py      renames the role key sales.account_manager to bd.sales_ae, with the workflow's Sales tasks (runs after CCD_0002)
+  baseline/                             the schema as the 72 earlier revisions left it, as SQL files (see baseline/README.md)
+    0001_tables.sql                     schemas, btree_gist, functions, tables, constraints, triggers
+    0002_indexes.sql                    every index
+    0003_reference_data.sql             rows every environment has: tenants, system user, roles, permissions, settings
+    sql_script.py                       splits a .sql file into single statements for the driver
+  versions/                             the live chain, one head
+    BASE_0001_schema.py                 runs baseline/0001_tables.sql and 0002_indexes.sql
+    BASE_0002_reference_data.py         runs baseline/0003_reference_data.sql
+    PWLOGIN_0001 .. PWLOGIN_0004        dev/QA/local only: password table, test users (gated by ENVIRONMENT and host)
+    WFRUNNER_0001, ASSIGN_0001, VIS_0001  dev/QA/local only: the wf_runner role, test staff, a permission for test roles
+    WFR_0001 .. WFR_0007                the workflow releases (data only; loaded when APPLY_WORKFLOW_RELEASES is true)
+    DOCT_0001, DOCT_0002, TASK_0004, WFE_0011, MK203_0001, OPPEDIT_0001, WF24_0001  the data parts of changes to the released workflow
+  archive/                              the 72 revisions 0001 .. WF24_0001 that built the schema step by step, unchanged, for history (not run)
 tests/
   unit/                                 no database needed
   integration/                          needs PostgreSQL 16 (see Tests)
 ```
 
-Revision ids and the version table (`public.alembic_version`) are unchanged from when these migrations lived in `apps/mckesson-onboard-bff-customer`, so a database already at `0002` upgrades to `0003` without any extra step.
+The chain starts at the baseline `BASE_0001`. Its last revision is still `WF24_0001`, the head of the old chain, so a database that was already at `WF24_0001` is at the head of this chain and nothing runs on it. A database behind that head must first be brought to it with the release that still has the old revisions (`migrations/archive/` is the same set of files, not wired in). New databases run the baseline, the reference data, and then the environment-gated tail.
 
 The older tables in `public` (`customers`, `customer_users`, ...) are defined by the `bff-customer` service, not by these models. Alembic only compares the `onboard` schema, so it never proposes to drop them.
 
 ## Conventions
 
-- One migration chain for the whole database, one file per change, revision ids `0001`, `0002`, ...
+- One migration chain for the whole database, one file per change. A schema change after the baseline is a new revision, never an edit of `baseline/*.sql`.
 - Migrations are frozen snapshots: they never import `mckesson_db` (a test enforces it). Models change over time; a migration must not.
 - New tables go in the `onboard` schema.
 - Every table has the same standard columns, from `StandardColumns`: `uid` (uuid, primary key), `created_at`, `updated_at`, `created_by` and `updated_by` (foreign keys to `onboard."user"(uid)`, nullable), and `retention_days` (null means no limit, otherwise above 0).
@@ -150,7 +139,7 @@ The older tables in `public` (`customers`, `customer_users`, ...) are defined by
 ### Adding a table
 
 1. Write the model in `src/mckesson_db/models/` using `StandardColumns` and `retention_days_check()`, and import it in `models/__init__.py`.
-2. Write the migration by hand in `migrations/versions/` (`alembic revision -m "..."`). `--autogenerate` can draft it, but it does not see triggers, functions, check constraints or data: add those yourself, including the `updated_at` trigger and the two audit foreign keys (copy migration 0003).
+2. Write the migration by hand in `migrations/versions/` (`alembic revision -m "..."`). `--autogenerate` can draft it, but it does not see triggers, functions, check constraints or data: add those yourself, including the `updated_at` trigger and the two audit foreign keys (copy a table in `baseline/0001_tables.sql`).
 3. Run the tests. `alembic check` fails if the model and the migration disagree, and the unit tests fail if a name or a standard column is wrong.
 
 ## Tests

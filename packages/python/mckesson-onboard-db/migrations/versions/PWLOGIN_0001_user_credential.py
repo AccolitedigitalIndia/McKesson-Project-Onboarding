@@ -21,7 +21,7 @@ who has not chosen a password yet (PWLOGIN_0002 creates such rows); the first-ti
 date of birth and both answers and has its own attempt counter and lockout.
 
 Revision ID: PWLOGIN_0001
-Revises: RULE_0001
+Revises: BASE_0002
 """
 
 import logging
@@ -31,7 +31,7 @@ from collections.abc import Mapping
 from alembic import op
 
 revision = "PWLOGIN_0001"
-down_revision = "RULE_0001"
+down_revision = "BASE_0002"
 branch_labels = None
 depends_on = None
 

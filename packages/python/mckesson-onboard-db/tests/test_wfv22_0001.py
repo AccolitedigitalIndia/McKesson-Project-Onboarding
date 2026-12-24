@@ -12,7 +12,7 @@ from sqlalchemy import Table
 _FILE = (
     Path(__file__).resolve().parents[1]
     / "migrations"
-    / "versions"
+    / "archive"
     / "WFV22_0001_team_roles_and_actions.py"
 )
 

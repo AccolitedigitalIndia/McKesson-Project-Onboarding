@@ -19,7 +19,7 @@ but the rows made without a date of birth in the meantime are not checked, so th
 fail on them.
 
 Revision ID: PWLOGIN_0003
-Revises: ROLE_0004
+Revises: WFRUNNER_0001
 """
 
 import logging
@@ -29,7 +29,7 @@ from collections.abc import Mapping
 from alembic import op
 
 revision = "PWLOGIN_0003"
-down_revision = "ROLE_0004"
+down_revision = "WFRUNNER_0001"
 branch_labels = None
 depends_on = None
 

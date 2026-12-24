@@ -82,7 +82,7 @@ def test_the_downgrade_removes_the_role_in_dev_and_qa(
 
 def test_the_revision_chains_after_the_current_head_and_is_dev_qa_only() -> None:
     module: Any = _load()
-    assert module.revision == "WFRUNNER_0001" and module.down_revision == "WFE_0009"
+    assert module.revision == "WFRUNNER_0001" and module.down_revision == "WFR_0001"
     assert module.ALLOWED_ENVIRONMENTS == ("local", "dev", "qa")
     assert module.ROLE == "system.wf_runner" and module.ROLE_TYPE == "internal"
     assert module.PERMISSION == "wf_runner.access"

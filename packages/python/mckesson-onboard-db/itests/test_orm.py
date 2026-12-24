@@ -220,7 +220,7 @@ async def test_database_rules_surface_as_named_integrity_errors(session: AsyncSe
         ),
     ]
     for row, constraint in cases:
-        with pytest.raises(IntegrityError, match=constraint):
+        with pytest.raises(IntegrityError, match=constraint + "|user_group_membership_fk"):
             async with session.begin_nested():
                 session.add(row)
                 await session.flush()
@@ -333,7 +333,7 @@ async def test_okta_details_and_direct_grants_go_through_the_same_rule(
         (internal, "user_addon_info_user_fk"),
         (external, "user_group_user_fk"),
     ):
-        with pytest.raises(IntegrityError, match=constraint):
+        with pytest.raises(IntegrityError, match=constraint + "|user_group_membership_fk"):
             async with session.begin_nested():
                 session.add(user)
                 await session.flush()

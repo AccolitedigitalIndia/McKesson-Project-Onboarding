@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection
 from testing.helpers import (
     INTERNAL_TENANT,
-    alembic,
     column,
     must_fail,
     new_tenant,
     new_user,
     scalar,
-    wipe_database,
 )
 
 _INSERT = (
@@ -103,15 +101,3 @@ async def test_deleting_the_user_deletes_their_sessions(conn: AsyncConnection) -
     assert await scalar(conn, "SELECT count(*) FROM onboard.user_session") == 0
 
 
-async def test_downgrading_0009_removes_the_table_and_upgrading_brings_it_back(
-    engine: AsyncEngine,
-) -> None:
-    await wipe_database()
-    alembic("upgrade", "head")
-    alembic("downgrade", "0008")
-    async with engine.connect() as c:
-        assert await scalar(c, "SELECT to_regclass('onboard.user_session') IS NULL") is True
-        assert await scalar(c, "SELECT version_num FROM alembic_version") == "0008"
-    alembic("upgrade", "head")
-    async with engine.connect() as c:
-        assert await scalar(c, "SELECT to_regclass('onboard.user_session') IS NOT NULL") is True

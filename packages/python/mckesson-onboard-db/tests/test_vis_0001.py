@@ -52,4 +52,4 @@ def test_the_code_is_not_part_of_the_documents_grid() -> None:
 
 
 def test_the_migration_follows_jobs_0001() -> None:
-    assert _migration().down_revision == "JOBS_0001"
+    assert _migration().down_revision == "WFR_0006"

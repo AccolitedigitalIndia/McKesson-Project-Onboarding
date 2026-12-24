@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""Database migration (Alembic), not a test: applies this schema and data change to the real database.
+"""Database migration (Alembic), not a test: applies this data change to the real database.
 
 The start event gets its gate and the case gets its primary user (MPL-1061).
 
@@ -24,14 +24,17 @@ Both states end the same.
 
 WFE_0010 is task_for_user (not related to this change).
 
+Since the baseline (BASE_0001) the schema part of this revision is in the baseline; only its
+data part is kept here, so the order of the data changes stays what it was.
+
 Revision ID: WFE_0011
-Revises: SOFTDEL_0001
+Revises: WFR_0005
 """
 
 from alembic import op
 
 revision = "WFE_0011"
-down_revision = "SOFTDEL_0001"
+down_revision = "WFR_0005"
 branch_labels = None
 depends_on = None
 
@@ -56,9 +59,6 @@ def _move(kind: str, old: int, new: int, *, only_without_check: bool) -> str:
 
 
 UPGRADE = [
-    "ALTER TABLE config.event_prerequisite_action DROP CONSTRAINT IF EXISTS event_prerequisite_action_action_type_ck",
-    f"ALTER TABLE config.event_prerequisite_action ADD CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ({_NEW}))",
-    'ALTER TABLE runtime.onboarding_case ADD COLUMN IF NOT EXISTS primary_user_uid uuid REFERENCES onboard."user" (uid)',
     # A database that ran WFR_0001 holds the old creation rows at 3 to 7, enabled: they would run
     # beside S01's service calls (duplicate users and accounts). Park them disabled at 13 to 17,
     # where a fresh release puts them. A fresh load has none at 3 to 7: nothing moves.
@@ -80,20 +80,15 @@ UPGRADE = [
            AND NOT {_HAS_CHECK} THEN
             RAISE EXCEPTION 'WFE_0011: check_start_event could not be added to E01 (an edited row holds position 1 to 3): fix config.event_prerequisite_action and run again';
         END IF; END $$""",
-    "CREATE INDEX IF NOT EXISTS onboarding_case_primary_user_uid_idx ON runtime.onboarding_case (primary_user_uid)",
 ]
 
 DOWNGRADE = [
-    "DROP INDEX IF EXISTS runtime.onboarding_case_primary_user_uid_idx",
     f"DELETE FROM config.event_prerequisite_action WHERE event_definition_uid = {_EVENT} AND action_type = 'check_start_event'",
     _move("create_tenant", 2, 1, only_without_check=False),
     _move("create_onboarding", 3, 2, only_without_check=False),
-    "ALTER TABLE runtime.onboarding_case DROP COLUMN IF EXISTS primary_user_uid",
     # no row may hold the type once the constraint is narrowed: the gate rows of any event go
     # (only E01 has one), and the creation rows parked at 13 to 17 stay where they are, disabled
     "DELETE FROM config.event_prerequisite_action WHERE action_type = 'check_start_event'",
-    "ALTER TABLE config.event_prerequisite_action DROP CONSTRAINT IF EXISTS event_prerequisite_action_action_type_ck",
-    f"ALTER TABLE config.event_prerequisite_action ADD CONSTRAINT event_prerequisite_action_action_type_ck CHECK (action_type IN ({_OLD}))",
 ]
 
 

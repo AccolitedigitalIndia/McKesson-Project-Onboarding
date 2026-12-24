@@ -102,7 +102,7 @@ Also `scripts/` (seed customers, link users), `tests/` (unit), `itests/` (integr
 | Package | Purpose |
 | --- | --- |
 | `mckesson-onboard-shared-api` (`shared_api`) | Shared Pydantic v2 models |
-| `mckesson-onboard-db` (`mckesson_db`) | SQLAlchemy models (tenant, user, user_tenant, access, session) + Alembic migrations `0001`–`0009`; unit and integration tests |
+| `mckesson-onboard-db` (`mckesson_db`) | SQLAlchemy models (tenant, user, user_tenant, access, session) + Alembic migrations (baseline `BASE_0001`/`BASE_0002`, then the dev/QA/local-gated data revisions; the older ones are in `migrations/archive/`); unit and integration tests |
 | `mckesson-onboard-logging` (`mckesson_logging`) | structlog config, correlation middleware, error envelope, PII masking, OpenTelemetry (ADR-0005) |
 | `mckesson-onboard-session-core` | Server-side sessions, service tokens, permissions, guard, Okta token reader, purge (ADR-0006) |
 | `mckesson-onboard-auth-core` | OIDC verification, routing, and the in-process `session_login` (memory backend, DPoP, cookies) |

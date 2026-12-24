@@ -82,5 +82,5 @@ def test_it_does_nothing_when_environment_is_unset(monkeypatch: pytest.MonkeyPat
 def test_the_revision_chains_after_the_current_one_and_is_gated_in_one_place() -> None:
     module: Any = _load(_Recorder())
     assert module.revision == "PWLOGIN_0001"
-    assert module.down_revision == "RULE_0001"
+    assert module.down_revision == "BASE_0002"
     assert module.ALLOWED_ENVIRONMENTS == ("local", "dev", "qa")

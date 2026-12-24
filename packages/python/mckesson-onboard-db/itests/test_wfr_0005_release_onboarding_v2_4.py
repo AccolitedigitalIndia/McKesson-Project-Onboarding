@@ -131,7 +131,7 @@ async def test_without_an_administrator_the_release_is_recorded_but_loads_nothin
         await _rebuild()
 
 
-_PREVIOUS = "WFV22_0001"  # the revision before WFR_0005
+_PREVIOUS = "PWLOGIN_0004"  # the revision before WFR_0005
 _SYSTEM = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 _NOT_BUSINESS = {
     "uid",
@@ -340,7 +340,7 @@ async def test_once_the_persons_draft_is_removed_the_retry_loads_version_4(
     engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The remedy in the log line: delete (or renumber) the draft, then run the retry Job
-    (`alembic stamp WFV22_0001`, `alembic upgrade head`)."""
+    (`alembic stamp PWLOGIN_0004`, `alembic upgrade head`)."""
     try:
         await _chain_to_version_3(engine, monkeypatch)
         await _insert_version_4_draft(engine, ADMIN)

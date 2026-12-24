@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Database migration consolidation: approval</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#1b2330; --muted:#5b6575; --line:#d9dee7; --bg:#f6f8fb; --card:#fff; --accent:#2b4a9b; --ok:#1f7a4d; --warn:#9a6200; --bad:#a32727; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--accent); color:#fff; padding:28px 40px; }
+  header h1 { margin:0 0 6px; font-size:24px; }
+  header p { margin:0; opacity:.9; }
+  main { max-width:1000px; margin:0 auto; padding:24px 24px 60px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:20px 24px; margin:18px 0; }
+  h2 { margin:0 0 12px; font-size:18px; color:var(--accent); }
+  h3 { margin:16px 0 6px; font-size:15px; }
+  table { border-collapse:collapse; width:100%; margin:8px 0; font-size:14px; }
+  th, td { border:1px solid var(--line); padding:7px 10px; text-align:left; vertical-align:top; }
+  th { background:#eef2f9; }
+  code { background:#eef2f9; padding:1px 5px; border-radius:4px; font-size:13px; }
+  pre { background:#0f1b33; color:#e6ecf8; padding:14px 16px; border-radius:6px; overflow:auto; font-size:13px; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+  .ok { background:#dff3e8; color:var(--ok); } .warn { background:#fdf0d5; color:var(--warn); } .bad { background:#f9dede; color:var(--bad); }
+  ul { margin:6px 0 6px 20px; padding:0; }
+  .sign td { height:44px; }
+  .small { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Database migration consolidation</h1>
+  <p>Package <code>packages/python/mckesson-onboard-db</code> &middot; Branch: <code>dev</code> (changes not yet committed) &middot; Prepared 2026-12-24</p>
+</header>
+<main>
+
+<section>
+  <h2>1. Summary</h2>
+  <p>The 72 step-by-step Alembic revisions that built the database are replaced by a <b>baseline</b>: the end-state schema as two SQL files (tables, indexes) plus one small file of reference data. The revisions that only run in dev, QA and local, and the workflow releases, stay as a short chain after the baseline. The old revisions are kept unchanged in an archive folder.</p>
+  <table>
+    <tr><th>Before</th><th>After</th></tr>
+    <tr><td>72 revisions in <code>migrations/versions/</code>, about 10,000 lines (one of 2,124 lines)</td>
+        <td>23 revisions in <code>versions/</code>: 2 baseline + 21 environment-gated; 72 old files in <code>archive/</code> (not run)</td></tr>
+    <tr><td>Schema spread across many revisions, mixed with data</td>
+        <td><code>baseline/0001_tables.sql</code> (696 statements) and <code>0002_indexes.sql</code> (85)</td></tr>
+    <tr><td>Head: <code>WF24_0001</code></td><td>Head: <code>WF24_0001</code> (unchanged, so existing databases need no step)</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>2. Decisions taken</h2>
+  <table>
+    <tr><th>Question</th><th>Decision</th></tr>
+    <tr><td>Existing dev/QA/local databases</td><td>Squash to a baseline; the last revision keeps the id <code>WF24_0001</code>, so a database already there has nothing to run.</td></tr>
+    <tr><td>"Temporal tables"</td><td>Meant the Temporal.io engine. Its tables live in separate databases (<code>temporal</code>, <code>temporal_visibility</code>) managed by the Temporal server, not by these migrations. <b>Third file dropped.</b></td></tr>
+    <tr><td>Seeds, functions/triggers, workflow releases</td><td>Functions and triggers live with their tables in the tables file. Reference data and releases stay as separate revisions.</td></tr>
+    <tr><td>Dev/QA/local data (test users, workflow)</td><td>Option 1: keep the gated revisions after the baseline, cut down to their data parts, and prove they give the same result as before.</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>3. New layout</h2>
+<pre>migrations/
+  baseline/
+    0001_tables.sql          schemas, btree_gist, functions, tables, constraints, triggers
+    0002_indexes.sql         every index
+    0003_reference_data.sql  131 rows every environment has (see 4)
+    sql_script.py            splits a .sql file into statements for the driver
+  versions/                  the live chain, one head
+    BASE_0001_schema.py          runs 0001 + 0002
+    BASE_0002_reference_data.py  runs 0003
+    PWLOGIN_0001 .. 0004, WFRUNNER_0001, ASSIGN_0001, VIS_0001   dev/QA/local only
+    WFR_0001 .. WFR_0007         workflow releases (APPLY_WORKFLOW_RELEASES)
+    DOCT_0001/0002, TASK_0004, WFE_0011, MK203_0001, OPPEDIT_0001, WF24_0001   data parts
+  archive/                   the 72 old revisions, unchanged, not run</pre>
+</section>
+
+<section>
+  <h2>4. What the baseline contains</h2>
+  <ul>
+    <li><b>Tables file:</b> 4 schemas (<code>onboard</code>, <code>config</code>, <code>runtime</code>, <code>audit</code>), the <code>btree_gist</code> extension, 17 functions, tables (including 6 customer tables in <code>public</code>), all constraints, 102 triggers.</li>
+    <li><b>Indexes file:</b> 85 indexes (63 plain, 22 unique).</li>
+    <li><b>Reference data (131 rows):</b> 4 tenants, the system user, 21 roles, 24 permissions, 71 role-permission rows, onboarding settings, one SLA clock with 5 milestones. Roles and permissions are keyed by name, so no uid is copied from another database.</li>
+    <li><b>Left out on purpose:</b> <code>onboard.user_credential</code> (see 7, risk 1).</li>
+  </ul>
+</section>
+
+<section>
+  <h2>5. How it was checked</h2>
+  <p>The old chain was run in three ways to make reference databases; the new chain was run the same way and compared.</p>
+  <table>
+    <tr><th>Check</th><th>Result</th></tr>
+    <tr><td>Schema of the new chain vs the old chain (production and dev mode)</td><td><span class="tag ok">identical</span> (only pg_dump's random token differs)</td></tr>
+    <tr><td>Data, production mode (83 tables, uuids and timestamps excluded)</td><td><span class="tag ok">0 differences</span></td></tr>
+    <tr><td>Data, dev mode with workflow releases applied (84 tables)</td><td><span class="tag ok">0 differences</span></td></tr>
+    <tr><td>Local mode (no releases) builds</td><td><span class="tag ok">passes</span></td></tr>
+    <tr><td>Existing database at <code>WF24_0001</code> runs <code>upgrade head</code></td><td><span class="tag ok">no-op, stays at head</span></td></tr>
+    <tr><td><code>alembic check</code> (models vs migrated database)</td><td><span class="tag ok">no differences</span></td></tr>
+    <tr><td>Single head</td><td><span class="tag ok">yes</span></td></tr>
+    <tr><td>Unit tests (<code>tests/</code>)</td><td><span class="tag ok">522 passed</span></td></tr>
+    <tr><td>Integration tests (<code>itests/</code>), full run on a throwaway database</td><td><span class="tag ok">all passed, 0 failures</span></td></tr>
+    <tr><td>ruff on the changed code</td><td><span class="tag ok">clean</span></td></tr>
+    <tr><td><code>pnpm check:test-layout</code></td><td><span class="tag warn">not run: the script is not in this checkout</span></td></tr>
+  </table>
+  <p class="small">The comparison fingerprints every table on its non-uuid, non-timestamp columns, because uuids and timestamps are random per run. It does not follow foreign keys, so relationships are verified only through the integration tests.</p>
+</section>
+
+<section>
+  <h2>6. Changes outside the migrations</h2>
+  <ul>
+    <li><b>Release retry targets:</b> <code>WFR_0004</code> now says <code>retry_from=WFR_0003</code> and <code>WFR_0005</code> says <code>retry_from=PWLOGIN_0004</code>; the old targets are archived, so the retry Job's <code>alembic stamp</code> would have failed. Others were already valid (<code>PWLOGIN_0002</code>, <code>DOCT_0002</code>, <code>WFE_0011</code>, <code>OPPEDIT_0001</code>).</li>
+    <li><b>Test helper:</b> <code>wipe_database</code> never dropped the <code>audit</code> schema; fixed.</li>
+    <li><b>Docs and comments:</b> <code>CLAUDE.md</code>, db README, <code>PROJECT_STRUCTURE.md</code>, <code>infra/devops/jobs/db-migrate.yaml</code> (<code>RULE_0001</code> becomes <code>BASE_0002</code>), the workflow-runner DB README.</li>
+    <li><b>New tests:</b> <code>tests/test_sql_script.py</code> (splitter and baseline statement counts).</li>
+  </ul>
+</section>
+
+<section>
+  <h2>7. Risks and things to approve</h2>
+  <table>
+    <tr><th>#</th><th>Item</th><th>Impact</th></tr>
+    <tr><td>1</td><td><code>user_credential</code> stays out of the baseline; <code>PWLOGIN_0001</code> and <code>PWLOGIN_0003</code> still create it only in dev/QA/local.</td><td><span class="tag ok">keeps production behaviour</span> (ADR-0009: no password table in production)</td></tr>
+    <tr><td>2</td><td>A database behind <code>WF24_0001</code> cannot use the new chain. It must first be brought to that head with a release that still has the old revisions.</td><td><span class="tag warn">operational rule</span> Confirm no environment is behind.</td></tr>
+    <tr><td>3</td><td>Role and permission uids on a new database differ from existing databases (random uuids, same as before).</td><td><span class="tag ok">low</span> Code looks them up by name.</td></tr>
+    <tr><td>4</td><td>Two FK errors can fire in a different order (for example <code>user_group_membership_fk</code> before <code>user_group_user_fk</code>); one ORM test now accepts either.</td><td><span class="tag ok">low</span> Same rejection, different message.</td></tr>
+    <tr><td>5</td><td>Stored downgrade paths for the old revisions are no longer in the chain (kept in the archive). <code>downgrade base</code> now works through <code>BASE_0001</code>, which drops the 4 schemas and 6 public customer tables.</td><td><span class="tag warn">review</span></td></tr>
+    <tr><td>6</td><td><b>Integration test coverage removed:</b> 15 files that stepped through single archived revisions, and a few individual tests in 6 more files (see 8).</td><td><span class="tag warn">review</span> End-state coverage remains; the removed tests are in git history.</td></tr>
+    <tr><td>7</td><td>Production fresh databases run the baseline and reference data only, then skip the gated revisions, as before. Workflow releases still need an administrator and the retry Job.</td><td><span class="tag ok">unchanged</span></td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>8. Integration test files deleted, and tests removed</h2>
+  <p><b>Deleted (15 files):</b> <code>test_role_0001</code>, <code>0002</code>, <code>0003</code>, <code>0004</code>, <code>0005</code>, <code>test_sales_0001</code>, <code>test_task_0001</code>, <code>test_task_0002</code>, <code>test_task_0003_0004</code>, <code>test_perm_0002</code>, <code>test_oset_0001</code>, <code>test_wfe_0004_to_0008</code>, <code>test_mtis_0001_internal_tenants</code>, <code>test_mpl971_0001_primary_only_triggers</code>, <code>test_permission_matrix</code>.</p>
+  <p><b>Individual tests removed or rewritten:</b> <code>test_migration_paths</code> (7 stepping tests removed, the downgrade test now goes to <code>base</code>), <code>test_system_user</code> (1 removed, 1 repointed to <code>base</code>), <code>test_user_session</code> (1 removed), <code>test_workflow_schema</code> (3 removed), <code>test_wfe_0011_check_start_event</code> (2 removed), <code>test_wfr_0001</code> (1 test adjusted), <code>test_wfr_0005</code> (revision names updated), <code>test_orm</code> (accepts either FK error).</p>
+</section>
+
+<section>
+  <h2>9. Rollback</h2>
+  <p>Nothing is committed. Rolling back means discarding the working-tree changes (the old revisions are unchanged in <code>archive/</code>). After a merge, a revert of the PR restores the old chain, because no database was changed: existing databases stay at <code>WF24_0001</code>, which is the head of both chains.</p>
+</section>
+
+<section>
+  <h2>10. Approval</h2>
+  <table class="sign">
+    <tr><th style="width:26%">Role</th><th style="width:26%">Name</th><th style="width:24%">Decision (approve / changes)</th><th>Date and comments</th></tr>
+    <tr><td>Database owner</td><td></td><td></td><td></td></tr>
+    <tr><td>Platform / DevOps (migrate Job, retry Job)</td><td></td><td></td><td></td></tr>
+    <tr><td>Reviewer</td><td></td><td></td><td></td></tr>
+  </table>
+</section>
+
+</main>
+</body>
+</html>

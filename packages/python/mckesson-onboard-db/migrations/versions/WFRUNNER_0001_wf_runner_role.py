@@ -26,7 +26,7 @@ downgrade removes the mapping, the role and (unless another role was given it me
 permission; a role that is held stops the downgrade with a message, so nobody silently loses access.
 
 Revision ID: WFRUNNER_0001
-Revises: WFE_0009
+Revises: WFR_0001
 """
 
 import logging
@@ -37,7 +37,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "WFRUNNER_0001"
-down_revision = "WFE_0009"
+down_revision = "WFR_0001"
 branch_labels = None
 depends_on = None
 

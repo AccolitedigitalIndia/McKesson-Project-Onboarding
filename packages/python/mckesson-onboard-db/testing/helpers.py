@@ -246,6 +246,7 @@ async def wipe_database() -> None:
                     # the workflow engine schemas (migration WFE_0001) go first: they point at
                     # onboard.user
                     await c.execute(text("DROP SCHEMA IF EXISTS runtime CASCADE"))
+                    await c.execute(text("DROP SCHEMA IF EXISTS audit CASCADE"))
                     await c.execute(text("DROP SCHEMA IF EXISTS config CASCADE"))
                     await c.execute(text("DROP SCHEMA IF EXISTS onboard CASCADE"))
                     await c.execute(text("DROP SCHEMA public CASCADE"))

@@ -40,7 +40,7 @@ spec:
             # for any other value, empty included, it records itself and creates nothing.
             # run-job.sh fills it from its ENVIRONMENT variable (deploy.yml sets it). Applying this file by
             # hand leaves the literal placeholder: fill it in, or the revisions are recorded but empty (fix:
-            # `alembic downgrade RULE_0001`, the revision before PWLOGIN_0001, then `alembic upgrade head`,
+            # `alembic downgrade BASE_0002`, the revision before PWLOGIN_0001, then `alembic upgrade head`,
             # both with ENVIRONMENT=dev or qa).
             - name: ENVIRONMENT
               value: "__ENVIRONMENT__"
@@ -50,7 +50,7 @@ spec:
             # the first administrator (PWLOGIN_0002 lists it in dev and QA; else python -m session_login.import_cli), then run workflow-release-retry.yaml.
             # The chart's hook Job sets the same (migration.applyWorkflowReleases). A laptop, a test database and CI
             # migrate without it and skip the releases. A database that ran the earlier revision order (commit 73caab7) needs
-            # `alembic stamp RULE_0001` once before this Job.
+            # `alembic stamp BASE_0002` once before this Job.
             # This Job sets it true whatever the environment. Production goes through the chart hook, which is off there
             # (values-prod.yaml). Do NOT run this Job against production until its approver is agreed: it would load the release.
             - name: APPLY_WORKFLOW_RELEASES

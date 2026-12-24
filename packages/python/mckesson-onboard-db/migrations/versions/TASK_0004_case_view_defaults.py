@@ -12,7 +12,7 @@ and a department that already has a template is left alone. The data is a frozen
 the defaults module of the models package (a test compares them). The downgrade removes nothing.
 
 Revision ID: TASK_0004
-Revises: TASK_0003
+Revises: WFR_0004
 """
 
 import logging
@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "TASK_0004"
-down_revision = "TASK_0003"
+down_revision = "WFR_0004"
 branch_labels = None
 depends_on = None
 

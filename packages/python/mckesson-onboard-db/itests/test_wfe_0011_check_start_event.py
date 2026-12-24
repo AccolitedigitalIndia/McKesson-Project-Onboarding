@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testing.helpers import SYSTEM_USER, alembic, revision_before
 
@@ -120,24 +119,6 @@ async def column_exists(engine: AsyncEngine) -> bool:
         )
 
 
-async def test_upgrade_adds_the_check_row_and_the_column_and_downgrade_restores_both(
-    engine: AsyncEngine,
-) -> None:
-    alembic("downgrade", revision_before("WFE_0011"))
-    await seed_before(engine)
-    try:
-        assert not await column_exists(engine)
-        alembic("upgrade", "WFE_0011")
-        assert await rows(engine) == AFTER
-        assert await column_exists(engine)
-        alembic("downgrade", revision_before("WFE_0011"))
-        assert await rows(engine) == BEFORE
-        assert not await column_exists(engine)
-    finally:
-        await wipe(engine)
-        alembic("upgrade", "head")
-
-
 async def test_a_released_database_gets_the_gate_and_its_old_creation_rows_are_parked_disabled(
     engine: AsyncEngine,
 ) -> None:
@@ -196,28 +177,6 @@ async def test_a_database_with_no_start_event_rows_gets_none(engine: AsyncEngine
         alembic("upgrade", "WFE_0011")
         assert await rows(engine) == []
     finally:
-        alembic("upgrade", "head")
-
-
-async def test_the_check_constraint_allows_the_new_type_only_after_the_upgrade(
-    engine: AsyncEngine,
-) -> None:
-    flip = (
-        "UPDATE config.event_prerequisite_action SET action_type = 'check_start_event' "
-        "WHERE position = 17 AND event_definition_uid = "
-        "(SELECT uid FROM config.event_definition WHERE event_type = :e)"
-    )
-    alembic("downgrade", revision_before("WFE_0011"))
-    await seed_before(engine)
-    try:
-        with pytest.raises(IntegrityError):
-            async with engine.begin() as c:
-                await c.execute(text(flip), {"e": EVENT})
-        alembic("upgrade", "WFE_0011")
-        async with engine.begin() as c:
-            await c.execute(text(flip), {"e": EVENT})
-    finally:
-        await wipe(engine)
         alembic("upgrade", "head")
 
 

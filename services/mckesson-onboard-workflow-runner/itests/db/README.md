@@ -72,7 +72,7 @@ Rules of a release:
   and the revision logs `workflow_release_skipped`. Alembic still records it as applied: to load it later, use `infra/devops/jobs/workflow-release-retry.yaml`
   (`alembic stamp <the revision before>`, then `upgrade head`, with the flag; no downgrade runs). On a laptop the same works by hand.
 - **A database that already ran an earlier arrangement of these revisions** (WFR_0001 before the password-login revisions, commit `73caab7`): the
-  chain was re-ordered, so `alembic stamp RULE_0001` first, then upgrade (the password-login revisions are idempotent). The dev database was read at `RULE_0001`; QA was not checked.
+  chain was re-ordered, so `alembic stamp BASE_0002` first, then upgrade (the password-login revisions are idempotent). (`RULE_0001`, named before, is now in `migrations/archive/`.)
 - It skips a version that is already published or retired. The downgrade does nothing (a published version cannot be withdrawn).
 - The snapshot is built by the SQL of `v2/190_publish_v2.sql`, written as a fixture; moving it to the configuration service is open.
 

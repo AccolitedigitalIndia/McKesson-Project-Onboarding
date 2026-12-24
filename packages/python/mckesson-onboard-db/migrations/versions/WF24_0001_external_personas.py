@@ -58,14 +58,14 @@ Downgrade: removes exactly the mappings above, deletes the three roles unless a 
 for ``primary`` and ``secondary`` is not touched (earlier revisions own it).
 
 Revision ID: WF24_0001
-Revises: DEDUPE_0001
+Revises: WFR_0007
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "WF24_0001"
-down_revision = "DEDUPE_0001"
+down_revision = "WFR_0007"
 branch_labels = None
 depends_on = None
 

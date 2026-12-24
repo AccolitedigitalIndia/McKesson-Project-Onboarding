@@ -226,6 +226,14 @@ async def test_a_database_that_lost_the_system_user_gets_it_back_and_the_release
         await wipe_database()
         alembic("upgrade", "PWLOGIN_0002", environment="dev", seed=True)  # the admin comes with it
         async with engine.begin() as c:
+            # the baseline's reference rows name the system user as their author (NOT NULL): remove them first
+            for table in (
+                "config.sla_milestone",
+                "config.sla_clock",
+                "config.onboarding_settings",
+                "config.config_parameter",
+            ):
+                await c.execute(text(f"DELETE FROM {table}"))
             await c.execute(
                 text("DELETE FROM onboard.user_tenant WHERE user_uid = :u"), {"u": system_user}
             )

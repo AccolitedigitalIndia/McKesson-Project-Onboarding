@@ -30,7 +30,7 @@ and records itself, so create the first administrator and use the retry Job (``i
 to load it. The downgrade does nothing: a published version cannot be withdrawn.
 
 Revision ID: WFR_0004
-Revises: WFE_0010
+Revises: WFR_0003
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "WFR_0004"
-down_revision = "WFE_0010"
+down_revision = "WFR_0003"
 branch_labels = None
 depends_on = None
 
@@ -160,7 +160,7 @@ def upgrade() -> None:
         # it as a warning) and infra/devops/jobs/workflow-release-retry.yaml loads the release once an admin exists.
         log.error(
             "workflow_release_skipped release=%s reason=no_approver workflow=%s version=%s "
-            "retry_from=WFE_0010",
+            "retry_from=WFR_0003",
             _RELEASE,
             _WORKFLOW_KEY,
             _VERSION_NO,

@@ -23,14 +23,14 @@ Every statement is guarded, so it is safe to run twice. Downgrade removes the tw
 code (the code only if no other role holds it: a mapping an administrator made stays).
 
 Revision ID: VIS_0001
-Revises: JOBS_0001
+Revises: WFR_0006
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "VIS_0001"
-down_revision = "JOBS_0001"
+down_revision = "WFR_0006"
 branch_labels = None
 depends_on = None
 

@@ -17,7 +17,7 @@ in the next workflow release. Look for ``opportunity_edit_action_skipped`` in th
 The downgrade removes exactly this row.
 
 Revision ID: OPPEDIT_0001
-Revises: CLOCK_0001
+Revises: MK203_0001
 """
 
 import logging
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "OPPEDIT_0001"
-down_revision = "CLOCK_0001"
+down_revision = "MK203_0001"
 branch_labels = None
 depends_on = None
 

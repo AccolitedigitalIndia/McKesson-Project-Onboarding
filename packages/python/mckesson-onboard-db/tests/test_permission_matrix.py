@@ -10,7 +10,7 @@ from types import ModuleType
 
 from mckesson_db.permission_matrix import ACTIONS, GRID_ROLES, ROLE_DESCRIPTIONS, ROLES
 
-VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "archive"
 MIGRATION = VERSIONS / "0011_permission_matrix.py"
 CASE_ACTIONS = VERSIONS / "CCD_0002_case_action_permissions.py"
 

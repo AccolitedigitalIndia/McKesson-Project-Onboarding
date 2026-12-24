@@ -1,0 +1,144 @@
+-- Baseline, part 3: reference data every environment has (production included).
+-- The rows the old migration chain left behind (the same in every environment). Test users and the
+-- workflow releases are not here: they are the later, environment-gated revisions.
+
+INSERT INTO onboard.tenant (uid, tenant_code, tenant_type, name, status) VALUES ('00000000-0000-0000-0000-000000010000', 'MCKESSON', 'internal', 'McKesson', 'active');
+INSERT INTO onboard.tenant (uid, tenant_code, tenant_type, name, status) VALUES ('00000000-0000-0000-0000-000000020000', 'PS', 'internal', 'Provider Solutions', 'active');
+INSERT INTO onboard.tenant (uid, tenant_code, tenant_type, name, status) VALUES ('00000000-0000-0000-0000-000000030000', 'SES', 'internal', 'SES', 'active');
+INSERT INTO onboard.tenant (uid, tenant_code, tenant_type, name, status) VALUES ('00000000-0000-0000-0000-000000000002', 'UNASSIGNED', 'external', 'Unassigned (invited users)', 'active');
+
+INSERT INTO onboard."user" (uid, user_type, email, display_name, status) VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'internal', 'workflow-engine@system.invalid', 'Workflow engine', 'disabled');
+
+INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', '00000000-0000-0000-0000-000000010000');
+INSERT INTO onboard.user_tenant (user_uid, tenant_uid) VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', '00000000-0000-0000-0000-000000020000');
+
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('bd.sales_ae', 'Sales Account Manager', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('credit.specialist', 'Credit / Underwriting Specialist', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('credit.team_lead', 'Credit Team Lead', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('customer_success.specialist', 'Customer Success Specialist', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('customer_success.team_lead', 'Customer Success Team Lead', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('external.accounts_payable', 'Customer team: Accounts payable', true, 'external');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('external.business_operations', 'Customer contact: Business operations (may sign the GPO packet)', true, 'external');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('external.credit_signatory', 'Customer contact: Credit authorized signatory (may sign the Credit packet)', true, 'external');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('external.gpo_signatory', 'Customer contact: GPO / manufacturer authorized signatory (may sign the GPO packet)', true, 'external');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('external.licensing_compliance', 'Customer team: Licensing and compliance', true, 'external');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('gpo.specialist', 'GPO Specialist', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('gpo.team_lead', 'GPO Team Lead', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('mdm.specialist', 'MDM Specialist', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('mdm.team_lead', 'MDM Team Lead', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('onboarding.specialist', 'Onboarding Specialist', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('onboarding.team_lead', 'Onboarding Team Lead', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('portal.admin', 'Portal administrator', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('primary', 'Customer contact (primary)', true, 'external');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('secondary', 'Customer contact (secondary)', true, 'external');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('technology.specialist', 'Technology Specialist', true, 'internal');
+INSERT INTO onboard.auth_group (group_name, description, is_active, role_type) VALUES ('technology.team_lead', 'Technology Team Lead', true, 'internal');
+
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('access.send_invitation', 'Use the customer onboarding wizard (own customer only)', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('case.cancel', 'Cancel a case', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('case.hold', 'Place a document or a case on hold', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('case.release', 'Release a case to onboarding (Start onboarding)', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('case.view_all_in_tenant', 'View every case and task of the tenants you belong to', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('case.view_cross_team', 'View all cases (cross-team)', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('configurator.access', 'Access the CX Configurator', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('document.review', 'Accept or reject a document', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('document.sign', 'Sign, or mark as signed, a packet named on the caller''s signing task', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('document.upload', 'Upload a document to a case', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('envelope.void_approve', 'Approve voiding an envelope', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('envelope.void_request', 'Request to void an envelope', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('invitation.resend', 'Resend an invitation or verification code', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('onboarding.review', 'Review and decide onboarding cases', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('onboarding.view', 'View onboarding cases', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('queue.view_own', 'View own case queue', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('queue.view_team', 'View team queue', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('roles.manage', 'Create and change roles, their permissions and who holds them', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('rules.edit', 'Edit onboarding rules', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('rules.review', 'Approve or reject onboarding rules written by someone else', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('signoff.business_unit', 'Business unit sign-off', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('task.complete_own', 'Finish a task that is assigned to the caller', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('task.reassign', 'Reassign a task', true);
+INSERT INTO onboard.auth_permission (code, description, is_active) VALUES ('validation.override', 'Override a validation', true);
+
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'bd.sales_ae' AND p.code = 'case.release';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'bd.sales_ae' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'bd.sales_ae' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'credit.specialist' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'credit.specialist' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'credit.team_lead' AND p.code = 'case.view_cross_team';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'credit.team_lead' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'credit.team_lead' AND p.code = 'queue.view_team';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'credit.team_lead' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'credit.team_lead' AND p.code = 'task.reassign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'credit.team_lead' AND p.code = 'validation.override';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'customer_success.specialist' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'customer_success.specialist' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'customer_success.team_lead' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'customer_success.team_lead' AND p.code = 'queue.view_team';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'customer_success.team_lead' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'customer_success.team_lead' AND p.code = 'task.reassign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.accounts_payable' AND p.code = 'document.sign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.accounts_payable' AND p.code = 'document.upload';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.accounts_payable' AND p.code = 'task.complete_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.business_operations' AND p.code = 'document.sign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.business_operations' AND p.code = 'task.complete_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.credit_signatory' AND p.code = 'document.sign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.credit_signatory' AND p.code = 'task.complete_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.gpo_signatory' AND p.code = 'document.sign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.gpo_signatory' AND p.code = 'task.complete_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.licensing_compliance' AND p.code = 'document.upload';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'external.licensing_compliance' AND p.code = 'task.complete_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'gpo.specialist' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'gpo.specialist' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'gpo.team_lead' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'gpo.team_lead' AND p.code = 'queue.view_team';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'gpo.team_lead' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'gpo.team_lead' AND p.code = 'task.reassign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'mdm.specialist' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'mdm.specialist' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'mdm.team_lead' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'mdm.team_lead' AND p.code = 'queue.view_team';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'mdm.team_lead' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'mdm.team_lead' AND p.code = 'task.reassign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.specialist' AND p.code = 'document.review';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.specialist' AND p.code = 'envelope.void_request';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.specialist' AND p.code = 'invitation.resend';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.specialist' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'case.cancel';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'case.hold';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'case.view_all_in_tenant';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'case.view_cross_team';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'document.review';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'envelope.void_approve';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'envelope.void_request';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'invitation.resend';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'queue.view_team';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'task.reassign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'onboarding.team_lead' AND p.code = 'validation.override';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'primary' AND p.code = 'access.send_invitation';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'primary' AND p.code = 'document.sign';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'primary' AND p.code = 'document.upload';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'primary' AND p.code = 'onboarding.view';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'primary' AND p.code = 'task.complete_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'secondary' AND p.code = 'access.send_invitation';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'secondary' AND p.code = 'document.upload';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'secondary' AND p.code = 'onboarding.view';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'secondary' AND p.code = 'task.complete_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'technology.specialist' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'technology.specialist' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'technology.team_lead' AND p.code = 'queue.view_own';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'technology.team_lead' AND p.code = 'queue.view_team';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'technology.team_lead' AND p.code = 'signoff.business_unit';
+INSERT INTO onboard.auth_group_permission (group_uid, permission_uid) SELECT g.uid, p.uid FROM onboard.auth_group g, onboard.auth_permission p WHERE g.group_name = 'technology.team_lead' AND p.code = 'task.reassign';
+
+INSERT INTO config.config_parameter (created_by, updated_by, param_key, config_scope, value_text, unit) VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'onboarding_settings_freeze_from', 'foundation', '2027-02-03', 'date');
+
+INSERT INTO config.onboarding_settings (created_by, updated_by, version_no, settings, status, is_current) VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 1, '{"lookups": {"dnb": {"enabled": false, "max_attempts": 2, "backoff_seconds": 0, "timeout_seconds": 60.0}, "npi": {"enabled": true, "max_attempts": 2, "backoff_seconds": 0, "timeout_seconds": 60.0}, "hibcc": {"enabled": true, "max_attempts": 2, "backoff_seconds": 0, "timeout_seconds": 60.0}, "lexisnexis": {"enabled": true, "max_attempts": 2, "backoff_seconds": 0, "timeout_seconds": 60.0}}, "release_check": {"contact_email_check": true, "sales_release_required": true}, "required_fields": ["legal_name", "address", "primary_contact_email", "specialty", "location_count"], "notification_mappings": {}}', 'current', true);
+
+INSERT INTO config.sla_clock (created_by, updated_by, clock_key, name, description) VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'step1_time', 'Step 1 time', 'Time from the start event to the release by Sales. Recorded only.');
+
+INSERT INTO config.sla_milestone (created_by, updated_by, milestone_key, name, clock_uid) SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'step1_cancelled', 'Step 1 ended by a cancel', uid FROM config.sla_clock WHERE clock_key = 'step1_time';
+INSERT INTO config.sla_milestone (created_by, updated_by, milestone_key, name, clock_uid) SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'step1_paused', 'Step 1 paused (case on hold or postponed)', uid FROM config.sla_clock WHERE clock_key = 'step1_time';
+INSERT INTO config.sla_milestone (created_by, updated_by, milestone_key, name, clock_uid) SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'step1_released', 'Step 1 released by Sales', uid FROM config.sla_clock WHERE clock_key = 'step1_time';
+INSERT INTO config.sla_milestone (created_by, updated_by, milestone_key, name, clock_uid) SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'step1_resumed', 'Step 1 resumed', uid FROM config.sla_clock WHERE clock_key = 'step1_time';
+INSERT INTO config.sla_milestone (created_by, updated_by, milestone_key, name, clock_uid) SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'ffffffff-ffff-ffff-ffff-ffffffffffff', 'step1_started', 'Step 1 started', uid FROM config.sla_clock WHERE clock_key = 'step1_time';

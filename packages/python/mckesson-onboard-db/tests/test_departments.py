@@ -26,7 +26,7 @@ def test_every_department_has_a_team_lead_and_a_specialist_role() -> None:
 
 def test_the_migration_keeps_the_same_departments_and_permissions() -> None:
     spec = importlib.util.spec_from_file_location(
-        "task_0001", VERSIONS / "TASK_0001_task_assignment.py"
+        "task_0001", VERSIONS.parent / "archive" / "TASK_0001_task_assignment.py"
     )
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

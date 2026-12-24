@@ -147,7 +147,7 @@ packages/
     ui/           -- Shared React components (Button, TextField, CodeInput, Modal, LegalPage, StatusPage, ...)
   python/
     mckesson-onboard-shared-api/ -- Shared Python Pydantic models
-    mckesson-onboard-db/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations (belongs to no service)
+    mckesson-onboard-db/ -- The database: SQLAlchemy models (`mckesson_db`) + Alembic migrations: a baseline (`migrations/baseline/` tables and indexes SQL, revisions `BASE_0001` and `BASE_0002`) and the environment-gated data revisions after it; the 72 revisions before it are in `migrations/archive/` (belongs to no service)
     mckesson-onboard-logging/ -- Shared structlog config, correlation middleware, error envelope, PII masking (ADR-0005)
     mckesson-onboard-session-core/ -- Server-side sessions (Postgres), service tokens, Okta token reader, session purge (ADR-0006)
     mckesson-onboard-auth-core/ -- OIDC/JWKS verification, routing, in-process `session_login` (memory backend, DPoP, cookies)

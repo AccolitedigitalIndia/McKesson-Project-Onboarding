@@ -11,7 +11,7 @@ VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 
 
 def _load(name: str) -> Any:
-    path = next(VERSIONS.glob(f"{name}_*.py"))
+    path = next(p for d in (VERSIONS, VERSIONS.parent / "archive") for p in d.glob(f"{name}_*.py"))
     spec = importlib.util.spec_from_file_location(name.lower(), path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -22,7 +22,7 @@ def _load(name: str) -> Any:
 def test_the_two_revisions_follow_the_case_door_permissions_in_one_line() -> None:
     clock, edit = _load("CLOCK_0001"), _load("OPPEDIT_0001")
     assert clock.down_revision == "OSET_0001"
-    assert edit.down_revision == "CLOCK_0001"
+    assert edit.down_revision == "MK203_0001"
 
 
 def test_the_clock_has_the_four_milestones_the_runner_records() -> None:

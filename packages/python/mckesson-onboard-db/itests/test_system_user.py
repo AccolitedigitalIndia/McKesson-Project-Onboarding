@@ -14,7 +14,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from testing.helpers import (
     INTERNAL_TENANT,
-    OLD_ROOT_TENANT,
     PS_TENANT,
     SYSTEM_USER,
     alembic,
@@ -91,36 +90,12 @@ async def test_nothing_else_may_take_the_system_email(conn: AsyncConnection) -> 
     )
 
 
-async def test_the_system_user_exists_as_soon_as_the_tables_do(engine: AsyncEngine) -> None:
-    """Seeded by 0003 itself, with the user still carrying tenant_uid; 0005 then gives it its
-    user_tenant row, as for every user."""
-    await wipe_database()
-    alembic("upgrade", "0003")
-    async with engine.connect() as c:
-        assert (
-            await scalar(
-                c,
-                "SELECT tenant_uid::text FROM onboard.\"user\" WHERE uid = :u AND status = 'disabled'",
-                u=SYSTEM_USER,
-            )
-            == OLD_ROOT_TENANT  # McKesson's uid until MTIS_0001 moved it
-        )
-    alembic("upgrade", "head")
-    async with engine.connect() as c:
-        assert (
-            await scalar(
-                c, "SELECT count(*) FROM onboard.user_tenant WHERE user_uid = :u", u=SYSTEM_USER
-            )
-            == 2  # McKesson and Provider Solutions
-        )
-
-
-async def test_downgrading_below_0003_removes_the_system_user_with_the_schema(
+async def test_downgrading_to_base_removes_the_system_user_with_the_schema(
     engine: AsyncEngine,
 ) -> None:
     await wipe_database()
     alembic("upgrade", "head")
-    alembic("downgrade", "0002")
+    alembic("downgrade", "base")
     async with engine.connect() as c:
         assert await scalar(c, "SELECT count(*) FROM pg_namespace WHERE nspname = 'onboard'") == 0
     alembic("upgrade", "head")
