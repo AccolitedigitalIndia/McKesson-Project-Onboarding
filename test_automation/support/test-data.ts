@@ -213,6 +213,16 @@ export const SKIP_NO_STAFF_SIGNIN = `needs a staff sign-in (the staff app), whic
 export const workflowRunnerAvailable = environment.name !== "local";
 export const SKIP_NO_WORKFLOW_RUNNER = `needs the staff app with the workflow runner and Temporal (QA or dev), which E2E_ENV=${environment.name} does not start`;
 
+// The organisation NPI a console start carries. Since dev #182 the console's Start tab picks one of ten
+// real, active organisations of the public NPI registry (web-internal `lib/registryNpis.ts`), so the live
+// NPI lookup FINDS it; before, it was always 1234567893, which the registry does not know. A test that
+// depends on either answer sets the NPI itself (`wfConsole.fireStart(name, { npi })`) so it behaves the
+// same on every build.
+/** A valid NPI (check digit right) that the public registry does not know: the lookup answers "not found". */
+export const NPI_NOT_IN_REGISTRY = "1234567893";
+/** An organisation NPI the public registry knows (the first of dev's `REGISTRY_NPIS`): the lookup finds it. */
+export const NPI_IN_REGISTRY = "1558531244";
+
 // Database mode, opt-in with E2E_DB=true. Without it the BFFs run on their
 // in-memory fixtures (no database). With it both BFFs get DATABASE_URL, the
 // customer API enforces customer links (customer_users / onboard.user), and

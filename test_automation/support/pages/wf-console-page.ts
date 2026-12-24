@@ -15,6 +15,7 @@ export class WfConsolePage {
   // "Start an onboarding"
   readonly customerName: Locator;
   readonly contactEmail: Locator;
+  readonly npi: Locator;
   readonly nameTaken: Locator;
   readonly nameCheckFailed: Locator;
   readonly fireStartButton: Locator;
@@ -31,6 +32,8 @@ export class WfConsolePage {
     this.customerName = page.getByRole("textbox", { name: "Customer name" });
     // Made from the customer name (contact@<initials>.accolite.com) until a person types their own.
     this.contactEmail = page.getByRole("textbox", { name: "Contact email" });
+    // A random registry NPI by default since dev #182 (1234567893 before): see test-data `NPI_*`.
+    this.npi = page.getByRole("textbox", { name: /^Organization NPI/ });
     this.nameTaken = page.getByText("A customer with this name already exists. Choose a different name.");
     this.nameCheckFailed = page.getByText("Could not check the customer name. Try again.");
     this.fireStartButton = page.getByRole("button", { name: "Fire start event" });
@@ -118,10 +121,16 @@ export class WfConsolePage {
 
   /**
    * Fires the start event (E01) for the customer name in the Start tab. On success the console
-   * switches to the Workflows tab with the new onboarding chosen in the picker.
+   * switches to the Workflows tab with the new onboarding chosen in the picker. `npi` replaces the
+   * console's own NPI: pass `NPI_NOT_IN_REGISTRY` or `NPI_IN_REGISTRY` (test-data) when the test
+   * depends on what the NPI lookup answers; without it the console's default is sent.
    */
-  async fireStart(customer: string, opts: { contactEmail?: string } = {}): Promise<void> {
+  async fireStart(customer: string, opts: { contactEmail?: string; npi?: string } = {}): Promise<void> {
     await expect(this.customerName).toHaveValue(customer);
+    if (opts.npi) {
+      await this.npi.fill(opts.npi);
+      await expect(this.npi).toHaveValue(opts.npi);
+    }
     if (opts.contactEmail) {
       // The invitation goes to this address (a real e-mail on dev): a test alias, never a person's own address.
       await this.contactEmail.fill(opts.contactEmail);
@@ -209,7 +218,10 @@ export class WfConsolePage {
       const boxes = card.getByRole("textbox");
       for (let i = 0; i < (await boxes.count()); i++) {
         const box = boxes.nth(i);
-        if ((await box.getAttribute("aria-label")) === "Reason") continue;
+        // "Reason" is filled above; "Data received (JSON)" (a lookup answered by a person, dev #182) is
+        // optional and takes a JSON object, so a placeholder-made value would be refused.
+        const label = await box.getAttribute("aria-label");
+        if (label === "Reason" || label === "Data received (JSON)") continue;
         await box.fill(opts.fill((await box.getAttribute("placeholder")) ?? ""));
       }
     }

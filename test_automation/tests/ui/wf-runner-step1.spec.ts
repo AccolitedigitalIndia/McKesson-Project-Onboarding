@@ -1,6 +1,11 @@
 import { expect, test } from "../../support/fixtures";
 import { passwordLoginEnabled, SKIP_NO_PASSWORD_LOGIN } from "../../support/auth";
-import { SKIP_NO_WORKFLOW_RUNNER, workflowRunnerAvailable } from "../../support/test-data";
+import {
+  NPI_IN_REGISTRY,
+  NPI_NOT_IN_REGISTRY,
+  SKIP_NO_WORKFLOW_RUNNER,
+  workflowRunnerAvailable,
+} from "../../support/test-data";
 
 // MPL-1061 "BE : MK1-01 : 01 : Step 1 workflow: from the Secure VOC event to the Sales review task".
 // Test cases: MPL-1061_Test_Cases.xlsx on MPL-1203 (TC-1061-001..057). The tag "[MPL1061-TC-nn]" in a
@@ -28,6 +33,8 @@ import { SKIP_NO_WORKFLOW_RUNNER, workflowRunnerAvailable } from "../../support/
 //
 // TC-030 / 031 are checked on the Override of a lookup issue (the NPI "Not found" card), which is the
 // override Sales has on dev today. The same AC on the missing-fields task is still to be checked (C group).
+// So case B starts with an NPI the registry does not know (NPI_NOT_IN_REGISTRY), and case A, the happy path,
+// with one it knows (NPI_IN_REGISTRY): since dev #182 the console's own default is a random registry NPI.
 
 const CUSTOMER_PREFIX = "Test Demo QA";
 const JIRA = { type: "jira", description: "MPL-1061" };
@@ -37,7 +44,7 @@ test.describe("MPL-1061 step 1: Secure VOC event to the Sales review task", () =
   test.skip(!passwordLoginEnabled, SKIP_NO_PASSWORD_LOGIN);
   test.skip(!workflowRunnerAvailable, SKIP_NO_WORKFLOW_RUNNER);
 
-  // Case A: LexisNexis Found, HIBCC Found with a HIN. Case B: both Not found.
+  // Case A: NPI found, LexisNexis Found, HIBCC Found with a HIN. Case B: NPI, LexisNexis and HIBCC not found.
   let caseA = "";
   let caseB = "";
 
@@ -55,7 +62,7 @@ test.describe("MPL-1061 step 1: Secure VOC event to the Sales review task", () =
     await wfConsole.open();
     caseA = await wfConsole.nextFreeCustomerName(CUSTOMER_PREFIX);
     test.info().annotations.push({ type: "customer A", description: caseA });
-    await wfConsole.fireStart(caseA);
+    await wfConsole.fireStart(caseA, { npi: NPI_IN_REGISTRY });
     await wfConsole.selectWorkflow(caseA);
     await wfConsole.answerLookup("LexisNexis", "Found");
     await wfConsole.answerLookup("HIBCC", "Found", "HIN1234");
@@ -87,7 +94,7 @@ test.describe("MPL-1061 step 1: Secure VOC event to the Sales review task", () =
     await wfConsole.open();
     caseB = await wfConsole.nextFreeCustomerName(CUSTOMER_PREFIX);
     test.info().annotations.push({ type: "customer B", description: caseB });
-    await wfConsole.fireStart(caseB);
+    await wfConsole.fireStart(caseB, { npi: NPI_NOT_IN_REGISTRY });
     await wfConsole.selectWorkflow(caseB);
     await wfConsole.answerLookup("LexisNexis", "Not found");
     await wfConsole.answerLookup("HIBCC", "Not found");

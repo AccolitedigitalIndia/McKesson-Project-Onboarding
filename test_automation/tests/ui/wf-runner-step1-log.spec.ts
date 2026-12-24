@@ -1,7 +1,7 @@
 import { expect, test } from "../../support/fixtures";
 import { passwordLoginEnabled, SKIP_NO_PASSWORD_LOGIN } from "../../support/auth";
 import { logTime } from "../../support/pages/wf-console-page";
-import { SKIP_NO_WORKFLOW_RUNNER, workflowRunnerAvailable } from "../../support/test-data";
+import { NPI_NOT_IN_REGISTRY, SKIP_NO_WORKFLOW_RUNNER, workflowRunnerAvailable } from "../../support/test-data";
 
 // MPL-1061 step 1, the cases that are read from the Workflow Test Console's Inbox and Outbox
 // (MPL-1061_Test_Cases.xlsx on MPL-1203). Same tag convention as wf-runner-step1.spec.ts:
@@ -14,8 +14,11 @@ import { SKIP_NO_WORKFLOW_RUNNER, workflowRunnerAvailable } from "../../support/
 // the lookups are answered), 035, 039 and 055 (Outbox after), 051 (the comparison table's columns).
 // Every test says in its description what it only partly proves.
 //
+// The first case starts with an NPI the registry does not know (NPI_NOT_IN_REGISTRY), which TC-035
+// needs: since dev #182 the console's own default is a random NPI the registry knows.
+//
 // Not here: TC-011 (the workflow version is not shown on the console) and TC-034 (needs an NPI that
-// exists in the public registry; the default test NPI is "Not found").
+// exists in the public registry: NPI_IN_REGISTRY in test-data; not automated yet).
 
 const JIRA = { type: "jira", description: "MPL-1061" };
 const LOOKUPS = ["npi.lookup", "lexisnexis.lookup", "hibcc.lookup"];
@@ -36,7 +39,7 @@ test.describe("MPL-1061 step 1: what the Inbox and Outbox show", () => {
     await wfConsole.open();
     customer = await wfConsole.nextFreeCustomerName("Test Demo QA");
     test.info().annotations.push({ type: "customer", description: customer });
-    await wfConsole.fireStart(customer);
+    await wfConsole.fireStart(customer, { npi: NPI_NOT_IN_REGISTRY });
     await wfConsole.selectWorkflow(customer);
   });
 
