@@ -46,7 +46,7 @@ Read these when the step names them, not before: `references/discovery-sources.m
 
 ## 0. Pre-flight and what to expect
 
-**Self-learning:** read the newest lessons from `claude_space` once as hints (reuse them when `/team_new-work` already read them) and keep a `Lessons:` list in the progress file (`.claude/skills/team_new-work/references/self-learning.md`). Started alone (not from `/team_new-work`), write the lessons file when you hand off or stop; started from `/team_new-work`, it writes it at the end of the run.
+**Self-learning:** read the newest lessons from `claude_space` once as hints (reuse them when `/team_new-work` already read them) and keep the `## Lessons` section of the progress file (`.claude/skills/team_new-work/references/self-learning.md`). Started alone (not from `/team_new-work`), write the lessons file when you hand off or stop; started from `/team_new-work`, it writes it at the end of the run.
 
 `git rev-parse --is-inside-work-tree` and `git fetch origin` (so scouts read the latest `dev`: read `origin/dev` with `git show`/`git grep` when the checkout is on another branch, and say which commit). Then tell the developer, in two lines: what you will do (read the repo, ask in rounds, write a plan) and that you need them for the answers and one final yes.
 

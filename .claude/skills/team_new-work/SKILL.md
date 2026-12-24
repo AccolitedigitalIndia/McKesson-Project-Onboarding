@@ -23,7 +23,7 @@ Before asking anything new, look (no questions yet) for `.claude/work/*/*_PROGRE
 
 ## 1. Ask everything once
 
-**Self-learning** (`references/self-learning.md`): read the newest lessons from `claude_space` once, as advisory hints (silently skipped when there are none), keep a `Lessons:` list in the progress file as the run goes, and write one lessons file at the end. Say so in the two-line summary below (*"lessons from this run are saved to the `claude_space` branch at the end; say no to skip"*).
+**Self-learning** (`references/self-learning.md`): read the newest lessons from `claude_space` once, as advisory hints (silently skipped when there are none), keep the `## Lessons` section of the progress file as the run goes, and offer to write one lessons file at the end. Say so in the two-line summary below (*"at the end I'll ask whether to save this run's lessons to the `claude_space` branch"*).
 
 Create the app's task list when available (`mcp__ccd_turn__update_plan`): Questions, Requirements, Plan approved, Build, PRs and review, Report. Tell the developer in two lines what will happen and when you are needed: *"I'll ask a few questions, then agree what to build with you, then agents build it and open the PRs. I need you for the answers, one yes on the plan, a yes or no on Auto-fix and, if you chose it, a yes before each push; after the plan is approved you can step away."*
 

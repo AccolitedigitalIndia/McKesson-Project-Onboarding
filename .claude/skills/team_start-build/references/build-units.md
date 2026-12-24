@@ -13,7 +13,7 @@ Start the units whose dependencies are met **in one message**, each with `isolat
 
 ## Preparing the worktree (before any check)
 
-**No local tests (standing rule): the PR build runs them.** Units and the main session run only lint, typecheck and `check:test-layout`; they write the tests but never run `pytest`, `pnpm test` or `itests/`. Install **only what lint and typecheck need**; a unit whose checks are all covered by the PR build (docs, tests only) installs nothing.
+**By default this skill runs no tests locally; the PR build runs them** (a choice of this skill, not of `CLAUDE.md`: a local test run in each worktree needs the full install and, for `itests/`, a database, which makes a unit slow and fragile). Units and the main session run only lint, typecheck and `check:test-layout`; they write the tests but do not run `pytest`, `pnpm test` or `itests/`. **With `--local-tests`** (a developer who wants the `CLAUDE.md` / `docs/testing-standard.md` flow) units also run the unit tests of the projects they touched (`tests/`), still never `itests/`, and install what that needs. Install **only what lint and typecheck need**; a unit whose checks are all covered by the PR build (docs, tests only) installs nothing.
 
 A new worktree has no `node_modules` and no Python environment, and Poetry normally makes a new virtualenv per project path, so the first install in a worktree is the slow part. Install **only the unit's install set** (from the plan):
 
