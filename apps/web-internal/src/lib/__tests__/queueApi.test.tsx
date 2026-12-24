@@ -117,7 +117,7 @@ describe("choosing the dashboard role", () => {
     await act(async () => {
       await result.current.mutateAsync("bd.sales_ae").catch(() => {});
     });
-    expect(result.current.error?.status).toBe(403);
+    await waitFor(() => expect(result.current.error?.status).toBe(403));
     expect(result.current.error?.detail).toBe("role_not_permitted");
   });
 });

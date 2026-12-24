@@ -11,13 +11,13 @@ The column is named ``view_role`` because ``current_role`` is a reserved word in
 Idempotent (``IF EXISTS`` / ``IF NOT EXISTS``). The downgrade drops the column.
 
 Revision ID: VIEW_0001
-Revises: DEDUPE_0001
+Revises: WF24_0001
 """
 
 from alembic import op
 
 revision = "VIEW_0001"
-down_revision = "DEDUPE_0001"
+down_revision = "WF24_0001"
 branch_labels = None
 depends_on = None
 
