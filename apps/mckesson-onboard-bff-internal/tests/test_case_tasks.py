@@ -27,6 +27,7 @@ from shared_api import CaseOutcome, StaffRole
 from testing.scope import EVERYTHING
 from testing.staff_client import (
     CREDIT,
+    DUAL,
     LEAD,
     MCKESSON,
     MDM,
@@ -301,6 +302,45 @@ def test_a_value_longer_than_the_limit_is_refused() -> None:
 
 
 # ── step 2: the owner, the invitation, the shell account ─────────────────────────────────────
+
+
+def test_a_person_with_two_roles_gets_the_tasks_of_both_whatever_role_is_named() -> None:
+    dual = client_for(DUAL, S, L)
+    body = dual.get("/api/cases/c13/tasks").json()
+    assert _ids(body["open"]) == _ids(_tasks(LEAD, L, "c13")["open"])
+    # The role named in the query is not used: the other role gives the same page.
+    other = dual.get("/api/cases/c13/tasks", params={"role": S.value})
+    assert other.status_code == 200 and other.json() == body
+
+
+def test_a_person_with_two_roles_answers_a_task_of_one_without_naming_a_role() -> None:
+    dual = client_for(DUAL, S, L)
+    res = dual.post(
+        "/api/cases/c13/tasks/c13-S02-9/answer", json={"answer": "assign", "ownerId": "stf-avery"}
+    )
+    assert res.status_code == 200, res.text
+
+
+def test_a_closed_case_is_read_only_in_every_role_of_a_person() -> None:
+    body = client_for(SPECIALIST, S, L).get("/api/cases/a01/tasks").json()
+    assert body["readOnly"] is True
+    assert all(not t["canAnswer"] for t in body["open"] + body["completed"])
+
+
+def test_a_task_of_a_role_the_person_does_not_hold_is_not_answerable() -> None:
+    # The specialist holds no lead role: the lead's task is neither shown nor answered, whatever
+    # role the request names.
+    specialist = client_for(SPECIALIST, S)
+    shown = specialist.get("/api/cases/c13/tasks", params={"role": L.value})
+    assert shown.status_code in (200, 404)
+    if shown.status_code == 200:
+        assert "c13-S02-9" not in _ids(shown.json()["open"])
+    res = specialist.post(
+        "/api/cases/c13/tasks/c13-S02-9/answer",
+        params={"role": L.value},
+        json={"answer": "assign", "ownerId": "stf-avery"},
+    )
+    assert res.status_code in (403, 404)
 
 
 def test_the_team_lead_assigns_the_owner_by_answering() -> None:

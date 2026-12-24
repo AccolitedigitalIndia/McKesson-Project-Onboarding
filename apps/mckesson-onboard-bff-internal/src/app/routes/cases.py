@@ -3,8 +3,8 @@
 Author: Mehzabeen Malik
 
 GET  /api/cases/{id}?role=                             the case as one of the caller's roles sees it
-GET  /api/cases/{id}/tasks?role=                       its tasks that role sees
-POST /api/cases/{id}/tasks/{task_id}/answer?role=      answer a task (the engine's approve)
+GET  /api/cases/{id}/tasks                             its tasks, all the caller's roles together
+POST /api/cases/{id}/tasks/{task_id}/answer            answer a task (the engine's approve)
 POST /api/cases/{id}/release-review/issues/{issue_id}  Sales: settle a difference before release
 POST /api/cases/{id}/release-review/config/{key}       Sales: change a preset onboarding setting
 
@@ -16,6 +16,8 @@ the function roles, if it has or once had a task for the role (`_through_a_task`
 runner's visibility has it); anything else is a 404,
 so a role cannot probe for other people's case ids. With no role named, the case opens in the
 first of the caller's roles that may see it (a link from a notification or an email names none).
+The tasks routes take no role (a `?role=` is accepted and ignored): the case opens for every role of
+the caller that may see it and its tasks are those of all of them together.
 What the role then sees of the case is decided in `app.cases.detail` and of its tasks in
 `app.cases.tasks`.
 """
