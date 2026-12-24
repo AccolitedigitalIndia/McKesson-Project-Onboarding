@@ -2,7 +2,7 @@
 # Python code, the migration tests, and the JS and Python builds), plus a build of every container image (without
 # pushing). Nothing is deployed here.
 #   - on every pull request into dev or main, so a problem shows before the merge
-#   - called by dev-pipeline.yml on every push to dev, which then deploys to dev only if this passes
+#   - called by dev-pipeline.yml on every push to dev that comes from a merged pull request (a direct push starts nothing), which then deploys to dev only if this passes
 #     (the images are built again by deploy.yml there, so this job builds on pull requests only)
 # Security scans (CodeQL on the code, dependency review on what a pull request adds) run once the repository
 # variable SECURITY_SCAN_ENABLED is "true": on a private repository they need GitHub Advanced Security, so they

@@ -7,7 +7,7 @@
 #   3. deploy   db-migrate Job, Helm release "onboarding", the extra releases, then Temporal's database and server (when the
 #               environment has Temporal), a Temporal check, optional seed-customers Job, smoke test
 #
-# Called by dev-pipeline.yml (push to dev -> environment dev) and run by hand from the Actions tab (any
+# Called by dev-pipeline.yml (a merged pull request pushed to dev -> environment dev; a direct push does not deploy) and run by hand from the Actions tab (any
 # environment, including an existing image_tag to redeploy or roll back).
 #
 # Azure sign-in: GitHub OIDC to the environment's managed identity (id-github-deploy-<environment>), no stored

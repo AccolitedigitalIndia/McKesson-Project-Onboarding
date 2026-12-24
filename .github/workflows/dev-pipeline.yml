@@ -1,4 +1,6 @@
-# Every push to dev: run CI, then (if it passes) build and deploy to the dev environment.
+# Every push to dev that comes from a merged pull request: run CI, then (if it passes) build and deploy to the dev
+# environment. A direct (manual) push to dev starts nothing: the "gate" job finds no merged pull request for the pushed
+# commit and the other jobs are skipped. To deploy such a commit on purpose, run "deploy" by hand from the Actions tab.
 # QA, and later stage and prod, are deployed on purpose: run "deploy" by hand from the Actions tab
 # (QA from dev; stage and prod from main once they exist). See infra/devops/docs/build-deploy-pipeline.md.
 #
@@ -20,7 +22,44 @@ permissions:
   contents: read
 
 jobs:
+  # Is the pushed commit the result of a merged pull request? The API links a commit to its pull request; a direct
+  # push has none. It can lag a few seconds behind the merge, so it is asked up to 4 times, and a merge-style commit subject also counts.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      from_pr: ${{ steps.pr.outputs.from_pr }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          from_pr=false
+          # Second signal, in case the API link lags: the repository's own merge commit subjects, "... (#123)" for a
+          # squash merge and "Merge pull request #123 ..." for a merge commit.
+          subject=$(git log -1 --format=%s)
+          if printf '%s' "$subject" | grep -Eq '\(#[0-9]+\)$|^Merge pull request #[0-9]+'; then
+            from_pr=true
+          fi
+          for attempt in 1 2 3 4; do
+            [ "$from_pr" = true ] && break
+            n=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+              --jq '[.[] | select(.merged_at != null and .base.ref == "dev")] | length')
+            if [ "${n:-0}" -gt 0 ]; then from_pr=true; break; fi
+            sleep 5
+          done
+          echo "from_pr=${from_pr}" >> "$GITHUB_OUTPUT"
+          echo "Pushed commit ${GITHUB_SHA} merged from a pull request: ${from_pr}" >> "$GITHUB_STEP_SUMMARY"
+
   ci:
+    needs: gate
+    if: needs.gate.outputs.from_pr == 'true'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -28,7 +67,8 @@ jobs:
       actions: read
 
   deploy:
-    needs: ci
+    needs: [gate, ci]
+    if: needs.gate.outputs.from_pr == 'true'
     uses: ./.github/workflows/deploy.yml
     with:
       environment: dev
