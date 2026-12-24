@@ -40,6 +40,9 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 
 MAX_AGE_SECONDS = 60
 FOREVER_SECONDS = 31_536_000
+# A version's snapshot is written when it is published and never again: retiring it changes only the
+# status. So a published or retired snapshot (with a matching hash) is immutable.
+FROZEN_SNAPSHOT_STATUSES = frozenset({"published", "retired"})
 MAX_KEY_LENGTH = 200
 
 
@@ -140,13 +143,14 @@ async def version(request: Request, session: Session, version_uid: uuid.UUID) ->
 @trusted_service_for(WORKFLOW_RUNNER)
 async def snapshot(request: Request, session: Session, version_uid: uuid.UUID) -> Response:
     """The pinned definition of a version, with the hash it was stored under and whether it still
-    matches. A published snapshot never changes: ``immutable``, keyed by its hash."""
+    matches. A published or retired snapshot never changes: ``immutable``, keyed by its hash."""
     found = await CatalogRepository(session).snapshot(version_uid)
     if found is None:
         raise ApiError(404, "snapshot_not_found", "The workflow version has no snapshot")
-    # Kept for good only when it is published AND its hash still matches: a mismatch (a snapshot
-    # changed behind the hash) must be asked for again every time.
-    frozen = bool(found["status"] == "published" and found["hash_matches"])
+    # Kept for good only when it is published or retired AND its hash still matches: the snapshot
+    # is written at publish and retiring changes only the status (cases started on the version still
+    # read it). A mismatch (a snapshot changed behind the hash) must be asked for again every time.
+    frozen = bool(found["status"] in FROZEN_SNAPSHOT_STATUSES and found["hash_matches"])
     return reply(
         request,
         found,

@@ -52,6 +52,12 @@ SHORT_SECONDS = 15.0
 SHORT_ROUTES = ("/event-definitions", "/restart-rules")
 # the most answers kept; the one used longest ago is dropped first
 MAX_KEPT = 10_000
+# The statuses whose snapshot never changes, so it is kept for good (with a matching hash). The
+# snapshot is written only when a version is published; retiring it (a later release) changes the
+# status, never the snapshot. A case keeps the version it started on, so cases on a retired version
+# go on asking for its snapshot until they end: not keeping it re-read the whole definition on every
+# evaluation (QA, 2026-12-24: the runner ran out of memory waking 13 cases on a retired version).
+FROZEN_SNAPSHOT_STATUSES = frozenset({"published", "retired"})
 
 
 class ConfigUnavailable(ApiError):
@@ -562,9 +568,9 @@ class ConfiguratorServiceClient:
         key = path + "?"
         kept = self._recall(key)
         if kept is not None and kept.expires is None:
-            body = kept.body  # a published snapshot never changes
+            body = kept.body  # a published or retired snapshot never changes
         else:
-            # never kept unless published and intact; concurrent first asks share one call
+            # never kept unless frozen and intact; concurrent first asks share one call
             body = await self._once(key, lambda: self._load_snapshot(path, key))
             if body is None:
                 return None
@@ -578,7 +584,7 @@ class ConfiguratorServiceClient:
 
     async def _load_snapshot(self, path: str, key: str) -> Any | None:
         body = await self._load(path, None, None, None)
-        if body is not None and body["status"] == "published" and body["hash_matches"]:
+        if body is not None and body["status"] in FROZEN_SNAPSHOT_STATUSES and body["hash_matches"]:
             self._remember(key, body, body["sha256"], None)
         return body
 

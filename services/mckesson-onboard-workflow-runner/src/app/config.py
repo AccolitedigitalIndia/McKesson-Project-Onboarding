@@ -164,6 +164,10 @@ class Settings:
     # adopting a case is starting its workflow). Harmless to leave on: a workflow that is running
     # just gets a wake-up.
     temporal_adopt_on_start: bool = True
+    # The most activities (evaluations, sends, scheduled deliveries) this worker runs at once. Each
+    # evaluation holds a case's state and definition in memory, and adopting on start wakes every
+    # open case together: without a bound (the SDK allows 100) a backlog runs the pod out of memory.
+    temporal_max_concurrent_activities: int = 10
     # How to reach a server that is not the local dev one (phase 8). ``temporal_tls``: connect over
     # TLS; with a client certificate and key it is mutual TLS (a self-hosted server), with
     # ``temporal_api_key`` it is Temporal Cloud. The key is a secret: it comes from the environment
@@ -621,6 +625,9 @@ def get_settings() -> Settings:
         temporal_task_queue=_text("TEMPORAL_TASK_QUEUE", "onboarding"),
         temporal_ui_url=os.environ.get("TEMPORAL_UI_URL", "").strip().rstrip("/"),
         temporal_adopt_on_start=_flag("TEMPORAL_ADOPT_ON_START", "true"),
+        temporal_max_concurrent_activities=_whole_number(
+            "TEMPORAL_MAX_CONCURRENT_ACTIVITIES", "10"
+        ),
         temporal_tls=os.environ.get("TEMPORAL_TLS", "false").strip().lower() == "true",
         temporal_tls_ca_file=os.environ.get("TEMPORAL_TLS_CA_FILE", "").strip(),
         temporal_tls_cert_file=os.environ.get("TEMPORAL_TLS_CERT_FILE", "").strip(),

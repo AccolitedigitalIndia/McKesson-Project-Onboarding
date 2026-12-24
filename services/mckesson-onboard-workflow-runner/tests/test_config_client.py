@@ -27,6 +27,7 @@ class Service:
         self.status = 200
         self.etag = '"v1"'
         self.snapshot_status = "published"
+        self.hash_matches = True
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(request)
@@ -40,7 +41,7 @@ class Service:
                     "version_uid": str(VERSION),
                     "status": self.snapshot_status,
                     "sha256": "ab",
-                    "hash_matches": True,
+                    "hash_matches": self.hash_matches,
                     "snapshot": {"steps": []},
                 },
             )
@@ -130,6 +131,32 @@ async def test_a_published_snapshot_is_kept_for_good() -> None:
     again = await client.snapshot(VERSION)
     assert first == again and first is not None and first.sha256 == "ab"
     assert len(service.calls) == 1
+    await client.aclose()
+
+
+async def test_a_retired_snapshot_is_kept_for_good() -> None:
+    # cases started on a version keep reading its snapshot after a later release retires it: asking
+    # again on every evaluation ran the QA runner out of memory
+    service, clock = Service(), Clock()
+    service.snapshot_status = "retired"
+    client = _client(service, clock)
+    first = await client.snapshot(VERSION)
+    clock.now = 10_000_000
+    again = await client.snapshot(VERSION)
+    assert first == again and first is not None and first.status == "retired"
+    assert len(service.calls) == 1
+    await client.aclose()
+
+
+@pytest.mark.parametrize("status", ["published", "retired"])
+async def test_a_snapshot_whose_hash_does_not_match_is_never_kept(status: str) -> None:
+    service, clock = Service(), Clock()
+    service.snapshot_status = status
+    service.hash_matches = False
+    client = _client(service, clock)
+    await client.snapshot(VERSION)
+    await client.snapshot(VERSION)
+    assert len(service.calls) == 2
     await client.aclose()
 
 

@@ -16,7 +16,13 @@ REMOVED = ("WORKER_CONSUMER_ENABLED", "WORKER_EXECUTOR_ENABLED", "WORKER_SCHEDUL
 
 
 def _env(monkeypatch: pytest.MonkeyPatch, **extra: str) -> None:
-    for key in ("WORKER_ENGINE", "WORKER_TEMPORAL_ENABLED", "TEMPORAL_ADOPT_ON_START", *REMOVED):
+    for key in (
+        "WORKER_ENGINE",
+        "WORKER_TEMPORAL_ENABLED",
+        "TEMPORAL_ADOPT_ON_START",
+        "TEMPORAL_MAX_CONCURRENT_ACTIVITIES",
+        *REMOVED,
+    ):
         monkeypatch.delenv(key, raising=False)
     for key, value in {**BASE, **extra}.items():
         monkeypatch.setenv(key, value)
@@ -62,3 +68,21 @@ def test_adoption_is_on_by_default_and_can_be_switched_off(
     assert get_settings().temporal_adopt_on_start
     monkeypatch.setenv("TEMPORAL_ADOPT_ON_START", "false")
     assert not get_settings().temporal_adopt_on_start
+
+
+def test_the_worker_runs_ten_activities_at_once_unless_told_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env(monkeypatch, WORKER_ENGINE="temporal")
+    assert get_settings().temporal_max_concurrent_activities == 10
+    monkeypatch.setenv("TEMPORAL_MAX_CONCURRENT_ACTIVITIES", "4")
+    assert get_settings().temporal_max_concurrent_activities == 4
+
+
+@pytest.mark.parametrize("value", ["0", "many"])
+def test_a_concurrency_that_is_not_a_positive_number_is_refused(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    _env(monkeypatch, WORKER_ENGINE="temporal", TEMPORAL_MAX_CONCURRENT_ACTIVITIES=value)
+    with pytest.raises(RuntimeError, match="TEMPORAL_MAX_CONCURRENT_ACTIVITIES"):
+        get_settings()

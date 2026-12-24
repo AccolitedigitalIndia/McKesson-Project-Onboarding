@@ -28,12 +28,14 @@ def build_worker(
     activities: Sequence[Callable[..., Any]] | None = None,
 ) -> Worker:
     """The worker. ``activities`` replaces the default list (the tests register fakes under the
-    real names; evaluate_and_apply and execute_action arrive in phase 1, part B)."""
+    real names; evaluate_and_apply and execute_action arrive in phase 1, part B). At most
+    ``temporal_max_concurrent_activities`` activities run at once: the rest wait on the queue."""
     return Worker(
         client,
         task_queue=settings.temporal_task_queue,
         workflows=[HelloWorkflow, OnboardingWorkflow, ScheduledJobWorkflow],
         activities=list(activities) if activities is not None else [say_hello],
+        max_concurrent_activities=settings.temporal_max_concurrent_activities,
     )
 
 
@@ -61,6 +63,7 @@ async def run_worker(
             "temporal_worker_started",
             namespace=settings.temporal_namespace,
             task_queue=settings.temporal_task_queue,
+            max_concurrent_activities=settings.temporal_max_concurrent_activities,
         )
         if on_started is not None:
             on_started()

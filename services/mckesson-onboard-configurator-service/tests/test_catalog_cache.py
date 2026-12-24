@@ -86,6 +86,20 @@ def test_a_published_snapshot_whose_hash_does_not_match_is_never_kept(client: Te
     assert got.headers["etag"] != f'"{SHA}"'  # the stored hash is not vouched for
 
 
+def test_a_retired_snapshot_whose_hash_matches_is_kept_for_good(client: TestClient) -> None:
+    # cases started on a version keep reading its snapshot after a later release retires it
+    FakeCatalog.row = snapshot_row("retired", True)
+    got = _get(client)
+    assert "immutable" in got.headers["cache-control"]
+    assert got.headers["etag"] == f'"{SHA}"'
+
+
+def test_a_retired_snapshot_whose_hash_does_not_match_is_never_kept(client: TestClient) -> None:
+    FakeCatalog.row = snapshot_row("retired", False)
+    control = _get(client).headers["cache-control"]
+    assert "immutable" not in control and "max-age=0" in control
+
+
 def test_a_draft_snapshot_is_not_kept(client: TestClient) -> None:
     FakeCatalog.row = snapshot_row("approved", True)
     control = _get(client).headers["cache-control"]
