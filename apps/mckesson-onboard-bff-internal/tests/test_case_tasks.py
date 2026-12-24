@@ -14,7 +14,13 @@ from app.cases.mock_source import MockCaseSource
 from app.cases.mock_tasks import ENGINE_TASKS
 from app.cases.records import CaseRecord, TaskRecord
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, CaseSource
-from app.cases.tasks import ANSWER_PERMISSIONS, open_task_count, visible_tasks
+from app.cases.tasks import (
+    ANSWER_PERMISSIONS,
+    can_answer,
+    open_task_count,
+    visible_tasks,
+    visible_to,
+)
 from app.routes.workflow import ACT_PERMISSIONS
 from mckesson_db.constants import SES_TENANT_UID
 from shared_api import CaseOutcome, StaffRole
@@ -102,6 +108,28 @@ async def test_function_roles_see_their_own_functions_tasks(source: MockCaseSour
     mdm = visible_tasks(await source.tasks("c01"), MDM_ROLE)
     assert [t.key for t in mdm] == ["S02-10"]
     assert visible_tasks(await source.tasks("c01"), CREDIT_ROLE) == []
+
+
+async def test_a_person_with_two_roles_sees_what_either_role_sees(
+    source: MockCaseSource,
+) -> None:
+    tasks = await source.tasks("c01")
+    both = visible_to(tasks, (MDM_ROLE, CREDIT_ROLE))
+    assert {t.id for t in both} == {t.id for t in visible_tasks(tasks, MDM_ROLE)}
+    assert {t.id for t in visible_to(tasks, (CREDIT_ROLE, S))} == {
+        t.id for t in visible_tasks(tasks, S)
+    }
+    assert visible_to(tasks, (CREDIT_ROLE,)) == []
+
+
+async def test_a_task_can_be_answered_by_any_role_the_person_holds(
+    source: MockCaseSource,
+) -> None:
+    task = next(t for t in await source.tasks("c01") if t.role == MDM_ROLE.value and t.answers)
+    held = (CREDIT_ROLE, MDM_ROLE)
+    task = dataclasses.replace(task, status="open")
+    assert can_answer(task, held, locked=False, permissions=ANSWER_PERMISSIONS)
+    assert not can_answer(task, (CREDIT_ROLE,), locked=False, permissions=ANSWER_PERMISSIONS)
 
 
 async def test_sales_sees_only_its_own_engine_tasks(source: MockCaseSource) -> None:

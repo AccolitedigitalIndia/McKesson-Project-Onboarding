@@ -105,14 +105,19 @@ def _function(t: TaskRecord) -> WorkFunction | None:
     return None
 
 
-def visible_tasks(tasks: Sequence[TaskRecord], role: StaffRole) -> list[TaskRecord]:
+def visible_to(tasks: Sequence[TaskRecord], roles: Collection[StaffRole]) -> list[TaskRecord]:
+    """The tasks of a person who holds all of `roles`: what any one of them sees (an onboarding
+    role every team's, a function role its function's, any other role its own)."""
     shown = [t for t in tasks if t.role != SIMULATED_ROLE]
-    if role in ONBOARDING_ROLES:
+    if any(r in ONBOARDING_ROLES for r in roles):
         return shown
-    own = ROLE_FUNCTION.get(role)
-    if own is not None:
-        return [t for t in shown if _function(t) is own]
-    return [t for t in shown if t.role == role.value]
+    functions = {ROLE_FUNCTION[r] for r in roles if r in ROLE_FUNCTION}
+    held = {r.value for r in roles}
+    return [t for t in shown if t.role in held or _function(t) in functions]
+
+
+def visible_tasks(tasks: Sequence[TaskRecord], role: StaffRole) -> list[TaskRecord]:
+    return visible_to(tasks, (role,))
 
 
 def open_task_count(tasks: Sequence[TaskRecord], role: StaffRole) -> int:
@@ -141,7 +146,7 @@ def may_give(a: TaskAnswerDef, permissions: Collection[str]) -> bool:
 
 def can_answer(
     t: TaskRecord,
-    role: StaffRole,
+    roles: Collection[StaffRole],
     *,
     locked: bool,
     permissions: Collection[str],
@@ -150,19 +155,19 @@ def can_answer(
         return False
     if not any(p in permissions for p in ANSWER_PERMISSIONS):
         return False
-    # A task is for its role: whoever holds that role and opened the case in it.
-    return t.role == role.value and bool(answers_for(t, permissions))
+    # A task is for its role: whoever holds that role.
+    return t.role in {r.value for r in roles} and bool(answers_for(t, permissions))
 
 
 def to_case_task(
     t: TaskRecord,
     *,
-    role: StaffRole,
+    roles: Collection[StaffRole],
     locked: bool,
     permissions: Collection[str],
 ) -> CaseTask:
     open_ = is_open(t)
-    answerable = can_answer(t, role, locked=locked, permissions=permissions)
+    answerable = can_answer(t, roles, locked=locked, permissions=permissions)
     return CaseTask(
         id=t.id,
         title=t.title,
@@ -209,7 +214,7 @@ def specialists(
 
 def build_case_tasks(
     *,
-    role: StaffRole,
+    roles: Sequence[StaffRole],
     case: CaseRecord,
     tasks: Sequence[TaskRecord],
     staff: Sequence[StaffRecord],
@@ -218,9 +223,10 @@ def build_case_tasks(
     permissions: Collection[str],
     assigner: TenantScope | None = None,
 ) -> CaseTasksResponse:
+    role = roles[0]  # the page's own role: the first of the caller's roles that sees the case
     shown = [
-        to_case_task(t, role=role, locked=locked, permissions=permissions)
-        for t in visible_tasks(tasks, role)
+        to_case_task(t, roles=roles, locked=locked, permissions=permissions)
+        for t in visible_to(tasks, roles)
     ]
     open_ = [t for t in shown if t.status in (TaskStatus.open, TaskStatus.in_progress)]
     # Newest first, as a history reads.

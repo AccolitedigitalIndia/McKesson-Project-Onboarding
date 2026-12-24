@@ -23,7 +23,7 @@ What the role then sees of the case is decided in `app.cases.detail` and of its 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.cases import CaseNotFoundError
 from app.cases.detail import build_case_detail, read_only, release_review
@@ -39,7 +39,7 @@ from app.cases.tasks import (
     open_task_count,
     release_withheld,
     to_case_task,
-    visible_tasks,
+    visible_to,
 )
 from app.deps import Staff, StaffContext
 from app.routes.queue import (
@@ -115,13 +115,23 @@ class _Opened:
     cases: list[CaseRecord]
     # Opened through a task of the role, not through one of its dashboard tabs.
     by_task: bool = False
+    # Every one of the caller's roles that may see the case (only `all_roles` fills it more than
+    # `role`): the tasks of the case are the union of what each of them sees.
+    roles: tuple[StaffRole, ...] = ()
 
 
 async def _open_case(
-    case_id: str, staff: StaffContext, source: CaseSource, role: StaffRole | None, *, op: str
+    case_id: str,
+    staff: StaffContext,
+    source: CaseSource,
+    role: StaffRole | None,
+    *,
+    op: str,
+    all_roles: bool = False,
 ) -> _Opened:
     """The case, in the first of the caller's roles (or the one named) that may see it. 403 for a
-    role the caller does not hold, 404 for a case none of them may see."""
+    role the caller does not hold, 404 for a case none of them may see. With `all_roles` the role
+    named is not used: the case opens for the caller's roles together (`_Opened.roles`)."""
     started = time.perf_counter()
     # Every route here returns what the case page shows, so each needs the page's own permission
     # as well as the one it declares (an action's code alone does not open a case).
@@ -135,11 +145,12 @@ async def _open_case(
         raise HTTPException(status_code=403, detail="not_allowed")
     # A named role must be one the caller holds (403 otherwise); with none named, each of their
     # queue roles is tried in order.
-    roles = [queue_role(staff, role)] if role else queue_roles(staff)
+    roles = [queue_role(staff, role)] if role and not all_roles else queue_roles(staff)
     if not roles:
         queue_role(staff, None)  # raises 403 no_queue_role
     cases_by_role = await cases_for(staff, source, roles)
     no_record: HTTPException | None = None
+    opened: _Opened | None = None
     for candidate in roles:
         cases = cases_by_role[candidate]
         try:
@@ -152,7 +163,21 @@ async def _open_case(
         if case is None:
             case = await _through_a_task(source, candidate, cases, case_id)
         if case is not None:
-            return _Opened(role=candidate, me=me, case=case, cases=cases, by_task=by_task)
+            if opened is None:
+                opened = _Opened(
+                    role=candidate,
+                    me=me,
+                    case=case,
+                    cases=cases,
+                    by_task=by_task,
+                    roles=(candidate,),
+                )
+            else:
+                opened = replace(opened, roles=(*opened.roles, candidate))
+            if not all_roles:
+                return opened
+    if opened is not None:
+        return opened
     if no_record is not None and len(roles) == 1:
         raise no_record
     log.warning(
@@ -252,19 +277,20 @@ async def case_detail(
 async def case_tasks(
     case_id: str, staff: Staff, source: Source, role: RoleParam = None
 ) -> CaseTasksResponse:
+    """The case's tasks for the caller's roles together. `role` is accepted and ignored."""
     started = time.perf_counter()
-    opened = await _open_case(case_id, staff, source, role, op="tasks")
+    opened = await _open_case(case_id, staff, source, None, op="tasks", all_roles=True)
     try:
         tasks = await _tasks(source, opened.case.id)
     except CaseNotFoundError:
         raise HTTPException(status_code=404, detail="Case not found") from None
     out = build_case_tasks(
-        role=opened.role,
+        roles=opened.roles,
         case=opened.case,
         tasks=tasks,
         staff=staff_in_scope(staff, await source.staff()),
         cases=opened.cases,
-        locked=read_only(opened.case, opened.role, opened.me),
+        locked=_locked(opened),
         permissions=staff.permissions,
         assigner=staff.scope,
     )
@@ -285,7 +311,7 @@ async def _task_for(
 ) -> TaskRecord:
     """The task, if the role sees it on this case (404 otherwise, as for a case)."""
     try:
-        tasks = visible_tasks(await _tasks(source, opened.case.id), opened.role)
+        tasks = visible_to(await _tasks(source, opened.case.id), opened.roles)
     except CaseNotFoundError:
         tasks = []
     task = next((t for t in tasks if t.id == task_id), None)
@@ -316,11 +342,17 @@ def _task_refused(
     return HTTPException(status_code=status, detail=reason)
 
 
+def _locked(opened: _Opened) -> bool:
+    """Nothing on the tasks can be changed: the case is read-only in every role the caller holds
+    that sees it (a role that may edit is enough to edit)."""
+    return all(read_only(opened.case, r, opened.me) for r in opened.roles)
+
+
 def _view(opened: _Opened, task: TaskRecord, staff: StaffContext) -> CaseTask:
     return to_case_task(
         task,
-        role=opened.role,
-        locked=read_only(opened.case, opened.role, opened.me),
+        roles=opened.roles,
+        locked=_locked(opened),
         permissions=staff.permissions,
     )
 
@@ -335,14 +367,15 @@ async def answer_task(
     source: Source,
     role: RoleParam = None,
 ) -> CaseTask:
+    """Answer a task of the caller's roles together. `role` is accepted and ignored."""
     op = "answer"
-    opened = await _open_case(case_id, staff, source, role, op=op)
+    opened = await _open_case(case_id, staff, source, None, op=op, all_roles=True)
     task = await _task_for(opened, source, task_id, staff, op)
     # A task someone already answered is a conflict (reload), not a denial.
     if not is_open(task):
         raise _task_refused(staff, opened, task.id, op, "task_not_open")
-    locked = read_only(opened.case, opened.role, opened.me)
-    if not can_answer(task, opened.role, locked=locked, permissions=staff.permissions):
+    locked = _locked(opened)
+    if not can_answer(task, opened.roles, locked=locked, permissions=staff.permissions):
         raise _task_refused(staff, opened, task.id, op, "not_allowed", status=403)
     chosen = next((a for a in task.answers if a.status == body.answer), None)
     if chosen is not None and not may_give(chosen, staff.permissions):
