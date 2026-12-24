@@ -68,8 +68,8 @@ function failure(error: QueueApiError | null): SaveFailure | null {
 
 export function CaseTasks({ detail }: { detail: CaseDetailResponse }) {
   const caseId = detail.case.id;
-  const query = useCaseTasks(caseId, detail.role);
-  const action = useAnswerTask(caseId, detail.role);
+  const query = useCaseTasks(caseId);
+  const action = useAnswerTask(caseId);
   const [drawer, setDrawer] = useState<CaseTask | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const context = `${detail.case.practice} · ${detail.case.caseNumber}`;
