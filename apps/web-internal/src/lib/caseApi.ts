@@ -23,7 +23,7 @@ import { getJson, postJson, queueKeys, QueueApiError, withRole } from "./queueAp
 export const caseKeys = {
   all: ["staff", "case"] as const,
   detail: (caseId: string, role: StaffRole | null) => ["staff", "case", caseId, role] as const,
-  tasks: (caseId: string, role: StaffRole) => ["staff", "case", caseId, role, "tasks"] as const,
+  tasks: (caseId: string) => ["staff", "case", caseId, "tasks"] as const,
 };
 
 // A missing case or a refused role will not change on a retry.
@@ -53,12 +53,12 @@ export function useCaseDetail(caseId: string, role: StaffRole | null) {
   });
 }
 
-/** The case's tasks the role sees, open and done. */
-export function useCaseTasks(caseId: string, role: StaffRole) {
+/** The case's tasks the person sees (all their roles together), open and done. */
+export function useCaseTasks(caseId: string) {
   return useQuery<CaseTasksResponse, QueueApiError>({
-    queryKey: caseKeys.tasks(caseId, role),
+    queryKey: caseKeys.tasks(caseId),
     queryFn: () =>
-      getJson(withRole(buildPath(API_PATHS.staffCaseTasks, { caseId }), role), (v) =>
+      getJson(buildPath(API_PATHS.staffCaseTasks, { caseId }), (v) =>
         CaseTasksResponseSchema.parse(v),
       ),
     retry,
@@ -72,12 +72,12 @@ export interface TaskAnswerInput {
 
 /** Answer a task. An answer can move the whole case (a release, a new owner, a cancellation),
  * so the case, its tasks and every queue are read again after. */
-export function useAnswerTask(caseId: string, role: StaffRole) {
+export function useAnswerTask(caseId: string) {
   const client = useQueryClient();
   return useMutation<CaseTask, QueueApiError, TaskAnswerInput>({
     mutationFn: (input) => {
       const path = buildPath(API_PATHS.staffCaseTaskAnswer, { caseId, taskId: input.taskId });
-      return postJson(withRole(path, role), input.body, (v) => CaseTaskSchema.parse(v));
+      return postJson(path, input.body, (v) => CaseTaskSchema.parse(v));
     },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: [...caseKeys.all, caseId] });
