@@ -7,12 +7,14 @@ test_activation.py — the route tests focus on wiring).
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import anthropic
 import httpx
+import jwt
 import pytest
 from anthropic.types import Message, ToolUseBlock, Usage
 from app.limiter import limiter
@@ -21,7 +23,20 @@ from app.workflow import state_machine
 from fastapi.testclient import TestClient
 
 # The route sends only to an address on record; this is the signed-in mock user's own.
-_TEST_INVITE_RECIPIENT = "qa@example.test"
+_TEST_INVITE_RECIPIENT = "qa@bounteous.example"
+
+
+@pytest.fixture
+def mock_jwt_headers(mock_jwt_secret: str) -> dict[str, str]:
+    """The suite's mock user (`user-qa`), with an email the request body accepts."""
+    claims = {
+        "sub": "user-qa",
+        "exp": int(time.time()) + 3600,
+        "groups": ["onboarding:user"],
+        "email": _TEST_INVITE_RECIPIENT,
+        "org_id": "org-mock-001",
+    }
+    return {"Authorization": f"Bearer {jwt.encode(claims, mock_jwt_secret, algorithm='HS256')}"}
 
 
 @pytest.fixture(autouse=True)
