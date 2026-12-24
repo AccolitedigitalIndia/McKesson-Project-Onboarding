@@ -17,7 +17,7 @@ body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var
 .pane{position:absolute;inset:0;display:none;overflow:auto}
 .pane.on{display:block}
 #pane-v24.on{display:flex;flex-direction:column}
-#vsel{font:inherit;align-self:center;margin:0 8px 3px -2px;padding:4px 8px;background:#1d2939;color:#cbd2e1;border:1px solid #344054;border-radius:6px;cursor:pointer}
+#vsel{font:inherit;align-self:center;margin:0 6px 3px 0;padding:4px 8px;background:#1d2939;color:#cbd2e1;border:1px solid #344054;border-radius:6px;cursor:pointer}
 #vframes{flex:1;min-height:0;position:relative}
 #vframes iframe{display:none;position:absolute;inset:0}
 #vframes iframe.on{display:block}
@@ -33,8 +33,8 @@ iframe{width:100%;height:100%;border:0;display:block}
 </head>
 <body>
 <nav id="tabs">
- <button class="tab on" data-tab="v24" id="flowtab">Flow v2.4</button>
  <select id="vsel" title="Earlier versions of the flow"><option value="v24" selected>v2.4 (latest)</option><optgroup label="Earlier versions"><option value="v23">v2.3</option><option value="v22">v2.2</option><option value="v21">v2.1</option><option value="v2">v2</option></optgroup></select>
+ <button class="tab on" data-tab="v24" id="flowtab">Flow v2.4</button>
  <button class="tab" data-tab="q">Open Items <span class="qn" id="qcount"></span></button>
  <button class="tab" data-tab="log">Change log</button>
 </nav>
