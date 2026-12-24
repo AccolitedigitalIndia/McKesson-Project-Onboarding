@@ -43,7 +43,7 @@ exception.
    qa only, because `ROLE_0001` left every role empty and a staff user whose role holds nothing gets no
    session. `PWLOGIN_SEED=off` skips the people and the grant; the test suites use it.
    There is no self-registration and no emailed reset; a forgotten password is reset by an operator
-   clearing `password_hash` in the database (`UPDATE onboard.user_credential SET password_hash = NULL WHERE user_uid = ...`), after which the person goes through the set-up questions again.
+   clearing `password_hash` in the database (`UPDATE onboard.user_credential SET password_hash = NULL WHERE user_uid = ...`), after which the person goes through the set-up questions again (not for the accounts the last addendum names).
 4. **D4: storage.** `onboard.user_credential` (argon2id hashes of the password and the
    answers; the two questions; `failed_attempts`/`locked_until` for the sign-in and
    `setup_failed_attempts`/`setup_locked_until` for the first-time set-up), one row per user, deleted
@@ -180,6 +180,16 @@ committed:
   `ENVIRONMENT=dev|qa DATABASE_URL=... python -m session_login.import_cli users.csv`
   (from `packages/python/mckesson-onboard-session-login`).
 - Delete the CSV file afterwards.
+
+**Accounts whose set-up answers were cleared.** A seeded account that had already chosen a password keeps it, but
+has no questions or answers left. The D3 reset does not work on it: clearing `password_hash` alone is refused by
+the table's constraint, and the import reports the account as `exists`. If its password is forgotten, import the
+person under a new address.
+
+**Retired accounts keep their roles.** They stay active, so case and task assignment can still pick them although
+nobody can sign in to them. After the replacements are imported, an administrator removes their roles or disables
+them and reassigns their open work, keeping at least one active `portal.admin` (a workflow release needs it as
+approver).
 
 ## 4. Removal
 
