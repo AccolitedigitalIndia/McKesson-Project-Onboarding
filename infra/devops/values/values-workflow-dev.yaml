@@ -102,8 +102,12 @@ services:
       # Same secret as the invitation service's INTERNAL_API_KEY and bff-customer's INVITATION_SERVICE_API_KEY.
       - { objectName: dev-invitation-api-key, envName: INVITATION_SERVICE_API_KEY }
     resources:
-      requests: { cpu: 50m, memory: 128Mi }
-      limits: { memory: 384Mi }
+      # Raised from 128Mi / 384Mi (2026-12-24): at start-up the runner wakes every open case at once and was
+      # OOMKilled at 384Mi. The 1Gi limit was first set by hand (`kubectl patch`); keeping it here makes Helm's
+      # server-side apply agree with the live value (a different value fails with "conflict with kubectl-patch").
+      # Same numbers as QA.
+      requests: { cpu: 50m, memory: 256Mi }
+      limits: { memory: 1Gi }
 
   # The Kafka ingest (python -m app.ingest, the runner's own image): reads the topic MuleSoft publishes to and posts
   # each message to the runner's POST /events. OFF until the cluster, topics, identity and secrets below exist:
