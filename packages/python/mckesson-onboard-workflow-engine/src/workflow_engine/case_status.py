@@ -15,6 +15,7 @@ on_hold    active      resume
 active     cancelled   cancel
 on_hold    cancelled   cancel
 active     complete    close
+on_hold    complete    close
 =========  ==========  =========
 
 Anything else is ignored and reported (``Decision.status_ignored``), not refused: a repeated or a
@@ -35,6 +36,7 @@ ALLOWED: frozenset[tuple[str, str]] = frozenset(
         ("active", "cancelled"),
         ("on_hold", "cancelled"),
         ("active", "complete"),
+        ("on_hold", "complete"),
     }
 )
 

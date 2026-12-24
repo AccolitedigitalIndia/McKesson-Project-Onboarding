@@ -15,7 +15,7 @@ workflow `onboarding_v2`, then loads it locally. Steps 1-5 change files; step 6 
 
 - **Two counters.** The playback flow version (the argument) is the documentation version. The database version is a different number: take the
   highest `_VERSION_NO` in `packages/python/mckesson-onboard-db/migrations/versions/WFR_*.py` and add 1 (at the time of writing:
-  version 5, `WFR_0006`, so the next release is **version 6**, `onboarding_v2_6`, `WFR_0007`). Say the number you chose.
+  version 7, `WFR_0008`, so the next release is **version 8**, `onboarding_v2_8`, `WFR_0009`). Say the number you chose.
 - **Work on the current branch** (one branch per task; if it is `dev`, stop and ask for a new branch with `new-branch-from-dev`).
   Never commit or push: the user does that (or asks for `create-pr`). Say which files changed.
 - **No tests, no itests, no migrations against a shared database.** The PR build runs them. Allowed: reading, editing, the

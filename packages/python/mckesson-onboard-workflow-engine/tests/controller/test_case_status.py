@@ -36,7 +36,6 @@ def test_no_request_or_the_status_already_asked_for_changes_nothing() -> None:
         ("cancelled", "active"),
         ("cancelled", "on_hold"),
         ("cancelled", "complete"),
-        ("on_hold", "complete"),
         ("active", "postponed"),
         ("postponed", "active"),
     ],

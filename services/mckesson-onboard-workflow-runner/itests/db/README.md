@@ -18,10 +18,10 @@ scripts stay the **drafts**: build and test the next version here (the runner UI
 ```bash
 cd packages/python/mckesson-onboard-db
 poetry run python -m mckesson_db.workflow_release --workflow onboarding_v2 --version 7 --name onboarding_v2_7 \
-    [--replaces 5] --note "Sprint 14"
+    [--replaces 6] --note "Sprint 14"
 ```
 
-`100_workflow_v2.sql` must already build the version you release (`version_no = 6`). The command writes a frozen folder
+`100_workflow_v2.sql` must already build the version you release (`version_no = 7`). The command writes a frozen folder
 (`migrations/releases/onboarding_v2_7/`) and the revision `WFR_000n` that loads it. Review both, run the db package tests, commit them
 together. A frozen folder and an applied revision are never edited.
 
@@ -41,7 +41,7 @@ when its validations pass), MDM no longer waits for GPO, the signing tasks go to
 instead of the ACH form, Technology and Customer Success get a send instead of a task; replaces version 5; chains after `OPPEDIT_0001`)
 and `WFR_0008` (**version 7, flow v2.4**: a Credit decline offers Cancel and Pause (Continue only when `credit_decline_override_enabled` is on), GPO
 enrollment waits for the HIN and the classified intake, Technology and Customer Success start after Credit with a read-only task, no test order, first
-order or hand-over, and the GPO specialist closes the case with `command_center.onboarding.closed`; replaces version 6; chains after `WF24_0001`).
+order or hand-over, and the GPO specialist closes the case with `command_center.onboarding.closed`; replaces version 6; chains after `VIEW_0001`).
 The seed in `v2/` builds version 7. The product decisions of the dev merge (v2.2 replaces dev's S04 Documents and S05 team review) are
 in the PR description; versions 1 to 6 are frozen releases. The playback page numbers the flow (v2.4), the database numbers the release
 (7): `.claude/skills/sree_release_wf` maps one to the other.
