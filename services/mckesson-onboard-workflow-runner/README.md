@@ -923,11 +923,11 @@ Built in `itests/db/v2/100_workflow_v2.sql` (a draft until it is frozen into a r
   version of the decision, so the function's task is asked again (`generation_of`). The gate to Step 6 is Credit and MDM
   green and the pricing loaded; Technology, GPO and Customer Success never block. The credit override of a decline is
   `credit_decline_override_enabled` (a `customer_type_in` fact, empty: off everywhere).
-* **Steps 6 and 7.** MDM confirms the lift; a refusal is a new task naming what is missing; the unlock
-  (`salesforce.unlock_account`, a mock) is sent once; E17 records it. The test order, the E18 rejection and fix, the first
-  order (E27), the 10 day support period and the hand-over follow. 30 days with no first order tells the lead only.
-  The timers are literals in the definition (like Step 2's), not parameters.
-* **Not built:** the customer's "place the first order" task (no way yet to close a task by an event), the Credit and MDM
+* **Steps 5 and 6 (flow v2.4, version 7).** MDM confirms the lift; a refusal is a new task naming what is missing; the unlock
+  (`salesforce.unlock_account`, a mock) is sent once; E17 records it, and Step 5 ends there (no test order, no master data
+  rejection task). Step 6 is one task: the GPO specialist closes the case (`command_center.onboarding.closed` records the
+  case status `complete`, from `active` or `on_hold`). The first order, the support period and the hand-over are gone.
+* **Not built:** the Credit and MDM
   SLA clocks (configure them with task clocks), the HIBCC event of a missing HIN, the case status names (Ready to order,
   Onboarding_success) and the DocuSign signing that makes the paperwork "signed".
 

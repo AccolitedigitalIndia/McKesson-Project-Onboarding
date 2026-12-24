@@ -104,12 +104,12 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <tr><td><b>S31 / S32</b> Intake: Licensing and compliance; Accounts payable</td><td>The customer signed in</td><td>The team&rsquo;s questionnaire is answered and its documents passed their validations</td><td>customer</td></tr>
 <tr><td><b>S41</b> Credit review</td><td>The Accounts payable intake passed its validations</td><td>Credit reviewed and the customer signed the credit forms, or Sales overrode a decline</td><td>credit specialist</td></tr>
 <tr><td><b>S43</b> MDM account</td><td>Credit is complete, pricing is loaded and the intake is classified</td><td>MDM created the SAP account</td><td>MDM specialist</td></tr>
-<tr><td><b>S44</b> GPO enrollment review</td><td>The SAP account number and the HIN are in, and Licensing and compliance passed its validations</td><td>GPO reviewed and the customer signed the GPO packet</td><td>GPO specialist</td></tr>
-<tr><td><b>S47</b> Technology setup</td><td>The intake is classified</td><td>The setup information was sent to Technology</td><td>technology specialist</td></tr>
-<tr><td><b>S05</b> Order block</td><td>The gate is open: Credit and MDM green, pricing loaded</td><td>The test order was placed after the order block was lifted</td><td>MDM specialist</td></tr>
-<tr><td><b>S06</b> First order and close</td><td>Step 5 is done</td><td>Sales and Account Management acknowledged the hand-over</td><td>system</td></tr>
+<tr><td><b>S44</b> GPO enrollment review</td><td>The HIN is in and the intake is classified</td><td>GPO reviewed and the customer signed the GPO packet</td><td>GPO specialist</td></tr>
+<tr><td><b>S47</b> Technology setup</td><td>Credit is complete and the intake is classified</td><td>The setup information was sent to Technology (a read-only task)</td><td>technology specialist</td></tr>
+<tr><td><b>S05</b> Order block</td><td>The gate is open: Credit and MDM green, pricing loaded</td><td>The order block was lifted</td><td>MDM specialist</td></tr>
+<tr><td><b>S06</b> Close the case</td><td>Step 5 is done</td><td>The GPO specialist closed the case</td><td>GPO specialist</td></tr>
 </table></details>
-<p style="color:#4a5568;font-size:13px">Source: <code>services/mckesson-onboard-workflow-runner/itests/db/v2/100_workflow_v2.sql</code> (version 6 of the workflow, flow v2.3). Steps S42, S45, S46 and S48 are left out of the table for space. A published version of the workflow is configuration and can differ from this file; the Configurator shows the live one.</p>
+<p style="color:#4a5568;font-size:13px">Source: <code>services/mckesson-onboard-workflow-runner/itests/db/v2/100_workflow_v2.sql</code> (version 7 of the workflow, flow v2.4). Steps S42, S45, S46 and S48 are left out of the table for space. A published version of the workflow is configuration and can differ from this file; the Configurator shows the live one.</p>
 
 <h2>4. A worked example: from &ldquo;Sales clicks Release&rdquo; to &ldquo;Step 2 starts&rdquo;</h2>
 <p>Read it from the top: each line is true when everything under it is true. Yellow boxes are events that arrived; blue boxes are facts.</p>
@@ -266,11 +266,11 @@ var ST={
  S42:{n:'Credit signing',x:730,y:245,k:'cust',st:'Credit reviewed the data, or Sales overrode a decline.',dn:'Every document of the packet is signed and confirmed, or Sales overrode.',who:'customer',tx:'One signing task goes to each signer persona (the first to finish closes the others): the credit application and an optional personal guarantee the customer may decline. After a Sales override of a decline the step has nothing to sign and is done at once.'},
  S43:{n:'MDM account',x:910,y:170,k:'',st:'Credit is complete, pricing is loaded and the intake is classified.',dn:'MDM created the SAP account.',who:'MDM specialist',tx:'MDM does not wait for GPO. A failure goes to the team lead (retry or terminate).'},
  S46:{n:'GPO declaration',x:910,y:95,k:'',st:'The customer signed the GPO packet.',dn:'GPO passed the manufacturer declarations.',who:'GPO specialist',tx:'The packet holds the manufacturer declarations.'},
- S48:{n:'Customer Success',x:910,y:320,k:'cust',st:'The Credit and the GPO packets are signed.',dn:'The setup and training information was sent to Customer Success.',who:'customer, customer success specialist',tx:'Held until the paperwork is signed. The customer asks for Customer Center access (a task for the primary user), then the information is sent to the Customer Success team (a mock send, no task). Does not block the order block.'},
- S05:{n:'Order block',x:1090,y:170,k:'',st:'The gate is open: Credit and MDM are green and pricing is loaded.',dn:'The test order was placed after the order block was lifted.',who:'MDM specialist',tx:'MDM confirms the lift; the server check refuses it, with a task each time, and lists what is missing.'},
- S06:{n:'First order and close',x:1270,y:170,k:'sys',st:'Step 5 is done.',dn:'Sales and Account Management acknowledged the hand-over.',who:'system',tx:'The first order starts the 10 day support period.'}
+ S48:{n:'Customer Success',x:910,y:320,k:'cust',st:'Credit is complete and the intake is classified.',dn:'The setup and training information was sent to Customer Success.',who:'customer success specialist',tx:'The information is sent to the Customer Success team and a read-only task shows it. Does not block the order block.'},
+ S05:{n:'Order block',x:1090,y:170,k:'',st:'The gate is open: Credit and MDM are green and pricing is loaded.',dn:'The order block was lifted.',who:'MDM specialist',tx:'MDM confirms the lift; the server check refuses it, with a task each time, and lists what is missing.'},
+ S06:{n:'Close the case',x:1270,y:170,k:'',st:'Step 5 is done.',dn:'The GPO specialist closed the case.',who:'GPO specialist',tx:'One task. The answer records the case status complete (command_center.onboarding.closed).'}
 };
-var SE=[['S01','S02'],['S02','S03'],['S02','S31'],['S02','S32'],['S03','S47'],['S32','S41'],['S31','S44'],['S41','S42'],['S44','S45'],['S45','S46'],['S42','S48'],['S45','S48'],['S41','S43'],['S03','S43'],['S41','S05'],['S43','S05'],['S05','S06']];
+var SE=[['S01','S02'],['S02','S03'],['S02','S31'],['S02','S32'],['S03','S47'],['S32','S41'],['S31','S44'],['S41','S42'],['S44','S45'],['S45','S46'],['S42','S48'],['S42','S47'],['S41','S43'],['S03','S43'],['S41','S05'],['S43','S05'],['S05','S06']];
 (function(){
  var svg=document.getElementById('stepsvg'),NS='http://www.w3.org/2000/svg',W=150,H=46,els={},eds=[];
  function mk(t,a,p){var e=document.createElementNS(NS,t);for(var k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e}
