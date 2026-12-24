@@ -98,7 +98,7 @@ async def test_external_primary_and_secondary_get_wizard_access(
             ),
             {"u": uid, "e": email, "p": is_primary},
         )
-        # 241224-04-WF_ReleaseV2.4 maps more permissions to the customer roles than the matrix lists
+        # WF24_0001 maps more permissions to the customer roles than the matrix lists
         assert ROLES[role] <= await codes(session, uid, "external")
     for role in ("primary", "secondary"):
         active_groups = await scalar(

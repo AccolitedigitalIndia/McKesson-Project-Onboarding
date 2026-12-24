@@ -46,7 +46,7 @@ EXTERNAL = {
     "secondary",
     "external.licensing_compliance",  # WFV22_0001
     "external.accounts_payable",  # WFV22_0001
-    # 241224-04-WF_ReleaseV2.4: the people who may sign a packet
+    # WF24_0001: the people who may sign a packet
     "external.business_operations",
     "external.credit_signatory",
     "external.gpo_signatory",

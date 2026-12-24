@@ -54,7 +54,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "customer_success.team_lead": _LEAD,
     "bd.sales_ae": {"queue.view_own", "signoff.business_unit", "case.release"},
     "portal.admin": set(),  # its dev, QA and local grant (PWLOGIN_0002) is off in this database
-    # 241224-04-WF_ReleaseV2.4: the external personas of Flow v2.4 (proposed, pending sign-off)
+    # WF24_0001: the external personas of Flow v2.4 (proposed, pending sign-off)
     "primary": {
         "access.send_invitation",
         "onboarding.view",

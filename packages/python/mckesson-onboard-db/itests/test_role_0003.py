@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from testing.helpers import alembic, column, scalar
 
 CUSTOMER = ("primary", "secondary")
-# 241224-04-WF_ReleaseV2.4 maps more permissions to the customer roles and adds three more roles;
+# WF24_0001 maps more permissions to the customer roles and adds three more roles;
 # this file keeps checking only what ROLE_0003 owns (access.send_invitation on primary, secondary).
 EXTERNAL_PERSONAS = (
     "external.licensing_compliance",

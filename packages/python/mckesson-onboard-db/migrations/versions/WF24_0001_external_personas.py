@@ -57,14 +57,14 @@ Downgrade: removes exactly the mappings above, deletes the three roles unless a 
 (then it stops, naming the role), and deletes the two new permissions. ``access.send_invitation``
 for ``primary`` and ``secondary`` is not touched (earlier revisions own it).
 
-Revision ID: 241224-04-WF_ReleaseV2.4
+Revision ID: WF24_0001
 Revises: DEDUPE_0001
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "241224-04-WF_ReleaseV2.4"
+revision = "WF24_0001"
 down_revision = "DEDUPE_0001"
 branch_labels = None
 depends_on = None
@@ -116,14 +116,14 @@ BEGIN
   SELECT string_agg(c, ', ') INTO missing FROM unnest(ARRAY[{codes}]) AS c
   WHERE NOT EXISTS (SELECT 1 FROM onboard.auth_permission p WHERE p.code = c);
   IF missing IS NOT NULL THEN
-    RAISE EXCEPTION 'Cannot apply 241224-04-WF_ReleaseV2.4: missing permission(s): %', missing;
+    RAISE EXCEPTION 'Cannot apply WF24_0001: missing permission(s): %', missing;
   END IF;
   SELECT string_agg(r, ', ') INTO missing FROM unnest(ARRAY[{roles}]) AS r
   WHERE NOT EXISTS (
     SELECT 1 FROM onboard.auth_group g WHERE g.group_name = r AND g.is_active
   );
   IF missing IS NOT NULL THEN
-    RAISE EXCEPTION 'Cannot apply 241224-04-WF_ReleaseV2.4: missing or inactive role(s): %', missing;
+    RAISE EXCEPTION 'Cannot apply WF24_0001: missing or inactive role(s): %', missing;
   END IF;
 END
 $$
@@ -174,7 +174,7 @@ def downgrade() -> None:
     ]
     if held:
         raise RuntimeError(
-            "Cannot downgrade 241224-04-WF_ReleaseV2.4: a customer contact holds "
+            "Cannot downgrade WF24_0001: a customer contact holds "
             + ", ".join(sorted(held))
             + " (user_group). Remove those assignments first."
         )
