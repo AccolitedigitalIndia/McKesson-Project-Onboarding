@@ -34,11 +34,16 @@ external.credit_signatory           no               no                   no    
 external.gpo_signatory              no               no                   no               yes                 yes
 ==================================  ===============  ===================  ===============  ==================  =============
 
-What this changes for people: ``external.licensing_compliance`` and ``external.accounts_payable``
-held no permission until now, and a role that holds nothing gets no session. With these mappings a
-member of either team can sign in. Nothing enforces ``task.complete_own`` or ``document.sign`` yet
-(no route checks them), and the upload route still checks only the tenant scope, so no route
-behaves differently until a later change declares them.
+What this changes for people: for now only the ``primary`` and ``secondary`` mappings take effect.
+``mckesson_db.access.load_permission_codes`` gives an external user the permissions of the
+``primary`` or ``secondary`` group only (chosen from ``user_addon_info.is_primary``) and does not
+read ``user_group`` roles, so the mappings of the five other customer roles
+(``external.licensing_compliance``, ``external.accounts_payable`` and the three new roles) are
+stored but not read: a member of one of those roles gets no permission and no session, as before.
+They take effect when a later change makes the loader read an external user's ``user_group`` roles.
+Nothing enforces ``task.complete_own`` or ``document.sign`` yet (no route checks them), and the
+upload route still checks only the tenant scope, so no route behaves differently until a later
+change declares them.
 
 The permissions, the three roles and the mappings are proposed with the product and UI teams; the
 matrix is not signed off yet. The roles are not used by the workflow yet either: Flow v2.4 does not
