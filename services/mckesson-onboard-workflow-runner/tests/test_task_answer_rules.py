@@ -22,9 +22,11 @@ TENANT = uuid.uuid4()
 TASK = uuid.uuid4()
 RELEASE = "command_center.case.released"
 CANCEL = "command_center.onboarding.cancelled"
+ASSIGNED = "command_center.case.assigned"
 ANSWERS = [
     {"status": "release", "label": "Release", "event": RELEASE},
     {"status": "cancel", "label": "Cancel", "event": CANCEL},
+    {"status": "assign", "label": "Assign", "event": ASSIGNED},
 ]
 SIGNOFF = frozenset({"signoff.business_unit"})
 
@@ -114,6 +116,23 @@ async def test_a_release_needs_the_release_permission(monkeypatch: pytest.Monkey
         answer="release",
     )
     assert outcome == "answer_permission_missing"
+
+
+@pytest.mark.parametrize(
+    ("permissions", "expected"),
+    [(SIGNOFF, "answer_permission_missing"), (SIGNOFF | {"task.reassign"}, "allowed")],
+)
+async def test_an_assignment_answer_needs_the_reassign_permission(
+    monkeypatch: pytest.MonkeyPatch, permissions: frozenset[str], expected: str
+) -> None:
+    outcome = await _approve(
+        monkeypatch,
+        for_role="onboarding.team_lead",
+        roles={"onboarding.team_lead"},
+        permissions=permissions,
+        answer="assign",
+    )
+    assert outcome == expected
 
 
 async def test_a_cancel_needs_the_tasks_role_only(monkeypatch: pytest.MonkeyPatch) -> None:
