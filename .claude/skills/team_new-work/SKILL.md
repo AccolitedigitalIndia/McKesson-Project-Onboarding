@@ -19,7 +19,7 @@ If `$ARGUMENTS` is not empty, say once that this skill asks everything itself, a
 
 ## 0. Is there unfinished work?
 
-Before asking anything new, look (no questions yet) for `.claude/work/*/*_PROGRESS.md` whose `Phase` is not `done` or `stopped` and whose directory is not on `origin/dev` (see "What counts as unfinished work" in `work-files.md`; read `<WORK_ID>_PROGRESS.local.md` instead when it exists). None: go to step 1. Any: list each in one line (id, phase, last updated, waiting on) and ask with buttons: **Resume `<id>`** (one button per item, at most three, newest first), **Start something new**. *Resume* means: hand over to the Skill `team_resume-work` with that id, and stop. Never delete or overwrite an earlier work's files.
+Before asking anything new, look (no questions yet) for `.claude/work/*/*_PROGRESS.md` that is unfinished per `work-files.md`, "What counts as unfinished work" (it decides from the PRs once the directory is on `origin/dev`; read `<WORK_ID>_PROGRESS.local.md` instead of the tracked file when it exists). None: go to step 1. Any: list each in one line (id, phase, last updated, waiting on) and ask with buttons: **Resume `<id>`** (one button per item, at most three, newest first), **Start something new**. *Resume* means: hand over to the Skill `team_resume-work` with that id, and stop. Never delete or overwrite an earlier work's files.
 
 ## 1. Ask everything once
 
