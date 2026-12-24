@@ -52,7 +52,8 @@ async def override(client: httpx.AsyncClient, db: AsyncConnection, case: str) ->
     """Sales overrides a Credit decline. The Continue answer is offered only when the setting
     ``credit_decline_override_enabled`` is on (off for every customer type in v2.4), so the tests
     send the event the answer raises."""
-    await send(client, db, case, "command_center.credit.decline_overridden", {"onboarding_id": case})
+    event = "command_center.credit.decline_overridden"
+    await send(client, db, case, event, {"onboarding_id": case})
 
 
 async def to_gpo_signed(client: httpx.AsyncClient, db: AsyncConnection, case: str) -> None:  # noqa: F811

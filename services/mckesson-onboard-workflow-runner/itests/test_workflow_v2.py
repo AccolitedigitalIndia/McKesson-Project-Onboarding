@@ -1048,7 +1048,8 @@ async def test_every_team_intake_passed_classifies_the_answers_and_finishes_step
     assert "intake.classify" in await outbox_calls(db, case)
     status = await step_status(db, case)
     assert status["S31"] == "done" and status["S03"] == "done"
-    assert status["S44"] == "started"  # GPO enrollment needs the HIN and the classified intake (flow v2.4)
+    # GPO enrollment needs the HIN and the classified intake (flow v2.4)
+    assert status["S44"] == "started"
     assert await case_status(db, case) == "active"
 
 
@@ -1061,7 +1062,8 @@ async def test_technology_gets_a_send_and_a_read_only_task_after_credit_is_green
     system sends the setup information once (a mock), the step is done, and the team has a
     read-only task to read it. It does not block the case."""
     case = await credit_reviewed(client, db, "v24-tech-1")
-    assert "technology.send_setup_info" not in await outbox_calls(db, case)  # Credit is not green yet
+    # Credit is not green yet
+    assert "technology.send_setup_info" not in await outbox_calls(db, case)
     for doc in ("credit_application", "personal_guarantee"):
         await upload(client, db, case, doc)
     calls = await outbox_calls(db, case)
@@ -1111,7 +1113,8 @@ async def test_credit_signing_is_one_task_for_each_signer_and_waits_for_every_do
     assert status["S42"] == "done" and status["S41"] == "done"
     calls = await outbox_calls(db, case)
     assert calls.count("docusign.check_signature") == 2
-    assert titled(await open_tasks(db, case), "Customer Success: read")  # starts after Credit (v2.4)
+    # Customer Success starts after Credit (v2.4)
+    assert titled(await open_tasks(db, case), "Customer Success: read")
 
 
 async def test_declining_the_optional_guarantee_completes_the_credit_packet(
@@ -1207,7 +1210,7 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_does_not_w
     assert not titled(tasks, "Request Customer Center"), "the request is automatic (flow v2.4)"
     status = await step_status(db, case)
     assert status["S45"] == "done" and status["S44"] == "done"
-    assert status["S48"] == "done", "Customer Success started after Credit, not after the GPO packet"
+    assert status["S48"] == "done", "Customer Success started after Credit, not the GPO packet"
     assert "S43" not in status  # MDM waits for the pricing, not for GPO
 
 
