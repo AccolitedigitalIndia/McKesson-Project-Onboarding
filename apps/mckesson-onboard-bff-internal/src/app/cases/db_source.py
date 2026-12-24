@@ -79,7 +79,8 @@ def _holds_group_in_owning_tenant(
     user_uid: Any, group_name: str, also_in: frozenset[uuid.UUID] = frozenset()
 ) -> Any:
     """EXISTS: `user_uid` is an active internal user holding `group_name` in the tenant that owns
-    the case (correlated to `OnboardingCase`)."""
+    the case (correlated to `OnboardingCase`). A revoked assignment or an inactive group does not
+    count."""
     return (
         select(UserGroup.uid)
         .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
@@ -92,6 +93,8 @@ def _holds_group_in_owning_tenant(
             ),
             User.user_type == "internal",
             User.status == "active",
+            UserGroup.is_active.is_(True),
+            AuthGroup.is_active.is_(True),
             AuthGroup.group_name == group_name,
         )
         .correlate(OnboardingCase)
@@ -396,7 +399,8 @@ class DbCaseSource:
     name = "db"
 
     async def _staff_rows(self, email: str | None = None) -> list[StaffRecord]:
-        """Every active internal staff member, or only the one with this (lower-case) email."""
+        """Every active internal staff member holding an active role, or only the one with this
+        (lower-case) email."""
         started = time.perf_counter()
         async with get_sessionmaker()() as db:
             rows = (
@@ -413,6 +417,7 @@ class DbCaseSource:
                         .join(User, User.uid == UserGroup.user_uid)
                         .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
                         .where(User.user_type == "internal", User.status == "active")
+                        .where(UserGroup.is_active.is_(True), AuthGroup.is_active.is_(True))
                         .where(func.lower(User.email) == email if email else True)
                         .order_by(User.email, User.uid, UserGroup.tenant_uid, AuthGroup.group_name)
                     )
