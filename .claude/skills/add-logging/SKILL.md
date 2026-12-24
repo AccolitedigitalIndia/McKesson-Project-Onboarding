@@ -37,6 +37,8 @@ Do this as part of the feature, not as a follow-up. Don't wait to be asked.
 9. **Tests**: assert the event is emitted for the new path (and the log line has no PII). See `apps/mckesson-onboard-bff-customer/tests/test_logging_standard.py` for the buffer fixture.
 10. **Frontend** (`apps/web-*`): UI logging is not implemented (deferred, ADR-0005 Phase 2). Do not add a frontend logger, `console.*` logging or error-reference UI unless asked.
 
+11. **Fresh-eyes check** (after the code and tests are written, backend changes only): start the `python-reviewer` subagent on the files you changed, told to check **only the Logging (ADR-0005) section** of its list and the "Never log" rule, and to report, not edit. It has not seen your reasoning, so it catches a missed `except`, an interpolated event name or a PII field that the author reads past. Fix what it confirms, and re-read each cited line yourself before acting on it. Skip this step for a one-line logging tweak.
+
 ## Example
 
 ```python

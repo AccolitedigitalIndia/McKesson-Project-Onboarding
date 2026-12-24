@@ -91,4 +91,14 @@ Group findings by severity, each with `file:line`, the problem, why it matters, 
 2. **Should fix** — correctness risks, missing states or tests, contract drift, typing and accessibility gaps.
 3. **Nits** — style and naming.
 
+Write each finding as one block so a caller can merge reports from several reviewers:
+
+```
+- [Blocker|Should fix|Nit] path/to/file.tsx:LINE — short title
+  Problem: what is wrong and the exact input, state or caller that triggers it.
+  Fix: the smallest change that resolves it.
+```
+
+Cite only lines you re-read in the file; drop a finding whose line you cannot confirm.
+
 End with a one-line verdict (approve / approve with changes / request changes) and the results of the automated checks. If you find nothing, say so plainly rather than inventing issues.

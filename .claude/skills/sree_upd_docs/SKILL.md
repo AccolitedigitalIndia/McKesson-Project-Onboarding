@@ -3,7 +3,7 @@ name: sree_upd_docs
 description: Bring every page of docs/public up to date with what the current branch changed against dev. Scans the branch's diff, finds the pages that name something the branch removed, changed or added, reads those pages, and amends only what the change makes false or missing. Use when the user says "sree_upd_docs", "update the public docs for this branch", "are the docs in line with my changes", or before opening a PR that changes behaviour, routes, tables, settings or logs.
 when_to_use: Trigger on "/sree_upd_docs", "/sree_upd_docs --base origin/dev", "update docs/public for my changes", "scan the public docs against this branch".
 argument-hint: "[--base <ref>] [--head <commit>]  (default: origin/dev against the working tree; --head checks a merged PR by its commit, with --base <commit>^)"
-allowed-tools: Read, Edit, Write, Grep, Glob, AskUserQuestion, Bash(python -I .claude/skills/sree_upd_docs/scripts/docs_impact.py:*), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git branch:*), Bash(git fetch origin dev:*), Bash(git merge-base:*), Bash(git ls-files:*)
+allowed-tools: Read, Edit, Write, Grep, Glob, Agent, AskUserQuestion, Bash(python -I .claude/skills/sree_upd_docs/scripts/docs_impact.py:*), Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git branch:*), Bash(git fetch origin dev:*), Bash(git merge-base:*), Bash(git ls-files:*)
 ---
 
 # sree_upd_docs
@@ -56,6 +56,14 @@ Take every page of lists 1 to 3. Then add pages by topic from list 5, even with 
 `README.md` of `docs/public` lists every page with one line: change the line of a page whose subject changed, and add a row for a new page.
 
 ## 3. Read, then amend
+
+**Many pages: one read-only subagent per topic group (in one message, in parallel).** When the chosen pages span two or more rows of the table in step 2
+(for example `1.Overall`, `3.Workflow_Engine` and `4.Database_And_Models`), or any page is large (the data model and component pages hold JSON or diagram
+data on long lines), start one subagent per group. Each one gets: the base ref, the pages of its group, the paths whose diff concerns them, the rules above
+(describe how it is, never invent, protected pages), and an instruction to **read and propose only**: it must not edit. It returns, per page, the list from
+point 3 below (what is now false or missing, one line each) with the exact old string and the exact new string for each replacement, and the questions
+the code does not settle. The main session is the only writer: it checks each proposed replacement against the page and the diff, applies it, and runs
+step 4. With one group or a few small pages, do it directly as below.
 
 For each chosen page:
 

@@ -25,6 +25,29 @@ proves less than it seems: `helm --wait` passes on readiness, and readiness is o
   and write the script to the scratchpad. The remote shell is busybox: use `tail -n 20` (not `tail -20`), no `\r`, and `grep -c` on a saved file.
 - Report in a short table: what was checked, result, evidence. No "all fine" prose without evidence.
 
+## Run the probes in parallel (subagents)
+
+Sections 2 to 6 do not depend on each other, and each one produces a lot of noisy output (`kubectl`, `az aks command invoke`, log greps). After section 1
+(the pipeline) and after the main session has opened the Key Vault firewall for the user's IP (when a probe needs it), start these **read-only** subagents in
+**one message** so they run at the same time, with `model: haiku` or `sonnet` (they only collect evidence):
+
+| Subagent | Does | Returns |
+|---|---|---|
+| pods-and-logs | section 2 | one row: pods, restarts, log hits for `Traceback|IdentityUnavailable|ConfigUnavailable|RuntimeError|ERROR`, with the pod and the line count |
+| synced-secrets | section 3 | one row: key names of each `<service>-env` against the `secrets:` lists in `values-*.yaml`; names only |
+| service-keys | section 4 | one row: the booleans (lengths, equal / distinct) and the secret names that exist; never a value |
+| workflow-release | section 5 | one row: current `onboarding_v2` version, retired ones, the `workflow_release_*` migration line |
+| temporal | section 6 | one row: `temporal_worker_started`, cases failing `evaluate_and_apply` |
+
+Brief each one with: the environment, the namespace and cluster names, the rules above (read-only, names only, `az aks command invoke`, busybox shell,
+scratchpad for scripts), the exact section to follow, and the shape of the row to return (`check | result | evidence | not checked`). A subagent never
+adds or removes a firewall rule, never activates PIM, and never changes the cluster; the **main session** owns the Key Vault firewall (add before the fan-out,
+remove in a `finally` after it, confirm it is gone).
+
+The main session reads the rows, does not take a "fine" without its evidence (re-run a probe itself when the evidence is thin), and writes the final table and
+the single next action. A subagent's report can be wrong in a confident tone: a failure it reports is checked by the main session before it is named.
+If subagents are not available, run sections 2 to 6 one after another as written.
+
 ## 1. The pipeline
 
 Since the QA pipeline, `releases.sh <env> post-check` runs sections 2 to 4 (rollouts, crash loops, synced-secret keys, `IdentityUnavailable`) and reports a skipped workflow release (5) inside `deploy.yml`; a red "Post-deploy check" step names what failed. Do the sections below by hand for what it does not cover (the release version in the database, Temporal detail) and for dev runs before this existed.
