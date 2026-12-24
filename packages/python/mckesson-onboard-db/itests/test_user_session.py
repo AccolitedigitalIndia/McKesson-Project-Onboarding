@@ -45,6 +45,7 @@ async def test_the_table_has_exactly_the_columns_the_design_calls_for(
         "last_seen_at",
         "role_refreshed_at",
         "idp_refresh_token_enc",
+        "view_role",
     }
 
 

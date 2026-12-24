@@ -9,7 +9,7 @@ exits 3 with a message when either is missing. Read-only: git reads only.
 Prints markdown: Alembic heads of the base and of the PR, the revisions the PR adds, the heads dev
 would have after the merge (only the code on dev counts, not other open PRs), whether the PR's first
 revision revises dev's head, and markdown files outside the diff that name a changed file.
-Also: markdown lines and docs/public HTML lines (CLAUDE.md included) that mention a concept the diff adds or removes (a permission or
+Also: added revision ids Alembic refuses, the CI checks that failed or still run, markdown lines and docs/public HTML lines (CLAUDE.md included) that mention a concept the diff adds or removes (a permission or
 role code, a route path, a CONSTANT, a function name), and the changed functions no test file mentions.
 `--known` lists the signed-in user's earlier review comments on the PR and whether each thread is resolved
 or answered; the orchestrator uses it at the merge step and never passes it to a round.
@@ -47,6 +47,30 @@ def revisions(ref: str) -> dict[str, list[str]]:
         if r and d:
             out[r.group(1)] = re.findall(r"[\"']([^\"']+)[\"']", d.group(1))
     return out
+
+
+def refused_ids(revs: list[str]) -> list[str]:
+    """Ids Alembic raises on (`_revision_illegal_chars` in alembic/script/revision.py)."""
+    return [r for r in revs if set(r) & set("@-+:")]
+
+
+def print_checks(n: str) -> None:
+    """The PR's CI checks that did not pass, and whether they belong to the commit under review."""
+    print("\n## CI checks of the PR (a failed one: the step it covers does not pass, whatever the code looks like)")
+    try:
+        checks = json.loads(run("gh", "pr", "checks", n, "--json", "name,bucket,link"))
+    except ValueError:
+        print("- could not be read (no checks yet, or gh failed): do not assume they pass")
+        return
+    head = run("gh", "pr", "view", n, "--json", "headRefOid", "-q", ".headRefOid").strip()
+    local = run("git", "rev-parse", TARGET).strip()
+    if head != local:
+        print(f"- WARNING: the checks are of {head[:8] or 'an unknown commit'}, the code under review is {local[:8]}")
+    bad = [c for c in checks if c["bucket"] in ("fail", "cancel")]
+    for c in bad:
+        print(f"- {c['bucket']}: {c['name']} {c['link']}")
+    running = sum(c["bucket"] == "pending" for c in checks)
+    print(f"- {len(checks)} checks: {len(bad)} failed or cancelled, {running} still running")
 
 
 def heads(revs: dict[str, list[str]]) -> list[str]:
@@ -272,9 +296,11 @@ def main() -> int:
     base, pr = revisions(BASE), revisions(TARGET)
     print(f"# PR {n}: mechanical facts\n")
     print(f"- Alembic heads on {BASE}: {heads(base)}")
-    print(f"- Alembic heads on {TARGET}: {heads(pr)}  (must be exactly one)")
+    print(f"- Alembic heads on {TARGET}: {heads(pr)}  (the branch's own chain, which may be behind {BASE}; judge by the merge line below)")
     mine = added_revisions(run("git", "diff", f"{BASE}...{TARGET}", "--", VERSIONS))
     print(f"- Revisions the PR adds (revision <- down_revision): {mine or 'none'}")
+    for rev in refused_ids([r for r, _ in mine]):
+        print(f"- {rev}: Alembic refuses this id (no '-', '@', '+' or ':'), so every migration command fails (Critical, check O)")
     # What dev would hold after the merge: dev's revisions plus the ones this PR adds. Only the
     # code on dev counts; what other open PRs add is theirs to settle when they merge.
     merged = {**base, **dict(mine)}
@@ -290,6 +316,8 @@ def main() -> int:
                 "the PR is behind dev or forks the chain (Critical, check O)"
             )
     changed = [f for f in run("git", "diff", "--name-only", f"{BASE}...{TARGET}").splitlines() if f]
+    if n.isdigit():
+        print_checks(n)
     print_areas(changed)
     code = [f for f in changed if not f.endswith(".md") and "/tests/" not in f and "/itests/" not in f]
     docs = [f for f in run("git", "ls-tree", "-r", "--name-only", BASE).splitlines() if f.endswith(".md")]

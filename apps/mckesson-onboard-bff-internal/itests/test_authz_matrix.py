@@ -147,6 +147,7 @@ def test_every_staff_route_is_declared() -> None:
     expected[("/api/queue", "GET")] = view_queue
     expected[("/api/notifications", "GET")] = view_queue
     expected[("/api/notifications/read", "POST")] = view_queue
+    expected[("/api/me/view", "PUT")] = view_queue
     expected[("/api/cases/{case_id}", "GET")] = view_queue
     # "Start onboarding" needs its own code as well.
     expected[("/api/cases/{case_id}/release", "POST")] = (

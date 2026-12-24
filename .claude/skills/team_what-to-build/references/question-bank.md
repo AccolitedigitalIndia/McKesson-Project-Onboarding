@@ -1,6 +1,6 @@
 # Question bank
 
-How to use it: the headings are the **topics** of the coverage table. Pick the questions that the evidence has not answered, reword them with the real names from the repo (roles, routes, tables, workflow steps, pages), and ask them one topic per round, 1 to 4 at a time, open before closed. A question with a conventional answer gets a recommended option and the evidence for it. An answer that raises "what if...?" is followed up before moving on. A topic that truly does not apply is marked `n/a (reason)`, not skipped silently.
+How to use it: the headings are the **topics** of the coverage table. Pick the questions that the evidence has not answered, reword them with the real names from the repo (roles, routes, tables, workflow steps, pages), and ask them one topic per round, 1 to 4 per round, one dialog at a time (`asking-questions.md` of `team_new-work`), open before closed. A question with a conventional answer gets a recommended option and the evidence for it. An answer that raises "what if...?" is followed up before moving on. A topic that truly does not apply is marked `n/a (reason)`, not skipped silently.
 
 Phrase to avoid: yes/no questions that hide the real answer ("Should it be fast?"), leading questions ("You want X, right?"), two questions in one, and jargon the developer did not use.
 

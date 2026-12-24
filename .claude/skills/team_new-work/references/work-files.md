@@ -21,6 +21,7 @@ One directory per work, nothing else in it, nothing from another work in it:
   <WORK_ID>_WORK_PLAN.md     what to build. Written by /team_what-to-build. The input of /team_start-build.
   <WORK_ID>_PROGRESS.md      where the work has reached. Written by the main session. The input of /team_resume-work.
   units/<unit>.md            where one build unit has reached. Written and committed by that unit.
+  agents/<agent>.*.md        briefs and reports of agents that run in VS Code tabs. Git-ignored, never committed.
 ```
 
 `.claude/` is outside prettier and the generated-context checks, so these files need no formatting pass. The plan's format is `/team_what-to-build`'s `references/build-plan-template.md`.
@@ -35,7 +36,8 @@ Resume with: /team_resume-work <WORK_ID>
 Work ID: <WORK_ID>   Ticket: <MPL-1234 or none>   Sprint: <n or unknown>
 Phase: intake | requirements | plan-ready | branch-cut | clarifying | planned | building | integrating | pr-open | in-review | fixing | waiting-on-merge | done | stopped
 Created: <date time>   Updated: <date time>
-Flags: <--plan-only, --single-pr, --no-review, --confirm-pushes, --local-tests, --quick; or none>
+Flags: <--plan-only, --single-pr, --no-review, --confirm-pushes, --local-tests, --tabs, --no-tabs, --quick; or none>
+Agents: tabs | background
 Route: full requirements | quick requirements | no requirements
 Work plan: .claude/work/<WORK_ID>/<WORK_ID>_WORK_PLAN.md (status draft | ready | none yet)
 Migrations: <revision ids created, or none>
@@ -75,9 +77,9 @@ Waiting on: <the developer for ..., a merge of PR n, CI, nobody>
 One row per event, **short, no PII/PHI, no secrets, no pasted content**. Events: `started`, `milestone`, `done`, `failed`, `blocked`.
 
 - **The main session writes the progress file, and is its only writer.** Before it starts any subagent it writes `started` (role, what it was asked); when the report arrives it writes `done` / `failed` / `blocked` with the result in one line, and the `subagent_tokens` in Usage. A subagent that never reports therefore shows as `started` with nothing after it: that is how a resume knows it was lost.
-- **Read-only subagents** (scouts, the analyst, the planner, the challenger, the reviewers) cannot write files: the main session records their events.
+- **Read-only subagents** (scouts, the analyst, the planner, the challenger, the reviewers) cannot write files (in a VS Code tab an agent writes only its own `agents/<agent>.report.md`): the main session records their events.
 - **Build units write their own file**, `units/<unit>.md`, in their worktree, so parallel units never touch the same file (the format is also written into each unit brief, because the skill files may not exist in a worktree). A unit's file holds: its goal in one line, then one line per milestone (`reset to <sha> done`, `installs done`, `<files> written`, `checks run: <result>`, `committed <sha>`, `blocked: <why>`), each with a time. The unit updates it at every milestone, **commits it together with its code** (and in a commit of its own when it stops or fails, so a half-finished unit leaves a trail), and never pushes. The main session reads it when it merges the unit and copies the last milestone into the Units table.
-- **Privacy scan before every `git add`:** grep the work directory for email addresses, phone numbers, 10-digit numbers (NPI) and the DEA pattern `[A-Z]{2}[0-9]{7}`; any hit stops the commit until it is removed. Pasted transcripts are saved to the scratchpad (outside the repo) and only their path is recorded; the work directory holds only the three kinds of file above. Roles, not names.
+- **Privacy scan before every `git add`:** grep the work directory for email addresses, phone numbers, 10-digit numbers (NPI) and the DEA pattern `[A-Z]{2}[0-9]{7}`; any hit stops the commit until it is removed. Pasted transcripts are saved to the scratchpad (outside the repo) and only their path is recorded; the work directory holds only the kinds of file above. Roles, not names.
 - **Each phase change and each step boundary** also updates `Phase`, `Where we are` and `Updated`.
 
 ## Who commits what, and where

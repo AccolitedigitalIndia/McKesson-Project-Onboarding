@@ -50,6 +50,9 @@ class UserSession(StandardColumns, Base):
         DateTime(timezone=True), server_default=func.now()
     )
     idp_refresh_token_enc: Mapped[bytes | None] = mapped_column(BYTEA)
+    # The staff role whose dashboard the person works in (None: their highest-priority role). Only
+    # a selector among roles they hold, checked on every call; it grants nothing.
+    view_role: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         UniqueConstraint("token_hash", name="user_session_token_hash_uk"),

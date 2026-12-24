@@ -23,6 +23,14 @@ branch under review may be ahead of it, so check its migrations and routes again
 - `access-matrix-notes.md` - pending permission changes from open PRs (e.g. ROLE_0005); do not report a role as
   under-permissioned when a pending PR is about to map it.
 
+These documents are easily misread as stale:
+
+- `mckesson_db.permission_matrix` is the **proposed** matrix, not the database at head. A role that holds a different set in the database is not by itself a
+  finding; a sentence in its docstring that the change makes false is. What each role holds at head is asserted in `itests/test_roles_at_head.py`.
+- `docs/Roles_Permissions/*.html` is a snapshot named after its migration (`..._after_ROLE_0005`): a later mapping does not make it wrong.
+- `access-matrix.md` and `db-schema-snapshot.md` come from the dev database (`queries/README.md`) and are refreshed by hand after a migration reaches
+  dev: a PR cannot update them, so do not ask it to.
+
 - `docs/public/` - the published documents (README index; `1.Overall` components and component details, `2.User_Flows` invitation,
   sign-in, password reset and roles, `3.Workflow_Engine` component diagram, how a case runs, Temporal vs rule engine, facts-steps-rules,
   event-driven deployment, the step-by-step playback, WFC docs, `4.Database_And_Models` ER diagram and data model). They are the shared

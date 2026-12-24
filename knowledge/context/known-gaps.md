@@ -24,7 +24,7 @@ TODO / FIXME / XXX / HACK, "pending product / sign-off / confirmation", "not yet
 | `apps/mckesson-onboard-bff-internal/src/app/cases/detail.py` | 628 | state = HandoffStepState.todo |
 | `apps/mckesson-onboard-bff-internal/src/app/cases/detail.py` | 636 | state = HandoffStepState.todo |
 | `apps/mckesson-onboard-bff-internal/src/app/cases/tasks.py` | 52 | # the engine agree on who may act. Pending product confirmation, as there. |
-| `apps/mckesson-onboard-bff-internal/src/app/main.py` | 177 | """Placeholder for Admin settings: staff who may manage roles only (else 1.8).""" |
+| `apps/mckesson-onboard-bff-internal/src/app/main.py` | 180 | """Placeholder for Admin settings: staff who may manage roles only (else 1.8).""" |
 | `apps/mckesson-onboard-bff-internal/src/app/routes/wf_runner.py` | 47 | # TODO: route /cases via mckesson-onboard-case-service once it is ready (PR 106 introduces that |
 | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py` | 7 | call by the interceptor, ADR-0007). The pairings are proposed, pending product confirmation. |
 | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py` | 53 | # Who may read the task queues, and who may act on a task or an action (pending confirmation). |
@@ -59,15 +59,15 @@ TODO / FIXME / XXX / HACK, "pending product / sign-off / confirmation", "not yet
 | `apps/web-internal/src/components/console/TaskRow.tsx` | 28 | placeholder, |
 | `apps/web-internal/src/components/console/TaskRow.tsx` | 42 | aria-label={placeholder(name)} |
 | `apps/web-internal/src/content/caseCopy.ts` | 60 | stepStates: { done: "done", current: "Next", todo: "not started", blocked: "blocked" }, |
-| `apps/web-internal/src/features/case/CaseDetailsPage.tsx` | 172 | /** The rail before there is a case to show: the way back, and placeholders while it loads. */ |
+| `apps/web-internal/src/features/case/CaseDetailsPage.tsx` | 165 | /** The rail before there is a case to show: the way back, and placeholders while it loads. */ |
 | `apps/web-internal/src/features/caseViews/CaseViewAdminPage.tsx` | 178 | <option value="">{CASE_VIEWS.addPlaceholder}</option> |
 | `apps/web-internal/src/features/permissions/PermissionsAdminPage.tsx` | 258 | <option value="">{T.rolePlaceholder}</option> |
 | `apps/web-internal/src/lib/roleAdminApi.ts` | 84 | placeholderData: keepPreviousData, |
 | `apps/web-internal/src/lib/roleAdminApi.ts` | 100 | // No placeholderData: the roles of the previous page belong to other people, and showing them |
-| `apps/web-internal/src/router.tsx` | 66 | import { START_ONBOARDING_PLACEHOLDER } from "./content/queueCopy"; |
-| `apps/web-internal/src/router.tsx` | 169 | function StartOnboardingPlaceholderPage() { |
-| `apps/web-internal/src/router.tsx` | 170 | return <ComingSoonPage copy={START_ONBOARDING_PLACEHOLDER} />; |
-| `apps/web-internal/src/router.tsx` | 432 | component: StartOnboardingPlaceholderPage, |
+| `apps/web-internal/src/router.tsx` | 64 | import { START_ONBOARDING_PLACEHOLDER } from "./content/queueCopy"; |
+| `apps/web-internal/src/router.tsx` | 168 | function StartOnboardingPlaceholderPage() { |
+| `apps/web-internal/src/router.tsx` | 169 | return <ComingSoonPage copy={START_ONBOARDING_PLACEHOLDER} />; |
+| `apps/web-internal/src/router.tsx` | 421 | component: StartOnboardingPlaceholderPage, |
 | `services/mckesson-onboard-case-service/src/app/permissions.py` | 2 | applies; proposed, pending product confirmation: ``mckesson_db.permission_matrix``).""" |
 | `services/mckesson-onboard-case-service/src/app/repository.py` | 21 | # TODO: phase 1 has one internal tenant that works every case, Provider Solutions. Take the owner |
 | `services/mckesson-onboard-invitation-service/src/app/routes/invitations.py` | 194 | # Okta requires both names; a name the request leaves out is a placeholder for now. |
@@ -146,7 +146,7 @@ TODO / FIXME / XXX / HACK, "pending product / sign-off / confirmation", "not yet
 | `services/mckesson-onboard-workflow-runner/src/app/runtime/actions/start_check.py` | 46 | # TODO(salesforce-payload): "existing customer" is, for now, an opportunity id that already |
 | `services/mckesson-onboard-workflow-runner/src/app/runtime/evaluation.py` | 150 | # TODO(rules-engine): NoRules is a stub that answers False for every rule, and WORKER_RULES=mock |
 | `packages/js/api-types/src/schemas/caseDetail.ts` | 38 | export const HandoffStepStateEnum = z.enum(["done", "current", "todo", "blocked"]); |
-| `packages/js/api-types/src/schemas/staff.ts` | 100 | // GET /api/admin/settings (placeholder until Admin settings is designed). |
+| `packages/js/api-types/src/schemas/staff.ts` | 104 | // GET /api/admin/settings (placeholder until Admin settings is designed). |
 | `packages/js/ui/src/Controls.tsx` | 131 | *   Default  a hairline Light Blue · 40 border, the placeholder in Navy · 80; |
 | `packages/js/ui/src/DetailPage.tsx` | 386 | export type StepState = "done" \| "current" \| "todo" \| "blocked"; |
 | `packages/js/ui/src/DetailPage.tsx` | 405 | todo: { |
@@ -178,7 +178,7 @@ TODO / FIXME / XXX / HACK, "pending product / sign-off / confirmation", "not yet
 | `packages/python/mckesson-onboard-logging/src/mckesson_logging/access_denied.py` | 71 | # TODO(CM): also send this refusal to CM once that process is defined; the log stays. |
 | `packages/python/mckesson-onboard-session-login/src/session_login/backend.py` | 184 | # TODO(CM): also send this refusal to CM once that process is defined; the log stays. |
 | `packages/python/mckesson-onboard-session-login/src/session_login/resolvers.py` | 71 | # TODO(CM): also send this refusal to CM once that process is defined; the log line stays. |
-| `packages/python/mckesson-onboard-shared-api/src/shared_api/schemas.py` | 1397 | todo = "todo" |
+| `packages/python/mckesson-onboard-shared-api/src/shared_api/schemas.py` | 1417 | todo = "todo" |
 | `packages/python/mckesson-onboard-workflow-engine/src/workflow_engine/rules.py` | 28 | TODO(rules-engine): INTEGRATE THE RULES ENGINE. This is a stub: it reads no rule and calls |
 | `packages/python/mckesson-onboard-workflow-engine/src/workflow_engine/rules.py` | 41 | # TODO(rules-engine): replace this stub with a call to the rules engine. |
 | `packages/python/mckesson-onboard-workflow-engine/src/workflow_engine/rules.py` | 45 | # TODO(rules-engine): the documents a rule asks for. The stub asks for none. |

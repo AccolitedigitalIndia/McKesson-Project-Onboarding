@@ -24,8 +24,9 @@ function when(iso: string): string {
 export function useHeaderNotifications(role: StaffRole | null): HeaderNotifications {
   const [open, setOpen] = useState(false);
   const [show, setShow] = useState<"all" | "unread">("all");
-  const query = useNotifications(role);
-  const markRead = useMarkNotificationsRead(role);
+  // The page's role only decides whether there is a bell; the list is the same whichever it is.
+  const query = useNotifications(role !== null);
+  const markRead = useMarkNotificationsRead();
   const bell = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);

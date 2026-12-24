@@ -327,13 +327,10 @@ export function releaseIssueItems(
 export function ReleaseReviewSection({
   detail,
   start,
-  role,
   editing,
 }: {
   detail: CaseDetailResponse;
   start: ReactNode;
-  /** The role in the page's address, kept on the link to the Tasks page. */
-  role?: string;
   editing: ReleaseEditing;
 }) {
   const review = detail.releaseReview;
@@ -432,7 +429,7 @@ export function ReleaseReviewSection({
           <TextLink
             to="/internal/cases/$caseId"
             params={{ caseId: detail.case.id }}
-            search={{ role, tab: "tasks" }}
+            search={{ tab: "tasks" }}
             chevron="right"
           >
             {RELEASE.otherAnswers}

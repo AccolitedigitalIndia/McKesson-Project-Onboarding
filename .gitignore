@@ -68,6 +68,7 @@ Thumbs.db
 .claude/worktrees/
 # progress written after slice 1 merged (resume-only, per machine)
 .claude/work/*/*_PROGRESS.local.md
+.claude/work/*/agents/
 
 # document-validation skill: the memory ledger and its salt (per machine, never committed)
 .claude/document-validation/

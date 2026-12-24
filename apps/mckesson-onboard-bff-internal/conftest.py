@@ -137,6 +137,10 @@ _CLEAN = (
     # seeded by OSET_0001 and authored by the system user, which the user delete below removes
     "DELETE FROM config.onboarding_settings",
     "DELETE FROM config.config_parameter WHERE param_key = 'onboarding_settings_freeze_from'",
+    # the Step 1 clock (CLOCK_0001), authored by the same system user
+    "DELETE FROM runtime.sla_clock_event",
+    "DELETE FROM config.sla_milestone",
+    "DELETE FROM config.sla_clock",
     'DELETE FROM onboard."user"',
     "DELETE FROM onboard.tenant WHERE tenant_type = 'external'"
     " AND uid::text NOT LIKE '00000000-0000-0000-0000-0000000000%'",

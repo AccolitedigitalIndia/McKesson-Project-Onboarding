@@ -219,7 +219,7 @@ def test_queue_defaults_to_the_primary_role() -> None:
 
 def test_a_two_role_user_can_open_either_queue() -> None:
     client = client_for(DUAL, StaffRole.onboarding_team_lead, StaffRole.onboarding_specialist)
-    assert client.get("/api/queue").json()["role"] == "onboarding.specialist"
+    assert client.get("/api/queue").json()["role"] == "onboarding.team_lead"
     lead = client.get("/api/queue", params={"role": "onboarding.team_lead"})
     assert lead.status_code == 200
     assert lead.json()["me"]["id"] == "stf-dana"
@@ -417,6 +417,34 @@ def test_notifications_and_marking_them_read() -> None:
     after = client.get("/api/notifications").json()
     assert after["unread"] == body["unread"] - 1
     assert next(n for n in after["items"] if n["id"] == reassigned["id"])["read"] is True
+
+
+def test_team_lead_who_is_also_specialist_defaults_to_the_team_lead_role() -> None:
+    """The order of StaffRole is a priority: with both roles the Team Lead one comes first, so it is
+    the default of a call that names no role."""
+    both = client_for(LEAD, StaffRole.onboarding_specialist, StaffRole.onboarding_team_lead)
+    body = both.get("/api/queue").json()
+    assert body["role"] == StaffRole.onboarding_team_lead.value
+
+
+def test_notifications_are_those_of_all_the_callers_roles_and_need_no_role() -> None:
+    """A person with two roles gets both roles' notifications in one list, with no role in the
+    request; a role named in the query is checked but changes nothing."""
+    both = client_for(LEAD, StaffRole.onboarding_team_lead, StaffRole.credit_specialist)
+    body = both.get("/api/notifications").json()
+    ids = {n["id"] for n in body["items"]}
+    assert any(i.startswith("onboarding.team_lead:") for i in ids)
+    assert any(i.startswith("credit.specialist:") for i in ids)
+    assert len(body["items"]) <= 8 and body["unread"] == len(body["items"])
+    # Newest first, as with one role.
+    stamps = [n["createdAt"] for n in body["items"]]
+    assert stamps == sorted(stamps, reverse=True)
+    # A held role named in the query changes nothing; one not held is still refused.
+    named = both.get("/api/notifications", params={"role": "credit.specialist"}).json()
+    assert [(n["id"], n["text"]) for n in named["items"]] == [
+        (n["id"], n["text"]) for n in body["items"]
+    ]
+    assert both.get("/api/notifications", params={"role": "gpo.specialist"}).status_code == 403
 
 
 def test_a_case_waiting_on_onboarding_is_not_announced_as_ready() -> None:
@@ -751,3 +779,27 @@ def test_a_mckesson_lead_may_assign_a_mckesson_specialist_but_a_ps_lead_may_not(
     assert person.assignable_in(PROVIDER_SOLUTIONS_TENANT_UID, mckesson_lead)
     assert not person.assignable_in(PROVIDER_SOLUTIONS_TENANT_UID, ps_lead)
     assert not person.assignable_in(PROVIDER_SOLUTIONS_TENANT_UID)
+
+
+def test_the_role_a_person_chose_is_kept_by_the_server_and_needs_no_role_in_a_request() -> None:
+    both = client_for(LEAD, StaffRole.onboarding_specialist, StaffRole.onboarding_team_lead)
+    # No choice yet: the highest-priority role.
+    assert both.get("/api/queue").json()["role"] == "onboarding.team_lead"
+    chosen = both.put("/api/me/view", json={"role": "onboarding.specialist"})
+    assert (chosen.status_code, chosen.json()) == (200, {"role": "onboarding.specialist"})
+    # Every call after it follows the choice with no role sent.
+    assert both.get("/api/queue").json()["role"] == "onboarding.specialist"
+    # A role named in the request still wins for that one call.
+    assert both.get("/api/queue", params={"role": "onboarding.team_lead"}).json()["role"] == (
+        "onboarding.team_lead"
+    )
+    both.put("/api/me/view", json={"role": "onboarding.team_lead"})
+    assert both.get("/api/queue").json()["role"] == "onboarding.team_lead"
+
+
+def test_a_role_the_person_does_not_hold_cannot_be_chosen() -> None:
+    one = client_for(SPECIALIST, StaffRole.onboarding_specialist)
+    res = one.put("/api/me/view", json={"role": "onboarding.team_lead"})
+    assert (res.status_code, res.json()["detail"]) == (403, "role_not_permitted")
+    assert one.put("/api/me/view", json={"role": "not.a.role"}).status_code == 422
+    assert one.get("/api/queue").json()["role"] == "onboarding.specialist"

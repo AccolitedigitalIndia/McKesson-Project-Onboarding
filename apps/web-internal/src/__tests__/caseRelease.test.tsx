@@ -131,7 +131,7 @@ const settle = async () => {
 async function renderCase() {
   const router = createRouter({
     routeTree,
-    history: createMemoryHistory({ initialEntries: ["/internal/cases/c05?role=bd-sales-ae"] }),
+    history: createMemoryHistory({ initialEntries: ["/internal/cases/c05"] }),
   });
   await act(async () => {
     root.render(

@@ -28,6 +28,8 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
 - A new service or image is in `images.json`, the rollout check, the network policies and the identity/Terraform lists; the
   chart renders for every environment (`releases.sh <env> render`); connection pools and replica counts respect the database
   connection limit of the environment (dev and QA run a small server).
+- For every path, build argument or setting the PR deletes, moves or renames: `git grep -n -F` it over the **whole** repo at the PR's ref, not only your
+  area (Dockerfiles, `infra/docker/*.conf`, compose, Helm, workflows, scripts). A build or serve step that still names it is a finding.
 - Azure or cluster changes made by hand are mirrored in `infra/terraform`.
 
 ### M. Workflow-engine task assignment (impact check)

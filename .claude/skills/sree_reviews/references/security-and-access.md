@@ -46,4 +46,10 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
   not checked, HTML rendered from data without escaping (`dangerouslySetInnerHTML`), open redirects, CORS or cookie flags loosened.
 - Authentication and session handling: a new unauthenticated path, rate limit missing on a sign-in or recovery route, a
   response that tells an attacker whether an account exists, a token or cookie kept longer than intended.
+- **Published pages (`docs/public/`, served with no sign-in): sweep them all in the first pass.** For **every** page the PR adds, moves in or
+  changes, search with the text around each hit, because a page is often one very long line
+  (`git grep -n -i -o -E ".{0,60}(<words>).{0,60}" pr-<n> -- <page>`), for: `known gap|weakness|accepted limit|untested|to be confirmed`,
+  `rate limit|lockout|enumeration|nonce|replica|WAF|mTLS`, `CIDR|10\.[0-9]|172\.[0-9]|192\.168`, host names, environment switches and operator SQL.
+  A hit is a page to read, not a finding: report text that shows an outsider an open weakness, an exact threshold, an internal address or a way to
+  reset access. Report **all** such pages at once and list the pages swept in the ledger.
 - A new dependency or image: pinned, from a trusted source, needed.

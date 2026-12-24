@@ -2,7 +2,7 @@
 name: team_start-build
 description: Start a new piece of work from a ticket to a reviewed pull request with several agents. Asks what to build and the ticket number, cuts feat/<WORK_ID>/<short-desc> from the latest dev, keeps asking until the task is fully clear, splits it into units that parallel subagents build in their own worktrees, opens one PR (or several smaller, separately mergeable PRs when the work splits cleanly), then binds each PR to the app's CI monitor and has every commit an agent made reviewed on its own. Records progress in the work's progress file (every agent writes where it reached), so an interrupted run is resumed with /team_resume-work <WORK_ID>. Use when the user says "team_start-build", "start a new task", "start new work from a ticket", or "build this with parallel agents".
 when_to_use: Trigger on "/team_start-build", "/team_start-build MPL-1234", "/team_start-build --continue MPL-1234", "start a new feature with agents", "new ticket, split it across agents".
-argument-hint: "[ticket id, e.g. MPL-1234] [--plan <WORK_ID or plan file>] [--plan-only] [--single-pr] [--no-review] [--confirm-pushes] [--local-tests] [--restart] | --continue <WORK_ID>  (everything else is asked)"
+argument-hint: "[ticket id, e.g. MPL-1234] [--plan <WORK_ID or plan file>] [--plan-only] [--single-pr] [--no-review] [--confirm-pushes] [--local-tests] [--tabs | --no-tabs] [--restart] | --continue <WORK_ID>  (everything else is asked)"
 tags:
   - workflow
   - multi-agent
@@ -12,10 +12,10 @@ tags:
 # team_start-build
 
 One run takes one ticket from an idea to open, built and reviewed PRs against `dev` (one PR, or several small ones when the work splits). The main session (you) talks to the developer and coordinates;
-subagents analyse and build. **Subagents cannot ask the developer anything and cannot start subagents of their own**: every question and every hand-off goes through you.
+subagents analyse and build. **In VS Code every agent opens in its own tab** ("tabs mode", `references/agent-tabs.md`); elsewhere they are background subagents. **Background subagents cannot ask the developer anything, and no agent starts agents of its own**: every hand-off, and every question about scope or approval, goes through you.
 
 Details of the later steps are in `references/`; read the one a step names when you reach that step, not before:
-`run-state.md` (when to write the progress file, usage, `--continue`), `slicing-and-prs.md` (units, PR slices, dependent PRs), `build-units.md` (worktrees, unit briefs, failures, integration), `watch-review-fix.md` (CI monitor, commit review, fix loop). The work's files, the WORK_ID and the commit rules are defined in `.claude/skills/team_new-work/references/work-files.md` (`work-files.md` below): read it before the first write.
+`run-state.md` (when to write the progress file, usage, `--continue`), `slicing-and-prs.md` (units, PR slices, dependent PRs), `agent-tabs.md` (each agent in its own VS Code tab; read it in pre-flight), `build-units.md` (worktrees, unit briefs, failures, integration), `watch-review-fix.md` (CI monitor, commit review, fix loop). The work's files, the WORK_ID and the commit rules are defined in `.claude/skills/team_new-work/references/work-files.md` (`work-files.md` below): read it before the first write.
 
 `$ARGUMENTS` starting with `--continue`: read `references/run-state.md`, "Resuming", and do only that.
 
@@ -31,9 +31,10 @@ Read them from `$ARGUMENTS` (any order, next to a ticket id). Write the ones in 
 | `--no-review` | Skip every review: the commit reviews and the optional full review. Failed CI checks are still fixed. Say in the report that review was skipped. Use it for docs-only or tiny changes. |
 | `--confirm-pushes` | Ask before **every** push (each branch, each fix-loop push): show the commits (`git log --oneline <base>..HEAD`) and wait for a yes. Also ask before the optional full `/sree_reviews` (it writes a notes file to a remote branch, see step 7). Suggested for a first run. |
 | `--local-tests` | Units and the main session also run the unit tests (`tests/`, never `itests/`) of the projects they touch, as `CLAUDE.md` and `docs/testing-standard.md` describe. Default: they write the tests and the PR build runs them. |
+| `--tabs` / `--no-tabs` | Open every agent in its own VS Code tab, or run them as background subagents. Default: tabs when this session runs in VS Code, else background (`references/agent-tabs.md`). |
 | `--restart` | Only for a work whose `Phase` is `stopped` or whose branch was abandoned, and only offered by `/team_resume-work` after the developer's yes: start again from the plan on a **new branch** `feat/<WORK_ID>/<short-desc>-r2` (`-r3`, ...), same WORK_ID, same work files. It skips the "this work already exists" stop of step 1, never reuses or deletes the old branch, and writes an agent-log row `restart: <why>`. |
 
-An unknown flag: say so and list these seven; do not guess.
+An unknown flag: say so and list the flags of this table; do not guess.
 
 ## Starting from a work plan (`--plan <WORK_ID or file>`)
 
@@ -50,7 +51,7 @@ An unknown flag: say so and list these seven; do not guess.
 
 - **Task list.** Right after pre-flight, create the app's task list (`mcp__ccd_turn__update_plan`, when available; otherwise only the status lines) with the steps: Pre-flight, Intake, Analyse and cut branch, Clarify, Plan, Build, Check and open PR(s), CI and review, Fix loop (only if needed), Report. Advance it at each step boundary. With `--continue`, show only the remaining steps.
 - **One status line at each boundary,** in plain words, saying who is working: `Step 3 of 9: clarifying, round 2. Waiting for you.` or `Step 5 of 9: building, 3 units running. Nothing needed from you.`
-- **Say what is needed from the developer, once, at the start** (after pre-flight): *"I need you for: answers while I clarify, your yes on the plan, a yes on one force-push if a dependent PR is rebased, a yes or no on Auto-fix, and, if you chose it, a yes before each push. Otherwise, after you approve the plan you can step away until the report."*
+- **Say what is needed from the developer, once, at the start** (after pre-flight): *"I need you for: answers while I clarify, your yes on the plan, a yes on one force-push if a dependent PR is rebased, a yes or no on Auto-fix, and, if you chose it, a yes before each push. Otherwise, after you approve the plan you can step away until the report."* In tabs mode replace the last sentence with: *"Each agent opens in its own VS Code tab: press Enter there to start it, and answer its permission prompts."*
 - **Notify on a long run.** When the push-notification tool is available (load it with `ToolSearch`, `select:PushNotification`), send one short notification when the run finishes and one when it is blocked waiting for the developer **after** the plan was approved. Never for the clarify questions, never more than once per wait.
 - **Errors in plain words with the one fix:** what failed, in a sentence, then the exact command or action (`gh auth login`, "commit or stash `x` first"), not a stack of detail.
 - **Missing tools, never invented results:** no `AskUserQuestion`: ask in plain chat and wait; no `get_usage`: write `n/a` in the Usage rows; no PR tools: see `references/watch-review-fix.md`.
@@ -67,11 +68,13 @@ An unknown flag: say so and list these seven; do not guess.
 - **No secrets, no PII/PHI** in a brief, a work file, a branch name, a commit or a PR description. Use the hero customer (Patel Ophthalmology) for examples. Before every commit of work files run the privacy scan of `work-files.md`.
 - **One work per checkout.** The main checkout stays on slice 1's branch for the whole run. Never start a second work in it (pre-flight).
 - **The progress file is the source of truth** (`work-files.md`, `references/run-state.md`; after slice 1 merges it is the git-ignored `.local.md` copy, never the tracked one): write `started` before every subagent and its result when it reports; units write their own `units/<unit>.md`. The developer resumes an interrupted run with `/team_resume-work <WORK_ID>`: say so at the start and when the run ends or stops.
-- Ask in chat or with `AskUserQuestion`; keep each round to the questions that change what gets built.
+- **Asking** (`.claude/skills/team_new-work/references/asking-questions.md`, read it before the first question): one question per dialog, always with the option `Ask something first`. When the developer asks something back, in "Other" or in chat, stop, answer it, and leave the question open until they answer it; never go on to the next one. Ask only what changes what gets built.
 
 ## 0. Pre-flight (before the first question)
 
 **Self-learning** (`.claude/skills/team_new-work/references/self-learning.md`): read the newest lessons from `claude_space` once (reuse them when `/team_new-work` or `/team_resume-work` already read them), as advisory hints only; keep the `## Lessons` section of the progress file as the run goes (developer corrections, failures, retries, a rule that was wrong); at the end (step 9, or when the run stops) ask once whether to save the lessons to the `claude_space` branch and, on a yes, write one lessons file and print its link. Tell the developer in the "what I need from you" line that this question comes at the end. A lesson never changes a skill or relaxes a rule.
+
+**Agents in tabs or in the background:** decide it now and record it (`references/agent-tabs.md`, "When").
 
 Run once, in one Bash call, and stop with a plain message if one fails (the developer fixes it, you do not):
 
@@ -96,6 +99,8 @@ Set `Phase: intake` in the progress file (create it if the run did not come from
 
 ## 2. In parallel: analyse the ask, cut the branch (two subagents, one message)
 
+(Tabs mode: cut the branch yourself first, following the brancher's brief, then open the analyst's tab.)
+
 Derive `<short-desc>` yourself from the ask: lower-case kebab-case, at most 40 characters, no ticket id in it.
 
 | Subagent | Brief | Returns |
@@ -111,7 +116,7 @@ Then **make the first commit of the work's files on it**: run the privacy scan o
 
 Set `Phase: clarifying` (when the run has no plan). You are "Agent 1": keep asking until you could hand the task to an engineer who cannot reach the developer.
 
-1. Merge the analyst's questions with your own. Drop what the code or an ADR already answers. Ask the rest in rounds of 1 to 4 questions (`AskUserQuestion` with concrete options and a recommended one where there is a conventional default; free text otherwise).
+1. Merge the analyst's questions with your own. Drop what the code or an ADR already answers. Ask the rest in rounds of 1 to 4 related questions, **one dialog at a time** (`AskUserQuestion` with concrete options and a recommended one where there is a conventional default; free text in chat otherwise). Close each question before the next (`asking-questions.md`).
 2. After each round, update the **brief** and look for what the answers opened up. If anything blocking is left, ask again. After 8 rounds, ask whether to wrap up with what is known (open items become stated assumptions).
 3. The brief is done when it holds, with no blank and no "TBD": **goal**, **in scope / out of scope**, **acceptance criteria** (testable), **areas and paths**, **contracts** (routes, schemas, events, columns, permissions), **rules that apply**, **tests expected**, **docs to update**, and **assumptions** the developer confirmed.
 4. Show the brief and ask: *"Is this exactly what you want built?"* Only a yes ends this step; a correction goes back to point 1.
@@ -123,20 +128,20 @@ Set `Phase: clarifying` (when the run has no plan). You are "Agent 1": keep aski
 Otherwise read `references/slicing-and-prs.md` and start a `Plan` subagent with the brief **and the analyst's report**, told not to explore the repo again except to verify that the owned paths exist and do not overlap: work units (owned paths, weight, install set), the shared-first rule, at most 3 parallel units, and the grouping into at most 3 PR slices. Check the plan, then ask the developer to decide:
 
 1. **Three lines first**, before any table: how many units and which run in parallel, how many PRs and in what order, and the rough size. Then the short table of slices and units.
-2. **Buttons** (`AskUserQuestion`): *Approve* (recommended), *One PR instead*, *Fewer units*, *Change something*. A change goes back to the planner; you ask again. Only *Approve* lets any code be written.
+2. **Buttons** (`AskUserQuestion`): *Approve* (recommended), *One PR instead*, *Change something* (fewer units, another split), *Ask something first*. A question is answered and the approval stays open; a change goes back to the planner; you ask again. Only *Approve* lets any code be written.
 
 `--single-pr` asks for one slice from the start. Write the approved plan to the progress file (`Phase: planned`). With `--plan-only`, stop here and print the resume block.
 
-## 5. Build: one subagent per unit, in worktrees
+## 5. Build: one agent per unit, in worktrees
 
-Read `references/build-units.md`. In short: before each wave, commit the work files locally; a worktree starts from `origin/dev`, so every unit first checks it really is in a linked worktree and only then resets to the sha of its slice's branch; it installs only its install set; it gets a trimmed brief; `mechanical` units run on `sonnet`; units commit locally and never push. A unit that does not come back `done` is handled by the table there. You merge each unit into its slice's branch (slices other than the first in their own worktree), shared-first first, and read the diff yourself. `Phase: building`, then `integrating`. Each unit's commits are queued for their own review (step 7).
+Read `references/build-units.md` (tabs mode: you make the worktrees and open one tab per unit, `references/agent-tabs.md`). In short: before each wave, commit the work files locally; a worktree starts from `origin/dev`, so every unit first checks it really is in a linked worktree and only then resets to the sha of its slice's branch; it installs only its install set; it gets a trimmed brief; `mechanical` units run on `sonnet`; units commit locally and never push. A unit that does not come back `done` is handled by the table there. You merge each unit into its slice's branch (slices other than the first in their own worktree), shared-first first, and read the diff yourself. `Phase: building`, then `integrating`. Each unit's commits are queued for their own review (step 7).
 
 ## 6. Check, push, open the PR (once per PR slice)
 
 With several slices, do this for each, independent slices first, prerequisites before their dependents. The title of each PR is `[<TICKET>] <slice scope>: <imperative summary>` (the repo's format, e.g. `[MPL-1234] db: add case export columns`; no ticket: `create-pr`'s `--no-ticket`); each description links the other PRs of the work.
 
-1. On the slice's branch run the checks the whole change needs: `pnpm check:test-layout`, `pnpm lint:python` when Python changed, `pnpm lint` and `pnpm typecheck` when TypeScript changed, and any static check a unit reported as not run. **By default no tests run locally** (`references/build-units.md` says why; with `--local-tests` the unit tests of the touched projects run too): the PR build runs the unit tests and `itests/`, and the report says so. **When the slice adds a migration** (`references/build-units.md`, "Migrations"): the file name and `revision` equal `DDMMYY-<SPRINT>-<TICKET>`; `git fetch origin dev` then `git diff --name-only <slice base>..origin/dev -- packages/python/mckesson-onboard-db/migrations/versions` must be empty (else `dev` gained a migration: stop and ask); and Alembic reports **exactly one head**: from `packages/python/mckesson-onboard-db`, `poetry run python -c "from alembic.config import Config; from alembic.script import ScriptDirectory; print(ScriptDirectory.from_config(Config('alembic.ini')).get_heads())"` (reads the script files, no database) prints one revision, the new one. Fix what fails. Do not push a red branch.
-2. (`--confirm-pushes`: show the commits and wait for a yes first.) Commit the work files locally first so the tree is clean. Use the `create-pr` command with `--base <the slice's base branch>` and `--ticket <TICKET>` (or `--no-ticket`), and the instruction that **the team conventions win**: the title above, and `DDMMYY-<SPRINT>-<TICKET>` revision ids are accepted as they are. With a clean tree it has nothing to stage; if it asks for a file confirmation anyway, stop and show the developer why. A dependent slice is opened as a draft. The description is the brief plus what the units did and what was not done.
+1. On the slice's branch run the checks the whole change needs: `pnpm check:test-layout`, `pnpm lint:python` when Python changed, `pnpm lint` and `pnpm typecheck` when TypeScript changed, and any static check a unit reported as not run. **By default no tests run locally** (`references/build-units.md` says why; with `--local-tests` the unit tests of the touched projects run too): the PR build runs the unit tests and `itests/`, and the report says so. **When the slice adds a migration** (`references/build-units.md`, "Migrations"): the file name and `revision` equal `DDMMYY_<SPRINT>_<TICKET>`; `git fetch origin dev` then `git diff --name-only <slice base>..origin/dev -- packages/python/mckesson-onboard-db/migrations/versions` must be empty (else `dev` gained a migration: stop and ask); and Alembic reports **exactly one head**: from `packages/python/mckesson-onboard-db`, `poetry run python -c "from alembic.config import Config; from alembic.script import ScriptDirectory; print(ScriptDirectory.from_config(Config('alembic.ini')).get_heads())"` (reads the script files, no database) prints one revision, the new one. Fix what fails. Do not push a red branch.
+2. (`--confirm-pushes`: show the commits and wait for a yes first.) Commit the work files locally first so the tree is clean. Use the `create-pr` command with `--base <the slice's base branch>` and `--ticket <TICKET>` (or `--no-ticket`), and the instruction that **the team conventions win**: the title above, and `DDMMYY_<SPRINT>_<TICKET>` revision ids are accepted as they are. With a clean tree it has nothing to stage; if it asks for a file confirmation anyway, stop and show the developer why. A dependent slice is opened as a draft. The description is the brief plus what the units did and what was not done.
 3. Bind the PR: `get_status`, then `bind_pr` with its URL if it does not report it. `Phase: pr-open`.
 4. Remove the unit worktrees and unit branches you created (`git worktree remove`, `git branch -d`) once merged. At the end of the run list the ones **not** merged (failed, rejected, retried) and ask before removing them.
 5. Update the progress file. Its PRs table records the head sha of the **previous** push (a commit cannot contain its own sha); the committed copy is a snapshot and `gh pr view` wins. Commit it with a code push (`work(<WORK_ID>): progress`) **only on slice 1's branch and only while slice 1 has not merged**, never as a commit of its own. See `work-files.md` for after the merge.
