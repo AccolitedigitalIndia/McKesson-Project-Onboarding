@@ -26,7 +26,7 @@ The report (step 9) shows one line: subagent tokens by role (analyst, planner, u
 
 (`/team_resume-work <WORK_ID>` does the lookup and the "where are we" summary first, then calls this.)
 
-1. Read the progress file. If it does not exist, say so and stop (do not guess a run from branch names).
+1. Read the progress file (`<WORK_ID>_PROGRESS.local.md` when it exists, else the tracked one). If slice 1's PR has merged and you are on the tracked one, make the `.local.md` copy first (`work-files.md`, "Who creates it") and write only to that from now on. If it does not exist, say so and stop (do not guess a run from branch names).
 2. Refresh the facts, never trust the file's old state: `git fetch origin`; `gh pr view <n> --json state,isDraft,headRefOid,mergedAt,statusCheckRollup,reviewDecision` for every PR in the table; `git branch --list` and `git worktree list` for the branches and worktrees; each unit's `units/<unit>.md` for its last milestone; and the agent log for a `started` with no result (a lost agent).
 3. Keep the file's `Flags:` (a `--plan-only` run that is continued is no longer plan-only; drop that flag). Decide from the refreshed state:
    - `Phase: planned` (a `--plan-only` run): the plan is approved; start at step 5 (re-check that the branch exists and `dev` has not moved in the paths the units own).

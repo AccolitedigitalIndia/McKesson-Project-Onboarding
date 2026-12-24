@@ -74,4 +74,4 @@ After each unit is merged, queue its commits for their own review: `git log --on
 Check each report yourself, by weight (cost): a report that says "done" is not evidence; the checks and the diff are.
 
 - `careful` unit: read the whole diff (`git diff <slice base>..<unit-branch>`), every file.
-- `mechanical` unit: read `--stat`, confirm every file is one the unit owns and its tests ran green, and read the changed hunks of a sample (the first and the largest file); read all of it if anything looks off (a file outside the plan, a deleted test, a changed config or lock file).
+- `mechanical` unit: read `--stat`, confirm every file is one the unit owns and its lint and typecheck ran green (tests are run only by the PR build), and read the changed hunks of a sample (the first and the largest file); read all of it if anything looks off (a file outside the plan, a deleted test, a changed config or lock file).

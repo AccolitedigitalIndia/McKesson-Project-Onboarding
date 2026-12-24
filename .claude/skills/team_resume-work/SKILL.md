@@ -14,7 +14,7 @@ Continues work started with `/team_new-work` (or `/team_what-to-build`, `/team_s
 
 ## 1. Find the work
 
-- `$ARGUMENTS` is the WORK_ID. Look for `.claude/work/<WORK_ID>/<WORK_ID>_PROGRESS.md` in the working tree.
+- `$ARGUMENTS` is the WORK_ID. Look for `.claude/work/<WORK_ID>/<WORK_ID>_PROGRESS.local.md` first, then `<WORK_ID>_PROGRESS.md`, in the working tree (the "progress file" below is whichever exists, per `work-files.md`).
 - **No argument:** list every `.claude/work/*/*_PROGRESS.md` whose `Phase` is not `done` or `stopped` and whose directory is not on `origin/dev` (see "What counts as unfinished work" in `work-files.md`; read `<WORK_ID>_PROGRESS.local.md` instead when it exists), one line each (id, phase, last updated, who it is waiting on), newest first, and ask which one (buttons for up to three; otherwise ask for the id). None found: say so and offer `/team_new-work`.
 - **Not in the working tree:** the files may live on the work's branch (it was pushed, you are on `dev` or another machine). Check `git fetch origin`, then `git ls-remote --heads origin "feat/<WORK_ID>/*"`, and for each hit `git show origin/<branch>:.claude/work/<WORK_ID>/<WORK_ID>_PROGRESS.md`. Also local branches never pushed: `git branch --list "feat/<WORK_ID>/*"` and `git show <local-branch>:.claude/work/<WORK_ID>/<WORK_ID>_PROGRESS.md`; say those files exist only on this machine until the first push. Found: tell the developer the branch and ask before switching to it (`git checkout <branch>`; if the working tree has changes, stop and ask: never stash or discard). Not found anywhere: say so, list what git and GitHub do hold for the id (branches, PRs: `gh pr list --state all --search "<WORK_ID>"`), and ask; **never guess a phase**.
 - A progress file that is unreadable or has no `Phase`: show what you can see, say what is missing, and ask the developer where the work was.
@@ -32,7 +32,7 @@ The file is where the work **was**; the world may have moved. Refresh, read-only
 
 In at most 8 lines: the work and its id, the phase and the step, what is done, what changed since the file was last written (a PR merged, a check failed, a unit lost), and the next action with who does it. Then ask once with buttons: **Continue** (recommended), **Show me the progress file first**, **Stop**.
 
-On *Continue*, write the refreshed facts into the progress file (`Updated`, `Where we are`, one agent-log row `resume: ...`), then hand over by phase:
+On *Continue*, if slice 1's PR has merged and the progress file is still the tracked one, make the `.local.md` copy first (`work-files.md`, "Who creates it"); then write the refreshed facts into the progress file (`Updated`, `Where we are`, one agent-log row `resume: ...`), then hand over by phase:
 
 | Phase in the file | Hand over to |
 |---|---|
