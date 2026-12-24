@@ -21,7 +21,7 @@ from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
 from mckesson_db.access import TenantScope, owner_pool_tenants
 from mckesson_db.departments import department_of, specialist_role, team_lead_role
-from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
+from mckesson_db.permission_matrix import EXTERNAL_ROLES, VIEW_ALL_IN_TENANT
 from mckesson_logging import AccessDenied, get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
@@ -41,6 +41,7 @@ from app.permissions import ACT, ANSWER_EVENT_PERMISSION, RUNNER, VIEW
 from app.repository.intake import IntakeRepository
 from app.repository.staff import StaffRepository
 from app.repository.tasks import OPEN_STATUSES, TaskRepository, TaskRow
+from app.roles import LISTABLE_PREFIXES
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import accept_event
 from app.schemas import EventAccepted, EventIn, Subject
@@ -318,6 +319,8 @@ async def list_tasks(
 #   one is for the people who hold its role;
 # * someone who may reassign tasks can complete it for them: the lead of the task's department, or a
 #   person who sees every case of the tenant (the Onboarding Team Lead);
+# * the owner of the case may complete a task of a customer role for the customer (not a task of
+#   a staff role);
 # * a task that stands in for an outside system (``ADAPTER_ROLE``) has no holder: no role check;
 # * the local Runner (no person), and an operator of the Workflow Test Console where it is on (they
 #   may already raise any event through ``POST /events``), are not held to these rules.
@@ -340,6 +343,10 @@ def _refuse_answer(task: TaskRow, person: Actor, reason: str) -> AccessDenied:
     return AccessDenied(reason=reason, logged=True)
 
 
+def _is_customer_role(role: str | None) -> bool:
+    return role is not None and (role in EXTERNAL_ROLES or role.startswith(LISTABLE_PREFIXES))
+
+
 def _check_may_complete(task: TaskRow, person: Actor, viewer: Viewer) -> None:
     if task.for_user_uid is None:
         if task.for_role == ADAPTER_ROLE or task.for_role in viewer.roles:
@@ -349,6 +356,8 @@ def _check_may_complete(task: TaskRow, person: Actor, viewer: Viewer) -> None:
         if person.uid == task.for_user_uid:
             return
         reason = "task_assigned_to_someone_else"
+    if person.uid == task.case_owner_uid and _is_customer_role(task.for_role):
+        return
     if REASSIGN_PERMISSION in person.permissions and (
         VIEW_ALL_IN_TENANT in person.permissions
         or department_of(task.for_role) in viewer.lead_departments

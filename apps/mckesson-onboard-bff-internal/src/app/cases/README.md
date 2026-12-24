@@ -228,12 +228,12 @@ Answering needs one of the codes the runner's proxy asks for on an approve
 
 ### Gaps found against the engine (to settle with the backend team)
 
-- **The runner does not accept `case.release` for an approve.** Sales holds `case.release` and
-  `task.reassign` today (CCD_0002, the former credit team lead's codes), so it passes the runner's
-  check, but only by way of `task.reassign`. Whether answering Sales review should need
-  `case.release` in the runner too is open.
-- **The runner does not ask for `task.reassign` on the assign task either**; here it is needed,
-  as for the dashboard's "Assign owner".
+- **The runner's rule for who answers is wider than this page's.** It asks `case.release` for a
+  release answer and `task.reassign` for an assign answer, as here. A task given to a person is
+  theirs; one given to no one is for its role. It also lets these stand in: a holder of
+  `task.reassign` who leads the task's department or sees every case of the tenant, the case owner
+  for a task of a customer role, and a Workflow Test Console operator where the console is on.
+  This page offers a task only to the role it is for.
 - **A case reached through a task.** The Team Lead opens a case before its release when it
   has, or once had, a task for them (a failed lookup), and a function role one that has, or
   once had, a task for it (MDM's shell account), as the workflow runner's visibility has it

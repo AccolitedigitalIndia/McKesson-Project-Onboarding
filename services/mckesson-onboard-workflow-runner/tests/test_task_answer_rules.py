@@ -53,6 +53,7 @@ async def _approve(
     answer: str,
     for_user: uuid.UUID | None = None,
     console: bool = False,
+    owner: uuid.UUID | None = None,
 ) -> str:
     """Run the route: ``"allowed"``, or the reason it was refused."""
     _Repo.task = SimpleNamespace(
@@ -61,6 +62,7 @@ async def _approve(
         owning_tenant_uid=TENANT,
         for_role=for_role,
         for_user_uid=for_user,
+        case_owner_uid=owner,
         answers=ANSWERS,
         completion_event_type=None,
     )
@@ -194,5 +196,29 @@ async def test_a_console_operator_is_let_through_only_where_the_console_is_on(
         permissions=frozenset({"roles.manage", "validation.override"}),
         answer="release",
         console=console,
+    )
+    assert outcome == expected
+
+
+@pytest.mark.parametrize(
+    ("for_role", "owner", "answer", "expected"),
+    [
+        ("primary", ME, "cancel", "allowed"),
+        ("external.accounts_payable", ME, "cancel", "allowed"),
+        ("primary", OTHER, "cancel", "task_role_not_held"),
+        ("bd.sales_ae", ME, "cancel", "task_role_not_held"),
+        ("primary", ME, "release", "answer_permission_missing"),
+    ],
+)
+async def test_the_case_owner_stands_in_for_customer_roles_only(
+    monkeypatch: pytest.MonkeyPatch, for_role: str, owner: uuid.UUID, answer: str, expected: str
+) -> None:
+    outcome = await _approve(
+        monkeypatch,
+        for_role=for_role,
+        roles={"onboarding.specialist"},
+        permissions=frozenset({"document.review"}),
+        answer=answer,
+        owner=owner,
     )
     assert outcome == expected
