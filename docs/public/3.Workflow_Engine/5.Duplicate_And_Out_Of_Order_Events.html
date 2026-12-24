@@ -33,7 +33,7 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <span class="cur">5 Duplicate and out-of-order events</span>
 <a class="up" href="../README.md">All pages</a></nav>
 <header><h1>Duplicate events and events out of order</h1>
-<p>Status: <b>both fixes are built</b>. Approach agreed. Salesforce, MuleSoft and Kafka do not promise that an event arrives once, or that events about different things arrive in the order they happened. This page covers the two problems that follow, what the runner does today for each, and what we propose to change.</p></header>
+<p>Status: <b>both fixes are built</b>. Approach agreed. Salesforce, MuleSoft and Kafka do not promise that an event arrives once, or that events about different things arrive in the order they happened. This page covers the two problems that follow, what the runner does for each.</p></header>
 <main>
 
 <h2>1. The two problems</h2>
@@ -75,7 +75,7 @@ nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;
 <p>An event can reach the runner before the event that starts its case. The runner keeps such an event, links it to the case as soon as the case is created, and gives up visibly if the case never comes. Events of a type that needs a case are refused with 409 or 404 and the ingest tries again, so only the others are kept.</p>
 <h3>Park, link when the case appears, expire visibly</h3>
 <div class="card">
-<svg viewBox="0 0 960 300" role="img" aria-label="Proposed flow: park, link on start, expire">
+<svg viewBox="0 0 960 300" role="img" aria-label="Flow: park, link on start, expire">
 <defs><marker id="b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4a5568"/></marker></defs>
 <rect x="20" y="30" width="200" height="70" rx="9" fill="#e9d8fd" stroke="#6b46c1"/>
 <text x="120" y="55" text-anchor="middle" font-size="13" font-weight="700">Event, no case yet</text>
