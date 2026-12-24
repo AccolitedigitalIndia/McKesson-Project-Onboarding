@@ -360,6 +360,48 @@ def test_the_detail_badge_counts_the_tasks_of_all_the_roles_of_the_person() -> N
         assert detail.json()["openTasks"] == len(open_tasks)
 
 
+# c20 is owned by the person below (the specialist role opens it) and has an open task of the MDM
+# role, which the MDM role opens it through: both roles see the case.
+def test_two_roles_that_both_see_the_case_give_one_page_whatever_role_is_named() -> None:
+    both = client_for(DUAL, S, MDM_ROLE)
+    body = both.get("/api/cases/c20/tasks").json()
+    assert "c20-S02-10" in _ids(body["open"])
+    assert body["function"] is None  # the roles do not share a team
+    for role in (S, MDM_ROLE):
+        named = both.get("/api/cases/c20/tasks", params={"role": role.value})
+        assert named.status_code == 200 and named.json() == body
+
+
+def test_the_second_role_lets_the_person_answer_the_task_of_that_role() -> None:
+    both = client_for(DUAL, S, MDM_ROLE)
+    task = next(
+        t for t in both.get("/api/cases/c20/tasks").json()["open"] if t["id"] == "c20-S02-10"
+    )
+    assert task["canAnswer"] is True
+    only_specialist = client_for(DUAL, S)
+    task = next(
+        t
+        for t in only_specialist.get("/api/cases/c20/tasks").json()["open"]
+        if t["id"] == "c20-S02-10"
+    )
+    assert task["canAnswer"] is False  # an onboarding role sees it, but it is the MDM role's task
+    refused = only_specialist.post(
+        "/api/cases/c20/tasks/c20-S02-10/answer", json={"answer": "created"}
+    )
+    assert refused.status_code == 403
+    done = both.post("/api/cases/c20/tasks/c20-S02-10/answer", json={"answer": "created"})
+    assert done.status_code == 200, done.text
+
+
+def test_the_detail_badge_of_a_person_with_two_roles_matches_the_tasks_tab() -> None:
+    both = client_for(DUAL, S, MDM_ROLE)
+    open_tasks = both.get("/api/cases/c20/tasks").json()["open"]
+    for params in ({}, {"role": S.value}, {"role": MDM_ROLE.value}):
+        detail = both.get("/api/cases/c20", params=params)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["openTasks"] == len(open_tasks)
+
+
 def test_a_case_is_locked_only_when_it_is_read_only_in_every_role_of_the_person(
     source: MockCaseSource,
 ) -> None:
