@@ -967,6 +967,9 @@ class StaffAccess(BaseModel):
     email: str
     tenants: list[TenantRef]
     is_super: bool
+    # The role whose dashboard the person works in (the one they chose and still hold, else their
+    # highest-priority role); None for someone with no dashboard role.
+    current_role: str | None = None
 
 
 class LegalDocumentSlugEnum(StrEnum):

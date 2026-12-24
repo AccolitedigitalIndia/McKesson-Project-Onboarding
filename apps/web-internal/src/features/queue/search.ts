@@ -7,7 +7,7 @@ import {
   type QueueTab,
 } from "@mckesson/api-types";
 
-// The dashboard's state lives in the URL (/internal/dashboard/<role>?tab=…&health=at_risk), so a
+// The dashboard's state lives in the URL (/internal/dashboard?tab=…&health=at_risk), so a
 // filtered view can be shared, survives a reload, and Back undoes a hero-card click.
 
 export type QueueView = "list" | "cards";
