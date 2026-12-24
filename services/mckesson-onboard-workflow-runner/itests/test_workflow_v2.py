@@ -1134,6 +1134,24 @@ async def test_declining_the_optional_guarantee_completes_the_credit_packet(
     assert (await step_status(db, case))["S42"] == "done"
 
 
+async def test_a_docusign_decline_webhook_completes_the_credit_packet(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """Flow v2.4: DocuSign tells OnBoard (a webhook) that the customer declined the optional
+    guarantee. It has the same effect as the earlier customer decline: the packet is complete
+    and the signing task closes for every signer."""
+    case = await credit_reviewed(client, db, "v24-s4-decline-hook")
+    await upload(client, db, case, "credit_application")
+    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
+    declined = event("docusign.document.declined", {"onboarding_id": case})
+    assert (await post(client, declined)).status_code == 202
+    await settle(db, case)
+    assert await signing_roles(db, case, CREDIT_SIGN) == []
+    assert (await step_status(db, case))["S42"] == "done"
+
+
 async def test_mdm_starts_without_waiting_for_gpo(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811

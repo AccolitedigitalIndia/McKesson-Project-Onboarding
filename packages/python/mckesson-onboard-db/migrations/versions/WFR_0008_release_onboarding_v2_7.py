@@ -16,6 +16,7 @@ Statements that change rows that may already exist (each is limited as shown):
 * 071_onboarding_entities.sql: DELETE FROM config.dependency: only a draft workflow version (the database refuses changes to a published one)
 * 100_workflow_v2.sql: UPDATE config.event_prerequisite_action: only rows nobody edited since the seed, ie updated_by is the system user
 * 100_workflow_v2.sql: UPDATE config.event_prerequisite_action: only rows nobody edited since the seed, ie updated_by is the system user
+* 100_workflow_v2.sql: UPDATE config.event_definition: only rows nobody edited since the seed, ie updated_by is the system user
 * 100_workflow_v2.sql: UPDATE config.event_prerequisite_action: only rows nobody edited since the seed, ie updated_by is the system user
 * 100_workflow_v2.sql: DELETE FROM config.dependency_fact: only a draft workflow version (the database refuses changes to a published one)
 * 100_workflow_v2.sql: DELETE FROM config.dependency: only a draft workflow version (the database refuses changes to a published one)
