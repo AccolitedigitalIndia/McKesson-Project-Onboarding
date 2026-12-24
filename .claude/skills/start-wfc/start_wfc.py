@@ -258,8 +258,11 @@ def main() -> None:
             **base,
             "ENVIRONMENT": "local",
             "CASE_SERVICE_TOKENS": json.dumps({"workflow-runner": K_RUNNER_CASE}),
-            # mckesson_logging is not an installed package of this service (see its pyproject.toml): put its source on the path
-            "PYTHONPATH": str(REPO / "packages" / "python" / "mckesson-onboard-logging" / "src"),
+            # mckesson_logging and shared_api are not installed packages of this service (see its pyproject.toml): put their source on the path
+            "PYTHONPATH": os.pathsep.join(
+                str(REPO / "packages" / "python" / pkg / "src")
+                for pkg in ("mckesson-onboard-logging", "mckesson-onboard-shared-api")
+            ),
         },
     )
 
