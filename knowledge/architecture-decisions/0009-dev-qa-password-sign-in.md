@@ -159,6 +159,28 @@ the environment that trusts developer-only switches (the in-process login, the r
   what keeps `local` from writing them into one by mistake. The chart (`_helpers.tpl`) and the CI job
   "password login refused in prod" refuse `PASSWORD_LOGIN` for every `global.environment` except dev and qa, `local` and `stage` included.
 
+## Addendum: seeded test credentials are retired in dev and QA
+
+Revision `241226_3_CLEANUP_01` removes, in `dev` and `qa` only, the credentials that `PWLOGIN_0002`,
+`PWLOGIN_0004` and `ASSIGN_0001` seeded and that nobody has changed, and ends the password sign-in sessions
+of the accounts whose seeded password it removed. A password someone chose stays. The users, their roles and
+permissions stay too (a workflow release still finds its approver). `local` keeps the seeded credentials, as
+the amendment above describes. The downgrade restores nothing. No new revision may seed a committed
+password or set-up answer into a shared database.
+
+**Getting a tester a new credential.** Credentials come from the CSV import (D8), with answers that are never
+committed:
+
+- The import leaves an existing account untouched (`exists`), so it cannot give a retired account a new
+  credential. List each tester under a **new email address**.
+- An administrator who can still sign in uses "Import users" on `/internal/admin`
+  (`POST /api/admin/password-users/import`); each person then chooses a password on `/login/ba`.
+- If no administrator can sign in, an operator imports one first: a new address, `user_type` `internal`,
+  `tenant_code` `MCKESSON`, `role` `portal.admin`, with
+  `ENVIRONMENT=dev|qa DATABASE_URL=... python -m session_login.import_cli users.csv`
+  (from `packages/python/mckesson-onboard-session-login`).
+- Delete the CSV file afterwards.
+
 ## 4. Removal
 
 When the Okta limits are lifted: delete `session_login/password_login*.py` and `passwords.py`, the
