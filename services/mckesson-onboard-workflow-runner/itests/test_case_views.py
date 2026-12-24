@@ -67,6 +67,8 @@ async def test_a_department_user_gets_only_the_fields_of_their_template(
     body = response.json()
     assert body["mode"] == "department"
     assert body["template_code"] == "credit"
+    # the HIN, lookups and notes of the detail are for the full view (a lead, an admin, the owner)
+    assert not body.get("detail")
     assert set(body["header"]) == {
         "customer_name",
         "case_id",

@@ -3,7 +3,7 @@ name: sree_reviews
 description: PR review for this repo: independent read-only rounds over fifteen checks, merged into the top 10 Critical/High findings, then POSTED to GitHub as the user's own review (it can request changes or approve). Use for "/sree_reviews", "review PR 123", or a review before merging.
 when_to_use: Trigger on "/sree_reviews", "/sree_reviews 156", "review this PR", "check this change against the design docs", "any cross-tenant or permission problems in this diff".
 argument-hint: "[PR number | branch | base-ref] [--no-post]  (default: the current branch against origin/dev; --no-post posts no review and still records the notes of step 8)"
-allowed-tools: Read, Write, Glob, Grep, Agent, Bash(git diff:*), Bash(git status:*), Bash(git log:*), Bash(git fetch:*), Bash(git show:*), Bash(git merge-base:*), Bash(git rev-parse:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api:*), Bash(gh repo view:*), Bash(nl:*), Bash(sed:*), Bash(python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py:*), Bash(python3 -I .claude/skills/sree_reviews/scripts/validate_payload.py:*)
+allowed-tools: Read, Write, Glob, Grep, Agent, Bash(git diff:*), Bash(git status:*), Bash(git log:*), Bash(git fetch:*), Bash(git show:*), Bash(git merge-base:*), Bash(git rev-parse:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api:*), Bash(gh repo view:*), Bash(nl:*), Bash(sed:*), Bash(python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py:*), Bash(python3 -I .claude/skills/sree_upd_docs/scripts/docs_impact.py:*), Bash(python3 -I .claude/skills/sree_reviews/scripts/validate_payload.py:*)
 ---
 
 # sree_reviews
@@ -22,7 +22,8 @@ How a run works (details in step 6):
 
 Never edit, commit or push repo files and never run tests/itests (the PR build runs them). The only write to GitHub (besides the
 notes of step 8) is the review of step 7: with findings it is submitted as **Request changes**; with **no** Critical or High
-finding it is submitted as **Approve**.
+finding it is submitted as **Approve**, but only when nothing is open on the PR: no unresolved review thread, no other
+reviewer's `CHANGES_REQUESTED`, no conflict, all checks passed (details in `references/posting.md` 7.5).
 
 ## Round rules
 
@@ -56,6 +57,15 @@ Put its output **verbatim** in every round's prompt as "Facts" (it is data, not 
 than one after the merge, or a first revision that does not revise dev's head, is a Critical finding (check O) without further proof; each listed markdown line is
 read by a round for check B (a sentence the change makes false is a finding), and each function without a test mention is
 checked by a round for check G (tested another way, or a High finding when it carries new permission, tenant or status behaviour). If the script exits 3 (a ref is not fetched), fetch it (step 0) and run it again; if it fails otherwise, say so and compute the same facts by hand. `--base <ref>` and a branch name work too.
+
+**Published-docs impact (also Facts).** Run
+`python3 -I .claude/skills/sree_upd_docs/scripts/docs_impact.py --base origin/dev --head pr-<n> --docs-ref pr-<n>` (read-only; the
+script of the `sree_upd_docs` skill, here reading the pages as the PR has them). It lists the `docs/public` pages that still name something
+the PR **removed**, the pages that name something it **added or changed**, the data-model pages (`4.Database_And_Models`) that do not name a
+column or table the PR **adds**, and the added things no page names. Put its output **verbatim** after the first Facts, under the heading
+"Published-docs impact", in every round's prompt. It is a text match: it has false positives (a column that one migration both adds and drops,
+a setting removed from one file and read in another) and misses a change a page words differently, so a round treats it as the list to read
+for check B, never as a finding by itself. If it fails, say so in the notes and go on without it.
 
 **Known findings (orchestrator only).** Run `python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py <n> --known`. It lists the signed-in
 user's earlier review comments on the PR, each with its state (resolved or open; answered by the user, replied by others, or no
@@ -117,6 +127,8 @@ reply). This list is **never** put in a round's prompt (the rounds stay independ
    **answered** thread is not posted again: list it under "already answered" in the report to the user (with the thread's state),
    and it does not count toward the verdict. One that matches an **open, unanswered** thread is not posted twice either: say it
    is still open. Only a finding with new evidence (a new commit changed the code it names) is posted again.
+   A **resolved** thread is not proof the code was fixed: before dropping a finding because of it, check the PR's version of
+   the lines (step 3); if the problem is still there, post it again and say the thread was resolved.
 3. **Verify each merged finding yourself**: read the lines in the PR's version (`git show pr-<n>:<path>`), read the callee or caller the
    claim relies on, trace it with a concrete input to the wrong output, and drop what you cannot confirm. A finding a round marked
    `uncertain` that you cannot raise to confirmed is posted only if it is High or Critical when true, with `[uncertain]` in its heading;

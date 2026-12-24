@@ -1,7 +1,8 @@
 """A task given to one person (round robin) is theirs to complete; the Team Lead can still do it.
 
-The tasks are the ones the workflow made for the released case: the shell-account task is the one
-that stays open, and the test gives it to a person. Everything runs in a rolled-back transaction.
+The tasks are the ones the workflow made for the case once the customer signed in: the task to
+invite secondary users stays open, and the test gives it to a person. Everything runs in a
+rolled-back transaction.
 """
 
 from __future__ import annotations
@@ -13,10 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from itests.helpers import TEST_ACTOR, build_client, client, db  # noqa: F401  (fixtures)
 from itests.test_workflow_v2 import (  # noqa: F401  (fixtures and helpers)
-    SHELL,
+    SECONDARY,
     hibcc_has_a_hin,
-    released,
     rows,
+    signed_in,
     task_id,
 )
 
@@ -31,7 +32,7 @@ async def given_to(db: AsyncConnection, task: str, person: str | None) -> None: 
 
 async def approve(db: AsyncConnection, task: str, permissions: frozenset[str]) -> httpx.Response:  # noqa: F811
     async with build_client(db, permissions=permissions) as staff:
-        return await staff.post(f"/tasks/{task}/approve", json={"actor": "x", "answer": "created"})
+        return await staff.post(f"/tasks/{task}/approve", json={"actor": "x", "answer": "added"})
 
 
 async def test_someone_else_cannot_complete_a_task_given_to_a_person(
@@ -39,8 +40,8 @@ async def test_someone_else_cannot_complete_a_task_given_to_a_person(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    case = await released(client, db, "ta-1")
-    task = await task_id(db, case, SHELL)
+    case = await signed_in(client, db, "ta-1")
+    task = await task_id(db, case, SECONDARY)
     await given_to(db, task, SPECIALIST)
 
     refused = await approve(db, task, ACT_ONLY)
@@ -55,8 +56,8 @@ async def test_the_person_it_was_given_to_can_complete_it(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    case = await released(client, db, "ta-2")
-    task = await task_id(db, case, SHELL)
+    case = await signed_in(client, db, "ta-2")
+    task = await task_id(db, case, SECONDARY)
     await given_to(db, task, TEST_ACTOR)  # the person the test client acts as
 
     assert (await approve(db, task, ACT_ONLY)).status_code == 200
@@ -67,8 +68,8 @@ async def test_someone_who_may_reassign_can_complete_it_for_the_person(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    case = await released(client, db, "ta-3")
-    task = await task_id(db, case, SHELL)
+    case = await signed_in(client, db, "ta-3")
+    task = await task_id(db, case, SECONDARY)
     await given_to(db, task, SPECIALIST)
 
     assert (await approve(db, task, ACT_ONLY | {"task.reassign"})).status_code == 200
@@ -79,8 +80,8 @@ async def test_a_task_given_to_no_one_is_open_to_everyone_who_may_act(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    case = await released(client, db, "ta-4")
-    task = await task_id(db, case, SHELL)
+    case = await signed_in(client, db, "ta-4")
+    task = await task_id(db, case, SECONDARY)
 
     assert (await approve(db, task, ACT_ONLY)).status_code == 200
 
@@ -90,8 +91,8 @@ async def test_the_list_can_be_kept_to_one_persons_tasks(
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
-    case = await released(client, db, "ta-5")
-    mine = await task_id(db, case, SHELL)
+    case = await signed_in(client, db, "ta-5")
+    mine = await task_id(db, case, SECONDARY)
     await given_to(db, mine, SPECIALIST)
 
     given = (await client.get("/tasks", params={"assigned_to": SPECIALIST})).json()

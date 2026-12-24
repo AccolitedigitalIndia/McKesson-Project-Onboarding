@@ -34,10 +34,14 @@ Cases keep the version they started on in both. Flow v2.1 is `WFR_0001_release_o
 
 Releases so far: `WFR_0001` (version 1, flow v2.1), `WFR_0002` (version 2), `WFR_0003` (deletes version 1), `WFR_0004` (version 3,
 flow v2.1 Steps 4-7) and `WFR_0005` (**version 4, flow v2.2**: per-team intake, team review with mock DocuSign signing,
-steps S01-S03, S31-S32, S41-S48, then S05 order block and S06 first order; replaces version 3; chains after `WFV22_0001`).
-`WFR_0006` (version 5: Sales review lookups, contact email check before release, case owner through the services; replaces version 4).
+steps S01-S03, S31-S32, S41-S48, then S05 order block and S06 first order; replaces version 3; chains after `WFV22_0001`),
+`WFR_0006` (version 5: Sales review lookups, contact email check before release, case owner through the services; replaces version 4) and `WFR_0007` (**version 6, flow v2.3 of the playback
+page**: the shell account request goes out as a Salesforce call with the invitation, no approvals in Step 3 (the team intake is complete
+when its validations pass), MDM no longer waits for GPO, the signing tasks go to each signer persona with the optional personal guarantee
+instead of the ACH form, Technology and Customer Success get a send instead of a task; replaces version 5; chains after `OPPEDIT_0001`).
 The seed in `v2/` builds version 6. The product decisions of the dev merge (v2.2 replaces dev's S04 Documents and S05 team review) are
-in the PR description; versions 1 to 5 are frozen releases.
+in the PR description; versions 1 to 5 are frozen releases. The playback page numbers the flow (v2.3), the database numbers the release
+(6): `.claude/skills/sree_release_wf` maps one to the other.
 
 **Deleting the version a release replaced.** `--replaces K` only retires version K: its row and snapshot stay. `WFR_0003`
 (`delete_previous_workflow_version`) goes one step further for `onboarding_v2` version 1 (the one `WFR_0002` retired): it deletes

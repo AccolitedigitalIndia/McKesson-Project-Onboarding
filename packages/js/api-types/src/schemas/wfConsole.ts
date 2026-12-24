@@ -197,6 +197,8 @@ export const WfAnswerOptionSchema = z.object({
   ask_values: z.array(z.string()).default([]),
   ask_owner: z.boolean().default(false),
   owner_role: z.string().nullable().default(null),
+  // the result field a person may give the data received from the system for (a lookup)
+  ask_data: z.string().nullable().default(null),
 });
 export type WfAnswerOption = z.infer<typeof WfAnswerOptionSchema>;
 
@@ -216,6 +218,8 @@ export const WfTaskSchema = z.object({
   asks_identifiers: z.array(z.string()).default([]),
   asks_values: z.array(z.string()).default([]),
   answer_options: z.array(WfAnswerOptionSchema).default([]),
+  // the note written when the task was completed (an override reason, a cancel's words)
+  note: z.string().nullable().default(null),
 });
 export type WfTask = z.infer<typeof WfTaskSchema>;
 

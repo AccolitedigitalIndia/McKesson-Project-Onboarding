@@ -84,6 +84,9 @@ services:
       # Its own key at the configurator-service (24+ characters): the same value as the "workflow-runner" entry of
       # qa-configurator-service-tokens (JSON). The runner refuses to start without it.
       - { objectName: qa-workflow-runner-configurator-token, envName: CONFIGURATOR_SERVICE_TOKEN }
+    # Raised from 128Mi / 384Mi (2026-12-24): at 384Mi and 512Mi the runner was OOMKilled during start-up, when it
+    # wakes every open case at once (about 40 in QA); it settles at about 200-230Mi once started. Matches the manual
+    # `kubectl set resources` applied to QA that day, so the next deploy does not undo it.
     resources:
-      requests: { cpu: 50m, memory: 128Mi }
-      limits: { memory: 384Mi }
+      requests: { cpu: 50m, memory: 256Mi }
+      limits: { memory: 1Gi }

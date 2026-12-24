@@ -14,13 +14,21 @@ from app.cases.mock_source import MockCaseSource
 from app.cases.mock_tasks import ENGINE_TASKS
 from app.cases.records import CaseRecord, TaskRecord
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError, CaseSource
-from app.cases.tasks import ANSWER_PERMISSIONS, open_task_count, visible_tasks
+from app.cases.tasks import (
+    ANSWER_PERMISSIONS,
+    can_answer,
+    common_function,
+    open_task_count,
+    visible_tasks,
+    visible_to,
+)
 from app.routes.workflow import ACT_PERMISSIONS
 from mckesson_db.constants import SES_TENANT_UID
 from shared_api import CaseOutcome, StaffRole
 from testing.scope import EVERYTHING
 from testing.staff_client import (
     CREDIT,
+    DUAL,
     LEAD,
     MCKESSON,
     MDM,
@@ -104,10 +112,39 @@ async def test_function_roles_see_their_own_functions_tasks(source: MockCaseSour
     assert visible_tasks(await source.tasks("c01"), CREDIT_ROLE) == []
 
 
+async def test_a_person_with_two_roles_sees_what_either_role_sees(
+    source: MockCaseSource,
+) -> None:
+    tasks = await source.tasks("c01")
+    both = visible_to(tasks, (MDM_ROLE, CREDIT_ROLE))
+    assert {t.id for t in both} == {t.id for t in visible_tasks(tasks, MDM_ROLE)}
+    assert {t.id for t in visible_to(tasks, (CREDIT_ROLE, S))} == {
+        t.id for t in visible_tasks(tasks, S)
+    }
+    assert visible_to(tasks, (CREDIT_ROLE,)) == []
+
+
+def test_the_team_label_names_a_function_only_when_all_the_roles_share_it() -> None:
+    assert common_function((MDM_ROLE,)) is not None
+    assert common_function((MDM_ROLE, CREDIT_ROLE)) is None
+    assert common_function((MDM_ROLE, L)) is None
+    assert common_function((S, L)) is None
+
+
+async def test_a_task_can_be_answered_by_any_role_the_person_holds(
+    source: MockCaseSource,
+) -> None:
+    task = next(t for t in await source.tasks("c01") if t.role == MDM_ROLE.value and t.answers)
+    held = (CREDIT_ROLE, MDM_ROLE)
+    task = dataclasses.replace(task, status="open")
+    assert can_answer(task, held, locked=False, permissions=ANSWER_PERMISSIONS)
+    assert not can_answer(task, (CREDIT_ROLE,), locked=False, permissions=ANSWER_PERMISSIONS)
+
+
 async def test_sales_sees_only_its_own_engine_tasks(source: MockCaseSource) -> None:
     tasks = visible_tasks(await source.tasks("c12"), SALES_ROLE)
     assert [t.id for t in tasks] == ["c12-S01-30"]
-    assert open_task_count(await source.tasks("c12"), SALES_ROLE) == 1
+    assert open_task_count(await source.tasks("c12"), (SALES_ROLE,)) == 1
 
 
 def test_the_case_detail_counts_the_open_tasks() -> None:
@@ -273,6 +310,115 @@ def test_a_value_longer_than_the_limit_is_refused() -> None:
 
 
 # ── step 2: the owner, the invitation, the shell account ─────────────────────────────────────
+
+
+def test_a_person_with_two_roles_gets_the_tasks_of_both_whatever_role_is_named() -> None:
+    dual = client_for(DUAL, S, L)
+    body = dual.get("/api/cases/c13/tasks").json()
+    assert _ids(body["open"]) == _ids(_tasks(LEAD, L, "c13")["open"])
+    # The role named in the query is not used: the other role gives the same page.
+    other = dual.get("/api/cases/c13/tasks", params={"role": S.value})
+    assert other.status_code == 200 and other.json() == body
+
+
+def test_a_person_with_two_roles_answers_a_task_of_one_without_naming_a_role() -> None:
+    dual = client_for(DUAL, S, L)
+    res = dual.post(
+        "/api/cases/c13/tasks/c13-S02-9/answer", json={"answer": "assign", "ownerId": "stf-avery"}
+    )
+    assert res.status_code == 200, res.text
+
+
+def test_a_closed_case_is_read_only_in_every_role_of_a_person() -> None:
+    body = client_for(SPECIALIST, S, L).get("/api/cases/a01/tasks").json()
+    assert body["readOnly"] is True
+    assert all(not t["canAnswer"] for t in body["open"] + body["completed"])
+
+
+def test_a_task_of_a_role_the_person_does_not_hold_is_not_answerable() -> None:
+    # c13 has no owner: a specialist does not see it, and naming the lead role in the request
+    # does not change that (the role in the query is not used).
+    specialist = client_for(SPECIALIST, S)
+    _tasks(SPECIALIST, S, "c05")  # positive control: a case the specialist owns opens
+    shown = specialist.get("/api/cases/c13/tasks", params={"role": L.value})
+    assert shown.status_code == 404
+    res = specialist.post(
+        "/api/cases/c13/tasks/c13-S02-9/answer",
+        params={"role": L.value},
+        json={"answer": "assign", "ownerId": "stf-avery"},
+    )
+    assert res.status_code == 404
+
+
+def test_the_detail_badge_counts_the_tasks_of_all_the_roles_of_the_person() -> None:
+    dual = client_for(DUAL, S, L)
+    open_tasks = dual.get("/api/cases/c13/tasks").json()["open"]
+    assert open_tasks  # the lead's assignment task
+    for params in ({}, {"role": L.value}):
+        detail = dual.get("/api/cases/c13", params=params)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["openTasks"] == len(open_tasks)
+
+
+# c20 is owned by the person below (the specialist role opens it) and has an open task of the MDM
+# role, which the MDM role opens it through: both roles see the case.
+def test_two_roles_that_both_see_the_case_give_one_page_whatever_role_is_named() -> None:
+    both = client_for(DUAL, S, MDM_ROLE)
+    body = both.get("/api/cases/c20/tasks").json()
+    assert "c20-S02-10" in _ids(body["open"])
+    assert body["function"] is None  # the roles do not share a team
+    for role in (S, MDM_ROLE):
+        named = both.get("/api/cases/c20/tasks", params={"role": role.value})
+        assert named.status_code == 200 and named.json() == body
+
+
+def test_the_second_role_lets_the_person_answer_the_task_of_that_role() -> None:
+    both = client_for(DUAL, S, MDM_ROLE)
+    task = next(
+        t for t in both.get("/api/cases/c20/tasks").json()["open"] if t["id"] == "c20-S02-10"
+    )
+    assert task["canAnswer"] is True
+    only_specialist = client_for(DUAL, S)
+    task = next(
+        t
+        for t in only_specialist.get("/api/cases/c20/tasks").json()["open"]
+        if t["id"] == "c20-S02-10"
+    )
+    assert task["canAnswer"] is False  # an onboarding role sees it, but it is the MDM role's task
+    refused = only_specialist.post(
+        "/api/cases/c20/tasks/c20-S02-10/answer", json={"answer": "created"}
+    )
+    assert refused.status_code == 403
+    done = both.post("/api/cases/c20/tasks/c20-S02-10/answer", json={"answer": "created"})
+    assert done.status_code == 200, done.text
+
+
+def test_the_detail_badge_of_a_person_with_two_roles_matches_the_tasks_tab() -> None:
+    both = client_for(DUAL, S, MDM_ROLE)
+    open_tasks = both.get("/api/cases/c20/tasks").json()["open"]
+    for params in ({}, {"role": S.value}, {"role": MDM_ROLE.value}):
+        detail = both.get("/api/cases/c20", params=params)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["openTasks"] == len(open_tasks)
+
+
+def test_a_case_is_locked_only_when_it_is_read_only_in_every_role_of_the_person(
+    source: MockCaseSource,
+) -> None:
+    from app.routes.cases import _locked, _Opened
+
+    def opened(case_id: str, *roles: StaffRole) -> _Opened:
+        case = source._find(case_id)
+        me = source._by_id["stf-lee"]  # the team lead: owns none of these cases
+        return _Opened(role=roles[0], me=me, case=case, cases=[case], roles=roles)
+
+    # c05 is owned by someone else: read-only for a specialist, not for a lead.
+    assert _locked(opened("c05", S)) is True
+    assert _locked(opened("c05", L)) is False
+    assert _locked(opened("c05", S, L)) is False
+    assert _locked(opened("c05", L, S)) is False
+    # a closed case is read-only in every role.
+    assert _locked(opened("a01", S, L)) is True
 
 
 def test_the_team_lead_assigns_the_owner_by_answering() -> None:

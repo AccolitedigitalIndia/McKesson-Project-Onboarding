@@ -254,7 +254,13 @@ def main() -> None:
         "case-service", 8006, "/ready",
         [poetry, "run", "uvicorn", "--factory", "app.main:create_app", "--app-dir", "src", "--port", "8006"],
         REPO / "services" / "mckesson-onboard-case-service",
-        {**base, "ENVIRONMENT": "local", "CASE_SERVICE_TOKENS": json.dumps({"workflow-runner": K_RUNNER_CASE})},
+        {
+            **base,
+            "ENVIRONMENT": "local",
+            "CASE_SERVICE_TOKENS": json.dumps({"workflow-runner": K_RUNNER_CASE}),
+            # mckesson_logging is not an installed package of this service (see its pyproject.toml): put its source on the path
+            "PYTHONPATH": str(REPO / "packages" / "python" / "mckesson-onboard-logging" / "src"),
+        },
     )
 
     # 3. configurator-service

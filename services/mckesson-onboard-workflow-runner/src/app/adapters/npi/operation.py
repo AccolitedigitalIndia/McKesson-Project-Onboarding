@@ -40,4 +40,7 @@ class NpiRegistryLookup(NpiLookup):
         answer = await self.client.find(self.inputs.npi, ctx)
         if answer is None:
             return AdapterResult("not_found", {"found": False})
-        return AdapterResult("found", {"found": True, **answer}, self.identifiers_of(answer))
+        # ``data``: what the registry returned, in one place (the fields stay beside it, as before)
+        return AdapterResult(
+            "found", {"found": True, **answer, "data": dict(answer)}, self.identifiers_of(answer)
+        )

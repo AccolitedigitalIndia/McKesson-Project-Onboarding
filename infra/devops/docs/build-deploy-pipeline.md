@@ -6,7 +6,7 @@ GitHub Actions checks every change and deploys it to AKS. Environments are descr
 | Workflow | When | Does |
 | --- | --- | --- |
 | [`ci.yml`](../../../.github/workflows/ci.yml) | every pull request into `dev`, `main` or `qa-release`; called by `dev-pipeline.yml` | `pnpm verify`: lint, typecheck, tests, migration tests, JS and Python builds |
-| [`dev-pipeline.yml`](../../../.github/workflows/dev-pipeline.yml) | every push to `dev` (not docs-only or Terraform-only) | runs `ci.yml`, then, if it passes, `deploy.yml` for **dev** |
+| [`dev-pipeline.yml`](../../../.github/workflows/dev-pipeline.yml) | every push to `dev` that comes from a merged pull request (not docs-only or Terraform-only; a direct push starts nothing, see its `gate` job) | runs `ci.yml`, then, if it passes, `deploy.yml` for **dev** |
 | [`qa-pipeline.yml`](../../../.github/workflows/qa-pipeline.yml) | every push to `qa-release` (a merged pull request from `dev`) | `deploy.yml` for **qa** with rollback on failure, then posts the result |
 | [`deploy.yml`](../../../.github/workflows/deploy.yml) | called by `dev-pipeline.yml` and `qa-pipeline.yml`, or run by hand for **dev only** (Actions tab, "Run workflow"; `qa` is not offered: QA deploys only from a merged pull request into `qa-release`) | builds the images and deploys one environment |
 | [`terraform-plan.yml`](../../../.github/workflows/terraform-plan.yml) | pull requests touching `infra/terraform` | fmt, validate, test, tflint, plan (Terraform applies run from a laptop) |
@@ -15,7 +15,7 @@ GitHub Actions checks every change and deploys it to AKS. Environments are descr
 
 | Environment | Deployed | From | Status |
 | --- | --- | --- | --- |
-| dev | automatically on every push to `dev`, after CI passes | `dev` | wired, needs the one-time setup |
+| dev | automatically when a pull request is merged into `dev`, after CI passes (not on a direct push) | `dev` | wired, needs the one-time setup |
 | qa | automatically on every push to `qa-release`, i.e. when a pull request from `dev` is merged | `qa-release` | wired, needs the one-time setup (the `qa-release` branch, its protection, the federated credential) |
 | stage | on purpose, after a reviewed PR from `dev` into `main` | `main` | not built yet (see "Adding stage or prod") |
 | prod | the same | `main` | not built yet |
@@ -192,7 +192,7 @@ needs to be allowed to create role assignments on the registry and cluster (the 
 assignments already need).
 
 **Dev** gets its identity with the rebuilt cluster (`aks-mckesson-onboarding-dev-01`): dev's `30-cluster` has not been
-applied yet. Until the rebuild, keep `DEPLOY_DEV_ENABLED` unset: every push to `dev` then runs CI only. Deploying the
+applied yet. Until the rebuild, keep `DEPLOY_DEV_ENABLED` unset: every merged pull request into `dev` then runs CI only. Deploying the
 *current* dev cluster from CI would need a hand-made identity (`az identity create`, `az identity federated-credential
 create` and the three roles above on the current cluster; give it another name, such as `id-github-deploy-dev-interim`,
 so it does not collide with Terraform's) and these checks first, because that cluster and registry predate the
@@ -247,7 +247,7 @@ Branches > Add classic branch protection rule**), admin role needed:
 
 On a **private repository on GitHub's Free plan**, rulesets and branch protection are not enforced (the page says so,
 with an upgrade prompt). This repository is private; if that message appears, the protection above needs GitHub Team
-or higher, and until then anyone with write access can push to `dev` directly, which deploys dev.
+or higher, and until then anyone with write access can push to `dev` directly; that no longer deploys dev (the `gate` job skips it), but it bypasses review and CI, and a direct push is deployed only by running `deploy` by hand.
 
 ## Adding stage or prod
 

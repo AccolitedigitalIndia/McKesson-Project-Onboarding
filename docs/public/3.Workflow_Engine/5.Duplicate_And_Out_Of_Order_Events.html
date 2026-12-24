@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>McKesson Customer Onboarding: duplicate events and events out of order</title>
+<style>
+body{font:15px/1.55 system-ui,sans-serif;margin:0;color:#1a202c;background:#f7fafc}
+header{background:#1a2238;color:#fff;padding:1.4rem 2rem} header h1{margin:0;font-size:1.5rem} header p{margin:.3rem 0 0;color:#cbd5e0;max-width:62rem}
+main{max-width:1240px;margin:0 auto;padding:1.5rem 2rem 3rem}
+h2{margin:2.2rem 0 .5rem;font-size:1.25rem;border-bottom:1px solid #e2e8f0;padding-bottom:.25rem}
+h3{margin:1.2rem 0 .3rem;font-size:1.05rem}
+p{max-width:62rem}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:1rem;margin:1rem 0;overflow-x:auto}
+.card svg{width:100%;height:auto;min-width:900px}
+table{border-collapse:collapse;width:100%;background:#fff;margin:.6rem 0;font-size:14px} th,td{border:1px solid #e2e8f0;padding:.45rem .65rem;text-align:left;vertical-align:top} th{background:#edf2f7}
+td.k{font-weight:600;background:#f7fafc;width:16%}
+code{background:#edf2f7;border-radius:4px;padding:.05em .3em;font-size:13px}
+ul,ol{margin:.3rem 0;padding-left:1.3rem} li{margin:.25rem 0}
+.tag{display:inline-block;font-size:12px;border-radius:10px;padding:.05rem .6rem;white-space:nowrap}
+.ok{background:#c6f6d5} .warn{background:#feebc8} .bad{background:#fed7d7}
+.note{border-left:4px solid #2b6cb0;background:#ebf8ff;padding:.6rem 1rem;margin:.8rem 0;border-radius:0 8px 8px 0;max-width:62rem}
+.q2{border-left:4px solid #d69e2e;background:#fffff0;padding:.6rem 1rem;margin:.8rem 0;border-radius:0 8px 8px 0;max-width:62rem}
+.bug{border-left:4px solid #c53030;background:#fff5f5;padding:.6rem 1rem;margin:.8rem 0;border-radius:0 8px 8px 0;max-width:62rem}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:1rem 0} @media(max-width:900px){.two{grid-template-columns:1fr}}
+.two .c{background:#fff;border:1.5px solid #cbd5e0;border-radius:10px;padding:.8rem 1rem}
+.two .c h3{margin:0 0 .3rem} .c.p1{border-color:#6b46c1;background:#faf5ff} .c.p2{border-color:#2b6cb0;background:#ebf8ff}
+svg text{font-family:system-ui,sans-serif}
+nav.pages{background:#2d3748;padding:.45rem 2rem;font:13px system-ui,sans-serif;display:flex;gap:.3rem 1.1rem;flex-wrap:wrap;align-items:center} nav.pages b{color:#a0aec0;font-weight:600} nav.pages a{color:#90cdf4;text-decoration:none} nav.pages a:hover{text-decoration:underline} nav.pages span.cur{color:#fff;font-weight:700} nav.pages a.up{margin-left:auto}
+</style></head><body>
+<nav class="pages"><b>Workflow engine:</b>
+<a href="1.WF_Engine_Component_Diagram.html">1 Components</a>
+<a href="2.How_A_Case_Runs.html">2 How a case runs</a>
+<a href="3.Temporal_Vs_Rule_Engine.html">3 Temporal and rules</a>
+<a href="4.Facts_Steps_And_Rules.html">4 Facts, steps, rules</a>
+<span class="cur">5 Duplicate and out-of-order events</span>
+<a class="up" href="../README.md">All pages</a></nav>
+<header><h1>Duplicate events and events out of order</h1>
+<p>Status: <b>both fixes are built</b>. Approach agreed. Salesforce, MuleSoft and Kafka do not promise that an event arrives once, or that events about different things arrive in the order they happened. This page covers the two problems that follow, what the runner does for each.</p></header>
+<main>
+
+<h2>1. The two problems</h2>
+<div class="two">
+<div class="c p1"><h3>Problem 1: duplicate events</h3>
+<p>The same thing is sent more than once (a retry, a re-publish, two senders). The inbox keeps each <code>dedupe_key</code> once, and the event type's configuration says what decides a duplicate, the same for every sender.</p></div>
+<div class="c p2"><h3>Problem 2: events out of order</h3>
+<p>An event arrives before the event that creates its case. The runner keeps it, links it to the case when the case is created, and expires it visibly if the case never comes.</p></div>
+</div>
+
+<h2>2. Problem 1: duplicate events</h2>
+<p>Every event carries a <code>dedupe_key</code> and the inbox keeps each key once: a repeat gets 200 and changes nothing. What makes two events the same is not decided by the sender. It is a rule in the configuration of the event type, so every sender (Kafka ingest, <code>POST /events</code>, MuleSoft) gets the same answer, and a change to the rule is a configuration change, not a code change.</p>
+<h3>The rule lives in the event type's configuration</h3>
+<p>The rule is the column <code>dedupe_rule</code> (jsonb, null = no rule: the sender's key is used) on <code>config.event_definition</code>. It is set in the release SQL with the rest of the event definition (<code>itests/db/056_events.sql</code>, frozen into a release like the other event configuration):</p>
+<table>
+<tr><th>Setting</th><th>Meaning</th><th>Example</th></tr>
+<tr><td class="k"><code>parts</code></td><td>The fields of the envelope that together make the key, in order. Allowed: <code>event_type</code>, <code>source</code>, <code>status</code>, <code>subject.system</code>, <code>subject.ident</code>, <code>occurred_at</code>, and <code>values.&lt;data field key&gt;</code> of a data field that is not personal data.</td><td>start event: <code>["event_type","subject.ident"]</code><br>credit decision: <code>["event_type","subject.ident","status"]</code></td></tr>
+<tr><td class="k"><code>on_duplicate</code></td><td><code>ignore</code> (200, the first is kept) or <code>accept_as_correction</code> (the later event is stored and processed as a new version; only for event types whose actions are idempotent).</td><td><code>ignore</code></td></tr>
+</table>
+<div class="card">
+<svg viewBox="0 0 960 150" role="img" aria-label="The runner builds the key from the event type's rule">
+<defs><marker id="c" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4a5568"/></marker></defs>
+<rect x="20" y="40" width="170" height="60" rx="9" fill="#fff" stroke="#4a5568"/><text x="105" y="66" text-anchor="middle" font-size="13" font-weight="700">Event arrives</text><text x="105" y="84" text-anchor="middle" font-size="12">any sender</text>
+<line x1="190" y1="70" x2="250" y2="70" stroke="#4a5568" stroke-width="2" marker-end="url(#c)"/>
+<rect x="250" y="40" width="210" height="60" rx="9" fill="#e9d8fd" stroke="#6b46c1"/><text x="355" y="62" text-anchor="middle" font-size="13" font-weight="700">Read the event type's rule</text><text x="355" y="82" text-anchor="middle" font-size="12">config.event_definition.dedupe_rule</text>
+<line x1="460" y1="70" x2="520" y2="70" stroke="#4a5568" stroke-width="2" marker-end="url(#c)"/>
+<rect x="520" y="40" width="190" height="60" rx="9" fill="#fff" stroke="#4a5568"/><text x="615" y="62" text-anchor="middle" font-size="13" font-weight="700">Build the key</text><text x="615" y="82" text-anchor="middle" font-size="12">parts joined, then hashed</text>
+<line x1="710" y1="70" x2="770" y2="70" stroke="#4a5568" stroke-width="2" marker-end="url(#c)"/>
+<rect x="770" y="30" width="170" height="80" rx="9" fill="#c6f6d5" stroke="#2f855a"/><text x="855" y="56" text-anchor="middle" font-size="13" font-weight="700">Inbox, unique key</text><text x="855" y="76" text-anchor="middle" font-size="12">new: stored</text><text x="855" y="94" text-anchor="middle" font-size="12">repeat: on_duplicate</text>
+</svg></div>
+<ul>
+<li><b>No rule:</b> the key the sender gave is used.</li>
+<li><b>With a rule:</b> the runner builds the key from the parts, and the sender's own <code>dedupe_key</code> is not used.</li>
+<li><b>A missing part is refused</b> with 422 <code>dedupe_field_missing</code>. The runner never guesses a key.</li>
+<li><b>A personal-data field cannot be a part.</b> A rule that names one, or an unknown field, is refused when an event arrives: 500 <code>dedupe_rule_invalid</code>, logged at ERROR.</li>
+</ul>
+
+<h2>3. Problem 2: events that arrive before their case</h2>
+<p>An event can reach the runner before the event that starts its case. The runner keeps such an event, links it to the case as soon as the case is created, and gives up visibly if the case never comes. Events of a type that needs a case are refused with 409 or 404 and the ingest tries again, so only the others are kept.</p>
+<h3>Park, link when the case appears, expire visibly</h3>
+<div class="card">
+<svg viewBox="0 0 960 300" role="img" aria-label="Flow: park, link on start, expire">
+<defs><marker id="b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4a5568"/></marker></defs>
+<rect x="20" y="30" width="200" height="70" rx="9" fill="#e9d8fd" stroke="#6b46c1"/>
+<text x="120" y="55" text-anchor="middle" font-size="13" font-weight="700">Event, no case yet</text>
+<text x="120" y="75" text-anchor="middle" font-size="12">stored with no case</text>
+<text x="120" y="91" text-anchor="middle" font-size="12">(parked, case = NULL)</text>
+<line x1="220" y1="65" x2="300" y2="65" stroke="#4a5568" stroke-width="2" marker-end="url(#b)"/>
+<rect x="300" y="30" width="200" height="70" rx="9" fill="#fff" stroke="#4a5568"/>
+<text x="400" y="55" text-anchor="middle" font-size="13" font-weight="700">Not woken</text>
+<text x="400" y="75" text-anchor="middle" font-size="12">the bridge skips events</text>
+<text x="400" y="91" text-anchor="middle" font-size="12">with no case</text>
+<line x1="500" y1="65" x2="580" y2="65" stroke="#4a5568" stroke-width="2" marker-end="url(#b)"/>
+<rect x="580" y="30" width="170" height="70" rx="9" fill="#c6f6d5" stroke="#2f855a"/>
+<text x="665" y="55" text-anchor="middle" font-size="13" font-weight="700">Start event</text>
+<text x="665" y="75" text-anchor="middle" font-size="12">creates the case</text>
+<line x1="665" y1="100" x2="665" y2="150" stroke="#2f855a" stroke-width="2" marker-end="url(#b)"/>
+<rect x="540" y="150" width="380" height="76" rx="9" fill="#c6f6d5" stroke="#2f855a"/>
+<text x="730" y="174" text-anchor="middle" font-size="13" font-weight="700">Link, in the same transaction</text>
+<text x="730" y="194" text-anchor="middle" font-size="12">every parked event of the same subject gets the case and tenant</text>
+<text x="730" y="212" text-anchor="middle" font-size="12">then the case is woken once, in received order</text>
+<line x1="120" y1="100" x2="120" y2="200" stroke="#c53030" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#b)"/>
+<rect x="20" y="200" width="420" height="80" rx="9" fill="#fed7d7" stroke="#c53030"/>
+<text x="230" y="224" text-anchor="middle" font-size="13" font-weight="700">No start event within pending_event_max_age_seconds</text>
+<text x="230" y="244" text-anchor="middle" font-size="12">marked ignored (reason no_case_expired), logged at ERROR,</text>
+<text x="230" y="262" text-anchor="middle" font-size="12">shown in the Workflow Test Console inbox</text>
+</svg></div>
+<ol>
+<li><b>No wake-up without a case.</b> <code>due_cases</code> only returns events whose case is set, so the bridge never starts a workflow for a missing case.</li>
+<li><b>Park, do not drop.</b> An event of a type with no prerequisite actions is stored with no case.</li>
+<li><b>Link when the case appears.</b> When an event creates a case (<code>ctx.created</code> in <code>accept_event</code>), one UPDATE in the same transaction gives that case and its tenant to every <code>new</code> inbox row with no case and the same <code>external_system</code> and <code>external_id</code>. This runs before <code>notify</code>, so the existing bridge wakes the case once. No timer and no polling.</li>
+<li><b>Order.</b> The consumer already reads a case's events by <code>received_at</code>. Parked events were received before the start event, so they are read first, in the order they arrived. <code>occurred_at</code> is optional on the envelope and is not used.</li>
+<li><b>Give up visibly.</b> A new setting <code>pending_event_max_age_seconds</code> (default 24 hours). The pass that already runs <code>alert_orphan_cases</code> marks older unlinked events <code>ignored</code> with <code>last_error = 'no_case_expired'</code> (no migration: the status already exists), logs <code>pending_event_expired</code> at ERROR with the event type and age, and the Workflow Test Console inbox shows them. Ids and event types only in the log (ADR-0005), never the payload.</li>
+<li><b>Event types that need a case</b> keep the 409 and 404 retries of the ingest, with their longer 404 budget. A long retry holds up the topic behind it, by design (order, no loss).</li>
+</ol>
+
+<h3>The opposite case: a case that never gets its start event</h3>
+<p>A case with no event in the inbox older than a set age is an orphan: the case exists (it has its customer tenant and its owning tenant), but its start event never followed. What happens is configuration, not code.</p>
+<h3>Configuration</h3>
+<p>Settings of the foundation scope in <code>config.config_parameter</code>, read through the configurator-service like <code>inbox_max_attempts</code>, so a change needs no deployment. The environment variable <code>ORPHAN_CASE_AGE_SECONDS</code> stays as the fallback when the parameter is not set.</p>
+<table>
+<tr><th>Parameter</th><th>Meaning</th><th>Default</th></tr>
+<tr><td class="k"><code>pending_event_max_age_seconds</code></td><td>How long an event with no case waits for its start event before it is expired (<code>ignored</code>, reason <code>no_case_expired</code>, ERROR log, console inbox).</td><td>86400 (24 hours)</td></tr>
+<tr><td class="k"><code>orphan_case_age_seconds</code></td><td>How old a case with no event in the inbox must be to count as an orphan.</td><td>3600 (1 hour)</td></tr>
+<tr><td class="k"><code>orphan_case_action</code></td><td><code>log</code> (a warning, as now) or <code>task</code> (the same warning, and a task for a person).</td><td><code>log</code></td></tr>
+<tr><td class="k"><code>orphan_case_task_role</code></td><td>The role that gets the task, within the case's owning tenant. Only read when the action is <code>task</code>.</td><td><code>onboarding.team_lead</code></td></tr>
+</table>
+<ul>
+<li><b>One task per orphan case,</b> raised the first time the case is found and never again while it is open. It names the case id only, no customer data.</li>
+<li><b>The lead decides:</b> wait longer (the task closes and the case is checked again after another <code>orphan_case_age_seconds</code>) or cancel the case.</li>
+<li><b>An expired event has no case,</b> so it cannot get a task: it is logged and shown in the console inbox only.</li>
+<li>A setting that is missing or not valid falls back to its default and logs a warning, so a bad value never stops the check.</li>
+</ul>
+
+</main></body></html>

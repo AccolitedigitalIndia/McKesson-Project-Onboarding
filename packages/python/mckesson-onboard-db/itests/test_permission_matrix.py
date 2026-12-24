@@ -17,6 +17,9 @@ _ADDED_AFTER_0011 = {
 }
 # CCD_0002's code: it does not exist at 0011.
 _CASE_ACTION_CODES = {"case.release"}
+# PERM_0001's codes that PERM_0002 maps to the Team Lead: they do not exist at 0011 either.
+_PERM_0002_CODES = {"case.hold", "case.cancel"}
+_NOT_AT_0011 = _CASE_ACTION_CODES | _PERM_0002_CODES
 _CODES_OF_ROLE = (
     "SELECT p.code FROM onboard.auth_permission p "
     "JOIN onboard.auth_group_permission gp ON gp.permission_uid = p.uid "
@@ -44,7 +47,7 @@ _AT_0011 = {"access.send_invitation": "wizard.access"}
 async def test_every_permission_of_the_matrix_exists_and_is_active(
     at_0011: AsyncConnection,
 ) -> None:
-    for code in set(ACTIONS) - _CASE_ACTION_CODES:
+    for code in set(ACTIONS) - _NOT_AT_0011:
         name = _AT_0011.get(code, code)
         assert await scalar(
             at_0011, "SELECT is_active FROM onboard.auth_permission WHERE code = :c", c=name
@@ -56,7 +59,7 @@ async def test_every_role_carries_what_the_matrix_says(at_0011: AsyncConnection)
         codes = {_AT_0011.get(c, c) for c in matrix_codes}
         if role in _ADDED_AFTER_0011:
             continue  # ROLE_0001 created these; they do not exist at 0011
-        codes = codes - _CASE_ACTION_CODES
+        codes = codes - _NOT_AT_0011
         held = set(await column(at_0011, _CODES_OF_ROLE, g=role))
         # portal.admin also keeps what 0008 gave it, so it may hold more than the matrix adds.
         assert codes <= held, f"{role} is missing {sorted(codes - held)}"

@@ -52,7 +52,6 @@ class OnboardingCase(RuntimeStandardColumns, RuntimeBase):
     status: Mapped[str] = mapped_column(Text, server_default=text("'active'"))
     reason_code_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     workflow_version_uid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
-    next_wake_up: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     parent_onboarding_case_uid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))

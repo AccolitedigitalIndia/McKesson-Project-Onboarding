@@ -89,7 +89,7 @@ async def test_a_lookup_that_answers_on_the_retry_is_an_ordinary_answer(world: W
     assert client.calls == 2
     assert await events(world, case) == [("adapters.lookup.responded", "found")]
     answer, _, _ = (await values(world, case))["lexisnexis_result"]
-    assert answer == {"found": True, "reference": "abc"}
+    assert answer == {"found": True, "reference": "abc", "data": {"reference": "abc"}}
 
 
 async def test_a_lookup_that_answers_at_once_is_called_once(world: World) -> None:

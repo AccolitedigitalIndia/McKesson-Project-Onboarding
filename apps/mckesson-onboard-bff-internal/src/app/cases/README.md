@@ -145,10 +145,16 @@ else is shown as text.
 
 ## Tasks
 
-`GET /api/cases/{id}/tasks?role=` returns the tasks of one case that role sees; `POST
+`GET /api/cases/{id}/tasks` returns the tasks of one case; `POST
 /api/cases/{id}/tasks/{task_id}/answer` answers one
-(`app/routes/cases.py`). Which tasks a role sees and what it may do with each is `tasks.py`; the
-page counts the open ones in its navigation (`openTasks` on the case).
+(`app/routes/cases.py`). Neither takes a role (a `?role=` is accepted and ignored): the case opens
+for every role of the caller that may see it, and the tasks are those of all of them together.
+Which tasks a role sees and what it may do with each is `tasks.py`; the page counts the open ones
+in its navigation (`openTasks` on the case) over the same roles. A person who holds several
+roles sees what any one of them sees, may answer a task of any role they hold, and gets a
+read-only page only when it is read-only in every one of those roles (a closed case, or a case
+another specialist owns). The "tasks of this team only" label names a function only when all the
+person's roles share it.
 
 | Role                   | Sees                                                 |
 | ---------------------- | ---------------------------------------------------- |
@@ -298,6 +304,22 @@ any other waiting case gets a plain review with nothing that differs.
   unless `CASE_MOCK_PERSONAS=true`.
 - **Notification ids** are `role:case:kind`, so a condition that clears and comes back shows
   as already read. A real source should give each occurrence its own id.
+
+## Deploy
+
+The MPL-1064 and MPL-1078 behaviours (hold, resume, cancel, task answers, the case view detail,
+assign and release answering with the owner) need `CASE_SOURCE=db` on the staff API and the
+workflow runner in Temporal mode. With the mock source or a local-mode runner they cannot be
+tested end to end.
+
+Permissions: in a deployed database `onboarding.team_lead` holds `case.hold` and `case.cancel`
+(migration `PERM_0002`) and, from the Release 1 sheet (migration `ROLE_0005`), `queue.view_own`,
+`queue.view_team`, `task.reassign`, `case.view_cross_team` and `case.view_all_in_tenant`. The
+runner's `app/permissions.py` needs one `VIEW` code (`queue.view_own`, `queue.view_team`,
+`case.view_cross_team`) to read the case view and list the Team Lead's tasks, and one `ACT` code
+(`document.review`, `signoff.business_unit`, `task.reassign`, `validation.override`) to answer a
+task: `queue.view_*` give the first, `task.reassign` the second. The matrix is proposed, pending
+product confirmation (an administrator can move the codes on the Permissions page).
 
 ## Plugging in real data
 

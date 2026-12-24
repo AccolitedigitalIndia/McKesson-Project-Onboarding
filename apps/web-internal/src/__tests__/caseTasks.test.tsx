@@ -258,7 +258,7 @@ describe("Case Details tasks", () => {
     await settle();
     expect(posts).toEqual([
       {
-        url: "/api/cases/c05/tasks/c05-S02-6/answer?role=onboarding.specialist",
+        url: "/api/cases/c05/tasks/c05-S02-6/answer",
         body: { answer: "retry" },
       },
     ]);

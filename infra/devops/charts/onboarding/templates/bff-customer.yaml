@@ -1,5 +1,11 @@
 {{- if .Values.bffCustomer.enabled }}
 {{- $cfg := set (deepCopy .Values.bffCustomer.config) "ENVIRONMENT" .Values.global.environment }}
+{{- if .Values.documentStorage.accountUrl }}
+{{- $_ := set $cfg "DOCUMENT_STORAGE_BACKEND" "azure" }}
+{{- $_ := set $cfg "DOCUMENT_STORAGE_ACCOUNT_URL" .Values.documentStorage.accountUrl }}
+{{- $_ := set $cfg "DOCUMENT_STORAGE_CONTAINER" .Values.documentStorage.container }}
+{{- $_ := set $cfg "DOCUMENT_STORAGE_BLOB_TIER" .Values.documentStorage.blobTier }}
+{{- end }}
 {{- $secretName := include "onboarding.bffSecretName" . }}
 apiVersion: v1
 kind: ConfigMap

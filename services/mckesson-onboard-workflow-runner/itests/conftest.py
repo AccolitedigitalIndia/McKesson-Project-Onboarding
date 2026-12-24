@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.config_client import use as use_catalog
 from app.identity import use as use_identity
-from itests.helpers import SERVICE_SETTINGS, client, db, remember_baseline  # noqa: F401  (fixtures for every test)
+from itests.helpers import SERVICE_SETTINGS, STAFF_KEYS, client, db, remember_baseline  # noqa: F401  (fixtures for every test)
 from testing.fake_configurator_service import FakeConfiguratorService
 from testing.fake_user_service import FakeUserService
 from testing.services import ServiceUrls, running_services
@@ -42,18 +42,17 @@ class World:
     tenant: uuid.UUID  # every onboarding of the world is in this customer tenant
     created: list[uuid.UUID]
 
-    async def case(self, *, wake: str | None = None, status: str = "active") -> uuid.UUID:
-        """A committed onboarding, with an optional wake-up ("-1 minute", "1 hour")."""
+    async def case(self, *, status: str = "active") -> uuid.UUID:
+        """A committed onboarding."""
         uid = uuid.uuid4()
-        wake_sql = f"now() + interval '{wake}'" if wake else "NULL"
         async with self.engine.begin() as conn:
             await conn.exec_driver_sql(
                 "INSERT INTO runtime.onboarding_case (uid, created_by, updated_by, tenant_uid, "
                 "owning_tenant_uid, opportunity_id, customer_type_uid, workflow_version_uid, "
-                "status, next_wake_up) "
+                "status) "
                 f"VALUES ('{uid}', '{SYSTEM}', '{SYSTEM}', '{self.tenant}', "
                 f"'{PROVIDER_SOLUTIONS_TENANT_UID}', 'claim-{uid}', "
-                f"'{self.customer_type}', '{self.version}', '{status}', {wake_sql})"
+                f"'{self.customer_type}', '{self.version}', '{status}')"
             )
         self.created.append(uid)
         return uid
@@ -135,8 +134,10 @@ def services(published: AsyncEngine, fresh_workflow_schema: str) -> Iterator[Ser
             user_service_url=urls.user_url,
             user_service_token=urls.user_token,
         )
+        STAFF_KEYS["case-service"] = urls.case_staff_token
         yield urls
     SERVICE_SETTINGS.clear()
+    STAFF_KEYS.clear()
 
 
 @pytest_asyncio.fixture(scope="module")

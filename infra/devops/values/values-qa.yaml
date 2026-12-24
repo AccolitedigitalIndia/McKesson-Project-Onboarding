@@ -37,6 +37,14 @@ bffCustomer:
     OKTA_ARCHIVE_BLOB_TIER: Cold
     OKTA_ARCHIVE_MASK_PII: "true"
 
+# Customer documents (MK2-03-02). Create the container and give the customer API's identity
+# "Storage Blob Data Contributor" on it, then set the account. Empty: the API starts and logs
+# document_storage_not_configured, and an upload for a case is a 503.
+documentStorage:
+  accountUrl: "" # https://<account>.blob.core.windows.net
+  container: mckesson-customer-documents
+  blobTier: Hot
+
 ingress:
   name: onboarding
   className: REPLACE-ME # this environment's ingress class

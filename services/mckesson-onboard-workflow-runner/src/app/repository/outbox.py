@@ -47,7 +47,7 @@ class OutboxRepository:
         await self.session.execute(
             text(
                 "UPDATE runtime.outbox_action SET status = 'pending', retry_count = 0, "
-                "last_error = NULL, next_attempt_at = now(), claimed_at = NULL, claimed_by = NULL, "
+                "last_error = NULL, claimed_at = NULL, claimed_by = NULL, "
                 "updated_by = :sys WHERE uid = :u AND status = 'dead_letter'"
             ),
             {"u": uid, "sys": SYSTEM},

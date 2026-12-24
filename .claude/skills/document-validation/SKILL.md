@@ -133,6 +133,24 @@ A JSON object. Every field is optional.
     stores a keyed hash of it, never the number.
 12. **Print** the JSON result in a fenced `json` block, then the summary sentence on its own line.
 
+## Several documents: one subagent per file (optional)
+
+With three or more files in one upload, steps 3 to 8 can run per document in parallel: start one subagent per file in **one message**. Each judges its
+file on its own, so one document's content does not colour the verdict of another. Rules:
+
+- The main session does steps 1 and 2 (inputs, fingerprints, ledger `lookup`) first, and passes each subagent its file, the `lookup` answer, the requirement
+  or type, the application context, the validation date, the paths of `references/document-types.md` and the scripts, and the rules of this skill
+  (script failure means `needs_review`, never do date arithmetic by hand, never reuse a verdict).
+- A subagent does steps 3 to 8 for its file only and returns the per-document result object (verdict, checks, reason codes, `review_comment`, the fields
+  the ledger needs). It never writes the ledger, never writes the final result and never copies document content, names or numbers into anything except
+  that object (see Privacy below).
+- The `periodic`, `annual` and `forward` coverage checks (step 7) need every document of a type together, so the **main session** makes those calls, after
+  the reports are in, and adds the coverage check to each document it concerns.
+- The main session then does steps 9 to 12: requirements, the result file and `validate_result.py`, the ledger `record` calls (once per file), and the print.
+  A subagent's verdict that the main session cannot reproduce from the checks it reports is set to `needs_review`.
+
+With one or two files, run the procedure directly.
+
 ## Memory: a document validated before
 
 `ledger.py lookup` answers with `hit`, `match`, `catalog_current`, `reuse_type`, `entry` and

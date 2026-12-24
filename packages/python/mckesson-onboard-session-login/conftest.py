@@ -42,9 +42,31 @@ async def pg(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
     monkeypatch.setenv("OIDC_ISSUER", ISSUER)
     await dispose_engine()
     async with get_engine().begin() as conn:
+        await conn.execute(text("DELETE FROM config.onboarding_settings"))  # seeded by OSET_0001
+        await conn.execute(
+            text(
+                "DELETE FROM config.config_parameter "
+                "WHERE param_key = 'onboarding_settings_freeze_from'"
+            )
+        )
+        await conn.execute(  # seeded by CLOCK_0001, authored by the system user
+            text("DELETE FROM config.sla_milestone WHERE milestone_key LIKE 'step1\\_%'")
+        )
+        await conn.execute(text("DELETE FROM config.sla_clock WHERE clock_key = 'step1_time'"))
         await conn.execute(text('DELETE FROM onboard."user"'))
     yield
     async with get_engine().begin() as conn:
+        await conn.execute(text("DELETE FROM config.onboarding_settings"))  # seeded by OSET_0001
+        await conn.execute(
+            text(
+                "DELETE FROM config.config_parameter "
+                "WHERE param_key = 'onboarding_settings_freeze_from'"
+            )
+        )
+        await conn.execute(  # seeded by CLOCK_0001, authored by the system user
+            text("DELETE FROM config.sla_milestone WHERE milestone_key LIKE 'step1\\_%'")
+        )
+        await conn.execute(text("DELETE FROM config.sla_clock WHERE clock_key = 'step1_time'"))
         await conn.execute(text('DELETE FROM onboard."user"'))
     await dispose_engine()
 

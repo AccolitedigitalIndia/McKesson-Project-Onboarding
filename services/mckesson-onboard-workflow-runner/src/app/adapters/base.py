@@ -39,6 +39,7 @@ Outcome = Literal[
     "satisfied",
     "not_satisfied",
     "classified",
+    "sent",
     "ignored",
     "valid",
     "invalid",
@@ -114,6 +115,9 @@ class HumanOption:
     identifiers: dict[str, str] = field(default_factory=dict)
     # numbers the person must type in to give this answer (the HIN HIBCC holds)
     ask_identifiers: tuple[str, ...] = ()
+    # the result field (``npi_result``) the person may give the data the system returned for, as a
+    # JSON object: it is recorded under ``data`` in that result, next to ``found``
+    ask_data: str | None = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +146,7 @@ class HumanTask:
                     "values": o.values,
                     "identifiers": o.identifiers,
                     "ask_identifiers": list(o.ask_identifiers),
+                    "ask_data": o.ask_data,
                 }
                 for o in self.options
             ]

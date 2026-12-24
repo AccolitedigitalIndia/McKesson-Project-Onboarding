@@ -200,8 +200,7 @@ async def test_a_retried_row_picks_no_second_owner(
     owner = await owner_of(world, case)
     async with world.engine.begin() as conn:
         await conn.exec_driver_sql(
-            "UPDATE runtime.outbox_action SET status = 'pending', next_attempt_at = now() "
-            f"WHERE uid = '{row}'"
+            f"UPDATE runtime.outbox_action SET status = 'pending' WHERE uid = '{row}'"
         )
     await scan_outbox(
         world.sessions,

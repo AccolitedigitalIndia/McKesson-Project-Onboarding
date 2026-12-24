@@ -34,7 +34,7 @@ async def _release_both(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) ->
     await _make_admin(engine)
     alembic("downgrade", revision_before("WFR_0001"))  # releases 1 to 5 run again, then WFR_0006
     monkeypatch.setenv("APPLY_WORKFLOW_RELEASES", "true")
-    alembic("upgrade", "head")
+    alembic("upgrade", "WFR_0006")  # this test is about release 5: WFR_0007 (version 6) follows it
 
 
 async def test_the_release_publishes_version_5_and_retires_version_4_and_makes_it_current(

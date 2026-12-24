@@ -19,7 +19,7 @@ import uuid
 from typing import Annotated, Literal
 
 from authz_core import trusted_service_for
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from mckesson_db.access import TenantScope
 from mckesson_logging import get_logger
 from pydantic import BaseModel
@@ -30,10 +30,12 @@ from workflow_engine.snapshot import SnapshotError, parse_snapshot
 from workflow_engine.steps import derive_steps
 
 from app.callers import BFF_INTERNAL
+from app.clients.onboarding_settings import read_settings
 from app.config_client import current as current_catalog
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
+from app.onboarding_settings_overlay import apply_onboarding_settings
 from app.permissions import VIEW
 from app.repository.intake import IntakeRepository
 from app.repository.view import ViewRepository
@@ -76,6 +78,7 @@ async def handoff_readiness(
     onboarding_id: uuid.UUID,
     session: Session,
     scope: Scope,
+    request: Request,
     person: Annotated[Actor | None, Depends(needs_any(*VIEW))],
 ) -> HandoffReadiness:
     started = time.perf_counter()
@@ -101,6 +104,10 @@ async def handoff_readiness(
     except SnapshotError as exc:
         log.error("milestones_snapshot_invalid", onboarding_id=str(onboarding_id))
         raise ApiError(409, "snapshot_invalid", "The pinned snapshot is not valid") from exc
+    # the facts as the controller works them out: with the current onboarding settings applied
+    clients = getattr(request.app.state, "service_clients", None)
+    if clients is not None:
+        snapshot = apply_onboarding_settings(snapshot, await read_settings(clients.settings_source))
     loaded = await view.state(onboarding_id)
     facts = derive_steps(snapshot, loaded.state, NoRules()).facts
     version = (

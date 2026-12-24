@@ -103,6 +103,8 @@ def test_the_modes() -> None:
             "salesforce.request_account_number",
             "salesforce.complete_account",
             "salesforce.unlock_account",
+            "technology.send_setup_info",
+            "customer_success.send_setup_info",
             "docusign.send_prefilled_form",
             "docusign.send_declarations",
             "docusign.check_signature",

@@ -44,7 +44,8 @@ async def test_the_roles_hold_the_sheet_mappings(conn: AsyncConnection) -> None:
     }
     assert held == {
         "onboarding.specialist": _ONBOARDING_SPECIALIST,
-        "onboarding.team_lead": _ONBOARDING_TEAM_LEAD,
+        # at head PERM_0002 has also given the team lead case.hold and case.cancel
+        "onboarding.team_lead": _ONBOARDING_TEAM_LEAD | {"case.hold", "case.cancel"},
         "credit.team_lead": _CREDIT_TEAM_LEAD,
     }
 

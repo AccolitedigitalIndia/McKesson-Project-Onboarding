@@ -133,6 +133,7 @@ class Definition:
     source_system: str
     statuses: list[str] | None
     description: str | None = None
+    dedupe_rule: dict[str, Any] | None = None  # what makes a duplicate; None: the sender's key
 
 
 @dataclass(frozen=True)
@@ -230,7 +231,12 @@ class IntakeRepository:
         if found is None:
             return None
         return Definition(
-            found.uid, found.event_type, found.source_system, found.statuses, found.description
+            found.uid,
+            found.event_type,
+            found.source_system,
+            found.statuses,
+            found.description,
+            found.dedupe_rule,
         )
 
     async def prerequisite_actions(self, definition_uid: uuid.UUID) -> list[ConfiguredAction]:
@@ -304,6 +310,50 @@ class IntakeRepository:
             )
         ).one()
         return row[0], row[1], row[2]
+
+    async def link_parked_events(
+        self, case: CaseRef, system: str, ident: str, *, except_uid: uuid.UUID
+    ) -> int:
+        """Give the case to the events that came before the event that created it: the ``new``
+        inbox rows with no case and the same subject (``external_system``, ``external_id``). The
+        database wants the case and the tenant together. Returns how many were linked; they are
+        read, in the order they were received, with the rest of the case's events."""
+        result = await self.session.execute(
+            text(
+                "UPDATE runtime.event_inbox SET onboarding_case_uid = :c, tenant_uid = :t, "
+                "updated_by = :sys WHERE status = 'new' AND onboarding_case_uid IS NULL "
+                "AND external_system = :s AND external_id = :i AND uid <> :u"
+            ),
+            {
+                "c": case.uid,
+                "t": case.tenant_uid,
+                "sys": SYSTEM,
+                "s": system,
+                "i": ident,
+                "u": except_uid,
+            },
+        )
+        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
+    async def count_keys(self, base_key: str) -> int:
+        """How many events were stored under this key or its ``#n`` corrections."""
+        return int(
+            (
+                await self.session.execute(
+                    text(
+                        "SELECT count(*) FROM runtime.event_inbox "
+                        "WHERE dedupe_key = :k OR starts_with(dedupe_key, :p)"
+                    ),
+                    {"k": base_key, "p": f"{base_key}#"},
+                )
+            ).scalar_one()
+        )
+
+    async def non_public_value_keys(self, keys: list[str]) -> list[str]:
+        """The data field keys that may not be part of a duplicate key: unknown ones and personal
+        data (``is_pii``)."""
+        found = await current_catalog().data_fields_by_key(keys)
+        return sorted(k for k in keys if k not in found or found[k].is_pii)
 
     async def attach_case(self, inbox_uid: uuid.UUID, case: CaseRef) -> None:
         """Tie the event to its onboarding and tenant (the database wants both or neither)."""

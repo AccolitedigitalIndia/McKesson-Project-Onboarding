@@ -313,8 +313,8 @@ async def test_a_send_that_is_repeated_makes_the_answer_count_once(world: World)
         world.engine.begin() as conn
     ):  # as if the executor had died before it was marked done
         await conn.exec_driver_sql(
-            "UPDATE runtime.outbox_action SET status = 'failed', sent_at = NULL, "
-            f"next_attempt_at = now() - interval '1 second' WHERE uid = '{uid}'"
+            "UPDATE runtime.outbox_action SET status = 'failed', sent_at = NULL "
+            f"WHERE uid = '{uid}'"
         )
     again = await scan_outbox(world.sessions, default_factory(), simulated())
     assert again.sent == 1

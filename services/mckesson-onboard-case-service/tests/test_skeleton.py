@@ -6,7 +6,7 @@ import pytest
 from authz_core import AuthzConfigError, assert_routes_declared, trusted_service_for
 from fastapi.testclient import TestClient
 
-from app.callers import KNOWN_CALLERS, WORKFLOW_RUNNER
+from app.callers import BFF_INTERNAL, KNOWN_CALLERS, WORKFLOW_RUNNER
 from app.config import MIN_TOKEN_LENGTH, Settings
 from app.main import create_app
 from testing.helpers import SERVICE_HEADERS, make_settings
@@ -27,8 +27,8 @@ def test_a_route_that_declares_nothing_stops_the_service_starting() -> None:
         assert_routes_declared(app, docs_ok=False)
 
 
-def test_only_the_workflow_runner_is_a_known_caller() -> None:
-    assert KNOWN_CALLERS == {WORKFLOW_RUNNER}
+def test_the_known_callers_are_the_runner_and_the_staff_api() -> None:
+    assert KNOWN_CALLERS == {WORKFLOW_RUNNER, BFF_INTERNAL}
 
 
 def test_settings_refuse_no_key_a_short_key_and_an_unknown_caller() -> None:
@@ -38,7 +38,7 @@ def test_settings_refuse_no_key_a_short_key_and_an_unknown_caller() -> None:
     with pytest.raises(RuntimeError, match="at least"):
         Settings(database_url=url, service_tokens={WORKFLOW_RUNNER: "x" * (MIN_TOKEN_LENGTH - 1)})
     with pytest.raises(RuntimeError, match="unknown caller"):
-        Settings(database_url=url, service_tokens={"bff-internal": "x" * MIN_TOKEN_LENGTH})
+        Settings(database_url=url, service_tokens={"stranger": "x" * MIN_TOKEN_LENGTH})
 
 
 def test_the_app_refuses_calls_with_no_key_a_wrong_key_and_the_key_of_no_route() -> None:

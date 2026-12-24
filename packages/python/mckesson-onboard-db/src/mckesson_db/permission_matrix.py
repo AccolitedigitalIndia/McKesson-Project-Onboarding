@@ -6,7 +6,10 @@ test compares the two. Migration ROLE_0001 then removed every permission mapping
 credit.team_lead; ROLE_0002 then mapped the former credit.team_lead set to the three roles it added;
 ROLE_0003 took that back and gave primary and secondary access.send_invitation; CCD_0002 then gave
 sales.account_manager case.release; ROLE_0004 renamed the role sales.account_manager to bd.sales_ae
-(the older migrations' frozen copies keep the name they ran with).
+(the older migrations' frozen copies keep the name they ran with); ROLE_0005 then mapped the
+two onboarding roles from the Release 1 sheet (for the Team Lead that includes queue.view_own,
+queue.view_team, task.reassign and case.view_all_in_tenant), and PERM_0002 gave
+onboarding.team_lead case.hold and case.cancel (codes PERM_0001 created).
 Every other role holds nothing in the database until a mapping is applied; the role x action tests
 of the services read the matrix from here and grant it themselves.
 
@@ -23,16 +26,25 @@ Nothing here is signed off yet.
   design a task's role is set in the configurator. When the workflow engine raises it as a task
   the holder comes from the task's role, and the code may move, be renamed or be dropped. There
   is no code for MDM picking up work: the workflow assigns it to the designated MDM person.
+* Two more are not in the grid (migration PERM_0002, MPL-1064): ``case.hold`` and ``case.cancel``
+  (the case action door's hold/resume and cancel), held by the Onboarding Team Lead. PERM_0001
+  created them with ``document.upload``, which is not in this module yet (migration WF24_0001
+  maps it to the customer roles, see the last bullet). In the database the Team Lead holds these
+  two and what ROLE_0005 maps (ROLE_0001 emptied its 0011 set).
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
   permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not
-  change access, so ``primary`` and ``secondary`` hold exactly the same permissions.
+  change access, so ``primary`` and ``secondary`` hold exactly the same permissions here. In the
+  database they now differ: migration WF24_0001 (Flow v2.4 external personas, proposed, pending
+  sign-off) also maps ``onboarding.view``, ``document.upload`` and ``task.complete_own`` to both,
+  ``document.sign`` to ``primary`` only, and permissions to five other customer roles. ``ROLES``
+  below lists only the older mappings; ``itests/test_roles_at_head.py`` has the list at head.
 """
 
 from __future__ import annotations
 
-# permission code -> description (the 12 actions of the grid, the two Command Center actions, plus
-# the customer wizard)
+# permission code -> description (the 12 actions of the grid, the Command Center action, the case
+# door's hold and cancel, plus the customer wizard)
 ACTIONS: dict[str, str] = {
     "queue.view_own": "View own case queue",
     "queue.view_team": "View team queue",
@@ -47,6 +59,8 @@ ACTIONS: dict[str, str] = {
     "case.view_cross_team": "View all cases (cross-team)",
     "invitation.resend": "Resend an invitation or verification code",
     "case.release": "Release a case to onboarding (Start onboarding)",
+    "case.hold": "Place a document or a case on hold",  # PERM_0001 / PERM_0002
+    "case.cancel": "Cancel a case",  # PERM_0001 / PERM_0002
     "access.send_invitation": "Use the customer onboarding wizard (own customer only)",
 }
 
@@ -64,7 +78,7 @@ _FORMER_CREDIT_TEAM_LEAD: frozenset[str] = frozenset(
 )
 
 # role (auth_group.group_name) -> permission codes added by migration 0011, plus the case
-# action of CCD_0002
+# actions of CCD_0002 and PERM_0002
 ROLES: dict[str, frozenset[str]] = {
     "onboarding.specialist": frozenset(
         {"queue.view_own", "document.review", "envelope.void_request", "invitation.resend"}
@@ -81,7 +95,8 @@ ROLES: dict[str, frozenset[str]] = {
             "case.view_cross_team",
             "invitation.resend",
         }
-    ),
+    )
+    | {"case.hold", "case.cancel"},  # PERM_0002
     "credit.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "mdm.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),
     "gpo.specialist": frozenset({"queue.view_own", "signoff.business_unit"}),

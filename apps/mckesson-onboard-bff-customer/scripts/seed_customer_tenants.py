@@ -8,6 +8,8 @@ tenant from `onboard.user` and matches its `tenant_code` to the customer code (s
 `app/data/onboard_users.py`). The code is the customer code without the `cust-` prefix, upper-cased
 with `_` for `-`: `cust-patel-ophthalmology` -> `PATEL_OPHTHALMOLOGY`.
 
+The customer is linked to its tenant (`customers.tenant_uid`), which the document upload uses.
+
 Idempotent: re-running updates the name. It never touches users or other tenants. Run
 `scripts/seed_customers.py` first (the customers must exist). Reads DATABASE_URL from the
 environment or apps/mckesson-onboard-bff-customer/.env, and prints each tenant's id: use it as the
@@ -44,6 +46,10 @@ _UPSERT = text(
 )
 
 
+# The link the document upload files a customer's documents by (migration MK203_0001).
+_LINK = text("UPDATE customers SET tenant_uid = :tenant WHERE customer_code = :customer")
+
+
 def tenant_code_for(customer_code: str) -> str:
     """`cust-patel-ophthalmology` -> `PATEL_OPHTHALMOLOGY`."""
     body = customer_code.removeprefix(PREFIX)
@@ -69,6 +75,7 @@ async def main() -> int:
         for customer_code, legal_name in customers:
             code = tenant_code_for(customer_code)
             uid = (await session.execute(_UPSERT, {"code": code, "name": legal_name})).scalar_one()
+            await session.execute(_LINK, {"tenant": uid, "customer": customer_code})
             print(f"{code:<26} {uid}  <- {customer_code}")
     await dispose_engine()
     return 0

@@ -1,3 +1,4 @@
+import { randomRegistryNpi } from "../../lib/registryNpis";
 import type { WfEventAccepted } from "@mckesson/api-types";
 import { InfoIcon } from "@mckesson/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -140,7 +141,8 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
     customerName: "Patel Ophthalmology",
     customerCode: "",
     contactEmail: "",
-    npi: "1234567893",
+    // one of ten real, active organisations of the public NPI registry, so the live lookup finds it
+    npi: randomRegistryNpi(),
     salesforceId: "",
     valuesJson: "",
     sites: [],

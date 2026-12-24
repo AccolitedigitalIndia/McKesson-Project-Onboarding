@@ -23,7 +23,7 @@ SYSTEM = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 # ---------------------------------------------------------------- what is due
 async def test_nothing_is_claimed_when_nothing_is_due(world: World) -> None:
     await world.case()
-    await world.case(wake="1 hour")
+    await world.case()
     async with world.sessions() as s:
         assert await claim_next(s) is None
 
@@ -39,14 +39,6 @@ async def test_an_event_already_processed_does_not_make_it_due(world: World) -> 
     case = await world.case()
     for status in ("processed", "ignored", "failed"):
         await world.event(case, status=status)
-    async with world.sessions() as s:
-        assert await claim_next(s) is None
-
-
-async def test_a_wake_up_that_has_come_does_not_make_it_due_there_is_no_poller(
-    world: World,
-) -> None:
-    await world.case(wake="-1 minute")
     async with world.sessions() as s:
         assert await claim_next(s) is None
 

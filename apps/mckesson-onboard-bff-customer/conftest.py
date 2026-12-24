@@ -63,6 +63,12 @@ def _local_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     # a deployed value and builds the app gets them. A test of the refusal deletes them.
     monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://workflow-runner.test")
     monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", "workflow-runner-token-for-tests")
+    # Document storage (boot_checks.assert_document_storage_configured). The backend is left
+    # unset: none locally, so no test uploads to Azure.
+    monkeypatch.setenv(
+        "DOCUMENT_STORAGE_ACCOUNT_URL", "https://documents.test.blob.core.windows.net"
+    )
+    monkeypatch.delenv("DOCUMENT_STORAGE_BACKEND", raising=False)
     # tests/evals/conftest.py loads the developer's real .env at collection. Never
     # let its Okta login settings reach the app (they would trigger discovery calls).
     for name in (

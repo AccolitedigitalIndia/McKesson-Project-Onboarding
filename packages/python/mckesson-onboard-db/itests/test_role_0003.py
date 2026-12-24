@@ -8,6 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from testing.helpers import alembic, column, scalar
 
 CUSTOMER = ("primary", "secondary")
+# WF24_0001 maps more permissions to the customer roles and adds three more roles;
+# this file keeps checking only what ROLE_0003 owns (access.send_invitation on primary, secondary).
+EXTERNAL_PERSONAS = (
+    "external.licensing_compliance",
+    "external.accounts_payable",
+    "external.business_operations",
+    "external.credit_signatory",
+    "external.gpo_signatory",
+)
 # The staff roles as ROLE_0002 and ROLE_0003 knew them; ROLE_0004 renamed sales.account_manager.
 STAFF = ("sales.account_manager", "customer_success.specialist", "technology.specialist")
 RENAMED = {"sales.account_manager": "bd.sales_ae"}
@@ -39,11 +48,8 @@ _CODES_OF_ROLE = (
 
 async def test_the_customer_roles_hold_what_the_matrix_says(conn: AsyncConnection) -> None:
     for role in CUSTOMER:
-        assert (
-            set(await column(conn, _CODES_OF_ROLE, g=role))
-            == ROLES[role]
-            == {"access.send_invitation"}
-        )
+        assert ROLES[role] == {"access.send_invitation"}
+        assert "access.send_invitation" in set(await column(conn, _CODES_OF_ROLE, g=role))
 
 
 async def test_the_permission_is_renamed_not_duplicated(conn: AsyncConnection) -> None:
@@ -62,7 +68,14 @@ async def test_no_other_role_holds_a_permission(conn: AsyncConnection) -> None:
         conn,
         "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
         "ON g.uid = gp.group_uid WHERE g.group_name <> ALL(:skip)",
-        skip=[*CUSTOMER, *AT_HEAD, *ONBOARDING, *TEAM_LEADS, *DEPARTMENT_SPECIALISTS],
+        skip=[
+            *CUSTOMER,
+            *EXTERNAL_PERSONAS,
+            *AT_HEAD,
+            *ONBOARDING,
+            *TEAM_LEADS,
+            *DEPARTMENT_SPECIALISTS,
+        ],
     )
     assert others == 0
     for role, codes in AT_HEAD.items():
@@ -90,7 +103,7 @@ async def test_downgrading_gives_the_staff_roles_their_set_back_and_upgrading_ta
         alembic("upgrade", "head")
     async with engine.connect() as c:
         for role in CUSTOMER:
-            assert set(await column(c, _CODES_OF_ROLE, g=role)) == ROLES[role]
+            assert ROLES[role] <= set(await column(c, _CODES_OF_ROLE, g=role))
         for role in STAFF:
             now = RENAMED.get(role, role)
             codes = await column(c, _CODES_OF_ROLE, g=now)

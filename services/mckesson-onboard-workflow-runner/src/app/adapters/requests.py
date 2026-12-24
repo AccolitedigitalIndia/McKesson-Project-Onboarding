@@ -107,6 +107,42 @@ class UnlockAccount(AdapterOperation):
         return AdapterResult("found")
 
 
+class SendTechnologySetup(AdapterOperation):
+    """Send the setup information of each service in scope to the Technology team (Step S47).
+
+    TODO(adapter): MOCK, like the requests above: nothing is sent. Flow v2.3 (answer to Open Item
+    Q8): Technology works outside OnBoard, so there is no task; the answer is the event
+    ``adapters.technology.sent``, which ends the step. What the message carries and where it goes
+    (a queue, an email, a ticket) is not decided.
+    """
+
+    key = "technology.send_setup_info"
+    inputs_model = NoInputs
+    response_event = "adapters.technology.sent"
+    client: RequestClient
+
+    async def call(self, ctx: AdapterContext) -> AdapterResult:
+        await self.client.submit("technology", "send_setup_info", tenant_code=ctx.tenant_code)
+        return AdapterResult("sent")
+
+
+class SendCustomerSuccessSetup(AdapterOperation):
+    """Send the customer's setup and training information to Customer Success (Step S48).
+
+    TODO(adapter): MOCK, see ``SendTechnologySetup``.
+    The answer is ``adapters.customer_success.sent``.
+    """
+
+    key = "customer_success.send_setup_info"
+    inputs_model = NoInputs
+    response_event = "adapters.customer_success.sent"
+    client: RequestClient
+
+    async def call(self, ctx: AdapterContext) -> AdapterResult:
+        await self.client.submit("customer_success", "send_setup_info", tenant_code=ctx.tenant_code)
+        return AdapterResult("sent")
+
+
 class SendPrefilledForm(AdapterOperation):
     """Send the prefilled GPO enrollment form to the customer to sign (step S12)."""
 

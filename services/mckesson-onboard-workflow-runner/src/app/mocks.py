@@ -31,6 +31,8 @@ _SYSTEMS = {
     "document_ai": "Document AI",
     "value_sources": "The value check",
     "salesforce": "Salesforce",
+    "technology": "The Technology team send",
+    "customer_success": "The Customer Success team send",
     "docusign": "DocuSign",
     "okta": "Okta",
 }
@@ -45,9 +47,9 @@ SENDER_MOCKS = {
 
 # A task that stands in for an outside system, by its title: what it stands in for.
 # TODO(mdm), TODO(docusign), TODO(integration): each goes when its system is connected.
-STAND_IN_TASKS = {
-    "Create the shell account (stub values) in SAP": "stands in for MDM's work item",
-}
+# None is left in flow v2.3: the shell account request is an adapter call
+# (salesforce.request_account_number).
+STAND_IN_TASKS: dict[str, str] = {}
 
 _registry: AdapterFactory | None = None
 # The operations the running app calls for real (``NPI_MODE=live``): never a mock, whatever the

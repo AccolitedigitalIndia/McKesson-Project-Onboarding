@@ -61,6 +61,8 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
   const [vals, setVals] = useState<Record<string, string>>({});
   const [owner, setOwner] = useState("");
   const [note, setNote] = useState("");
+  const [showPayload, setShowPayload] = useState(false);
+  const [dataText, setDataText] = useState("");
 
   const options = task.answer_options;
   const option: WfAnswerOption | undefined = options.find((o) => o.status === chosen);
@@ -115,6 +117,18 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
       answer ? answer.ask_values : task.asks_values,
     );
     if (typeof asked === "string") return setMessage(asked);
+    // a lookup answered by a person: the data the system returned, a JSON object (optional)
+    let received: Record<string, unknown> | undefined;
+    if (answer?.ask_data && dataText.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(dataText);
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+          throw new Error();
+        received = parsed as Record<string, unknown>;
+      } catch {
+        return setMessage('The data received must be a JSON object, for example {"name": "..."}.');
+      }
+    }
     if (answer?.ask_owner && !owner) return setMessage("Pick the owner first.");
     if (answer?.requires_note && !note.trim())
       return setMessage("A reason is required for this answer.");
@@ -123,6 +137,9 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
         taskId: task.task_id,
         ...(answer ? { answer: answer.status } : {}),
         ...asked,
+        ...(answer?.ask_data && received
+          ? { values: { ...asked.values, [answer.ask_data]: received } }
+          : {}),
         ...(answer?.ask_owner ? { ownerUserUid: owner } : {}),
         ...(answer?.requires_note ? { note: note.trim() } : {}),
       });
@@ -164,8 +181,24 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
       <div>
         <b>{task.title}</b> {task.simulated ? <Tag>outside system (simulated)</Tag> : null}
         <Tag>{`Role code: ${task.role ?? "none"}${task.user_type ? ` (${task.user_type})` : ""}`}</Tag>
-        {task.step ? <Tag>{task.step}</Tag> : null}
+        {task.step ? <Tag>{task.step}</Tag> : null}{" "}
+        <button
+          type="button"
+          aria-expanded={showPayload}
+          onClick={() => setShowPayload((shown) => !shown)}
+          className="border-slate-40 text-slate ml-1 rounded border bg-white px-2 py-0.5 text-xs"
+        >
+          {showPayload ? "Hide payload" : "Payload"}
+        </button>
       </div>
+      {showPayload ? (
+        <pre
+          aria-label="Task payload"
+          className="bg-slate-10 mt-1 max-h-96 overflow-auto rounded p-2 text-xs"
+        >
+          {JSON.stringify(task, null, 2)}
+        </pre>
+      ) : null}
       <div className="text-slate-80 text-sm">{contextLine(task.context)}</div>
       <div className="text-slate-80 text-sm">
         {hint} {task.completion_event_type ? <EventTag type={task.completion_event_type} /> : null}
@@ -220,6 +253,16 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
                   values={vals}
                   onChange={(k, v) => setVals((s) => ({ ...s, [k]: v }))}
                 />
+                {option.ask_data ? (
+                  <textarea
+                    aria-label="Data received (JSON)"
+                    placeholder='Data received from the system, as JSON (optional), e.g. {"name": "..."}'
+                    value={dataText}
+                    onChange={(event) => setDataText(event.target.value)}
+                    rows={3}
+                    className={inputClass + " w-full font-mono text-xs"}
+                  />
+                ) : null}
                 {option.ask_owner ? (
                   <select
                     aria-label="Owner"

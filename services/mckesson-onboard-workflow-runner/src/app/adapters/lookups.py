@@ -100,6 +100,7 @@ class _Lookup(AdapterOperation):
                     {self.result_field: found},
                     self.fixed_on_found(),
                     self.ask_on_found,
+                    ask_data=self.result_field,
                 ),
                 HumanOption("not_found", "Not found", {self.result_field: {"found": False}}),
                 HumanOption(
@@ -120,7 +121,8 @@ class _Lookup(AdapterOperation):
         )
         if answer is None:
             return AdapterResult("not_found", {"found": False})
-        data: dict[str, Any] = {"found": True, **answer}
+        # ``data``: what the system returned, in one place (the fields stay beside it, as before)
+        data: dict[str, Any] = {"found": True, **answer, "data": dict(answer)}
         if differing := _differences(self.inputs.model_dump(), answer):
             data["mismatch"] = differing
         return AdapterResult("found", data, self.identifiers_of(answer))

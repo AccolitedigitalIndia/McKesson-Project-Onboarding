@@ -9,8 +9,10 @@ from app.adapters.factory import default_adapters
 from app.adapters.requests import (
     CompleteAccount,
     RequestAccountNumber,
+    SendCustomerSuccessSetup,
     SendDeclarations,
     SendPrefilledForm,
+    SendTechnologySetup,
 )
 from app.clients import ServiceClients
 
@@ -36,3 +38,19 @@ async def test_each_request_is_accepted_and_raises_no_event_of_its_own() -> None
 def test_the_requests_are_not_there_when_adapters_are_off() -> None:
     off = default_adapters("off", ServiceClients.unconnected())
     assert "salesforce.request_account_number" not in off.operations
+
+
+async def test_the_technology_and_customer_success_sends_answer_with_their_own_event() -> None:
+    adapters = default_adapters("simulated", ServiceClients.unconnected())
+    for key, kind, event in (
+        ("technology.send_setup_info", SendTechnologySetup, "adapters.technology.sent"),
+        (
+            "customer_success.send_setup_info",
+            SendCustomerSuccessSetup,
+            "adapters.customer_success.sent",
+        ),
+    ):
+        op = adapters.create(key, {})
+        assert isinstance(op, kind)
+        assert op.response_event == event
+        assert (await op.call(_ctx())).outcome == "sent"

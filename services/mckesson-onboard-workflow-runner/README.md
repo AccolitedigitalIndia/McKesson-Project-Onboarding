@@ -55,7 +55,7 @@ The format is also in the OpenAPI document (`/openapi.json`, schema `EventIn`).
 | Field | | Meaning |
 |---|---|---|
 | `event_type` | required | the key of an event definition (`config.event_definition`), such as `portal.customer.signed_in` |
-| `dedupe_key` | required | the sender's own id for the event. The same key is accepted **once**: a retry returns 200 |
+| `dedupe_key` | required | the sender's own id for the event. The same key is accepted **once**: a retry returns 200. An event type with a duplicate rule (below) ignores the sender's key: the runner builds it from the fields the rule names |
 | `subject` | required | which onboarding the event is about: **exactly one** of `opportunity_id`, `onboarding_id` (uuid), `external_ref` (`{"system", "id"}`, an id recorded against the onboarding, such as a DocuSign envelope) |
 | `occurred_at` | optional | when it happened at the source (ISO 8601) |
 | `status` | by event type | required and one of the definition's `statuses` if the event type has statuses (for example `approved` or `denied` on `salesforce.credit.decided`); refused if it has none |
@@ -73,7 +73,18 @@ What happens, in one transaction:
 1. The definition is found by `event_type` (else **422** `unknown_event_type`) and the `status` is checked
    (**422** `invalid_status` or `status_not_allowed`).
 2. The event goes into `runtime.event_inbox` (`status = new`) once, as the whole envelope. A repeated
-   `dedupe_key` changes nothing.
+   `dedupe_key` changes nothing. What makes a repeat is the event type's **duplicate rule** when it has one
+   (`config.event_definition.dedupe_rule`, `app/runtime/dedupe.py`): `{"parts": [...], "on_duplicate": "ignore"}`.
+   The runner builds the key as a hash of the `parts` (`event_type`, `status`, `subject.system`, `subject.ident`,
+   `occurred_at`, `values.<data field key>` of a data field that is not personal data), so every sender gets the
+   same answer and no business id sits in the `dedupe_key` column. A part the event lacks is **422**
+   `dedupe_field_missing`; a rule the runner cannot apply (an unknown part, a personal-data field) is **500**
+   `dedupe_rule_invalid`, logged at ERROR. `on_duplicate` is `ignore` (the first is kept, the repeat gets 200) or
+   `accept_as_correction` (the repeat is stored as a new event under the key and `#2`, `#3`; only for an event
+   type whose actions are safe to run again). Without a rule the sender's key is used. A rule applies to events
+   received after it is set: an event stored under an earlier key is not matched against the new one. The rule is
+   set in the release SQL with the rest of the event definition (`itests/db/056_events.sql`); no event type has
+   one yet, so E01 keeps the key the ingest builds.
 3. The event type's **prerequisite actions** run, in order (next section). **E01 runs three** (the cut-over, MPL-1061):
    `check_start_event` (the shape: **422** `tenant_required`, `salesforce_account_id_required`, `contact_required`;
    and the gate: an opportunity that already has an onboarding is an *existing customer*, so the event is kept in
@@ -90,9 +101,19 @@ What happens, in one transaction:
    values) and record the opportunity id as an external ref. An opportunity that already has an onboarding does not
    start a second one.
 4. An event type with **no** actions just has its onboarding looked up from the `subject`. **No match is not an
-   error**: the event may have arrived before its start event, so it is stored with `onboarding_case_uid: null`
-   for the consumer to try again. (An event whose actions need an onboarding that is not there is refused with
-   **409** `onboarding_not_found` instead, so the sender tries again.)
+   error**: the event may have arrived before its start event, so it is **parked**: stored with
+   `onboarding_case_uid: null`, and the bridge does not wake a case for it. The event that **creates** the case
+   links every parked event of the same subject (`external_system`, `external_id`) to it in the same transaction
+   (`parked_events_linked`), and the case is woken once; they are read in the order they were received. A parked
+   event whose case never comes is expired after `pending_event_max_age_seconds` (`runtime/no_case.py`): `ignored`
+   with `last_error = no_case_expired`, an ERROR line `pending_event_expired` (id and type only) and visible in the
+   console inbox. A case with no start event is still logged (`onboarding_cases_without_start_event`); with
+   `orphan_case_action = task` it also gets one task for `orphan_case_task_role` (default `onboarding.team_lead`).
+   The four settings are foundation-scope `config.config_parameter` rows, read on every pass:
+   `pending_event_max_age_seconds` (default 86400), `orphan_case_age_seconds` (default `ORPHAN_CASE_AGE_SECONDS`,
+   3600), `orphan_case_action` (`log` or `task`, default `log`), `orphan_case_task_role`. (An event whose actions
+   need an onboarding that is not there is refused with **409** `onboarding_not_found` instead, so the sender tries
+   again.)
 5. `pg_notify('workflow_inbox', <inbox uid>)` wakes the consumer when the transaction commits.
 
 Responses: **202** accepted (`inbox_uid`, `status`, `onboarding_case_uid`, `started`), **200** duplicate,
@@ -298,9 +319,6 @@ against a real broker (`KAFKA_TEST_BOOTSTRAP=localhost:9092`, skipped without it
 
 ### Open points
 
-- **Out-of-order events.** An event with no onboarding yet is stored, but nothing retries it: the consumer is
-  not written, and how long to wait before giving up is not decided (the parameter `inbox_max_attempts` limits
-  attempts after a failure, not the wait for a start event).
 - **Who may send.** One shared token for every caller. Per-source credentials (a DocuSign webhook signature)
   belong to the transformer's edge, not here.
 - **Values after the start.** An event type records its `values` only if it has a `record_values` row (E01, E04
@@ -524,9 +542,8 @@ The evaluation is `runtime/evaluation.py::evaluate_onboarding`, the default of `
 The handler gets `(session holding the lock, onboarding uid, its new events oldest first)` and must:
 - work in that session and **not commit** (the scanner commits);
 - mark every event it was given processed (or ignored or failed);
-- move `next_wake_up` past now if the onboarding was due by its timer.
 
-If it raises, or leaves an event `new`, or leaves the wake-up due, **everything it wrote is rolled back**, the
+If it raises, or leaves an event `new`, **everything it wrote is rolled back**, the
 lock is released, and the failure is recorded: `attempts + 1` and `last_error` (the exception type, never its
 message) on each event. After `inbox_max_attempts` attempts (a config parameter, seeded as 5; see below) the
 event becomes `failed`, which no scan picks up: it is
@@ -548,6 +565,7 @@ Logged (ADR-0005): `onboarding_evaluated` (events, whether the timer woke it, `d
 | `LOOKUP_TIMEOUT_SECONDS` / `EXECUTOR_SEND_TIMEOUT_SECONDS` | default 60 / 150. One try of a lookup (LexisNexis, HIBCC, NPI) is cut off after the first; it is tried twice, and a lookup that still does not answer ends as `{"not_enriched": true}`: the case goes on to the Sales review, marked not enriched (flow v2.1, MPL-1061 AC12). The send timeout must be more than twice the lookup timeout (refused at start-up otherwise); the send timeout is also capped (see `EXECUTE_TIMEOUT_SECONDS` in `app/temporal/models.py`, 330 s: a send may take at most 150 s) |
 | `BOUNCE_RECONCILE_SECONDS` | default `300`; `0` switches it off. Every this many seconds (and once at start-up) the runner passes on invitation bounces that are on record but never reached their case. The customer BFF records a bounce on the contact (`onboard.user_addon_info.invitation_bounced_at` and the Okta event id) and then calls `POST /invitation-bounces` with a few quick tries; if the runner was down for that moment the call is lost and Okta never sends the bounce again. The reconciler reads the record, finds the cases that still wait on that contact's invitation (Step 2 started, the run not newer than the bounce) and gives each the event with the same key as the route (`<Okta event id>:<case>`), so a bounce that was passed on is counted once. A contact who was sent a new invitation since (the record is cleared) is skipped (`runtime/bounces.py`) |
 | `WORKER_TIMER_CARRIER` | `none` (default) or `servicebus`. What holds a scheduled event (`schedule_event`: the 48 and 72 hour timers of Step 2) until it is due. `none`: the row in `runtime.scheduled_event` is the only record and the Temporal workflow's timers deliver it (ADR-0010). `servicebus`: the sender also publishes one scheduled Azure Service Bus message per timer (`app/carriers/servicebus.py`; `message_id` is the dedupe key, body `{"event_type", "onboarding_id", "dedupe_key"}`, no names or emails), and the **timer-listener** service (`services/mckesson-onboard-timer-listener`) posts it to `POST /timer-events` when the message is due (that door delivers only a timer the runner recorded: 409 `timer_not_recorded` otherwise, and the listener tries again; the `timer-listener` key opens that route and no other). The queue should have duplicate detection on. With Temporal driving the runner the carrier is **optional and redundant**: its timers and the workflow's arrive as the same event with the same key, and the door counts it once. Needs `WORKER_SERVICEBUS_QUEUE` and `WORKER_SERVICEBUS_NAMESPACE` (the runner signs in with its managed identity); `WORKER_SERVICEBUS_CONNECTION_STRING` is accepted only with `ENVIRONMENT=local`. **Cut-over:** rows saved while the carrier was `none` were never published and nothing re-publishes them. Start once with `WORKER_TIMER_REPUBLISH_ON_START=true` (every row still `scheduled` is published; repeating is harmless: the key is the message id and the door counts it once), then switch it off again. A `due_at` without a timezone is refused. The Service Bus message of a cancelled timer is not cancelled (its sequence number is not kept): it still arrives and is answered `ignored` |
+| `ONBOARDING_SETTINGS_CACHE_SECONDS` / `ONBOARDING_SETTINGS_SOURCE` | default 10 / `service`. The onboarding settings (below) are read from case-service and kept this long. `defaults`: no call is made, the built-in settings apply (local development and tests) |
 | `SCAN_FALLBACK_SECONDS` | default 30 |
 
 **The attempt limit is a config parameter, not an environment variable.** `inbox_max_attempts` in
@@ -566,7 +584,7 @@ the transaction of one evaluation. `runtime/claim.py`:
 
 | Function | |
 |---|---|
-| `claim_next(session)` | locks the onboarding that has waited longest and is due: it has a `new` inbox row, or its `next_wake_up` has come (finished onboardings wake only on an event). `None` if nothing is due or every due onboarding is busy |
+| `claim_next(session)` | locks the onboarding that has waited longest and is due: it has a `new` inbox row (finished onboardings wake only on an event). `None` if nothing is due or every due onboarding is busy |
 | `claim(session, case_uid)` | for a trigger that names the onboarding (a NOTIFY wake-up, an HTTP call). `False` if it is busy or unknown |
 | `pending_events(session, case_uid)` | its `new` events, oldest first. Call inside the lock |
 | `notify_pending(session, case_uid)` | after the evaluation's writes: wake a worker again if an event arrived while this one ran |
@@ -695,7 +713,7 @@ It is triggered the way the controller is:
 2. **Wake.** (Historical: `run_executor` is removed.) Now the workflow's `evaluate_and_apply` returns the ids of the
    rows to send and the workflow runs one `execute_action` per row; Temporal's retry back-off finds a *failed* row
    again (time passing is not an event).
-3. **Claim and send.** `scan_outbox` claims one due row at a time (`FOR UPDATE SKIP LOCKED`, in its own short
+3. **Claim and send.** `scan_outbox` (the one-shot driver for tests and local runs; the deployed runner uses `claim_one` from the Temporal activity) claims one row at a time (`FOR UPDATE SKIP LOCKED`, in its own short
    transaction: the row becomes `processing` with `claimed_at` and `claimed_by`, and the lock is released), sends it
    with the sender of its type, and repeats until nothing is due. Several executors are safe. A row left
    `processing` by a worker that died is claimed again after twice `EXECUTOR_SEND_TIMEOUT_SECONDS` (120).
@@ -720,11 +738,12 @@ sender is registered. A `call_adapter` row is claimed only if its **operation** 
 Salesforce have none yet, so their rows wait).
 
 **Failures.** If `send` raises, its transaction is rolled back (nothing it wrote is kept), then in a new transaction
-the attempt is counted (`retry_count`, `last_error` = the exception type, never its message) and `next_attempt_at` is
-set with an exponential backoff: `outbox_retry_base_seconds` (30), doubling each time, at most an hour. After
-`outbox_max_attempts` (5) attempts, or at once if the sender raises `PermanentFailure` (a payload that does not fit, a
+the attempt is counted (`retry_count`, `last_error` = the exception type, never its message). The row stores no time
+for the next attempt (the column `next_attempt_at` was dropped, `WFEDB_0003`): in the deployed runner Temporal's retry
+back-off decides, starting from `outbox_retry_base_seconds` (30); `scan_outbox` simply sends a failed row again at the
+next scan. After `outbox_max_attempts` (5) attempts, or at once if the sender raises `PermanentFailure` (a payload that does not fit, a
 queue that does not exist), the row is `dead_letter` and an **`executor.call.failed`** event is put in the inbox
-(and signalled), so the controller sees it. Both numbers are in `config.config_parameter`, read when a row fails.
+(and signalled), so the controller sees it. Both numbers are in `config.config_parameter`; the limit is read when a row fails, the base by the Temporal activity.
 
 Logged (ADR-0005): `action_sent`, `action_send_failed` (`outcome` is `retry` or `failure`; the row's result is `row_status`), `outbox_scanned`; ids, counts and the
 exception type only.
@@ -956,6 +975,33 @@ DELETE /configurator/steps/{id}/task-clocks/{name}     remove one
 - Rows: `runtime.scheduled_event` with `source_kind = 'task_clock'` and status `paused` while on hold;
   `runtime.task.clock_name`. Migration `TCLK_0001`. Tests: `tests/test_task_clocks.py`,
   `itests/test_temporal_task_clocks.py`.
+
+## The onboarding settings (MPL-1081 / MPL-1082)
+
+case-service owns and serves the settings; the runner is only a client (`app/clients/onboarding_settings.py`:
+`GET /onboarding-settings/current`, kept in the process for `ONBOARDING_SETTINGS_CACHE_SECONDS`, one refresh at a time).
+A saved change reaches the next evaluation or send within that time: no restart, no release. On a failure
+the last good copy is served (`onboarding_settings_stale`). With no good copy at all the runner does not fall
+back to the built-in defaults (they could pass a field check or run a lookup an administrator switched off):
+the work that needs the settings (evaluation, lookup and notice sends, handoff readiness) is deferred with a
+503 `service_unavailable` and no attempt is counted, until case-service answers
+(`onboarding_settings_unavailable`). The defaults are used only with `ONBOARDING_SETTINGS_SOURCE=defaults`
+(local development and tests).
+
+Two things to know. The settings are read at each evaluation, so a changed required list also applies to
+an onboarding already running (its open "mandatory fields" task can appear or go away); they are not pinned
+at the case start. And after a restart with case-service down, the cases wait (they are not decided on
+defaults) until it answers: alert on `onboarding_settings_unavailable`.
+
+| Setting | Where it applies |
+|---|---|
+| `required_fields` | `runtime/evaluation.py` applies `app/onboarding_settings_overlay.py` after the cached snapshot is loaded: the fact `mandatory_fields_present`, and the lists of mandatory fields in the S01 task params (`missing`, `ask_values`), are replaced in a copy (the cached snapshot is never changed). A fact of another shape is logged (`onboarding_settings_overlay_failed`) and the published snapshot is served. The same overlay is used by `routes/milestones.py` |
+| `lookups.<source>` (replaces `LOOKUP_TIMEOUT_SECONDS` for a source that has a setting, and every source has one once case-service answers; the variable is only the fallback when no setting can be read) | `executor/senders/adapter.py`: `timeout_seconds` per try, `max_attempts` tries, `backoff_seconds` between them. A source that is off is not called: it is answered `not_enriched` and the case goes to the Sales review marked NOT ENRICHED (`lookup_source_skipped`). A setting is cut down at read time to fit `EXECUTOR_SEND_TIMEOUT_SECONDS - 15` (fewer tries first, then a shorter try; `lookup_setting_clamped`); case-service refuses such a setting at save time. A source with no setting keeps `LOOKUP_TIMEOUT_SECONDS` and two tries |
+| `notification_mappings` | `executor/senders/notice.py` sends the mapped template; one that no longer exists is ignored (`notice_mapping_ignored`) |
+| `release_check` | never read to skip a check: the workflow's facts always need the Sales release and a valid contact email. A copy with a flag off (a manual database edit) is logged (`release_check_setting_ignored`) and treated as on |
+| `lookups.dnb` | stored and shown only: there is no D&B adapter |
+
+Integration tests: `itests/test_onboarding_settings.py` (a real case-service, saved through its staff route).
 
 ## The Workflow Runner (development only)
 

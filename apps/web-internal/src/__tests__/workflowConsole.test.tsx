@@ -575,7 +575,7 @@ describe("the Start tab", () => {
       customer_type: "independent_pharmacy",
       tenant: { name: "Patel Ophthalmology" },
       contact: { email: "contact@po.accolite.com" },
-      identifiers: { npi: "1234567893" },
+      identifiers: { npi: expect.stringMatching(/^\d{10}$/) },
       accounts: [],
     });
     expect(
