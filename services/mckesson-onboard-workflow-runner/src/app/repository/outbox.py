@@ -40,6 +40,14 @@ class OutboxRepository:
         ).first()
         return OutboxRef(*row) if row else None
 
+    async def case_status(self, case_uid: uuid.UUID) -> str | None:
+        return (
+            await self.session.execute(
+                text("SELECT status FROM runtime.onboarding_case WHERE uid = :u"),
+                {"u": case_uid},
+            )
+        ).scalar_one_or_none()
+
     async def requeue(self, uid: uuid.UUID) -> None:
         """Back to ``pending`` with a clean count, so the executor sends it again, and wake an
         executor (delivered at commit). The row keeps its idempotency key, so sending it again

@@ -21,6 +21,7 @@ from authz_core import trusted_service_for
 from fastapi import APIRouter, Depends, Query, Request
 from mckesson_db.access import TenantScope, owner_pool_tenants
 from mckesson_db.departments import department_of, specialist_role, team_lead_role
+from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
 from mckesson_logging import AccessDenied, get_logger
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
@@ -36,14 +37,14 @@ from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
 from app.executor.base import PermanentFailure
 from app.executor.senders.task import OPEN_QUESTION_KEY
-from app.permissions import ACT, VIEW
+from app.permissions import ACT, ANSWER_EVENT_PERMISSION, RUNNER, VIEW
 from app.repository.intake import IntakeRepository
 from app.repository.staff import StaffRepository
 from app.repository.tasks import OPEN_STATUSES, TaskRepository, TaskRow
 from app.runtime.actions import ActionFactory
 from app.runtime.intake import accept_event
 from app.schemas import EventAccepted, EventIn, Subject
-from app.visibility import build_viewer
+from app.visibility import Viewer, build_viewer
 
 log = get_logger(__name__)
 router = APIRouter(tags=["tasks"])
@@ -312,27 +313,54 @@ async def list_tasks(
     ]
 
 
-# A task given to one person (round robin: ``for_user_uid``) is theirs to complete. Someone who may
-# reassign tasks (the Team Lead) can still complete it, for the person who is away. A task given
-# to no one (its role only) is open to everyone who may act on tasks, as before. The local Runner
-# has no person and no permissions: it is not held to this.
+# Who may complete a task, on top of the route's permission and of seeing it:
+# * a task given to one person (round robin: ``for_user_uid``) is that person's; a task given to no
+#   one is for the people who hold its role;
+# * someone who may reassign tasks can complete it for them: the lead of the task's department, or a
+#   person who sees every case of the tenant (the Onboarding Team Lead);
+# * a task that stands in for an outside system (``ADAPTER_ROLE``) has no holder: no role check;
+# * the local Runner (no person), and an operator of the Workflow Test Console where it is on (they
+#   may already raise any event through ``POST /events``), are not held to these rules.
 REASSIGN_PERMISSION = "task.reassign"
 
 
-def _check_assignee(task: TaskRow, person: Actor | None) -> None:
-    if task.for_user_uid is None or person is None or person.uid is None:
-        return
-    if person.uid == task.for_user_uid or REASSIGN_PERMISSION in person.permissions:
-        return
+def _is_console_operator(request: Request, person: Actor) -> bool:
+    return bool(request.app.state.console_api_enabled and person.permissions.intersection(RUNNER))
+
+
+def _refuse_answer(task: TaskRow, person: Actor, reason: str) -> AccessDenied:
     log.info(
         "access_denied",
         category="security",
         outcome="denied",
-        reason="task_assigned_to_someone_else",
+        reason=reason,
         task_id=str(task.uid),
         user_id=str(person.uid),
     )
-    raise AccessDenied(reason="task_assigned_to_someone_else", logged=True)
+    return AccessDenied(reason=reason, logged=True)
+
+
+def _check_may_complete(task: TaskRow, person: Actor, viewer: Viewer) -> None:
+    if task.for_user_uid is None:
+        if task.for_role == ADAPTER_ROLE or task.for_role in viewer.roles:
+            return
+        reason = "task_role_not_held"
+    else:
+        if person.uid == task.for_user_uid:
+            return
+        reason = "task_assigned_to_someone_else"
+    if REASSIGN_PERMISSION in person.permissions and (
+        VIEW_ALL_IN_TENANT in person.permissions
+        or department_of(task.for_role) in viewer.lead_departments
+    ):
+        return
+    raise _refuse_answer(task, person, reason)
+
+
+def _check_event_permission(task: TaskRow, person: Actor, event_type: str | None) -> None:
+    needed = ANSWER_EVENT_PERMISSION.get(event_type or "")
+    if needed is not None and needed not in person.permissions:
+        raise _refuse_answer(task, person, "answer_permission_missing")
 
 
 async def owner_in_pool(
@@ -388,7 +416,12 @@ async def approve_task(
         raise ApiError(404, "task_not_found", "No such task")
     if task.status not in OPEN_STATUSES:
         raise ApiError(409, "task_not_open", f"The task is already {task.status}")
-    _check_assignee(task, person)
+    # the local Runner and a console operator are not held to the task's role (see above)
+    held_to_rules = (
+        person is not None and person.uid is not None and not _is_console_operator(request, person)
+    )
+    if person is not None and held_to_rules:
+        _check_may_complete(task, person, viewer)
     options = await _options(session, task)
     chosen: dict[str, Any] | None = None
     if options:
@@ -400,6 +433,15 @@ async def approve_task(
         if chosen is None:
             allowed = ", ".join(str(o.get("status")) for o in options)
             raise ApiError(422, "unknown_answer", f"The answer must be one of: {allowed}")
+    elif body.answer is not None:
+        raise ApiError(422, "answer_not_expected", "This task has no answers to choose from")
+    # A choice the workflow named may raise an event of its own, or none (it only closes the task).
+    event_type = task.completion_event_type
+    if chosen is not None and task.answers:
+        event_type = chosen.get("event")
+    if person is not None and held_to_rules:
+        _check_event_permission(task, person, event_type)
+    if chosen is not None:
         if chosen.get("requires_note") and not (body.note and body.note.strip()):
             raise ApiError(422, "note_required", "This answer needs a text giving the reason")
         if chosen.get("ask_owner") and body.owner_user_uid is None:
@@ -442,8 +484,6 @@ async def approve_task(
             raise ApiError(
                 422, "answer_needs_identifier", f"This answer needs: {', '.join(missing)}"
             )
-    elif body.answer is not None:
-        raise ApiError(422, "answer_not_expected", "This task has no answers to choose from")
     # Now the row is locked (the step's name is asked for before the lock, in ``get``) and the
     # state read again: two approvals at once close the task once, the second one is a 409. The
     # completion event below still makes calls (the user-service for the contact) inside this
@@ -458,10 +498,6 @@ async def approve_task(
     )
 
     event: EventAccepted | None = None
-    # A choice the workflow named may raise an event of its own, or none (it only closes the task).
-    event_type = task.completion_event_type
-    if chosen is not None and task.answers:
-        event_type = chosen.get("event")
     if event_type:
         factory: ActionFactory = request.app.state.action_factory
         definition = await IntakeRepository(session).definition(event_type)
