@@ -5,7 +5,7 @@ Seeds the default task types (``config.task_type``, the SLAs agreed on 2026-12-1
 department tasks their type. Seeds one published case view per department (``config.case_view_template`` / ``case_view_field`` /
 ``case_view_role``). The views name data fields, and the workflow release creates those, so this runs
 only where ``APPLY_WORKFLOW_RELEASES`` is true (the migrate Job sets it), like the releases, and logs
-``case_views_seed_skipped`` otherwise. To seed later: ``alembic stamp TASK_0003`` and upgrade again with
+``case_views_seed_skipped`` otherwise. To seed later: ``alembic stamp WFR_0004`` and upgrade again with
 the flag (``infra/devops/jobs/workflow-release-retry.yaml`` does it with ``--retry_from``). A field
 that does not exist yet, is personal data, or is classified confidential or restricted is left out,
 and a department that already has a template is left alone. The data is a frozen copy of
@@ -136,7 +136,7 @@ def upgrade() -> None:
     if not _applies():
         log.warning(
             "case_views_seed_skipped reason=APPLY_WORKFLOW_RELEASES_is_not_true "
-            "seed_later=stamp_TASK_0003_and_upgrade_with_the_flag (until then every department "
+            "seed_later=stamp_WFR_0004_and_upgrade_with_the_flag (until then every department "
             "user gets 404 no_case_view)"
         )
         return

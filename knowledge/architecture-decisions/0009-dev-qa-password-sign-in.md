@@ -115,7 +115,7 @@ exception.
   one environment.
 - The migrate Job must receive `ENVIRONMENT`; without it the revision silently skips (the safe
   direction) **and is recorded as applied**, so a later run with `ENVIRONMENT=dev` does nothing.
-  Recovery: `alembic downgrade RULE_0001` (the revision before `PWLOGIN_0001`; the downgrade is
+  Recovery: `alembic downgrade BASE_0002` (the revision before `PWLOGIN_0001`; the downgrade is
   safe when the table is missing), then `alembic upgrade head`, both with `ENVIRONMENT=dev` (or `qa`).
 - Anyone who knows an address can lock that account for 15 minutes by failing five times; that is
   inherent to a lockout. Each route also has a per-client request limit (`session_login.rate_limit`,
@@ -151,7 +151,7 @@ the environment that trusts developer-only switches (the in-process login, the r
   unchanged (they act whatever the host), and so are production, stage and an unset `ENVIRONMENT` (nothing happens).
 - **An existing local database.** A local database that already ran these revisions before `local` was allowed
   recorded them as applied no-ops, so it has no `onboard.user_credential` and none of the people. Downgrade to the
-  revision before `PWLOGIN_0001` (`RULE_0001`) and upgrade again, or recreate the database (the `reset-local-db`
+  revision before `PWLOGIN_0001` (`BASE_0002`) and upgrade again, or recreate the database (the `reset-local-db`
   skill does it). The same applies if a revision was skipped because the host was not local.
 - **The committed hashes are for throwaway local databases only.** The argon2id hashes of the shared test password
   (`PWLOGIN_0004`) and of the first administrator's answers (`PWLOGIN_0002`) are in the repository, so anyone can
@@ -169,4 +169,4 @@ guard and values, and add a migration that drops `onboard.user_credential`.
 
 A workflow release (`WFR_*`, `packages/python/mckesson-onboard-db/migrations/releases`) is approved by an existing `portal.admin`. With none, it is skipped and recorded (the deploy stays green; the log has `workflow_release_skipped ... reason=no_approver retry_from=<revision>` and `run-job.sh` writes a warning and a step summary). `PWLOGIN_0002` creates the first administrator in dev and QA, so one upgrade normally publishes the release. If none exists, create one with `import_cli`, then run `infra/devops/jobs/workflow-release-retry.yaml` with `RETRY_FROM=<retry_from>`. The chart hook sets `APPLY_WORKFLOW_RELEASES` from `migration.applyWorkflowReleases` (true, but false in `values-prod.yaml` until production's approver is agreed).
 
-A database that ran the earlier order of these revisions (commit `73caab7`, `WFR_0001` before the password-login revisions) needs `alembic stamp RULE_0001` once, then the normal upgrade; the dev database was read at `RULE_0001` (a read-only check, before any deploy from that branch); QA was not checked, so confirm its `alembic_version` first.
+A database that ran the earlier order of these revisions (commit `73caab7`, `WFR_0001` before the password-login revisions) needs `alembic stamp BASE_0002` once (`RULE_0001`, named in earlier versions of this note, is now in `migrations/archive/`), then the normal upgrade; the dev database was read at `RULE_0001` (a read-only check, before any deploy from that branch); QA was not checked, so confirm its `alembic_version` first.

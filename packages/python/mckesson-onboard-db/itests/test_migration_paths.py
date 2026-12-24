@@ -149,20 +149,6 @@ async def test_a_stuck_lock_makes_a_run_fail_instead_of_hanging(engine: AsyncEng
         assert await scalar(c, "SELECT version_num FROM alembic_version") == HEAD
 
 
-async def _user_at_0004(engine: AsyncEngine, email: str, tenant_uid: str) -> str:
-    """A user the way 0004 stored it: the tenant is a column on the user."""
-    async with engine.begin() as c:
-        return str(
-            await scalar(
-                c,
-                'INSERT INTO onboard."user" (user_type, tenant_uid, email, display_name) '
-                "VALUES ('internal', :t, :e, 'U') RETURNING uid",
-                t=tenant_uid,
-                e=email,
-            )
-        )
-
-
 def _alembic_result(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],

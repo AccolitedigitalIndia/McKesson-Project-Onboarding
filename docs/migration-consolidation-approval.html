@@ -30,7 +30,7 @@
 <body>
 <header>
   <h1>Database migration consolidation</h1>
-  <p>Package <code>packages/python/mckesson-onboard-db</code> &middot; Branch: <code>dev</code> (changes not yet committed) &middot; Prepared 2026-12-24</p>
+  <p>Package <code>packages/python/mckesson-onboard-db</code> &middot; Branch: <code>feature/database_cleanup</code> (pushed, no PR yet) &middot; Prepared 2026-12-24</p>
 </header>
 <main>
 
@@ -100,6 +100,9 @@
     <tr><td>Unit tests (<code>tests/</code>)</td><td><span class="tag ok">522 passed</span></td></tr>
     <tr><td>Integration tests (<code>itests/</code>), full run on a throwaway database</td><td><span class="tag ok">all passed, 0 failures</span></td></tr>
     <tr><td>ruff on the changed code</td><td><span class="tag ok">clean</span></td></tr>
+    <tr><td>Independent review (sree_reviews, 4 rounds)</td><td><span class="tag ok">3 High found and fixed</span> (see 6a)</td></tr>
+    <tr><td><code>downgrade base</code> then <code>upgrade head</code> on a throwaway database (what the service fixtures now do)</td><td><span class="tag ok">passes</span></td></tr>
+    <tr><td>Service test suites (workflow-runner, configurator-service) after the fixture change</td><td><span class="tag warn">not run: they need their own databases and Temporal</span> Only the alembic path they use was exercised.</td></tr>
     <tr><td><code>pnpm check:test-layout</code></td><td><span class="tag warn">not run: the script is not in this checkout</span></td></tr>
   </table>
   <p class="small">The comparison fingerprints every table on its non-uuid, non-timestamp columns, because uuids and timestamps are random per run. It does not follow foreign keys, so relationships are verified only through the integration tests.</p>
@@ -112,7 +115,23 @@
     <li><b>Test helper:</b> <code>wipe_database</code> never dropped the <code>audit</code> schema; fixed.</li>
     <li><b>Docs and comments:</b> <code>CLAUDE.md</code>, db README, <code>PROJECT_STRUCTURE.md</code>, <code>infra/devops/jobs/db-migrate.yaml</code> (<code>RULE_0001</code> becomes <code>BASE_0002</code>), the workflow-runner DB README.</li>
     <li><b>New tests:</b> <code>tests/test_sql_script.py</code> (splitter and baseline statement counts).</li>
+    <li><b>Service fixtures and scripts</b> (added after the review in 6a): the workflow-runner and configurator-service <code>fresh_workflow_schema</code> fixtures, <code>test_temporal_gate1.py</code> and <code>scripts/dev_db.py reset</code> now run <code>alembic downgrade base</code> instead of <code>downgrade MTIS_0001</code>; <code>session-login</code>'s <code>login_support.py</code> stamps <code>BASE_0002</code> instead of <code>RULE_0001</code>.</li>
   </ul>
+</section>
+
+<section>
+  <h2>6a. Review round (sree_reviews, branch review, nothing posted)</h2>
+  <p>Four independent review rounds read the branch at commit <code>48a9c291</code>. They found three High issues (no Critical); each was verified against the branch and is fixed in the follow-up commit.</p>
+  <table>
+    <tr><th>#</th><th>Finding</th><th>Fix</th><th>Status</th></tr>
+    <tr><td>1</td><td>Service test fixtures, the local reset script and login support ran alembic on archived revisions (<code>MTIS_0001</code>, <code>RULE_0001</code>) and would fail with "Can't locate revision" (5 call sites).</td>
+        <td>Use <code>downgrade base</code> / <code>stamp BASE_0002</code>; <code>dev_db.py reset</code> lost its now-redundant customer wipe and now wipes users too (see risk 8).</td><td><span class="tag ok">fixed</span></td></tr>
+    <tr><td>2</td><td><code>TASK_0004</code> told operators to <code>alembic stamp TASK_0003</code> (archived), in its docstring and in the <code>case_views_seed_skipped</code> log line.</td>
+        <td>Now <code>WFR_0004</code>, the revision before <code>TASK_0004</code>.</td><td><span class="tag ok">fixed</span></td></tr>
+    <tr><td>3</td><td>Runbooks and docs gave commands for archived revisions: the workflow-runner README (<code>RULE_0001</code> chain, "migration 0003"), ADR-0009 (3 places), <code>workflow-runner-dev.md</code> (<code>downgrade WFE_0001-1</code>), <code>workflow-runner-environments.md</code> (<code>RETRY_FROM=WFV22_0001</code>), the db README (<code>downgrade 0002</code>, a "database at 0002" paragraph).</td>
+        <td>Repointed to <code>BASE_0002</code>, <code>BASE_0001</code>, <code>base</code> or <code>PWLOGIN_0004</code>. A sweep for any other alembic command or retry target naming an archived revision found none left.</td><td><span class="tag ok">fixed</span></td></tr>
+  </table>
+  <p><b>Reported but not a defect:</b> the review's facts script said "two heads after merge". It counts the old files the branch moves. The branch has one linear chain with the single head <code>WF24_0001</code>, and <code>origin/dev</code> has no newer commits. Small items also fixed: "73" vs "72" revisions in the baseline README, the db README listing <code>VIS_0001</code> as gated (it is not), an unused test helper.</p>
 </section>
 
 <section>
@@ -126,6 +145,8 @@
     <tr><td>5</td><td>Stored downgrade paths for the old revisions are no longer in the chain (kept in the archive). <code>downgrade base</code> now works through <code>BASE_0001</code>, which drops the 4 schemas and 6 public customer tables.</td><td><span class="tag warn">review</span></td></tr>
     <tr><td>6</td><td><b>Integration test coverage removed:</b> 15 files that stepped through single archived revisions, and a few individual tests in 6 more files (see 8).</td><td><span class="tag warn">review</span> End-state coverage remains; the removed tests are in git history.</td></tr>
     <tr><td>7</td><td>Production fresh databases run the baseline and reference data only, then skip the gated revisions, as before. Workflow releases still need an administrator and the retry Job.</td><td><span class="tag ok">unchanged</span></td></tr>
+    <tr><td>8</td><td><code>scripts/dev_db.py reset --yes</code> (local database only, refuses remote hosts) used to drop just the workflow schema and keep users. It now downgrades to <code>base</code>, so it also removes users, then migrates and seeds again (test users come back where their revisions run).</td><td><span class="tag warn">behaviour change</span> Dev tooling only.</td></tr>
+    <tr><td>9</td><td><code>alembic stamp BASE_0002</code> then <code>upgrade head</code> replays the tail. It works on a database that has no <code>user_credential</code> table (checked: creates it and loads 19 credentials), and fails on one that already has it, as <code>stamp RULE_0001</code> did before.</td><td><span class="tag ok">same as before</span> Documented use is unchanged.</td></tr>
   </table>
 </section>
 

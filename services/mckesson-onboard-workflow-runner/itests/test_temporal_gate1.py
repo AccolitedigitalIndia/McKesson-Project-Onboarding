@@ -231,7 +231,7 @@ async def _teardown(url: str) -> None:
         )
         await conn.exec_driver_sql("DELETE FROM onboard.tenant WHERE tenant_code LIKE 'OPP\\_%'")
     await engine.dispose()
-    _alembic(url, "downgrade", "MTIS_0001")
+    _alembic(url, "downgrade", "base")
     _alembic(url, "upgrade", "head")
 
 

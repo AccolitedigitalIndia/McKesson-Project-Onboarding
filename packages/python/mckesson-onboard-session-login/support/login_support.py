@@ -153,7 +153,7 @@ def migrate_with_password_table(url: str) -> None:
     with ThreadPoolExecutor(max_workers=1) as pool:
         versioned, table = pool.submit(asyncio.run, state()).result()
     if versioned and not table:
-        _alembic(url, "stamp", "RULE_0001")
+        _alembic(url, "stamp", "BASE_0002")
     _alembic(url, "upgrade", "head")
     _migrated_urls.add(url)
 

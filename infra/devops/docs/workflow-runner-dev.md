@@ -185,8 +185,8 @@ sees every case; without the header the task list is empty.
 ## Undo
 
 `helm -n $ns rollback onboarding-workflow` (an earlier revision) or `helm -n $ns uninstall onboarding-workflow`
-(removes only the worker; the schema and its data stay). Taking the schema off is `alembic downgrade WFE_0001-1`
-with the db-migrate image: it drops `config` and `runtime` and everything in them.
+(removes only the worker; the schema and its data stay). Taking the schema off is `alembic downgrade base`
+with the db-migrate image: it drops every schema (`onboard`, `config`, `runtime`, `audit`) and everything in them.
 
 ## When it does not start
 

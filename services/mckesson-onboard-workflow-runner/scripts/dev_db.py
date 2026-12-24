@@ -2,7 +2,7 @@
 
     poetry run python scripts/dev_db.py check        # does DATABASE_URL connect, and what is in it
     poetry run python scripts/dev_db.py seed         # load and publish the workflow (empty DB)
-    poetry run python scripts/dev_db.py reset --yes  # wipe the workflow data, then seed it again
+    poetry run python scripts/dev_db.py reset --yes  # wipe it, migrate and seed again
 
 ``DATABASE_URL`` (environment) says which database: it holds a password, so it is never kept in a
 file. Run it from ``services/mckesson-onboard-workflow-runner`` with ``poetry run``.
@@ -11,10 +11,9 @@ file. Run it from ``services/mckesson-onboard-workflow-runner`` with ``poetry ru
 (``itests/db/v2``: the draft, then its publish script). A published version cannot
 be changed, so seeding a database that is already seeded is refused: use ``reset``.
 
-``reset`` drops migration WFE_0001 (the workflow schema, so every onboarding, task, inbox and
-outbox row goes), removes the customers the worker made (``OPP_`` tenants and their pending users),
-applies the migrations again and seeds. It changes nothing else of the database. It refuses a
-database that is not on this machine unless ``--allow-remote`` is given, and it needs ``--yes``.
+``reset`` downgrades to ``base`` (the baseline drops every schema, so every onboarding, task, inbox,
+outbox row and user goes), applies the migrations again and seeds. It refuses a database that is not
+on this machine unless ``--allow-remote`` is given, and it needs ``--yes``.
 """
 
 from __future__ import annotations
@@ -82,47 +81,6 @@ async def seed(url: str) -> None:
     print("seeded and published")
 
 
-async def wipe_customers(url: str) -> None:
-    """The customers the worker made, which nothing references once the workflow schema is gone."""
-    import asyncpg
-    from mckesson_db import normalize_url
-
-    plain = normalize_url(url).replace("postgresql+asyncpg://", "postgresql://", 1)
-    conn = await asyncpg.connect(plain)
-    try:
-        async with conn.transaction():
-            tenants = [
-                r["uid"]
-                for r in await conn.fetch(
-                    "SELECT uid FROM onboard.tenant "
-                    "WHERE tenant_type = 'external' AND tenant_code LIKE 'OPP\\_%'"
-                )
-            ]
-            users = [
-                r["user_uid"]
-                for r in await conn.fetch(
-                    "SELECT DISTINCT ut.user_uid FROM onboard.user_tenant ut "
-                    'JOIN onboard."user" u ON u.uid = ut.user_uid '
-                    "WHERE ut.tenant_uid = ANY($1) AND u.user_type = 'external' "
-                    "AND u.status = 'pending_approval'",
-                    tenants,
-                )
-            ]
-            await conn.execute(
-                "DELETE FROM onboard.user_tenant WHERE tenant_uid = ANY($1)", tenants
-            )
-            left = await conn.fetchval(
-                "SELECT count(*) FROM onboard.user_tenant WHERE user_uid = ANY($1)", users
-            )
-            if left:
-                sys.exit("A user of these tenants belongs to another tenant: not removing them.")
-            await conn.execute('DELETE FROM onboard."user" WHERE uid = ANY($1)', users)
-            await conn.execute("DELETE FROM onboard.tenant WHERE uid = ANY($1)", tenants)
-        print(f"removed tenants: {len(tenants)} | users: {len(users)}")
-    finally:
-        await conn.close()
-
-
 async def check(url: str) -> None:
     """Connects, and says which PostgreSQL it is and whether the workflow is there."""
     import asyncpg
@@ -179,10 +137,9 @@ def main() -> None:
     if host not in ("localhost", "127.0.0.1", "::1") and not args.allow_remote:
         sys.exit(f"{target} is not on this machine. Add --allow-remote only if you are sure.")
     if not args.yes:
-        sys.exit(f"reset would wipe every onboarding in {target}. Run again with --yes.")
+        sys.exit(f"reset would wipe every onboarding and user in {target}. Run again with --yes.")
     print(f"resetting {target}")
-    alembic(url, "downgrade", "MTIS_0001")
-    asyncio.run(wipe_customers(url))
+    alembic(url, "downgrade", "base")
     alembic(url, "upgrade", "head")
     asyncio.run(seed(url))
 

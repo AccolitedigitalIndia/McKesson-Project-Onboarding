@@ -28,7 +28,7 @@ DATABASE_URL=postgresql://user:pass@localhost:5432/mckesson poetry run alembic u
 | Command                                    | What it does                                                            |
 | ------------------------------------------ | ----------------------------------------------------------------------- |
 | `alembic upgrade head`                     | Apply every pending migration                                           |
-| `alembic downgrade 0002`                   | Go back to a revision                                                   |
+| `alembic downgrade base`                   | Go back to a revision (`base`: drops every schema the baseline created) |
 | `alembic current` / `alembic history`      | Show where the database is                                              |
 | `alembic check`                            | Fail if the models and the migrated database differ                     |
 | `alembic revision -m "what it changes"`    | Start a new migration                                                   |
@@ -112,9 +112,9 @@ migrations/
     BASE_0001_schema.py                 runs baseline/0001_tables.sql and 0002_indexes.sql
     BASE_0002_reference_data.py         runs baseline/0003_reference_data.sql
     PWLOGIN_0001 .. PWLOGIN_0004        dev/QA/local only: password table, test users (gated by ENVIRONMENT and host)
-    WFRUNNER_0001, ASSIGN_0001, VIS_0001  dev/QA/local only: the wf_runner role, test staff, a permission for test roles
+    WFRUNNER_0001, ASSIGN_0001          dev/QA/local only: the wf_runner role, test staff
     WFR_0001 .. WFR_0007                the workflow releases (data only; loaded when APPLY_WORKFLOW_RELEASES is true)
-    DOCT_0001, DOCT_0002, TASK_0004, WFE_0011, MK203_0001, OPPEDIT_0001, WF24_0001  the data parts of changes to the released workflow
+    VIS_0001, DOCT_0001, DOCT_0002, TASK_0004, WFE_0011, MK203_0001, OPPEDIT_0001, WF24_0001  data changes that follow the released workflow (VIS_0001 is not gated)
   archive/                              the 72 revisions 0001 .. WF24_0001 that built the schema step by step, unchanged, for history (not run)
 tests/
   unit/                                 no database needed
@@ -161,7 +161,7 @@ What they cover:
 - **Models against the database:** `alembic check` finds no drift; every constraint and index name matches; and the models' schema is built in a scratch schema so that the definition of every check constraint, key and index can be compared with the migrated one as PostgreSQL normalises it (autogenerate cannot see check constraints, so this covers them).
 - **ORM behaviour:** server defaults come back with the insert, the tenant rules hold through the ORM, relationships load when asked and refuse otherwise, cascades, constraint violations surface with their names, `updated_at` moves, the engine's timeouts are applied.
 - **Schema rules:** the reserved tenant, users and Okta details, groups and permissions, `user_tenant` (several tenants per user, who may sit in which tenant, the type-change guards, cascades), and `user_session` (columns, the unique secret hash, the expiry check, cascade on user delete, any user type, the downgrade).
-- **Migration paths:** exactly one head, upgrading twice changes nothing, every migration can be undone and redone, a database already at `0002` upgrades without losing data, `0005` gives every existing user a membership (and its downgrade restores the column, or refuses when a user has none or several), three simultaneous upgrades all succeed, and a stuck lock makes a run fail fast instead of hanging.
+- **Migration paths:** exactly one head, upgrading twice changes nothing, every migration can be undone and redone (down to `base`), concurrent upgrades are serialised by the advisory lock, and a stuck lock fails instead of hanging.
 - **Test safety:** the integration tests refuse to wipe a database unless its name contains `test` and it is not the one `DATABASE_URL` points at, and a unit-only run never connects to any database.
 
 ## Build

@@ -73,11 +73,11 @@ def fresh_workflow_schema(database_url: str) -> str:
     """The config and runtime schemas, empty.
 
     An approved rule version cannot be changed or deleted, so a database that an earlier run
-    seeded would keep what that run wrote. Downgrading to MTIS_0001 (every ``WFE_`` migration,
-    WFE_0001 to the newest, comes off) and upgrading to head drops the two schemas and creates
-    them again, so every run starts from nothing. It does that to the whole database it is given:
-    nothing else may use it while the tests run.
+    seeded would keep what that run wrote. Downgrading to ``base`` (the baseline drops every
+    schema it created) and upgrading to head creates them all again, so every run starts from
+    nothing. It does that to the whole database it is given: nothing else may use it while the
+    tests run.
     """
-    _alembic(database_url, "downgrade", "MTIS_0001")
+    _alembic(database_url, "downgrade", "base")
     _alembic(database_url, "upgrade", "head")
     return database_url

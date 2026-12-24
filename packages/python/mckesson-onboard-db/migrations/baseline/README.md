@@ -1,6 +1,6 @@
 # Baseline schema
 
-The schema as the 73 earlier revisions (`0001` to `WF24_0001`, kept in `../archive/`) left it, in two files that the
+The schema as the 72 earlier revisions (`0001` to `WF24_0001`, kept in `../archive/`) left it, in two files that the
 revision `BASE_0001` runs in this order:
 
 1. `0001_tables.sql`: schemas, the `btree_gist` extension, functions, tables, constraints (primary, unique, check,
