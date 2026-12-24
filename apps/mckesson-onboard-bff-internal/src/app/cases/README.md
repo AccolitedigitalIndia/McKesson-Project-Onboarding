@@ -145,10 +145,16 @@ else is shown as text.
 
 ## Tasks
 
-`GET /api/cases/{id}/tasks?role=` returns the tasks of one case that role sees; `POST
+`GET /api/cases/{id}/tasks` returns the tasks of one case; `POST
 /api/cases/{id}/tasks/{task_id}/answer` answers one
-(`app/routes/cases.py`). Which tasks a role sees and what it may do with each is `tasks.py`; the
-page counts the open ones in its navigation (`openTasks` on the case).
+(`app/routes/cases.py`). Neither takes a role (a `?role=` is accepted and ignored): the case opens
+for every role of the caller that may see it, and the tasks are those of all of them together.
+Which tasks a role sees and what it may do with each is `tasks.py`; the page counts the open ones
+in its navigation (`openTasks` on the case) over the same roles. A person who holds several
+roles sees what any one of them sees, may answer a task of any role they hold, and gets a
+read-only page only when it is read-only in every one of those roles (a closed case, or a case
+another specialist owns). The "tasks of this team only" label names a function only when all the
+person's roles share it.
 
 | Role                   | Sees                                                 |
 | ---------------------- | ---------------------------------------------------- |
