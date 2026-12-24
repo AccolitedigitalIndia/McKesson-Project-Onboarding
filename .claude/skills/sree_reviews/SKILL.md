@@ -1,9 +1,9 @@
 ---
 name: sree_reviews
-description: PR review for this repo: independent read-only rounds over fifteen checks, merged into the top 10 Critical/High findings, then POSTED to GitHub as the user's own review (it can request changes or approve). Use for "/sree_reviews", "review PR 123", or a review before merging.
+description: PR review for this repo: independent read-only rounds over fifteen checks, merged into the top 10 Critical/High findings, then POSTED to GitHub as the user's own review (it can request changes or approve). On the user's OWN PR nothing is posted: the findings are fixed and pushed instead. Use for "/sree_reviews", "review PR 123", or a review before merging.
 when_to_use: Trigger on "/sree_reviews", "/sree_reviews 156", "review this PR", "check this change against the design docs", "any cross-tenant or permission problems in this diff".
 argument-hint: "[PR number | branch | base-ref] [--no-post]  (default: the current branch against origin/dev; --no-post posts no review and still records the notes of step 8)"
-allowed-tools: Read, Write, Glob, Grep, Agent, Bash(git diff:*), Bash(git status:*), Bash(git log:*), Bash(git fetch:*), Bash(git show:*), Bash(git merge-base:*), Bash(git rev-parse:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api:*), Bash(gh repo view:*), Bash(nl:*), Bash(sed:*), Bash(python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py:*), Bash(python3 -I .claude/skills/sree_upd_docs/scripts/docs_impact.py:*), Bash(python3 -I .claude/skills/sree_reviews/scripts/validate_payload.py:*)
+allowed-tools: Read, Write, Edit, Glob, Grep, Agent, Bash(git diff:*), Bash(git status:*), Bash(git log:*), Bash(git fetch:*), Bash(git show:*), Bash(git merge-base:*), Bash(git rev-parse:*), Bash(gh pr view:*), Bash(gh pr edit:*), Bash(git checkout:*), Bash(git add:*), Bash(git commit:*), Bash(git push origin:*), Bash(gh pr diff:*), Bash(gh api:*), Bash(gh repo view:*), Bash(nl:*), Bash(sed:*), Bash(python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py:*), Bash(python3 -I .claude/skills/sree_upd_docs/scripts/docs_impact.py:*), Bash(python3 -I .claude/skills/sree_reviews/scripts/validate_payload.py:*)
 ---
 
 # sree_reviews
@@ -20,10 +20,27 @@ How a run works (details in step 6):
 3. **Post.** The top 10 are posted on the PR as one review under the user's own GitHub login, each comment on its file and exact
    line (step 7). `--no-post` stops after step 6 and prints the findings.
 
-Never edit, commit or push repo files and never run tests/itests (the PR build runs them). The only write to GitHub (besides the
+Never edit, commit or push repo files (the one exception is the user's own PR: "Your own PR" below) and never run tests/itests (the PR build runs them). The only write to GitHub (besides the
 notes of step 8) is the review of step 7: with findings it is submitted as **Request changes**; with **no** Critical or High
 finding it is submitted as **Approve**, but only when nothing is open on the PR: no unresolved review thread, no other
 reviewer's `CHANGES_REQUESTED`, no conflict, all checks passed (details in `references/posting.md` 7.5).
+
+## Your own PR: fix and push, never post
+
+Check first, before step 0.5: `gh pr view <n> --json author --jq .author.login` against `gh api user --jq .login`. When they are the same
+(the user's own PR; a branch with the user's own open PR counts too), **do not post a review, a comment or an approval on it**.
+Run steps 0 to 6 as usual (four rounds, merge, verify, rank), show the ranked list, then **fix every finding yourself on the PR's branch and push**:
+
+- Work on the PR's head branch (`headRefName`). If it is not the checked-out branch, say which branch you switch to, and return to the original one afterwards.
+- Fix each finding in the code, tests, docs or the PR description (`gh pr edit <n> --body-file`), in one commit per round of fixes, ending with the session's
+  `Co-Authored-By` line. Plain `git push origin <branch>`; never amend, never force-push, never merge. Stage by explicit path.
+- No tests and no itests run locally (the PR build runs them). A finding you cannot fix without a product decision (an `uncertain` one, an open item)
+  is not guessed: list it for the user and leave the code as it is.
+- Then **review again on the new head** (the loop): fetch `pr-<n>` again, recompute the facts, run the rounds once more. Stop when a round of fixes finds
+  nothing new, or after three passes, and tell the user what is left. A finding already fixed in an earlier pass is not reported again.
+- Step 8 (the notes on `claude_space`) still applies. The report to the user lists, per pass: findings, what was changed, the commit pushed.
+
+Someone else's PR: unchanged, the rest of this file applies.
 
 ## Round rules
 
