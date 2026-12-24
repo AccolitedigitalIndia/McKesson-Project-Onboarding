@@ -19,6 +19,10 @@ body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var
 #pane-v24.on{display:flex;flex-direction:column}
 #vsel{font:inherit;align-self:center;margin:0 6px 3px 0;padding:4px 8px;background:#1d2939;color:#cbd2e1;border:1px solid #344054;border-radius:6px;cursor:pointer}
 #vframes{flex:1;min-height:0;position:relative}
+#startbtn{font:inherit;cursor:pointer;align-self:center;margin:0 10px 3px 2px;padding:5px 14px;border-radius:6px;background:#2563eb;color:#fff;border:1px solid #2563eb;font-weight:600}
+#startbtn:hover{background:#1d4ed8}
+@keyframes sblink{50%{box-shadow:0 0 0 4px rgba(96,165,250,.55)}}
+#startbtn.blink{animation:sblink 1s infinite}
 #vframes iframe{display:none;position:absolute;inset:0}
 #vframes iframe.on{display:block}
 iframe{width:100%;height:100%;border:0;display:block}
@@ -35,6 +39,7 @@ iframe{width:100%;height:100%;border:0;display:block}
 <nav id="tabs">
  <select id="vsel" title="Earlier versions of the flow"><option value="v24" selected>v2.4 (latest)</option><optgroup label="Earlier versions"><option value="v23">v2.3</option><option value="v22">v2.2</option><option value="v21">v2.1</option><option value="v2">v2</option></optgroup></select>
  <button class="tab on" data-tab="v24" id="flowtab">Flow v2.4</button>
+ <button id="startbtn" class="blink" title="Start a new case in the flow shown">Start a new case</button>
  <button class="tab" data-tab="q">Open Items <span class="qn" id="qcount"></span></button>
  <button class="tab" data-tab="log">Change log</button>
 </nav>
@@ -395,8 +400,12 @@ $('qrows').innerHTML=OQ.map(o=>`<tr><td><b>${esc(o.id)}</b></td><td>${esc(o.step
 $('logbody').innerHTML=(window.WF_LOG||[]).map(e=>`<h3 style="margin:18px 0 4px">${esc(e.date)}: ${esc(e.title)}</h3><p class="hint">${esc(e.source)}</p><table class="qt"><thead><tr><th>#</th><th>Step</th><th>Was</th><th>Now</th><th>Source</th></tr></thead><tbody>${e.rows.map(r=>'<tr>'+r.map((c,i)=>'<td>'+(i?'':'<b>')+esc(c)+(i?'':'</b>')+'</td>').join('')+'</tr>').join('')}</tbody></table>${e.notes?`<p class="hint">${esc(e.notes)}</p>`:''}`).join('');
 const loaded={};
 const VERSIONS={v24:'Flow v2.4',v23:'Flow v2.3',v22:'Flow v2.2',v21:'Flow v2.1',v2:'Flow v2'};
-function load(k){if(!loaded[k]){loaded[k]=1;const f=document.createElement('iframe');f.title=k;f.id='vf-'+k;f.srcdoc=JSON.parse($('page-'+k).textContent);$('vframes').appendChild(f)}
- document.querySelectorAll('#vframes iframe').forEach(f=>f.classList.toggle('on',f.id==='vf-'+k));
+/* the Start a new case button lives in the tab bar: the one inside each flow page is hidden and driven from here */
+function innerStart(){const f=document.querySelector('#vframes iframe.on');try{return f&&f.contentDocument&&f.contentDocument.getElementById('bStart')}catch(e){return null}}
+function syncStart(){const b=innerStart();$('startbtn').classList.toggle('blink',!!(b&&b.classList.contains('blink')))}
+$('startbtn').onclick=()=>{$('flowtab').click();const b=innerStart();if(b)b.click();$('startbtn').classList.remove('blink')};
+function load(k){if(!loaded[k]){loaded[k]=1;const f=document.createElement('iframe');f.title=k;f.id='vf-'+k;f.onload=()=>{const b=f.contentDocument&&f.contentDocument.getElementById('bStart');if(b&&b.parentElement)b.parentElement.style.display='none';syncStart()};f.srcdoc=JSON.parse($('page-'+k).textContent);$('vframes').appendChild(f)}
+ document.querySelectorAll('#vframes iframe').forEach(f=>f.classList.toggle('on',f.id==='vf-'+k));syncStart();
  $('flowtab').textContent=VERSIONS[k];$('vsel').value=k}
 $('vsel').onchange=()=>load($('vsel').value);
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
