@@ -67,5 +67,9 @@ Decided: report first, then fix Critical and High; report kept outside the repos
 | 2026-12-24 22:05 | unit-db | started | first fix unit |
 | 2026-12-24 22:05 | unit-bffc | started | customer BFF fix unit |
 | 2026-12-24 22:05 | unit-runner | started | runner fix unit |
+| 2026-12-24 22:12 | unit-db | done | merged into slice 1; review started |
+| 2026-12-24 22:14 | unit-bffc | done | committed; review started |
+| 2026-12-24 22:18 | review-db-fix | done | no serious findings; one manual check noted for the PR |
+| 2026-12-24 22:18 | unit-bffc | started | follow-up on tests |
 
 ## Lessons
