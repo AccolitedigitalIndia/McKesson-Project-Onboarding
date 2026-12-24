@@ -132,14 +132,14 @@ data (`migrations/versions/WFE_0001...`, `itests/db/*.sql`), a restart is not en
 ## Reset (asks first)
 
 Only when the user asks for a reset, or the schema or seed changed and they agree. It wipes every
-onboarding, task, inbox and outbox row of that database.
+onboarding, task, inbox and outbox row of that database, and every user, role assignment and tenant too.
 
 ```bash
 poetry run python scripts/dev_db.py reset --yes
 ```
 
-It drops the workflow schema, removes the customers the worker made (`OPP_` tenants), applies the
-migrations and seeds again. Then restart the worker (stop, then start).
+It downgrades the database to `base` (every schema the baseline created is dropped), applies the
+migrations and seeds again; the dev and QA test users come back where their revisions run. Then restart the worker (stop, then start).
 
 ## Try an onboarding
 

@@ -46,7 +46,7 @@ secret values, so secrets are listed here by name.
 > start-up): they answer 503 `config_unavailable` / `identity_unavailable` until those are up.
 >
 > **The window between the migration and the new images:** the `db-migrate` Job runs before the Helm releases, so `WFR_0005`
-> makes version 4 current and `WFV22_0001` widens the action check while the OLD runner image still serves. A case started in
+> makes version 4 current and the migration chain (its baseline holds what `WFV22_0001` added) widens the action check while the OLD runner image still serves. A case started in
 > that window runs version 4 on an image that does not know `complete_tasks` or the new steps. **Do not start cases in dev
 > while the pipeline runs** (a few minutes); dev only.
 >
@@ -204,7 +204,7 @@ Follow-up runbook, to be done by DevOps when the boundary should also hold in th
 
 ## After the merge: verify v2.2 on dev
 
-Flow v2.2 is `onboarding_v2` **version 4**, released by the Alembic revision `WFR_0005` (single head, after `WFV22_0001`). The
+Flow v2.2 is `onboarding_v2` **version 4**, released by the Alembic revision `WFR_0005` (it follows `PWLOGIN_0004`; the one head of the chain is `WF24_0001`). The
 migrate Job loads it because `migration.applyWorkflowReleases` is true (chart default; false only in `values-prod.yaml`) and
 an active internal `portal.admin` exists. If none exists, the release records itself and loads nothing (log line
 `workflow_release_skipped reason=no_approver retry_from=<revision>`); create an administrator
@@ -228,8 +228,7 @@ an active internal `portal.admin` exists. If none exists, the release records it
    (no S04 or S07), and that the first Credit, MDM and GPO team tasks reach the team leads. Cases started before the release keep
    their own version.
 
-**Production:** `WFR_0005` is skipped there (`applyWorkflowReleases: false`), but `WFV22_0001` runs on the next prod
-migrate: it adds a CHECK on `onboard.user_group` (the role's type must equal the user's type), the `complete_tasks` action
+**Production:** `WFR_0005` is skipped there (`applyWorkflowReleases: false`), but a production database that is still behind `WF24_0001` must first be brought up with the release that still has the old revisions (`WFV22_0001`, the change that adds the `complete_tasks` type and the two external roles, is part of that step; the baseline chain does not contain it). That step adds a CHECK on `onboard.user_group` (the role's type must equal the user's type), the `complete_tasks` action
 type, and two external roles (`external.licensing_compliance`, `external.accounts_payable`) that hold no permissions
 (revision `WF24_0001` later maps some to them, but the sign-in loader reads only the `primary` and
 `secondary` groups for an external user, so these roles still give no session).

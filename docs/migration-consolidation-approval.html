@@ -101,6 +101,8 @@
     <tr><td>Integration tests (<code>itests/</code>), full run on a throwaway database</td><td><span class="tag ok">all passed, 0 failures</span></td></tr>
     <tr><td>ruff on the changed code</td><td><span class="tag ok">clean</span></td></tr>
     <tr><td>Independent review (sree_reviews, 4 rounds)</td><td><span class="tag ok">3 High found and fixed</span> (see 6a)</td></tr>
+    <tr><td>Second review pass (4 fresh rounds, merge preview against the newer <code>origin/dev</code>)</td><td><span class="tag ok">4 findings addressed</span>; merge with <code>origin/dev</code> has no conflicts and gives one head (see 6b)</td></tr>
+    <tr><td>Guard for a database at an archived revision</td><td><span class="tag ok">integration test passes</span></td></tr>
     <tr><td><code>downgrade base</code> then <code>upgrade head</code> on a throwaway database (what the service fixtures now do)</td><td><span class="tag ok">passes</span></td></tr>
     <tr><td>Service test suites (workflow-runner, configurator-service) after the fixture change</td><td><span class="tag warn">not run: they need their own databases and Temporal</span> Only the alembic path they use was exercised.</td></tr>
     <tr><td><code>pnpm check:test-layout</code></td><td><span class="tag warn">not run: the script is not in this checkout</span></td></tr>
@@ -131,7 +133,25 @@
     <tr><td>3</td><td>Runbooks and docs gave commands for archived revisions: the workflow-runner README (<code>RULE_0001</code> chain, "migration 0003"), ADR-0009 (3 places), <code>workflow-runner-dev.md</code> (<code>downgrade WFE_0001-1</code>), <code>workflow-runner-environments.md</code> (<code>RETRY_FROM=WFV22_0001</code>), the db README (<code>downgrade 0002</code>, a "database at 0002" paragraph).</td>
         <td>Repointed to <code>BASE_0002</code>, <code>BASE_0001</code>, <code>base</code> or <code>PWLOGIN_0004</code>. A sweep for any other alembic command or retry target naming an archived revision found none left.</td><td><span class="tag ok">fixed</span></td></tr>
   </table>
-  <p><b>Reported but not a defect:</b> the review's facts script said "two heads after merge". It counts the old files the branch moves. The branch has one linear chain with the single head <code>WF24_0001</code>, and <code>origin/dev</code> has no newer commits. Small items also fixed: "73" vs "72" revisions in the baseline README, the db README listing <code>VIS_0001</code> as gated (it is not), an unused test helper.</p>
+  <p><b>Reported but not a defect:</b> the review's facts script said "two heads after merge". It counts the old files the branch moves. The branch has one linear chain with the single head <code>WF24_0001</code>. Small items also fixed: "73" vs "72" revisions in the baseline README, the db README listing <code>VIS_0001</code> as gated (it is not), an unused test helper.</p>
+</section>
+
+<section>
+  <h2>6b. Second review pass (after the fixes in 6a)</h2>
+  <p>Four fresh rounds read commit <code>5069b045</code>. By then <code>origin/dev</code> had moved: it added the migration <code>VIEW_0001</code> (a column on <code>onboard.user_session</code>), whose parent is <code>WF24_0001</code>. A merge preview reports <b>no conflicts</b> and gives one head, <code>VIEW_0001</code>, because this branch deliberately keeps <code>WF24_0001</code> as the last revision of its chain. This is the first evidence that later revisions on <code>dev</code> chain onto the baseline cleanly. 4 findings (all High), all addressed:</p>
+  <table>
+    <tr><th>#</th><th>Finding</th><th>Fix</th><th>Status</th></tr>
+    <tr><td>1</td><td>Four test conftests (<code>bff-internal</code>, <code>authz-core</code>, <code>jobs</code>, <code>session-core</code>) wipe the database without dropping the <code>audit</code> schema; the baseline's plain <code>CREATE SCHEMA audit</code> fails on a second run against the same test database. (The old chain used <code>IF NOT EXISTS</code>.)</td>
+        <td><code>DROP SCHEMA IF EXISTS audit CASCADE</code> added to all four.</td><td><span class="tag ok">fixed</span></td></tr>
+    <tr><td>2</td><td><code>START_RUNNER.md</code> and the <code>--yes</code> help text still said <code>dev_db.py reset</code> wipes only the workflow schema.</td>
+        <td>Both now say it downgrades to <code>base</code> (users, roles and tenants go too).</td><td><span class="tag ok">fixed</span></td></tr>
+    <tr><td>3</td><td>More docs still named the old chain: <code>workflow-runner-environments.md</code> (<code>WFR_0005</code> "after <code>WFV22_0001</code>", and "<code>WFV22_0001</code> runs on the next prod migrate"), the runner README ("chains after <code>WFV22_0001</code>"), the db README ("migration 0003" seeds the system user).</td>
+        <td>Rewritten to the live chain and the baseline reference data.</td><td><span class="tag ok">fixed</span></td></tr>
+    <tr><td>4</td><td><b>Rollout risk:</b> any database whose <code>alembic_version</code> is an archived id makes the migrate Job fail with "Can't locate revision". <code>workflow-runner-environments.md</code> says production still has <code>WFV22_0001</code> to run, so <b>production is probably behind <code>WF24_0001</code></b>. The environments' real revisions could not be read from the repository.</td>
+        <td>Added a guard in <code>migrations/env.py</code>: such a database is refused with a clear message ("bring the database to WF24_0001 with the release that still has them"); <code>stamp --purge</code> is still allowed. New integration test.</td>
+        <td><span class="tag warn">guard added; decision below</span></td></tr>
+  </table>
+  <p><b>Decision needed for finding 4:</b> check <code>select * from alembic_version</code> in dev, QA and production. Any environment not at <code>WF24_0001</code> or later must first be released with the old chain (the previous release), or this change must wait for it. Dev and QA are likely at <code>WF24_0001</code> or <code>VIEW_0001</code>; production is probably not.</p>
 </section>
 
 <section>
@@ -139,7 +159,7 @@
   <table>
     <tr><th>#</th><th>Item</th><th>Impact</th></tr>
     <tr><td>1</td><td><code>user_credential</code> stays out of the baseline; <code>PWLOGIN_0001</code> and <code>PWLOGIN_0003</code> still create it only in dev/QA/local.</td><td><span class="tag ok">keeps production behaviour</span> (ADR-0009: no password table in production)</td></tr>
-    <tr><td>2</td><td>A database behind <code>WF24_0001</code> cannot use the new chain. It must first be brought to that head with a release that still has the old revisions.</td><td><span class="tag warn">operational rule</span> Confirm no environment is behind.</td></tr>
+    <tr><td>2</td><td>A database behind <code>WF24_0001</code> cannot use the new chain. It must first be brought to that head with a release that still has the old revisions.</td><td><span class="tag bad">blocks production until checked</span> The docs suggest production is behind (see 6b, finding 4). The migrate Job now refuses with a clear message instead of "Can't locate revision".</td></tr>
     <tr><td>3</td><td>Role and permission uids on a new database differ from existing databases (random uuids, same as before).</td><td><span class="tag ok">low</span> Code looks them up by name.</td></tr>
     <tr><td>4</td><td>Two FK errors can fire in a different order (for example <code>user_group_membership_fk</code> before <code>user_group_user_fk</code>); one ORM test now accepts either.</td><td><span class="tag ok">low</span> Same rejection, different message.</td></tr>
     <tr><td>5</td><td>Stored downgrade paths for the old revisions are no longer in the chain (kept in the archive). <code>downgrade base</code> now works through <code>BASE_0001</code>, which drops the 4 schemas and 6 public customer tables.</td><td><span class="tag warn">review</span></td></tr>

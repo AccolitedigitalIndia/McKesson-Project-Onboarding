@@ -63,6 +63,22 @@ async def test_upgrading_twice_changes_nothing(engine: AsyncEngine) -> None:
         assert await scalar(c, "SELECT count(*) FROM onboard.tenant") == 4
 
 
+async def test_a_database_at_an_archived_revision_is_refused_with_a_clear_message(
+    engine: AsyncEngine,
+) -> None:
+    """A database behind the baseline (its alembic_version is a revision now in archive/) is told how to proceed."""
+    import pytest
+
+    async with engine.begin() as c:
+        await c.execute(text("UPDATE alembic_version SET version_num = 'WFV22_0001'"))
+    try:
+        with pytest.raises(AssertionError, match="not in this chain"):
+            alembic("upgrade", "head")
+    finally:
+        async with engine.begin() as c:
+            await c.execute(text("UPDATE alembic_version SET version_num = :v"), {"v": HEAD})
+
+
 async def test_every_migration_can_be_undone_and_redone(engine: AsyncEngine) -> None:
     """All the way down to an empty database, then all the way back up."""
     alembic("downgrade", "base")

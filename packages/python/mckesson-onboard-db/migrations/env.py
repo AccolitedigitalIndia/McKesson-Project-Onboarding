@@ -23,6 +23,7 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
+from alembic.util.exc import CommandError
 from mckesson_db import models  # noqa: F401  (registers every table on Base.metadata)
 from mckesson_db.alembic_options import COMPARE_OPTIONS
 from mckesson_db.base import Base
@@ -63,6 +64,26 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _refuse_a_database_behind_the_baseline() -> None:
+    """A clear message for a database whose ``alembic_version`` names a revision that moved to ``archive/``.
+
+    The revisions before the baseline are not in this chain (``migrations/archive/``): Alembic would
+    only say "Can't locate revision". ``alembic stamp --purge`` is not refused: it is the way out.
+    """
+    if getattr(context.config.cmd_opts, "purge", False):
+        return
+    migration_context = context.get_context()
+    for current in migration_context.get_current_heads():
+        try:
+            migration_context.script.get_revision(current)
+        except CommandError:
+            raise RuntimeError(
+                f"alembic_version holds {current!r}, a revision that is not in this chain: the "
+                "revisions before the baseline moved to migrations/archive/. Bring the database "
+                "to WF24_0001 with the release that still has them, then run this again."
+            ) from None
+
+
 def _run(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata, **COMPARE_OPTIONS)
     with context.begin_transaction():
@@ -72,6 +93,7 @@ def _run(connection: Connection) -> None:
             {"timeout": f"{LOCK_TIMEOUT_SECONDS}s"},
         )
         connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK_KEY})
+        _refuse_a_database_behind_the_baseline()
         context.run_migrations()
 
 

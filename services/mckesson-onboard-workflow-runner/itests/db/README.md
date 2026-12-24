@@ -34,7 +34,7 @@ Cases keep the version they started on in both. Flow v2.1 is `WFR_0001_release_o
 
 Releases so far: `WFR_0001` (version 1, flow v2.1), `WFR_0002` (version 2), `WFR_0003` (deletes version 1), `WFR_0004` (version 3,
 flow v2.1 Steps 4-7) and `WFR_0005` (**version 4, flow v2.2**: per-team intake, team review with mock DocuSign signing,
-steps S01-S03, S31-S32, S41-S48, then S05 order block and S06 first order; replaces version 3; chains after `WFV22_0001`),
+steps S01-S03, S31-S32, S41-S48, then S05 order block and S06 first order; replaces version 3; chains after `PWLOGIN_0004`),
 `WFR_0006` (version 5: Sales review lookups, contact email check before release, case owner through the services; replaces version 4) and `WFR_0007` (**version 6, flow v2.3 of the playback
 page**: the shell account request goes out as a Salesforce call with the invitation, no approvals in Step 3 (the team intake is complete
 when its validations pass), MDM no longer waits for GPO, the signing tasks go to each signer persona with the optional personal guarantee

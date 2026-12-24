@@ -117,7 +117,7 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
     parser.add_argument("command", choices=["check", "seed", "reset"])
-    parser.add_argument("--yes", action="store_true", help="reset: yes, wipe the workflow data")
+    parser.add_argument("--yes", action="store_true", help="reset: yes, wipe the whole database")
     parser.add_argument(
         "--allow-remote",
         action="store_true",
