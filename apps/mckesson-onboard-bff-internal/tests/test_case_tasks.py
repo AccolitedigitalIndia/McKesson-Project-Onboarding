@@ -336,19 +336,47 @@ def test_a_closed_case_is_read_only_in_every_role_of_a_person() -> None:
 
 
 def test_a_task_of_a_role_the_person_does_not_hold_is_not_answerable() -> None:
-    # The specialist holds no lead role: the lead's task is neither shown nor answered, whatever
-    # role the request names.
+    # c13 has no owner: a specialist does not see it, and naming the lead role in the request
+    # does not change that (the role in the query is not used).
     specialist = client_for(SPECIALIST, S)
+    _tasks(SPECIALIST, S, "c05")  # positive control: a case the specialist owns opens
     shown = specialist.get("/api/cases/c13/tasks", params={"role": L.value})
-    assert shown.status_code in (200, 404)
-    if shown.status_code == 200:
-        assert "c13-S02-9" not in _ids(shown.json()["open"])
+    assert shown.status_code == 404
     res = specialist.post(
         "/api/cases/c13/tasks/c13-S02-9/answer",
         params={"role": L.value},
         json={"answer": "assign", "ownerId": "stf-avery"},
     )
-    assert res.status_code in (403, 404)
+    assert res.status_code == 404
+
+
+def test_the_detail_badge_counts_the_tasks_of_all_the_roles_of_the_person() -> None:
+    dual = client_for(DUAL, S, L)
+    open_tasks = dual.get("/api/cases/c13/tasks").json()["open"]
+    assert open_tasks  # the lead's assignment task
+    for params in ({}, {"role": L.value}):
+        detail = dual.get("/api/cases/c13", params=params)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["openTasks"] == len(open_tasks)
+
+
+def test_a_case_is_locked_only_when_it_is_read_only_in_every_role_of_the_person(
+    source: MockCaseSource,
+) -> None:
+    from app.routes.cases import _locked, _Opened
+
+    def opened(case_id: str, *roles: StaffRole) -> _Opened:
+        case = source._find(case_id)
+        me = source._by_id["stf-lee"]  # the team lead: owns none of these cases
+        return _Opened(role=roles[0], me=me, case=case, cases=[case], roles=roles)
+
+    # c05 is owned by someone else: read-only for a specialist, not for a lead.
+    assert _locked(opened("c05", S)) is True
+    assert _locked(opened("c05", L)) is False
+    assert _locked(opened("c05", S, L)) is False
+    assert _locked(opened("c05", L, S)) is False
+    # a closed case is read-only in every role.
+    assert _locked(opened("a01", S, L)) is True
 
 
 def test_the_team_lead_assigns_the_owner_by_answering() -> None:

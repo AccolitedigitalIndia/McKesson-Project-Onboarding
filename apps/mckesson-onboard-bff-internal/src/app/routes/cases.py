@@ -25,7 +25,6 @@ What the role then sees of the case is decided in `app.cases.detail` and of its 
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from app.cases import CaseNotFoundError
@@ -118,8 +117,8 @@ class _Opened:
     cases: list[CaseRecord]
     # Opened through a task of the role, not through one of its dashboard tabs.
     by_task: bool = False
-    # Every one of the caller's roles that may see the case (only `all_roles` fills it more than
-    # `role`): the tasks of the case are the union of what each of them sees.
+    # Every one of the caller's roles that may see the case (`all_roles` and `union` fill it more
+    # than `role`): the tasks of the case are the union of what each of them sees.
     roles: tuple[StaffRole, ...] = ()
 
 
@@ -131,10 +130,13 @@ async def _open_case(
     *,
     op: str,
     all_roles: bool = False,
+    union: bool = False,
 ) -> _Opened:
     """The case, in the first of the caller's roles (or the one named) that may see it. 403 for a
     role the caller does not hold, 404 for a case none of them may see. With `all_roles` the role
-    named is not used: the case opens for the caller's roles together (`_Opened.roles`)."""
+    named is not used: the case opens for the caller's roles together (`_Opened.roles`). With
+    `union` the page is still the named role's (or the first that sees the case), and `roles`
+    lists every role of the caller that sees it, found in the same pass."""
     started = time.perf_counter()
     # Every route here returns what the case page shows, so each needs the page's own permission
     # as well as the one it declares (an action's code alone does not open a case).
@@ -148,11 +150,16 @@ async def _open_case(
         raise HTTPException(status_code=403, detail="not_allowed")
     # A named role must be one the caller holds (403 otherwise); with none named, each of their
     # queue roles is tried in order.
-    roles = [queue_role(staff, role)] if role and not all_roles else queue_roles(staff)
+    named = queue_role(staff, role) if role and not all_roles else None
+    roles = queue_roles(staff) if named is None or union else [named]
     if not roles:
         queue_role(staff, None)  # raises 403 no_queue_role
+    if named is not None and union:
+        roles = [named, *(r for r in roles if r != named)]  # the named role's page comes first
+    collect = all_roles or union
     cases_by_role = await cases_for(staff, source, roles)
     no_record: HTTPException | None = None
+    named_no_record: HTTPException | None = None
     opened: _Opened | None = None
     for candidate in roles:
         cases = cases_by_role[candidate]
@@ -160,6 +167,8 @@ async def _open_case(
             me = await _me(source, candidate, staff)
         except HTTPException as exc:
             no_record = exc  # no staff record in this role: try the next one
+            if candidate == named:
+                named_no_record = exc
             continue
         case = visible_cases(candidate, cases, me, staff.permissions).get(case_id)
         by_task = case is None
@@ -177,12 +186,14 @@ async def _open_case(
                 )
             else:
                 opened = replace(opened, roles=(*opened.roles, candidate))
-            if not all_roles:
+            if not collect:
                 return opened
-    if opened is not None:
+    # With a named role the case must be that role's own to open.
+    if opened is not None and (named is None or opened.role == named):
         return opened
-    if no_record is not None and len(roles) == 1:
-        raise no_record
+    failed = named_no_record or (no_record if len(roles) == 1 else None)
+    if failed is not None:
+        raise failed
     log.warning(
         "case_detail_refused",
         user_id=str(staff.user_uid),
@@ -232,7 +243,6 @@ async def _detail(
     case: CaseRecord,
     staff: StaffContext,
     source: CaseSource,
-    count_roles: Sequence[StaffRole] | None = None,
 ) -> CaseDetailResponse:
     """The case page for `opened.role`. `case`: the case as it stands now (after an action)."""
     try:
@@ -249,7 +259,7 @@ async def _detail(
         last_synced_at=await source.last_synced_at(),
         permissions=staff.permissions,
         # the Tasks tab lists the tasks of all the caller's roles, so its badge counts the same
-        open_tasks=open_task_count(tasks, count_roles or opened.roles),
+        open_tasks=open_task_count(tasks, opened.roles),
         # A case the role has only through a task: while that task is open it is the role's
         # next step, as on the dashboard.
         task_next=opened.by_task and any(is_open(t) and t.role == opened.role.value for t in tasks),
@@ -263,10 +273,9 @@ async def case_detail(
     case_id: str, staff: Staff, source: Source, role: RoleParam = None
 ) -> CaseDetailResponse:
     started = time.perf_counter()
-    opened = await _open_case(case_id, staff, source, role, op="detail")
+    opened = await _open_case(case_id, staff, source, role, op="detail", union=True)
     case = opened.case
-    everyone = await _open_case(case_id, staff, source, None, op="detail", all_roles=True)
-    detail = await _detail(opened, case, staff, source, count_roles=everyone.roles)
+    detail = await _detail(opened, case, staff, source)
     log.info(
         "case_detail_viewed",
         user_id=str(staff.user_uid),
