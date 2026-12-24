@@ -40,7 +40,7 @@ Ask in **one message**, in plain words, and say that every item except the first
 Then, with `AskUserQuestion` (these four together, recommended answer first):
 
 - **How clear is the task?** *Rough or vague: work out the requirements with me* (recommended; full `team_what-to-build`), *Mostly clear: confirm the requirements quickly* (`--quick`), *Completely clear and small: skip requirements* (straight to the build; `team_start-build` still asks what it needs).
-- **How careful should the build be?** *Ask me before every push* (`--confirm-pushes`; recommended for a first run), *Normal*.
+- **How careful should the build be?** (several can be chosen; none means normal) *Ask me before every push* (`--confirm-pushes`; recommended for a first run), *Also run the unit tests locally* (`--local-tests`; default is that the PR build runs the tests).
 - **Pull requests:** *Split into small PRs when it makes sense* (recommended), *One PR* (`--single-pr`).
 - **Review:** *Run the code review on each PR* (recommended), *Skip it* (`--no-review`; for docs-only or tiny changes).
 
@@ -67,7 +67,7 @@ One question with buttons: **Build it now** (recommended), **Stop here, keep the
 
 ## 5. Build: `team_start-build`
 
-Load the Skill `team_start-build` with `--plan <WORK_ID>` and the flags chosen in step 1 (`--confirm-pushes`, `--single-pr`, `--no-review`), **with the intake already answered**: its step 1 asks nothing (the plan carries the ticket, sprint and short description). If requirements were skipped there is no plan: run it without `--plan`, giving it items 1 to 7 and the WORK_ID as its intake answers, so its own analyst and clarify steps do the requirements work (it writes the plan file itself from the brief it agrees).
+Load the Skill `team_start-build` with `--plan <WORK_ID>` and the flags chosen in step 1 (`--confirm-pushes`, `--local-tests`, `--single-pr`, `--no-review`), **with the intake already answered**: its step 1 asks nothing (the plan carries the ticket, sprint and short description). If requirements were skipped there is no plan: run it without `--plan`, giving it items 1 to 7 and the WORK_ID as its intake answers, so its own analyst and clarify steps do the requirements work (it writes the plan file itself from the brief it agrees).
 
 It cuts the branch and makes the first commit of the work's files, runs the plan approval (the developer sees the split into units and PRs and approves it), the build in worktrees (each unit recording its progress), the checks, the PRs, the CI monitor and the review, and ends with its report.
 

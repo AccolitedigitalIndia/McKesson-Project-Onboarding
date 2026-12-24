@@ -35,7 +35,7 @@ Resume with: /team_resume-work <WORK_ID>
 Work ID: <WORK_ID>   Ticket: <MPL-1234 or none>   Sprint: <n or unknown>
 Phase: intake | requirements | plan-ready | branch-cut | clarifying | planned | building | integrating | pr-open | in-review | fixing | waiting-on-merge | done | stopped
 Created: <date time>   Updated: <date time>
-Flags: <--plan-only, --single-pr, --no-review, --confirm-pushes, --quick; or none>
+Flags: <--plan-only, --single-pr, --no-review, --confirm-pushes, --local-tests, --quick; or none>
 Route: full requirements | quick requirements | no requirements
 Work plan: .claude/work/<WORK_ID>/<WORK_ID>_WORK_PLAN.md (status draft | ready | none yet)
 Migrations: <revision ids created, or none>
