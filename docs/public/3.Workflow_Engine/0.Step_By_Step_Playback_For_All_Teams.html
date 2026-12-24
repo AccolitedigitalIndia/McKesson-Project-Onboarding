@@ -16,6 +16,13 @@ body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var
 #panes{flex:1;min-height:0;position:relative}
 .pane{position:absolute;inset:0;display:none;overflow:auto}
 .pane.on{display:block}
+#pane-v24.on{display:flex;flex-direction:column}
+#vbar{flex:none;display:flex;align-items:center;gap:8px;padding:6px 20px;background:#e9edf5;border-bottom:1px solid var(--line)}
+#vbar label{font-weight:600;color:var(--mut)}
+#vsel{font:inherit;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#fff}
+#vframes{flex:1;min-height:0;position:relative}
+#vframes iframe{display:none;position:absolute;inset:0}
+#vframes iframe.on{display:block}
 iframe{width:100%;height:100%;border:0;display:block}
 .qwrap{max-width:1100px;margin:16px auto;padding:0 16px}
 .qt{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line)}
@@ -28,20 +35,15 @@ iframe{width:100%;height:100%;border:0;display:block}
 </head>
 <body>
 <nav id="tabs">
- <button class="tab" data-tab="v2">Flow v2</button>
- <button class="tab" data-tab="v21">Flow v2.1</button>
- <button class="tab" data-tab="v22">Flow v2.2</button>
- <button class="tab" data-tab="v23">Flow v2.3</button>
- <button class="tab on" data-tab="v24">Flow v2.4</button>
+ <button class="tab on" data-tab="v24" id="flowtab">Flow v2.4</button>
  <button class="tab" data-tab="q">Open Items <span class="qn" id="qcount"></span></button>
  <button class="tab" data-tab="log">Change log</button>
 </nav>
 <div id="panes">
- <div class="pane" id="pane-v2"></div>
- <div class="pane" id="pane-v21"></div>
- <div class="pane" id="pane-v22"></div>
- <div class="pane" id="pane-v23"></div>
- <div class="pane on" id="pane-v24"></div>
+ <div class="pane on" id="pane-v24">
+  <div id="vbar"><label for="vsel">Version</label><select id="vsel"><option value="v24" selected>Flow v2.4 (latest)</option><optgroup label="Earlier versions"><option value="v23">Flow v2.3</option><option value="v22">Flow v2.2</option><option value="v21">Flow v2.1</option><option value="v2">Flow v2</option></optgroup></select></div>
+  <div id="vframes"></div>
+ </div>
  <div class="pane" id="pane-q"><div class="qwrap">
   <h2 style="margin:0 0 4px">Open Items</h2>
   <p class="hint">An item still undecided. It shows as a red <span class="tbd">TBD</span> on its step in the Flow tabs. Owners are the people named in the design page or the call; empty means not yet assigned. An item that is decided or no longer relevant is removed.</p>
@@ -394,11 +396,15 @@ const labelOf={};
 $('qrows').innerHTML=OQ.map(o=>`<tr><td><b>${esc(o.id)}</b></td><td>${esc(o.step)}</td><td>${esc(o.q)} <span class="tbd">TBD</span></td><td>${o.nodes.map(n=>esc((window.WF_LABELS||{})[n]||n)).join('<br>')}</td><td>${o.owner?`<span class="own">${esc(o.owner)}</span>`:'<span class="none">not assigned</span>'}</td></tr>`).join('');
 $('logbody').innerHTML=(window.WF_LOG||[]).map(e=>`<h3 style="margin:18px 0 4px">${esc(e.date)}: ${esc(e.title)}</h3><p class="hint">${esc(e.source)}</p><table class="qt"><thead><tr><th>#</th><th>Step</th><th>Was</th><th>Now</th><th>Source</th></tr></thead><tbody>${e.rows.map(r=>'<tr>'+r.map((c,i)=>'<td>'+(i?'':'<b>')+esc(c)+(i?'':'</b>')+'</td>').join('')+'</tr>').join('')}</tbody></table>${e.notes?`<p class="hint">${esc(e.notes)}</p>`:''}`).join('');
 const loaded={};
-function load(k){if(loaded[k])return;loaded[k]=1;const f=document.createElement('iframe');f.title=k;f.srcdoc=JSON.parse($('page-'+k).textContent);$('pane-'+k).appendChild(f)}
+const VERSIONS={v24:'Flow v2.4',v23:'Flow v2.3',v22:'Flow v2.2',v21:'Flow v2.1',v2:'Flow v2'};
+function load(k){if(!loaded[k]){loaded[k]=1;const f=document.createElement('iframe');f.title=k;f.id='vf-'+k;f.srcdoc=JSON.parse($('page-'+k).textContent);$('vframes').appendChild(f)}
+ document.querySelectorAll('#vframes iframe').forEach(f=>f.classList.toggle('on',f.id==='vf-'+k));
+ $('flowtab').textContent=VERSIONS[k]+(k==='v24'?'':' (earlier)');$('vsel').value=k}
+$('vsel').onchange=()=>load($('vsel').value);
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+b.dataset.tab));
- if(['v2','v21','v22','v23','v24'].includes(b.dataset.tab))load(b.dataset.tab)});
+ });
 load('v24');
 </script>
 </body>
