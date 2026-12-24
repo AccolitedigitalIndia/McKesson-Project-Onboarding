@@ -120,8 +120,15 @@ def visible_tasks(tasks: Sequence[TaskRecord], role: StaffRole) -> list[TaskReco
     return visible_to(tasks, (role,))
 
 
-def open_task_count(tasks: Sequence[TaskRecord], role: StaffRole) -> int:
-    return sum(1 for t in visible_tasks(tasks, role) if is_open(t))
+def open_task_count(tasks: Sequence[TaskRecord], roles: Collection[StaffRole]) -> int:
+    return sum(1 for t in visible_to(tasks, roles) if is_open(t))
+
+
+def common_function(roles: Collection[StaffRole]) -> WorkFunction | None:
+    """The one function all of `roles` work in, for the "tasks of this team only" label; None when
+    they differ or one of them is no function role (the page then shows every team's tasks)."""
+    functions = {ROLE_FUNCTION.get(r) for r in roles}
+    return next(iter(functions)) if len(functions) == 1 else None
 
 
 def team_label(t: TaskRecord) -> str:
@@ -239,7 +246,7 @@ def build_case_tasks(
     return CaseTasksResponse(
         role=role,
         read_only=locked,
-        function=ROLE_FUNCTION.get(role),
+        function=common_function(roles),
         open=open_,
         completed=done,
         assignees=specialists(case, staff, cases, assigner) if needs_people else [],

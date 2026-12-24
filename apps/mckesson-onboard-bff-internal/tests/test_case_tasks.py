@@ -17,6 +17,7 @@ from app.cases.source import CaseActionRefusedError, CaseNotFoundError, CaseSour
 from app.cases.tasks import (
     ANSWER_PERMISSIONS,
     can_answer,
+    common_function,
     open_task_count,
     visible_tasks,
     visible_to,
@@ -123,6 +124,13 @@ async def test_a_person_with_two_roles_sees_what_either_role_sees(
     assert visible_to(tasks, (CREDIT_ROLE,)) == []
 
 
+def test_the_team_label_names_a_function_only_when_all_the_roles_share_it() -> None:
+    assert common_function((MDM_ROLE,)) is not None
+    assert common_function((MDM_ROLE, CREDIT_ROLE)) is None
+    assert common_function((MDM_ROLE, L)) is None
+    assert common_function((S, L)) is None
+
+
 async def test_a_task_can_be_answered_by_any_role_the_person_holds(
     source: MockCaseSource,
 ) -> None:
@@ -136,7 +144,7 @@ async def test_a_task_can_be_answered_by_any_role_the_person_holds(
 async def test_sales_sees_only_its_own_engine_tasks(source: MockCaseSource) -> None:
     tasks = visible_tasks(await source.tasks("c12"), SALES_ROLE)
     assert [t.id for t in tasks] == ["c12-S01-30"]
-    assert open_task_count(await source.tasks("c12"), SALES_ROLE) == 1
+    assert open_task_count(await source.tasks("c12"), (SALES_ROLE,)) == 1
 
 
 def test_the_case_detail_counts_the_open_tasks() -> None:

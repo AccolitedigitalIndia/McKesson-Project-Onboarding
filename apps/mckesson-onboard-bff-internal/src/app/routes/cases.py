@@ -25,6 +25,7 @@ What the role then sees of the case is decided in `app.cases.detail` and of its 
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from app.cases import CaseNotFoundError
@@ -227,7 +228,11 @@ async def _tasks(source: CaseSource, case_id: str) -> list[TaskRecord]:
 
 
 async def _detail(
-    opened: _Opened, case: CaseRecord, staff: StaffContext, source: CaseSource
+    opened: _Opened,
+    case: CaseRecord,
+    staff: StaffContext,
+    source: CaseSource,
+    count_roles: Sequence[StaffRole] | None = None,
 ) -> CaseDetailResponse:
     """The case page for `opened.role`. `case`: the case as it stands now (after an action)."""
     try:
@@ -243,7 +248,8 @@ async def _detail(
         extras=extras,
         last_synced_at=await source.last_synced_at(),
         permissions=staff.permissions,
-        open_tasks=open_task_count(tasks, opened.role),
+        # the Tasks tab lists the tasks of all the caller's roles, so its badge counts the same
+        open_tasks=open_task_count(tasks, count_roles or opened.roles),
         # A case the role has only through a task: while that task is open it is the role's
         # next step, as on the dashboard.
         task_next=opened.by_task and any(is_open(t) and t.role == opened.role.value for t in tasks),
@@ -259,7 +265,8 @@ async def case_detail(
     started = time.perf_counter()
     opened = await _open_case(case_id, staff, source, role, op="detail")
     case = opened.case
-    detail = await _detail(opened, case, staff, source)
+    everyone = await _open_case(case_id, staff, source, None, op="detail", all_roles=True)
+    detail = await _detail(opened, case, staff, source, count_roles=everyone.roles)
     log.info(
         "case_detail_viewed",
         user_id=str(staff.user_uid),
