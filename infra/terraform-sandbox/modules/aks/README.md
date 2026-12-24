@@ -1,17 +1,22 @@
 # aks
 
-**Status:** written, not run yet (no plan against Azure so far). Used by `layers/50-cluster`.
+**Status:** applied in sandbox (24 Dec 2026); a fresh plan shows no changes. Used by `layers/50-cluster`.
 
-Built-in standards, matching dev's cluster where it already does them right:
+Built-in standards:
 
-- nodes in **our** subnet (never an AKS-managed VNet), Azure CNI overlay + Calico;
-- the cluster's own user-assigned identity, given Network Contributor on the subnet **before** the cluster is created;
+- node pools in **our** subnets (one per pool: the system pool `frontend`, a user pool `backend`), never an
+  AKS-managed VNet; Azure CNI Overlay + Calico; explicit node resource group name when the default would be too long;
+- the cluster's own user-assigned identity, given Network Contributor on the subnets (and on the ingress IP)
+  **before** the cluster is created;
 - Entra ID RBAC, local accounts off, OIDC issuer + workload identity on;
-- add-ons: Key Vault Secrets Store CSI driver, Web App Routing (nginx), Container Insights to Log Analytics
-  (its data collection rule is created here, with managed-identity auth);
+- add-ons: Key Vault Secrets Store CSI driver (optional secret rotation), Azure Policy (optional), Image Cleaner
+  (optional, interval from tfvars), Container Insights to Log Analytics (its data collection rule is created here,
+  with managed-identity auth);
+- Web App Routing (nginx) with `default_nginx_controller` from tfvars: `None` in sandbox, so there is no default
+  controller with an auto-assigned public IP; the ingress controller on the static IP is a small in-cluster object
+  (`infra/devops/cluster/sandbox-ingress-static-ip.yaml`);
+- Kubernetes audit log (`kube-audit-admin`) to Log Analytics (`diagnostics_enabled`);
+- API server IP allow-list from tfvars (empty = no restriction; Entra ID RBAC still applies);
 - image pulls: the kubelet identity gets `Container Registry Repository Reader` on the registry (ABAC mode);
-- VMSS node pools (system + user) with autoscale limits from tfvars;
-- upgrade channels from tfvars (dev's current cluster has none; a policy and maintenance window are not agreed yet);
-
-The ingress uses the static public IP from `layers/40-platform`. Pointing the ingress controller at it is a
-small in-cluster object, owned by Helm.
+- Kubernetes version, SKU tier, autoscale limits and upgrade channels from tfvars (upgrades are manual until a
+  policy and maintenance window are agreed).

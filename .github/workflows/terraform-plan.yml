@@ -1,12 +1,13 @@
-# Pull requests that touch infra/terraform: format, validate and lint every module and layer, then
-# (once a read-only plan identity exists) plan every QA layer and show the plans in the run summary.
-# Never applies anything: applies are run from a laptop. See infra/terraform/README.md, "CI".
+# Pull requests that touch infra/terraform or infra/terraform-sandbox: format, validate, test and lint every module
+# and layer of both folders, then (once a read-only plan identity exists) plan every QA layer and show the plans in
+# the run summary. Never applies anything: applies are run from a laptop. See infra/terraform/README.md, "CI".
 name: terraform-plan
 
 on:
   pull_request:
     paths:
       - "infra/terraform/**"
+      - "infra/terraform-sandbox/**"
       - ".github/workflows/terraform-*.yml"
 
 permissions:
@@ -22,8 +23,16 @@ defaults:
 
 jobs:
   checks:
-    name: fmt, validate, test, tflint
+    name: fmt, validate, test, tflint (${{ matrix.root }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each folder has its own .terraform-version and .tflint.hcl.
+        root: [infra/terraform, infra/terraform-sandbox]
+    defaults:
+      run:
+        working-directory: ${{ matrix.root }}
     env:
       TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
     steps:

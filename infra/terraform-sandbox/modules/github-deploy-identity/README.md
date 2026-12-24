@@ -1,7 +1,7 @@
 # github-deploy-identity
 
-**Status:** written, not run yet (no plan against Azure so far). Used by `layers/50-cluster` when
-`github_deploy` is set in `envs/<env>/cluster.tfvars`.
+**Status:** not created in sandbox yet (`github_deploy = null` until the deploy branch is agreed); the offline tests
+run in CI. Used by `layers/50-cluster` when `github_deploy` is set in `envs/<env>/cluster.tfvars`.
 
 The identity GitHub Actions deploys one environment as ([`.github/workflows/deploy.yml`](../../../../.github/workflows/deploy.yml)).
 For one environment it creates:

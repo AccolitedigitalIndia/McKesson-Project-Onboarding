@@ -84,7 +84,8 @@ module "postgresql" {
 # Alerts. A burstable server (B1ms) runs out of CPU credits under steady load and then slows to a crawl, which
 # looks like an application fault: the credits alert catches it first. Created only when someone is told.
 locals {
-  alerts = module.monitoring.action_group_id == null ? {} : {
+  # Decided from the input, which is known at plan time (the action group id is known only after it is created).
+  alerts = length(var.alert_emails) == 0 ? {} : {
     cpu = {
       metric    = "cpu_percent"
       operator  = "GreaterThan"

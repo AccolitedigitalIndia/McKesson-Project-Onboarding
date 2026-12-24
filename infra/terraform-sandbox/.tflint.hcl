@@ -1,4 +1,4 @@
-# tflint settings for every module and layer. CI runs, from infra/terraform:
+# tflint settings for every module and layer. CI runs, from this folder (.github/workflows/terraform-plan.yml):
 #   tflint --init
 #   tflint --recursive --config "$PWD/.tflint.hcl"
 

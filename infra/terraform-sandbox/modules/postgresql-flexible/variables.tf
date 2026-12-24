@@ -139,7 +139,7 @@ variable "administrator_password_version" {
 }
 
 variable "password_auth_enabled" {
-  description = "Allow sign-in with the admin password. Turn it off only after Entra sign-in works (active_directory_auth_enabled, plus an Entra administrator on the server, which this module does not add yet)."
+  description = "Allow sign-in with the admin password. Turn it off only after Entra sign-in works (active_directory_auth_enabled, plus an Entra administrator on the server: entra_administrator)."
   type        = bool
   default     = true
 }

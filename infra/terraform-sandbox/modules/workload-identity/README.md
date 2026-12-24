@@ -1,6 +1,6 @@
 # workload-identity
 
-**Status:** written, not run yet (no plan against Azure so far). Used by `layers/50-cluster`, once per entry in `envs/<env>/workloads.tfvars`.
+**Status:** applied in sandbox (24 Dec 2026); a fresh plan shows no changes. Used by `layers/50-cluster`, once per entry in `envs/<env>/workloads.tfvars`.
 
 For one app it creates:
 

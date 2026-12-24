@@ -83,6 +83,15 @@ resource "azurerm_storage_management_policy" "this" {
           tier_to_archive_after_days_since_modification_greater_than = rule.value.cold_tier == "archive" ? rule.value.cold_after_days : null
           delete_after_days_since_modification_greater_than          = rule.value.delete_after_days > 0 ? rule.value.delete_after_days : null
         }
+        # Previous versions (versioning is on by default): a delete or overwrite of the current blob, including the
+        # delete above, leaves a previous version. Without this they would never be tiered or deleted, so the
+        # retention would not be met. A version's age counts from when it was written.
+        version {
+          change_tier_to_cool_after_days_since_creation       = rule.value.cold_tier == "cool" ? rule.value.cold_after_days : null
+          tier_to_cold_after_days_since_creation_greater_than = rule.value.cold_tier == "cold" ? rule.value.cold_after_days : null
+          change_tier_to_archive_after_days_since_creation    = rule.value.cold_tier == "archive" ? rule.value.cold_after_days : null
+          delete_after_days_since_creation                    = rule.value.delete_after_days > 0 ? rule.value.delete_after_days : null
+        }
       }
     }
   }
