@@ -1,4 +1,4 @@
-"""plan_status: hold, resume and cancel move the status, and nothing else does."""
+"""plan_status: hold, resume, cancel and close move the status, and nothing else does."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def test_no_request_or_the_status_already_asked_for_changes_nothing() -> None:
         ("cancelled", "active"),
         ("cancelled", "on_hold"),
         ("cancelled", "complete"),
-        ("active", "complete"),
+        ("on_hold", "complete"),
         ("active", "postponed"),
         ("postponed", "active"),
     ],

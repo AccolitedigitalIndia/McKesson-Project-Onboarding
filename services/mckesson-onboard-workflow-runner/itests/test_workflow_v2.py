@@ -1048,24 +1048,28 @@ async def test_every_team_intake_passed_classifies_the_answers_and_finishes_step
     assert "intake.classify" in await outbox_calls(db, case)
     status = await step_status(db, case)
     assert status["S31"] == "done" and status["S03"] == "done"
-    assert "S44" not in status  # GPO enrollment also needs the SAP account number
+    assert status["S44"] == "started"  # GPO enrollment needs the HIN and the classified intake (flow v2.4)
     assert await case_status(db, case) == "active"
 
 
-async def test_technology_gets_a_send_when_the_intake_is_classified_and_no_task(
+async def test_technology_gets_a_send_and_a_read_only_task_after_credit_is_green(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
-    """Flow v2.3 (Q8): Technology works outside OnBoard. The system sends the setup information
-    once (a mock) and the step is done; there is no task and no failure task."""
-    case = await both_teams_done(client, db, "v23-tech-1")
+    """Flow v2.4: Technology starts after Credit is green (not when the intake is classified). The
+    system sends the setup information once (a mock), the step is done, and the team has a
+    read-only task to read it. It does not block the case."""
+    case = await credit_reviewed(client, db, "v24-tech-1")
+    assert "technology.send_setup_info" not in await outbox_calls(db, case)  # Credit is not green yet
+    for doc in ("credit_application", "personal_guarantee"):
+        await upload(client, db, case, doc)
     calls = await outbox_calls(db, case)
     assert calls.count("technology.send_setup_info") == 1
     assert (await step_status(db, case))["S47"] == "done"
     tasks = await open_tasks(db, case)
-    assert not titled(tasks, "Technology")
-    assert not [t for t, role in tasks.items() if role == "technology.specialist"]
+    assert titled(tasks, "Technology: read the setup information")
+    assert [t for t, role in tasks.items() if role == "technology.specialist"]
 
 
 async def test_contacts_the_customer_adds_need_no_approval(
@@ -1107,7 +1111,7 @@ async def test_credit_signing_is_one_task_for_each_signer_and_waits_for_every_do
     assert status["S42"] == "done" and status["S41"] == "done"
     calls = await outbox_calls(db, case)
     assert calls.count("docusign.check_signature") == 2
-    assert not titled(await open_tasks(db, case), "Customer Center")  # held for the GPO packet
+    assert titled(await open_tasks(db, case), "Customer Success: read")  # starts after Credit (v2.4)
 
 
 async def test_declining_the_optional_guarantee_completes_the_credit_packet(
@@ -1142,7 +1146,7 @@ async def test_mdm_starts_without_waiting_for_gpo(
     assert (await post(client, pricing)).status_code == 202
     await settle(db, case)
     status = await step_status(db, case)
-    assert status["S43"] == "started" and "S44" not in status
+    assert status["S43"] == "started"
     assert titled(await open_tasks(db, case), "MDM: review and create")
 
 
@@ -1169,7 +1173,7 @@ async def test_a_signature_that_is_not_valid_leaves_that_document_open_and_keeps
     assert (await step_status(db, case))["S42"] == "done"
 
 
-async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_all_paperwork(
+async def test_the_gpo_packet_has_three_documents_and_customer_center_does_not_wait_for_it(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -1192,7 +1196,6 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_
     assert await signing_roles(db, case, GPO_SIGN) == [LIC_ROLE, "primary"]
     calls = await outbox_calls(db, case)
     assert "docusign.send_prefilled_form" in calls and "docusign.send_declarations" in calls
-    assert not titled(tasks, "Request Customer Center")  # the GPO packet is not signed yet
     assert not titled(tasks, "Manufacturer declaration review")
     for doc in ("gpo_enrollment_form", "declaration_merck"):
         await upload(client, db, case, doc)
@@ -1200,9 +1203,11 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_
     await upload(client, db, case, "declaration_pfizer")
     tasks = await open_tasks(db, case)
     assert GPO_SIGN not in tasks
-    assert titled(tasks, "Request Customer Center") and titled(tasks, "Manufacturer declaration")
+    assert titled(tasks, "Manufacturer declaration")
+    assert not titled(tasks, "Request Customer Center"), "the request is automatic (flow v2.4)"
     status = await step_status(db, case)
-    assert status["S45"] == "done" and status["S44"] == "done" and status["S48"] == "started"
+    assert status["S45"] == "done" and status["S44"] == "done"
+    assert status["S48"] == "done", "Customer Success started after Credit, not after the GPO packet"
     assert "S43" not in status  # MDM waits for the pricing, not for GPO
 
 
