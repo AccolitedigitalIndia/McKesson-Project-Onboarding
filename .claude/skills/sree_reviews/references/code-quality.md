@@ -9,7 +9,7 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
   `snake_case` noun + past-tense verb, `category`/`outcome` from the closed lists, no silent `except`, no catch-`Exception`-to-500,
   no PII/PHI/credentials/bodies in logs, `@audited` on every new route that changes a value or status, tests in `tests/` or
   `itests/` as the testing standard says, TanStack Query/Router/Form (no raw `fetch` in components), strict TypeScript.
-- A new migration: unique non-numeric revision id, a single Alembic head, `down_revision` is the head on the base branch, no
+- A new migration: unique revision id that is not a plain number (a ticket or workstream prefix, or the team format `DDMMYY-<SPRINT>-<TICKET>`, with `-2`, `-3` for a second one the same day), a single Alembic head, `down_revision` is the head on the base branch, no
   import of application code in the file (a frozen snapshot).
 - Skip what ruff, prettier or mypy already enforce.
 

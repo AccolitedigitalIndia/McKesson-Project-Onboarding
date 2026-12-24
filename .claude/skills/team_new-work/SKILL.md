@@ -19,7 +19,7 @@ If `$ARGUMENTS` is not empty, say once that this skill asks everything itself, a
 
 ## 0. Is there unfinished work?
 
-Before asking anything new, look (no questions yet) for `.claude/work/*/*_PROGRESS.md` whose `Phase` is not `done` or `stopped`. None: go to step 1. Any: list each in one line (id, phase, last updated, waiting on) and ask with buttons: **Resume `<id>`** (one button per item, at most three, newest first), **Start something new**. *Resume* means: hand over to the Skill `team_resume-work` with that id, and stop. Never delete or overwrite an earlier work's files.
+Before asking anything new, look (no questions yet) for `.claude/work/*/*_PROGRESS.md` whose `Phase` is not `done` or `stopped` and whose directory is not on `origin/dev` (see "What counts as unfinished work" in `work-files.md`; read `<WORK_ID>_PROGRESS.local.md` instead when it exists). None: go to step 1. Any: list each in one line (id, phase, last updated, waiting on) and ask with buttons: **Resume `<id>`** (one button per item, at most three, newest first), **Start something new**. *Resume* means: hand over to the Skill `team_resume-work` with that id, and stop. Never delete or overwrite an earlier work's files.
 
 ## 1. Ask everything once
 
@@ -76,7 +76,7 @@ Print the `team_start-build` report as it ends (next steps first, then the table
 ## Running them from here: what changes in the two skills
 
 - **Intake is not repeated.** Each skill's intake step uses the answers you pass and asks only what is still missing (for example a sprint number, when its migration section needs it).
-- **Nothing is skipped silently:** the plan approval of `team_start-build` and the "Is this exactly what to build?" of `team_what-to-build` still need the developer's yes.
+- **Nothing is skipped silently:** the "Is this exactly what to build?" of `team_what-to-build` and the split approval of `team_start-build` (step 4: units and PRs) still need the developer's yes. `team_start-build` skips only its own "Build exactly this plan?" question, because the sign-off just happened.
 - **The hand-off between them is yours.** `team_what-to-build` does not end the run; you carry its plan to `team_start-build`.
 - **One progress file for the whole run** (`<WORK_ID>_PROGRESS.md`): all three skills write into it, and so does every agent they start, by the rule in `references/work-files.md`. This skill keeps no other state. A lost session is recovered with `/team_resume-work <WORK_ID>` (or by running `/team_new-work` again and choosing Resume).
 - **Privacy, read-only discovery, the migration naming, the no-merge and no-force-push rules** are those of the two skills, unchanged.

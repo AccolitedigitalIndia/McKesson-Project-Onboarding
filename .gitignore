@@ -66,6 +66,8 @@ Thumbs.db
 
 # team skills: unit worktrees (per machine, never committed). The work files in .claude/work/<WORK_ID>/ ARE committed, by design.
 .claude/worktrees/
+# progress written after slice 1 merged (resume-only, per machine)
+.claude/work/*/*_PROGRESS.local.md
 
 # document-validation skill: the memory ledger and its salt (per machine, never committed)
 .claude/document-validation/
