@@ -20,12 +20,8 @@ from app.main import app
 from app.workflow import state_machine
 from fastapi.testclient import TestClient
 
-# Submit-route tests mock `send_invite_email`, so the recipient value is
-# opaque to the route — it's just relayed through SubmitRequest, and the
-# non-deliverable filter inside the helper never runs. Pick an RFC 2606
-# reserved `.example` TLD: not a real mailbox (privacy), still passes
-# Pydantic EmailStr validation (`.invalid`/`.test` would fail there).
-_TEST_INVITE_RECIPIENT = "qa-recipient@bounteous.example"
+# The route sends only to an address on record; this is the signed-in mock user's own.
+_TEST_INVITE_RECIPIENT = "qa@example.test"
 
 
 @pytest.fixture(autouse=True)
@@ -1070,8 +1066,11 @@ def test_submit_with_deliverable_email_calls_helper(
     assert r.json()["emailSendStatus"] == "sent"
     assert captured == {
         "recipient": _TEST_INVITE_RECIPIENT,
-        "subject": "Welcome to McKesson",
-        "body": "Body of the message",
+        "subject": "Complete your McKesson onboarding",
+        "body": (
+            "Hello,\n\nThe McKesson onboarding for your organization is ready. "
+            "Use the link below to continue."
+        ),
         "link_url": "https://demo.onboard.test/onboarding/welcome?customerId=cust-1",
     }
 
@@ -1101,13 +1100,13 @@ def test_submit_with_non_deliverable_recipient_status_skipped(
     # configured in tests, so this also doubles as proof that the
     # non-deliverable filter short-circuits before any ACS dependency
     # is touched.
-    state_machine.get_or_create("cust-1", "user-qa")
+    state_machine.get_or_create("cust-patel-ophthalmology", "user-qa")
     with TestClient(app) as client:
         r = client.post(
             "/onboarding/submit",
             headers=mock_jwt_headers,
             json={
-                "customerId": "cust-1",
+                "customerId": "cust-patel-ophthalmology",
                 "recipientEmail": "dr.patel@patelretina.example",
                 "emailSubject": "Welcome",
                 "emailBody": "Body",
@@ -1116,6 +1115,28 @@ def test_submit_with_non_deliverable_recipient_status_skipped(
 
     assert r.status_code == 200, r.text
     assert r.json()["emailSendStatus"] == "skipped_non_deliverable"
+
+
+def test_submit_does_not_send_to_an_address_not_on_record(
+    mock_jwt_headers: dict[str, str],
+) -> None:
+    state_machine.get_or_create("cust-patel-ophthalmology", "user-qa")
+    with patch("app.routes.onboarding.send_invite_email") as mock_send:
+        with TestClient(app) as client:
+            r = client.post(
+                "/onboarding/submit",
+                headers=mock_jwt_headers,
+                json={
+                    "customerId": "cust-patel-ophthalmology",
+                    "recipientEmail": "someone.else@bounteous.example",
+                    "emailSubject": "Welcome",
+                    "emailBody": "Body",
+                },
+            )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["emailSendStatus"] == "skipped"
+    mock_send.assert_not_called()
 
 
 def test_submit_helper_failure_does_not_break_submit(

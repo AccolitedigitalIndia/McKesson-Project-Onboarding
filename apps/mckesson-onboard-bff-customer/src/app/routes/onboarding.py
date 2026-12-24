@@ -58,6 +58,7 @@ from fastapi.openapi.models import Example
 from mckesson_logging import AccessDenied
 from shared_api.schemas import (
     ClassificationConfidence,
+    CustomerProfile,
     ExceptionResolution,
     InternalActionRequest,
     InternalActionType,
@@ -69,6 +70,7 @@ from shared_api.schemas import (
     SubmitResponse,
     SuggestNextStepsResolution,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 log = get_logger(__name__)
 
@@ -124,6 +126,25 @@ def _resolve_web_app_url() -> str:
         )
         return _DEFAULT_WEB_APP_URL
     return raw
+
+
+_INVITE_SUBJECT = "Complete your McKesson onboarding"
+
+
+def _invite_recipient(
+    requested: str, customer: CustomerProfile | None, caller_email: str
+) -> str | None:
+    """The address on record that `requested` names (a contact of the customer, or the caller's
+    own), or None. The address returned is the server's copy, not the request's."""
+    known = [c.email for c in customer.contacts] if customer else []
+    known.append(caller_email)
+    wanted = requested.casefold()
+    return next((a for a in known if a and a.casefold() == wanted), None)
+
+
+def _invite_body(customer: CustomerProfile | None) -> str:
+    name = customer.business_info.legal_name if customer else "your organization"
+    return f"Hello,\n\nThe McKesson onboarding for {name} is ready. Use the link below to continue."
 
 
 # Examples show a session at a given step so a copy-paste run from Swagger UI works without
@@ -467,7 +488,7 @@ async def save_onboarding(
     user: CurrentUser,
     body: SaveRequest = Body(openapi_examples=_SAVE_REQUEST_EXAMPLES),
 ) -> SaveResponse:
-    await require_customer_access(body.customer_id, user)
+    await require_customer_access(body.customer_id, user, request)
     owner_id = user.user_id
     try:
         record = state_machine.get_or_create(body.customer_id, owner_id)
@@ -782,7 +803,7 @@ async def submit_onboarding(
     user: CurrentUser,
     body: SubmitRequest = Body(openapi_examples=_SUBMIT_REQUEST_EXAMPLES),
 ) -> SubmitResponse:
-    await require_customer_access(body.customer_id, user)
+    await require_customer_access(body.customer_id, user, request)
     owner_id = user.user_id
     record = state_machine.get(body.customer_id, owner_id)
     if record is None:
@@ -820,7 +841,8 @@ async def submit_onboarding(
         submission_id=record.submission_id,
     )
 
-    # PoC ONLY — invite email send. All three fields required; otherwise
+    # PoC ONLY — invite email send. All three fields required (the request's subject and body
+    # are accepted but not used: the message is written here); otherwise
     # the route treats this as "email channel off" and skips silently.
     # Failures never break submit; the FE surfaces email_send_status as
     # a non-blocking banner. Skipped on idempotent re-submits so a
@@ -834,20 +856,43 @@ async def submit_onboarding(
         and body.email_subject
         and body.email_body
     ):
-        web_app_url = _resolve_web_app_url()
-        link_qs = urlencode({"customerId": record.customer_id})
-        link_url = f"{web_app_url}/onboarding/welcome?{link_qs}"
-        # send_invite_email is synchronous and calls poller.result(),
-        # which blocks for tens of seconds while ACS settles. Off-load
-        # to a thread so the uvicorn event loop keeps serving other
-        # requests instead of stalling on this one.
-        email_send_status = await asyncio.to_thread(
-            send_invite_email,
-            recipient=body.recipient_email,
-            subject=body.email_subject,
-            body=body.email_body,
-            link_url=link_url,
-        )
+        try:
+            customer = await customer_repo.get(record.customer_id)
+        except SQLAlchemyError as exc:
+            # The submission stands; only the email is not sent.
+            log.warning(
+                "onboarding_invite_email_lookup_failed",
+                category="application",
+                outcome="failure",
+                customer_id=record.customer_id,
+                error_type=type(exc).__name__,
+            )
+            email_send_status = "failed"
+        else:
+            recipient = _invite_recipient(body.recipient_email, customer, user.email)
+            if recipient is None:
+                log.info(
+                    "onboarding_invite_email_refused",
+                    category="security",
+                    outcome="denied",
+                    reason="recipient_not_on_record",
+                    customer_id=record.customer_id,
+                )
+            else:
+                web_app_url = _resolve_web_app_url()
+                link_qs = urlencode({"customerId": record.customer_id})
+                link_url = f"{web_app_url}/onboarding/welcome?{link_qs}"
+                # send_invite_email is synchronous and calls poller.result(),
+                # which blocks for tens of seconds while ACS settles. Off-load
+                # to a thread so the uvicorn event loop keeps serving other
+                # requests instead of stalling on this one.
+                email_send_status = await asyncio.to_thread(
+                    send_invite_email,
+                    recipient=recipient,
+                    subject=_INVITE_SUBJECT,
+                    body=_invite_body(customer),
+                    link_url=link_url,
+                )
 
     qs = urlencode({"submissionId": record.submission_id})
     return SubmitResponse(

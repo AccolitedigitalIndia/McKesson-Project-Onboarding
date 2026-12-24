@@ -16,7 +16,7 @@ from app.access import require_customer_access
 from app.auth import CurrentUser
 from app.data import customer_repo
 from authz_core import requires_any
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from shared_api.schemas import AIInsightItem
 
 router = APIRouter()
@@ -63,8 +63,10 @@ _INSIGHTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     responses=_INSIGHTS_RESPONSES,
 )
 @requires_any("access.send_invitation", "queue.view_own")
-async def get_insights(customer_id: str, user: CurrentUser) -> list[AIInsightItem]:
-    await require_customer_access(customer_id, user)
+async def get_insights(
+    customer_id: str, user: CurrentUser, request: Request
+) -> list[AIInsightItem]:
+    await require_customer_access(customer_id, user, request)
     # 404 on unknown customer mirrors GET /customer/{id} so a typo'd URL
     # surfaces the same error in both places. Known-customer-with-no-insights
     # is a valid state and returns 200 + [].
