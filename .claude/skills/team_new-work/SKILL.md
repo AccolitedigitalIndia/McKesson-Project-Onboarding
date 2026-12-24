@@ -23,6 +23,8 @@ Before asking anything new, look (no questions yet) for `.claude/work/*/*_PROGRE
 
 ## 1. Ask everything once
 
+**Self-learning** (`references/self-learning.md`): read the newest lessons from `claude_space` once, as advisory hints (silently skipped when there are none), keep a `Lessons:` list in the progress file as the run goes, and write one lessons file at the end. Say so in the two-line summary below (*"lessons from this run are saved to the `claude_space` branch at the end; say no to skip"*).
+
 Create the app's task list when available (`mcp__ccd_turn__update_plan`): Questions, Requirements, Plan approved, Build, PRs and review, Report. Tell the developer in two lines what will happen and when you are needed: *"I'll ask a few questions, then agree what to build with you, then agents build it and open the PRs. I need you for the answers, one yes on the plan, a yes or no on Auto-fix and, if you chose it, a yes before each push; after the plan is approved you can step away."*
 
 Ask in **one message**, in plain words, and say that every item except the first is optional:
@@ -57,11 +59,11 @@ Then, with `AskUserQuestion` (these four together, recommended answer first):
 
 When the plan is `Status: ready`, **do not stop at its hand-off**: you are the hand-off. Set `Phase: plan-ready` in the progress file.
 
-If the developer stops (says "not yet", or leaves), the plan stays `draft`; print the resume block of step 2.3 and end.
+If the developer stops (says "not yet", or leaves), the plan stays `draft`; write the lessons file (`references/self-learning.md`, section 2), print the resume block of step 2.3 and end.
 
 ## 4. Gate: build it now?
 
-One question with buttons: **Build it now** (recommended), **Stop here, keep the plan**. Show, in three lines, what the build will do (the plan's goal, how many PRs and units are likely from its split hints, and that the developer is needed only for the plan yes, an Auto-fix answer and, with `--confirm-pushes`, each push). *Stop here* ends the run: print the resume block of step 2.3.
+One question with buttons: **Build it now** (recommended), **Stop here, keep the plan**. Show, in three lines, what the build will do (the plan's goal, how many PRs and units are likely from its split hints, and that the developer is needed only for the plan yes, an Auto-fix answer and, with `--confirm-pushes`, each push). *Stop here* ends the run: write the lessons file (`references/self-learning.md`, section 2) and print the resume block of step 2.3.
 
 ## 5. Build: `team_start-build`
 
@@ -71,7 +73,7 @@ It cuts the branch and makes the first commit of the work's files, runs the plan
 
 ## 6. Report
 
-Print the `team_start-build` report as it ends (next steps first, then the tables). Add: the WORK_ID and the resume block of step 2.3, where the committed work files are (the branch and the PR whose diff contains `.claude/work/<WORK_ID>/`), and anything still open (a dependent PR waiting for a merge, a failing check, an unanswered question).
+Write the run's lessons file to `claude_space` (`references/self-learning.md`, section 2) and print its link as the last line. Print the `team_start-build` report as it ends (next steps first, then the tables). Add: the WORK_ID and the resume block of step 2.3, where the committed work files are (the branch and the PR whose diff contains `.claude/work/<WORK_ID>/`), and anything still open (a dependent PR waiting for a merge, a failing check, an unanswered question).
 
 ## Running them from here: what changes in the two skills
 

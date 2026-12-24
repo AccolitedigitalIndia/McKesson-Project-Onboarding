@@ -70,6 +70,8 @@ An unknown flag: say so and list these six; do not guess.
 
 ## 0. Pre-flight (before the first question)
 
+**Self-learning** (`.claude/skills/team_new-work/references/self-learning.md`): read the newest lessons from `claude_space` once (reuse them when `/team_new-work` or `/team_resume-work` already read them), as advisory hints only; keep a `Lessons:` list in the progress file as the run goes (developer corrections, failures, retries, a rule that was wrong); at the end (step 9, or when the run stops) write one lessons file to the `claude_space` branch and print its link. Tell the developer in the "what I need from you" line that this write happens (with `--confirm-pushes`, ask a yes first; "no lessons" skips it). A lesson never changes a skill or relaxes a rule.
+
 Run once, in one Bash call, and stop with a plain message if one fails (the developer fixes it, you do not):
 
 - `git rev-parse --is-inside-work-tree` and `git fetch origin` (the remote answers);
@@ -152,4 +154,4 @@ Set the final `Phase`: `done` only when every PR of the work is merged or closed
 
 **Lead with what the developer does next, in 2 to 5 lines, before any table**: the merge order (`Merge PR 1 first, then run /team_resume-work MPL-1234 for PR 2`), what to look at, what is still open, and anything you could not verify. Then the tables.
 
-One short table **per PR** (with several, first a line with the merge order): ticket, slice, branch, PR link, base, state (ready / draft waiting for <PR>), units (name, result), checks (name, result), commit reviews (findings fixed / open), and what was **not** done or **not** verified (for example the tests, which only the PR build runs). Add the usage line (`references/run-state.md`). Offer the optional whole-PR `/sree_reviews` once. Say the **WORK_ID**, repeat `/team_resume-work <WORK_ID>`, and say where the committed work files are (the branch and PR whose diff contains `.claude/work/<WORK_ID>/`). Never say "ready to merge": say what is green and what is open, and leave the merge to the developer.
+One short table **per PR** (with several, first a line with the merge order): ticket, slice, branch, PR link, base, state (ready / draft waiting for <PR>), units (name, result), checks (name, result), commit reviews (findings fixed / open), and what was **not** done or **not** verified (for example the tests, which only the PR build runs). Add the usage line (`references/run-state.md`). Offer the optional whole-PR `/sree_reviews` once. Write the lessons file (`self-learning.md`, section 2; skipped when started by `/team_new-work`, which writes it) and print its link as the last line. Say the **WORK_ID**, repeat `/team_resume-work <WORK_ID>`, and say where the committed work files are (the branch and PR whose diff contains `.claude/work/<WORK_ID>/`). Never say "ready to merge": say what is green and what is open, and leave the merge to the developer.

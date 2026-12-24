@@ -63,6 +63,9 @@ Waiting on: <the developer for ..., a merge of PR n, CI, nobody>
 ## Agent log
 | time | agent | event | detail |
 |---|---|---|---|
+
+## Lessons
+<one line each, appended as they happen: `step | what happened | suggested change`; written to `claude_space` at the end of the run, see `self-learning.md`>
 ```
 
 `done` only when every PR is merged or closed; while any PR is open or a draft waits, the phase is `waiting-on-merge` (a resume refreshes PR states before trusting `done`). `clarifying` is `/team_start-build`'s own clarify step when the run has no plan; read `Route` as well as `Phase` to decide what to resume (Route `no requirements` with no plan goes to start-build, never to what-to-build). **What counts as unfinished work** (used by `/team_new-work` step 0 and `/team_resume-work` with no argument): a work whose `Phase` is not `done` or `stopped`, **except** that a work whose directory is on `origin/dev` (`git ls-tree -d origin/dev .claude/work/<id>`; slice 1 merged, so that copy is a snapshot whose phase means nothing) is decided **from its PRs**: it is unfinished while any PR of the work is open or a draft (`gh pr list --state open --json number,headRefName,state` filtered on a `headRefName` starting with `feat/<id>/` (the `head:` search qualifier matches a whole branch name, not a prefix), or the PRs table of the progress file), finished when none is. This keeps a multi-PR work in the list after PR 1 merged. **Which progress file:** `<WORK_ID>_PROGRESS.local.md` when it exists, else the tracked `<WORK_ID>_PROGRESS.md`; every read and write of a skill goes to that one file (below). `state` of a PR: `not-opened`, `open`, `draft-waiting-on:<slice>`, `merged`, `closed`. The plan has the brief; the progress file does not repeat it.

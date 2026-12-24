@@ -45,6 +45,10 @@ On *Continue*, if slice 1's PR has merged and the progress file is still the tra
 
 The skill you hand over to keeps writing the same progress file. If `/team_new-work` started the run, its intake answers are in the file: do not ask them again.
 
+## Self-learning
+
+A resume is itself a lesson (what interrupted the work, what was lost). Add one line under `Lessons:` in the progress file when the cause is known; the skill you hand over to writes the lessons file at the end (`.claude/skills/team_new-work/references/self-learning.md`). When the work is already `done`, write nothing.
+
 ## Rules
 
 - **Read first, ask second:** never ask the developer what the progress file or git already says.
