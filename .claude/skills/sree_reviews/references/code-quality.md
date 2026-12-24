@@ -9,7 +9,7 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
   `snake_case` noun + past-tense verb, `category`/`outcome` from the closed lists, no silent `except`, no catch-`Exception`-to-500,
   no PII/PHI/credentials/bodies in logs, `@audited` on every new route that changes a value or status, tests in `tests/` or
   `itests/` as the testing standard says, TanStack Query/Router/Form (no raw `fetch` in components), strict TypeScript.
-- A new migration: unique revision id that is not a plain number (a ticket or workstream prefix, or the team format `DDMMYY-<SPRINT>-<TICKET>`, with `-2`, `-3` for a second one the same day), a single Alembic head, `down_revision` is the head on the base branch, no
+- A new migration: unique revision id that is not a plain number (a ticket or workstream prefix, or the team format `DDMMYY_<SPRINT>_<TICKET>`, with `_2`, `_3` for a second one the same day) and has no `-`, `@`, `+` or `:` (Alembic refuses it; the Facts flag it), a single Alembic head, `down_revision` is the head on the base branch, no
   import of application code in the file (a frozen snapshot).
 - Skip what ruff, prettier or mypy already enforce.
 
@@ -84,6 +84,10 @@ For every changed function, route and query, walk these and report the ones that
   so wide that the real code path is never run; a fixture does not hide the tenant or role under test; no test that only
   passes because of ordering, time, or data left by another test.
 - A changed behaviour whose old test was edited to pass: is the old assertion still meaningful? A deleted test: why?
+- A migration that changes role-permission mappings breaks tests that compare or count them. In `packages/python/mckesson-onboard-db/itests/` always read
+  `test_roles_at_head.py` (every role's set), `test_access.py`, `test_permission_matrix.py` and `test_role_0001.py` (counts the mappings of the other
+  roles); then `git grep -l -F -e "<role key>" -e "<permission code>" pr-<n> -- '*test*.py'` for each role and code the migration maps, and say for each
+  file that asserts a set or a count whether it still holds.
 - A migration has a test (head, revision chain, upgrade and downgrade where the repo tests them); a new frontend component
   with logic has a unit test.
 
@@ -92,6 +96,8 @@ For every changed function, route and query, walk these and report the ones that
   description does not mention), and a testing section that says what was actually run.
 - Compare the description with the **deleted-file list** (`git diff --name-status <merge-base> pr-<n> | grep ^D`): a PR that says
   "Case Details only" but deletes files, or arrives as a revert of dev merges, is a finding. Read every deleted file (SKILL.md step 1).
+- A description that says files were **moved**: check it with `git diff -M --name-status <merge-base> pr-<n>` (`R` is a move, `D` a deletion),
+  against the latest commit: a later commit can make an earlier sentence false.
 - Compare a changed `visibility.py` with `knowledge/context/visibility-matrix.md` line by line.
 - Scope: unrelated changes, drive-by refactors, reformatted files, generated or local files (`.env`, logs, lock-file churn,
   `.terraform.lock.hcl`), commented-out code and leftover debug code mixed into the change.

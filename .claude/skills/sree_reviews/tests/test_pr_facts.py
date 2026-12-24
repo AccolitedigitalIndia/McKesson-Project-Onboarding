@@ -89,6 +89,29 @@ def test_a_merge_migration_with_two_parents_is_one_head_and_no_fork(repo: Path, 
     assert out.count("which is not dev's head") <= 1  # x revises a: the only fork warning
 
 
+def test_an_id_alembic_refuses_is_flagged(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _pr(repo, "ids", ("241226-14-MPL-1", '"b"'), ("241226_14_MPL_1", '"241226-14-MPL-1"'))
+    _, out = _facts(capsys, "ids")
+    assert "- 241226-14-MPL-1: Alembic refuses this id" in out
+    assert "- 241226_14_MPL_1: Alembic refuses" not in out
+
+
+def test_failed_checks_and_a_different_commit_are_reported(capsys: pytest.CaptureFixture[str]) -> None:
+    module = _load()
+    answers = {
+        "checks": '[{"name": "lint", "bucket": "fail", "link": "L"}, {"name": "unit", "bucket": "pass", "link": "U"}]',
+        "view": "aaaaaaaaaa\n",
+    }
+    module.run = lambda *args: answers[args[2]] if args[0] == "gh" else "bbbbbbbbbb\n"
+    module.print_checks("1")
+    out = capsys.readouterr().out
+    assert "- fail: lint L" in out and "unit" not in out
+    assert "checks are of aaaaaaaa, the code under review is bbbbbbbb" in out
+    answers["checks"] = ""
+    module.print_checks("1")
+    assert "do not assume they pass" in capsys.readouterr().out
+
+
 def test_a_missing_ref_fails_instead_of_printing_empty_heads(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, out = _facts(capsys, "404")
     assert code == 3

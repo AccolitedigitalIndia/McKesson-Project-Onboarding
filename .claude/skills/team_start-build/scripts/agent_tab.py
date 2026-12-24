@@ -99,7 +99,7 @@ def main() -> int:
         return 2
     report = brief.with_name(brief.name.removesuffix(".brief.md") + ".report.md")
     if report.exists():  # `wait` would take the old result for the new agent's
-        print(f"a report of an earlier agent exists, use a new agent name: {report}", file=sys.stderr)
+        print(f"an earlier agent left a report, use a new agent name: {report}", file=sys.stderr)
         return 2
     link = link_for(brief)
     if not args.dry_run:
