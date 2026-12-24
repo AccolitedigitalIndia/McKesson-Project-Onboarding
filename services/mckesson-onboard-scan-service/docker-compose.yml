@@ -1,0 +1,24 @@
+# Local ClamAV for the scan-service:  docker compose up -d   (first start takes a few minutes: it
+# downloads the virus signatures; `docker compose logs -f clamav` shows it, port 3310 answers when ready).
+# Bound to 127.0.0.1 only: ClamAV has no login of its own, so it must not be reachable from the network.
+name: mckesson-scan
+services:
+  clamav:
+    image: clamav/clamav:stable
+    # By default ClamAV answers OK for a file it could not look inside. These make it report such a
+    # file, so it is refused. Keep in step with charts/onboarding/templates/scan.yaml.
+    environment:
+      CLAMD_CONF_AlertEncrypted: "yes"
+      CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_StreamMaxLength: "60M"
+    ports:
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - clamav-db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdscan", "--ping", "1"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+volumes:
+  clamav-db:

@@ -138,6 +138,7 @@ services/
   mckesson-onboard-case-service/ -- Internal service: the case and its records (accounts, start values, identifiers, external refs), REST, port 8006; its callers are the workflow runner (cases, and a read of the onboarding settings) and the staff API `bff-internal` (the onboarding settings only, `/onboarding-settings`). It also owns the onboarding settings and writes three `config` tables for them (ADR-0013). Tenants and the primary contact are made by user-service (`POST /tenant`, `PUT /tenants/{uid}/primary-contact`), not by the runner
   mckesson-onboard-rules/ -- Internal service: the rule definitions (config.* tables) behind the rule editor
   mckesson-onboard-configurator-service/ -- Internal service: owns the `config` schema, except the three tables case-service writes for the onboarding settings (ADR-0013) (the Configurator and the read API of the workflow runner; port 8010)
+  mckesson-onboard-scan-service/ -- Internal service: virus-scans each uploaded file with ClamAV for the customer API (port 8011; no database). Upload is refused when a file to be stored cannot be scanned
   mckesson-onboard-mcp/ -- MCP server that gives Claude the rule and engine tools; holds no rules or business logic (port 8005)
 packages/
   js/

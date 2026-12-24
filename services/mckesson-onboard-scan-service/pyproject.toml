@@ -1,0 +1,58 @@
+[tool.poetry]
+name = "mckesson-onboard-scan-service"
+version = "0.1.0"
+description = "Scans an uploaded file with ClamAV (clamd INSTREAM) behind an API key; FastAPI"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+fastapi = {extras = ["standard"], version = ">=0.115"}
+uvicorn = {extras = ["standard"], version = ">=0.34"}
+pydantic = ">=2.10"
+pydantic-settings = ">=2.7"
+structlog = ">=24.0"
+# The shared interceptor (deny by default). It brings mckesson-onboard-db (a path dependency of its own);
+# this service never opens a database.
+mckesson-onboard-authz-core = {path = "../../packages/python/mckesson-onboard-authz-core", develop = true}
+# mckesson_logging (packages/python/mckesson-onboard-logging) is put on sys.path by app/__init__.py, not installed;
+# these are the third-party packages it and init_telemetry() need (same set as the invitation-service).
+opentelemetry-sdk = ">=1.27"
+opentelemetry-exporter-otlp-proto-http = ">=1.27"
+opentelemetry-instrumentation-fastapi = ">=0.48b0"
+opentelemetry-instrumentation-httpx = ">=0.48b0"
+
+[tool.poetry.group.dev.dependencies]
+ruff = ">=0.9"
+mypy = ">=1.14"
+pytest = ">=8.0"
+pytest-asyncio = ">=0.25"
+pytest-cov = ">=7.0"
+httpx = ">=0.28"  # TestClient
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../../packages/python/mckesson-onboard-logging/src"]
+testpaths = ["tests", "itests"]
+asyncio_mode = "auto"
+
+[tool.coverage.run]
+source = ["app"]
+concurrency = ["thread"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src:../../packages/python/mckesson-onboard-logging/src"
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = "opentelemetry.instrumentation.sqlalchemy"
+ignore_missing_imports = true
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

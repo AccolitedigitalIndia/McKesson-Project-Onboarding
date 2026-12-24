@@ -97,8 +97,10 @@ Also needed: a Kubernetes Secret named in `bffCustomer.existingSecret` must exis
   does not run CI.
 - Stage and prod in the pipeline: they need a values file, an `environments/<env>.conf` and a protected `main`.
 - QA and prod values files, TLS and real DNS names, Key Vault wiring, a database for the API.
-- **Virus scan of customer documents (gate before production).** An uploaded file is stored with
-  `scan_status = not_scanned` and nothing scans it yet (MK2-03-02, AC3 is open; the work is the separate change
-  `clamav-upload-scan`). Do not set `documentStorage.accountUrl` in `values-prod.yaml` until the scan is deployed;
-  without it an upload for a case is a 503. Until then no screen or service may offer a stored file for download.
+- **Virus scan of customer documents (gate before production).** The code is in place
+  (`services/mckesson-onboard-scan-service`, `charts/onboarding/templates/scan.yaml`), but no environment turns it
+  on yet (`scan.enabled: false`). Still to do per environment: build and push the `scan-service` image in the
+  pipeline, create the API key Secret (`scan.apiKeySecretName`), check the cluster enforces NetworkPolicy, then set
+  `scan.enabled: true`. Until then an upload that would be stored is a 503. Do not set `documentStorage.accountUrl`
+  in `values-prod.yaml` before the scan is on.
 - Manifest schema validation (kubeconform) and a policy check in CI.

@@ -30,6 +30,7 @@ htmlcov/
 !apps/web-internal/.env.development
 !services/mckesson-onboard-invitation-service/.env.dev
 !services/mckesson-onboard-invitation-service/.env.local
+!services/mckesson-onboard-scan-service/.env.local
 # Infrastructure environment
 .envrc
 

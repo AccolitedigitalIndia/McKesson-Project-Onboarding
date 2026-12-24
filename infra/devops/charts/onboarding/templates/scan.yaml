@@ -1,0 +1,202 @@
+{{- /*
+Virus scan of uploaded files. Rendered only when scan.enabled.
+
+  customer API --(X-API-Key)--> scan-service --(clamd :3310)--> clamav
+
+* clamav: the official ClamAV image. ClamAV has NO authentication, so its Service is ClusterIP only
+  (no ingress) and a NetworkPolicy lets only the scan-service pods connect to it.
+* scan-service: our FastAPI wrapper. It refuses any call without the right X-API-Key (INTERNAL_API_KEY)
+  and a NetworkPolicy lets only the customer API pods connect to it.
+Neither needs Key Vault or an Azure identity: they hold nothing to steal.
+The NetworkPolicies do something only if the cluster's network plugin enforces them.
+*/}}
+{{- if .Values.scan.enabled }}
+{{- $secret := required "scan.apiKeySecretName is required when scan.enabled" .Values.scan.apiKeySecretName }}
+{{- $clamav := .Values.scan.clamav }}
+{{- $svc := .Values.scan.scanService }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scan-service-config
+  labels:
+    app.kubernetes.io/name: scan-service
+    {{- include "onboarding.labels" . | nindent 4 }}
+data:
+  ENVIRONMENT: {{ .Values.global.environment | quote }}
+  LOG_FORMAT: "json"
+  SERVICE_NAME: "scan-service"
+  CLAMD_HOST: "clamav"
+  CLAMD_PORT: {{ $clamav.port | quote }}
+  MAX_SCAN_BYTES: {{ $svc.maxScanBytes | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clamav
+  labels:
+    app.kubernetes.io/name: clamav
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: clamav
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: clamav
+        {{- include "onboarding.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: clamav
+          image: {{ $clamav.image | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: clamd, containerPort: {{ $clamav.port }} }
+          # By default ClamAV answers OK for a file it could not look inside (password protected, or
+          # over its own limits). These make it report such a file, so the upload is refused.
+          # StreamMaxLength stays above the scan-service's maxScanBytes.
+          env:
+            - { name: CLAMD_CONF_AlertEncrypted, value: "yes" }
+            - { name: CLAMD_CONF_AlertExceedsMax, value: "yes" }
+            - { name: CLAMD_CONF_StreamMaxLength, value: "60M" }
+          startupProbe:
+            tcpSocket: { port: clamd }
+            periodSeconds: 10
+            failureThreshold: 60 # signatures are downloaded and loaded on a first start
+          readinessProbe:
+            tcpSocket: { port: clamd }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: clamd }
+            periodSeconds: 30
+          resources:
+            {{- toYaml $clamav.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: { type: RuntimeDefault }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clamav
+  labels:
+    app.kubernetes.io/name: clamav
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: clamav
+  ports:
+    - { name: clamd, port: {{ $clamav.port }}, targetPort: clamd }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scan-service
+  labels:
+    app.kubernetes.io/name: scan-service
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: scan-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: scan-service
+        {{- include "onboarding.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%v-%v-%v" $clamav.port $svc.maxScanBytes .Values.global.environment | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: scan-service
+          image: {{ include "onboarding.image" (list . $svc) | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: {{ $svc.port }} }
+          envFrom:
+            - configMapRef: { name: scan-service-config }
+          env:
+            - name: INTERNAL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: INTERNAL_API_KEY
+          readinessProbe:
+            httpGet: { path: /health, port: http } # 503 until clamd answers
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: scan-service
+  labels:
+    app.kubernetes.io/name: scan-service
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: scan-service
+  ports:
+    - { name: http, port: {{ $svc.port }}, targetPort: http }
+---
+# Network layer 1: only the scan-service may connect to ClamAV.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: clamav-from-scan-service-only
+  labels:
+    app.kubernetes.io/name: clamav
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: clamav
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: scan-service
+      ports:
+        - { protocol: TCP, port: {{ $clamav.port }} }
+---
+# Network layer 2: only the customer API may connect to the scan-service (and it still needs the key).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: scan-service-from-customer-api-only
+  labels:
+    app.kubernetes.io/name: scan-service
+    {{- include "onboarding.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: scan-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bff-customer
+      ports:
+        - { protocol: TCP, port: {{ $svc.port }} }
+{{- end }}

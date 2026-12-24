@@ -31,6 +31,7 @@ from app.document_storage import record_document, resolve_upload_target, store_d
 from app.limiter import limiter
 from app.logging import get_logger
 from app.settings_store import rule_for_untyped_upload, upload_rule_for
+from app.virus_scan import scan_upload, skip_unstored_upload
 from authz_core import requires
 from fastapi import APIRouter, File, Form, HTTPException, Path, Request, Response, UploadFile
 from shared_api.schemas import DocumentUploadResponse, DocumentUploadStatusEnum
@@ -216,11 +217,15 @@ _DOCUMENT_UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
     415: {"description": "Unsupported media type"},
     503: {
         "description": (
-            "The rules, the document type's rule or document storage are unavailable; try again"
+            "The rules, the document type's rule, the virus scanner or document storage are "
+            "unavailable; try again"
         )
     },
     422: {
-        "description": ("Form validation failed (customer_id too long, or unknown customer_id)"),
+        "description": (
+            "Form validation failed (customer_id too long, or unknown customer_id), "
+            "or the file failed the virus scan (code file_infected)"
+        ),
         "content": {
             "application/json": {
                 "examples": {
@@ -343,10 +348,16 @@ async def upload_document(
             detail="File contents do not match the declared media type.",
         )
 
+    # Last check before the file is accepted: the virus scan (ClamAV, through the scan-service).
+    # An infected file is refused (422); a scan that could not run is refused too (503), never
+    # waved through. The one exception keeps nothing: see skip_unstored_upload.
+    scanned = False
+    if target is not None or not skip_unstored_upload():
+        scanned = await scan_upload(file, total)
+
     filename = (file.filename or "unnamed")[:_MAX_FILENAME_LEN]
-    # Keep it: {tenant_uid}/{case_id}/{document_uid}/{safe_filename} in Azure Blob. The file is NOT
-    # virus-scanned yet (MK2-03-02 AC3 is open). A failed upload is a 503 and nothing below runs,
-    # so a document that was not kept is never "accepted".
+    # Keep it: {tenant_uid}/{case_id}/{document_uid}/{safe_filename} in Azure Blob. A failed upload
+    # is a 503 and nothing below runs, so a document that was not kept is never "accepted".
     stored_path = None
     if target is not None:
         stored_path = await store_document(
@@ -358,6 +369,7 @@ async def upload_document(
             uploaded_by=user.user_id,
             customer_id=customer_id,
             document_type=document_type,
+            scanned=scanned,
         )
         # Keep a record of it, with the rule version that applied. If the record cannot be written
         # the file is removed again and the answer is a 503.
@@ -373,6 +385,7 @@ async def upload_document(
                 sha256=digest.digest(),
                 uploaded_by=user.user_id,
                 created_by=user.user_uid,
+                scanned=scanned,
             )
 
     now = _now_utc()

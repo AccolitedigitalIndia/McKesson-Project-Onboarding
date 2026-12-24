@@ -11,6 +11,7 @@ from app.boot_checks import (
     assert_bounce_forwarding_configured,
     assert_customer_isolation_configured,
     assert_document_storage_configured,
+    assert_scanner_configured,
     check_okta_lifecycle_configured,
 )
 from app.db.engine import dispose_engine, get_sessionmaker
@@ -91,6 +92,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     assert_customer_isolation_configured()
     assert_bounce_forwarding_configured()
+    assert_scanner_configured()
     assert_document_storage_configured()
     check_okta_lifecycle_configured()
 

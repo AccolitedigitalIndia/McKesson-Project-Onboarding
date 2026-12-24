@@ -77,6 +77,7 @@ jobs:
           - { module: bff-customer, run: "pnpm turbo run test --filter=@mckesson/bff-customer", projects: "apps/mckesson-onboard-bff-customer" }
           - { module: bff-internal, run: "pnpm turbo run test --filter=@mckesson/bff-internal", projects: "apps/mckesson-onboard-bff-internal" }
           - { module: invitation-service, run: "pnpm turbo run test --filter=@mckesson/invitation-service", projects: "services/mckesson-onboard-invitation-service" }
+          - { module: scan-service, run: "pnpm turbo run test --filter=@mckesson/scan-service", projects: "services/mckesson-onboard-scan-service" }
           - { module: user-service, run: "pnpm turbo run test --filter=@mckesson/user-service", projects: "services/mckesson-onboard-user-service" }
           - { module: case-service, run: "pnpm turbo run test --filter=@mckesson/case-service", projects: "services/mckesson-onboard-case-service" }
           - { module: workflow-runner, run: "pnpm turbo run test --filter=@mckesson/workflow-runner", projects: "services/mckesson-onboard-workflow-runner" }

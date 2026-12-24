@@ -6,6 +6,11 @@
 {{- $_ := set $cfg "DOCUMENT_STORAGE_CONTAINER" .Values.documentStorage.container }}
 {{- $_ := set $cfg "DOCUMENT_STORAGE_BLOB_TIER" .Values.documentStorage.blobTier }}
 {{- end }}
+{{- if .Values.scan.enabled }}
+{{- /* Virus scan of uploads: the scan-service (templates/scan.yaml). The API key comes from a Secret (below). */ -}}
+{{- $_ := set $cfg "SCAN_BACKEND" "clamav" }}
+{{- $_ := set $cfg "SCAN_SERVICE_URL" (printf "http://scan-service:%v" .Values.scan.scanService.port) }}
+{{- end }}
 {{- $secretName := include "onboarding.bffSecretName" . }}
 apiVersion: v1
 kind: ConfigMap
@@ -75,6 +80,14 @@ spec:
             - secretRef: { name: {{ $secretName | quote }} }
             {{- end }}
             - configMapRef: { name: bff-customer-config }
+          {{- if .Values.scan.enabled }}
+          env:
+            - name: SCAN_SERVICE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "scan.apiKeySecretName is required when scan.enabled" .Values.scan.apiKeySecretName | quote }}
+                  key: INTERNAL_API_KEY
+          {{- end }}
           readinessProbe:
             httpGet: { path: /health, port: http }
             periodSeconds: 5

@@ -63,6 +63,11 @@ def _local_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     # a deployed value and builds the app gets them. A test of the refusal deletes them.
     monkeypatch.setenv("WORKFLOW_RUNNER_URL", "http://workflow-runner.test")
     monkeypatch.setenv("WORKFLOW_RUNNER_TOKEN", "workflow-runner-token-for-tests")
+    # Same for the virus scanner. A developer's own SCAN_* values must not reach the suite:
+    # SCAN_BACKEND is left unset (fake locally).
+    monkeypatch.setenv("SCAN_SERVICE_URL", "http://scan-service.test")
+    monkeypatch.setenv("SCAN_SERVICE_API_KEY", "scan-service-key-for-tests")
+    monkeypatch.delenv("SCAN_BACKEND", raising=False)
     # Document storage (boot_checks.assert_document_storage_configured). The backend is left
     # unset: none locally, so no test uploads to Azure.
     monkeypatch.setenv(

@@ -1,0 +1,15 @@
+# Used instead of the repo-root .dockerignore (BuildKit); the build context is the repo root.
+# Allow-list: only what the image needs (the service, authz-core, db and the shared logging package).
+*
+!services/mckesson-onboard-scan-service/pyproject.toml
+!services/mckesson-onboard-scan-service/poetry.lock
+!services/mckesson-onboard-scan-service/src/
+!packages/python/mckesson-onboard-authz-core/pyproject.toml
+!packages/python/mckesson-onboard-authz-core/README.md
+!packages/python/mckesson-onboard-authz-core/src/
+!packages/python/mckesson-onboard-db/pyproject.toml
+!packages/python/mckesson-onboard-db/README.md
+!packages/python/mckesson-onboard-db/src/
+!packages/python/mckesson-onboard-logging/src/
+**/__pycache__/
+**/*.pyc

@@ -34,6 +34,34 @@ bffCustomer:
     requests: { cpu: 100m, memory: 192Mi }
     limits: { memory: 512Mi }
 
+# Virus scan of uploaded files (templates/scan.yaml). OFF by default so a deploy is unchanged until the
+# platform team has agreed the cluster enforces NetworkPolicy. When on:
+#   customer API --X-API-Key--> scan-service --clamd (port 3310)--> clamav
+# Two layers keep anything else out: a NetworkPolicy (only the previous hop may connect) and, for the
+# scan-service, the API key. ClamAV has no login of its own, so it must never be exposed or reachable by
+# other pods. The cluster's network plugin must enforce NetworkPolicy (on AKS: Azure NPM, Calico or Cilium).
+scan:
+  enabled: false
+  # Name of an existing Kubernetes Secret holding the key INTERNAL_API_KEY. The scan-service checks it and the
+  # customer API sends it (as SCAN_SERVICE_API_KEY). Create it outside the chart; never put the value here.
+  apiKeySecretName: ""
+  clamav:
+    image: clamav/clamav:stable # pin a tag or digest per environment
+    port: 3310
+    # ClamAV loads its signatures into memory: it needs about 2 Gi, and a first start takes minutes.
+    resources:
+      requests: { cpu: 200m, memory: 2Gi }
+      limits: { memory: 3Gi }
+  scanService:
+    image:
+      repository: scan-service
+      tag: ""
+    port: 8011
+    maxScanBytes: 52428800 # 50 MB: at least the largest upload an administrator can allow
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 256Mi }
+
 # Where the customer API keeps uploaded documents (Azure Blob). Path in the container:
 #   {tenant_uid}/{case_id}/{document_uid}/{safe_filename}
 # Nothing creates the "folders"; only the container must exist, and the customer API's workload

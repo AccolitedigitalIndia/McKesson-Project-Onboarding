@@ -96,6 +96,34 @@ def assert_document_storage_configured() -> None:
         raise RuntimeError(problem)
 
 
+def assert_scanner_configured() -> None:
+    """Refuse to start with a fake scanner; log an ERROR when there is no scanner (AC3).
+
+    Outside ``ENVIRONMENT=local`` (an unset ENVIRONMENT counts as production) ``SCAN_BACKEND`` may
+    only be ``clamav`` (the default there).
+
+    A missing ``SCAN_SERVICE_URL`` or ``SCAN_SERVICE_API_KEY`` does not stop the app, like a missing
+    storage account: an environment whose scanner is not deployed yet must still serve everything
+    else. A file that would be kept is then refused with a 503 (``app.virus_scan``), never stored
+    unscanned.
+    """
+    if is_development_env():
+        return
+    backend = os.getenv("SCAN_BACKEND", "").strip().lower() or "clamav"
+    if backend != "clamav":
+        raise RuntimeError(
+            "SCAN_BACKEND must be 'clamav' outside ENVIRONMENT=local: uploads cannot be "
+            "accepted without a virus scan."
+        )
+    missing = [
+        name
+        for name in ("SCAN_SERVICE_URL", "SCAN_SERVICE_API_KEY")
+        if not os.getenv(name, "").strip()
+    ]
+    if missing:
+        log.error("virus_scan_not_configured", missing=missing)
+
+
 def check_okta_lifecycle_configured() -> list[str]:
     """Log an ERROR naming the variables the Okta lifecycle hook is missing; return them.
 

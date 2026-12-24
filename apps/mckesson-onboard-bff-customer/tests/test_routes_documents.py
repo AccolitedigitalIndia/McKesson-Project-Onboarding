@@ -7,6 +7,7 @@ issues_detected path triggers off filename substring.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
@@ -423,3 +424,164 @@ def test_the_server_still_checks_the_contents_against_the_saved_type(
 )
 def test_the_limit_is_worded_the_way_a_person_reads_it(size: int, label: str) -> None:
     assert documents_module._size_label(size) == label
+
+
+# --- virus scan (MK2-03-02 AC3) -------------------------------------------------------------------
+
+
+def _scan_says(monkeypatch: pytest.MonkeyPatch, status: int, detail: object) -> list[int]:
+    """Make the scan refuse with `status`; returns the sizes it was asked to scan."""
+    from fastapi import HTTPException
+
+    asked: list[int] = []
+
+    async def refuse(file: object, size_bytes: int, transport: object = None) -> None:
+        asked.append(size_bytes)
+        raise HTTPException(status_code=status, detail=detail)
+
+    monkeypatch.setattr(documents_module, "scan_upload", refuse)
+    return asked
+
+
+def test_an_infected_file_is_refused_and_not_stored(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    asked = _scan_says(monkeypatch, 422, {"code": "file_infected", "message": "no"})
+    with TestClient(app) as client:
+        response = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+        )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "file_infected"
+    assert asked  # the scan ran
+    assert not documents_module._UPLOAD_STORE  # nothing was accepted
+
+
+def test_a_scan_that_could_not_run_refuses_the_file(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    _scan_says(monkeypatch, 503, "File scanning is unavailable right now. Please try again.")
+    with TestClient(app) as client:
+        response = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+        )
+    assert response.status_code == 503
+    assert not documents_module._UPLOAD_STORE
+
+
+def test_the_scan_runs_after_the_type_and_size_checks(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    asked = _scan_says(monkeypatch, 503, "x")
+    _saved_rules(monkeypatch, max_file_bytes=10, content_types=("application/pdf",))
+    with TestClient(app) as client:
+        too_big = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            data={"document_type": "w_9"},
+            files={"file": ("a.pdf", b"%PDF-" + b"0" * 50, "application/pdf")},
+        )
+        wrong_type = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            data={"document_type": "w_9"},
+            files={"file": ("a.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        )
+    assert too_big.status_code == 413
+    assert wrong_type.status_code == 415
+    assert asked == []  # a file that failed an earlier check is never sent to the scanner
+
+
+@pytest.mark.parametrize(("environment", "expected"), [("dev", 200), ("local", 503)])
+def test_without_a_scanner_only_an_unstored_file_in_a_deployed_env_is_let_through(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_jwt_headers: dict[str, str],
+    environment: str,
+    expected: int,
+) -> None:
+    with TestClient(app) as client:
+        monkeypatch.setenv("ENVIRONMENT", environment)
+        monkeypatch.setenv("SCAN_BACKEND", "clamav")
+        monkeypatch.delenv("SCAN_SERVICE_URL", raising=False)
+        response = client.post(
+            "/documents/upload",
+            headers=mock_jwt_headers,
+            files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+        )
+    assert response.status_code == expected
+
+
+def _storage_target(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """Give the upload a place to be stored; returns what the store and record calls were told."""
+    from app.document_storage import UploadTarget
+    from app.settings_store import UploadRule
+    from mckesson_db.portal_settings import DocumentRule, rule_regex
+
+    rule = DocumentRule(
+        type_key="w_9",
+        name="W-9",
+        version_no=1,
+        max_file_bytes=1_000_000,
+        content_type_rule=rule_regex(("application/pdf",)),
+    )
+    seen: dict[str, object] = {}
+
+    async def rules(document_type: str | None) -> UploadRule:
+        return UploadRule(rule=rule, document_type_uid=uuid.uuid4(), version_uid=uuid.uuid4())
+
+    async def target(customer_id: str | None, case_id: str | None) -> UploadTarget:
+        return UploadTarget(tenant_uid=str(uuid.uuid4()), case_id=str(uuid.uuid4()))
+
+    async def store(*args: object, **kwargs: object) -> str:
+        seen["stored"] = kwargs["scanned"]
+        return "path"
+
+    async def record(*args: object, **kwargs: object) -> int:
+        seen["recorded"] = kwargs["scanned"]
+        return 1
+
+    monkeypatch.setattr(documents_module, "upload_rule_for", rules)
+    monkeypatch.setattr(documents_module, "resolve_upload_target", target)
+    monkeypatch.setattr(documents_module, "store_document", store)
+    monkeypatch.setattr(documents_module, "record_document", record)
+    return seen
+
+
+def _upload_for_a_case(headers: dict[str, str], client: TestClient) -> int:
+    return client.post(
+        "/documents/upload",
+        headers=headers,
+        data={"document_type": "w_9", "case_id": str(uuid.uuid4())},
+        files={"file": ("a.pdf", b"%PDF-1.4 stub", "application/pdf")},
+    ).status_code
+
+
+def test_a_file_to_be_stored_is_refused_when_there_is_no_scanner(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str]
+) -> None:
+    seen = _storage_target(monkeypatch)
+    with TestClient(app) as client:
+        monkeypatch.setenv("ENVIRONMENT", "dev")
+        monkeypatch.setenv("SCAN_BACKEND", "clamav")
+        monkeypatch.delenv("SCAN_SERVICE_URL", raising=False)
+        assert _upload_for_a_case(mock_jwt_headers, client) == 503
+    assert seen == {}
+
+
+@pytest.mark.parametrize("scanned", [True, False])
+def test_the_stored_file_and_its_record_are_told_whether_it_was_scanned(
+    monkeypatch: pytest.MonkeyPatch, mock_jwt_headers: dict[str, str], scanned: bool
+) -> None:
+    seen = _storage_target(monkeypatch)
+
+    async def scan(file: object, size_bytes: int) -> bool:
+        return scanned
+
+    monkeypatch.setattr(documents_module, "scan_upload", scan)
+    with TestClient(app) as client:
+        assert _upload_for_a_case(mock_jwt_headers, client) == 200
+    assert seen == {"stored": scanned, "recorded": scanned}

@@ -19,7 +19,8 @@ Where the tenant and the case come from: never from the browser. The tenant is t
 customer the caller is allowed to use (`app.access` has already checked that), found by its
 ``tenant_code``; the case must exist and belong to that tenant, or the answer is 404 and nothing is
 stored. The upload route calls `resolve_upload_target` first and `store_document` last, after the
-type and size checks. There is no virus scan yet, so the blob is marked ``scan_status=not_scanned``.
+type and size checks. The route scans a file before it is stored (``app.virus_scan``), so a stored
+blob is marked ``scan_status=clean``; only the local fake scanner leaves it ``not_scanned``.
 
 ``DOCUMENT_STORAGE_BACKEND`` is ``azure`` (the default outside ``ENVIRONMENT=local``) or ``none``
 (the default in local development: the upload then behaves as before and keeps no file). The app
@@ -265,6 +266,7 @@ async def store_document(
     uploaded_by: str,
     customer_id: str | None,
     document_type: str | None = None,
+    scanned: bool = False,
 ) -> str:
     """Upload `file` under `target`; returns the blob path. 503 if the upload fails.
 
@@ -284,8 +286,8 @@ async def store_document(
         "uploaded_by": quote(uploaded_by, safe=""),
         "customer_id": quote(customer_id or "", safe=""),
         "document_type": quote(document_type or "", safe=""),
-        # Honest label: nothing scans the file yet. A scanner (ClamAV, Defender) will set it later.
-        "scan_status": "not_scanned",
+        # Honest label: "clean" only when ClamAV said so (never with the local fake scanner).
+        "scan_status": "clean" if scanned else "not_scanned",
     }
     started = time.monotonic()
     try:
@@ -362,7 +364,7 @@ _INSERT_DOCUMENT = text(
     "CAST(:type_uid AS uuid), CAST(:version_uid AS uuid), CAST(:key AS text), "
     "coalesce(max(version_no), 0) + 1, CAST(:file_ref AS text), CAST(:size AS bigint), "
     "CAST(:content_type AS text), CAST(:sha256 AS bytea), CAST(:uploaded_by AS text), "
-    "'pending', 'pending' FROM runtime.onboarding_case_document "
+    "CAST(:scan_status AS text), 'pending' FROM runtime.onboarding_case_document "
     "WHERE onboarding_case_uid = CAST(:case_id AS uuid) AND document_key = CAST(:key AS text) "
     "RETURNING uid, version_no"
 )
@@ -380,12 +382,14 @@ async def record_document(
     sha256: bytes,
     uploaded_by: str,
     created_by: uuid.UUID | None,
+    scanned: bool = False,
 ) -> int:
     """Record the stored file in ``runtime.onboarding_case_document``; returns its version number.
 
     The record says which rule version applied (``document_type_version_uid``) and keeps the blob
     path (``file_ref``), the size, the type and the SHA-256, so a re-upload of the same file can be
-    told. ``scan_status`` is ``pending``: nothing scans the file yet. If the record cannot be
+    told. ``scan_status`` is ``clean`` when ClamAV passed the file, else ``pending``. If the record
+    cannot be
     written the blob is removed again and the answer is a 503: a file nobody can find is not kept.
     """
     started = time.monotonic()
@@ -412,6 +416,7 @@ async def record_document(
                         "content_type": content_type,
                         "sha256": sha256,
                         "uploaded_by": uploaded_by,
+                        "scan_status": "clean" if scanned else "pending",
                     },
                 )
             ).one()
