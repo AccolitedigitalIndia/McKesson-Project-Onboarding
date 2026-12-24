@@ -70,22 +70,23 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | GET | `/webhooks/okta/events` | `public` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/okta_events.py:67` |
 | POST | `/webhooks/okta/events` | `public` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/okta_events.py:93` |
 
-### bff-internal (41 routes)
+### bff-internal (42 routes)
 
 | Method | Path | Authz | Audited | Handler |
 |---|---|---|---|---|
 | GET | `/api/access` | `authenticated` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:155` |
 | POST | `/api/admin/password-users/import` | `requires(roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/password_users.py:35` |
-| GET | `/api/admin/settings` | `requires(admin.roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:176` |
+| GET | `/api/admin/settings` | `requires(admin.roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:179` |
 | GET | `/api/cases/{case_id}` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:272` |
-| POST | `/api/cases/{case_id}/assign` | `requires(REASSIGN)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:280` |
-| POST | `/api/cases/{case_id}/release` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:306` |
+| POST | `/api/cases/{case_id}/assign` | `requires(REASSIGN)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:290` |
+| POST | `/api/cases/{case_id}/release` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:316` |
 | POST | `/api/cases/{case_id}/release-review/config/{key}` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:535` |
 | POST | `/api/cases/{case_id}/release-review/issues/{issue_id}` | `requires(queue.view_own, RELEASE)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:487` |
 | GET | `/api/cases/{case_id}/tasks` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:295` |
 | POST | `/api/cases/{case_id}/tasks/{task_id}/answer` | `requires_any(*ANSWER_PERMISSIONS)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/cases.py:380` |
-| GET | `/api/notifications` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:330` |
-| POST | `/api/notifications/read` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:356` |
+| PUT | `/api/me/view` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:340` |
+| GET | `/api/notifications` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:365` |
+| POST | `/api/notifications/read` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:414` |
 | GET | `/api/onboarding-settings` | `requires(configurator.access)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/onboarding_settings.py:158` |
 | PATCH | `/api/onboarding-settings` | `requires(configurator.access)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/onboarding_settings.py:192` |
 | PUT | `/api/onboarding-settings` | `requires(configurator.access)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/onboarding_settings.py:185` |
@@ -100,9 +101,9 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | PATCH | `/api/onboarding-settings/rejection-reasons/{scope}/{code_key}` | `requires(configurator.access)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/onboarding_settings.py:241` |
 | GET | `/api/onboarding-settings/versions/{version_no}` | `requires(configurator.access)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/onboarding_settings.py:177` |
 | GET | `/api/onboarding-settings/workflow-versions` | `requires(configurator.access)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/onboarding_settings.py:286` |
-| GET | `/api/queue` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:185` |
+| GET | `/api/queue` | `requires(queue.view_own)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/queue.py:195` |
 | GET | `/auth/login` | no decorator: declared in `apps/mckesson-onboard-bff-internal/src/app/authz_wiring.py` / `main.py` (check there) |  | `apps/mckesson-onboard-bff-internal/src/app/mock/federation.py:43` |
-| GET | `/health` | `public` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:182` |
+| GET | `/health` | `public` |  | `apps/mckesson-onboard-bff-internal/src/app/main.py:185` |
 | GET | `/me/access` | `authenticated` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/me.py:29` |
 | GET | `/workflow/case-views` | `requires(roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py:317` |
 | GET | `/workflow/case-views/{code}` | `requires(roles.manage)` |  | `apps/mckesson-onboard-bff-internal/src/app/routes/workflow.py:326` |
@@ -424,6 +425,7 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | `staffAccess` | `/api/access` | `apps/web-internal/src/lib/access.ts` |
 | `staffAdminSettings` | `/api/admin/settings` | `apps/web-internal/src/lib/staffApi.ts` |
 | `staffQueue` | `/api/queue` | `apps/web-internal/src/lib/queueApi.ts` |
+| `staffView` | `/api/me/view` | `apps/web-internal/src/lib/queueApi.ts` |
 | `staffCase` | `/api/cases/:caseId` | `apps/web-internal/src/lib/caseApi.ts` |
 | `staffCaseAssign` | `/api/cases/:caseId/assign` | `apps/web-internal/src/lib/queueApi.ts` |
 | `staffCaseRelease` | `/api/cases/:caseId/release` | `apps/web-internal/src/lib/caseApi.ts` |

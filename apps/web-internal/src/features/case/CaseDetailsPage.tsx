@@ -3,7 +3,6 @@ import {
   CASE_STATUS_LABELS,
   type CaseDetailResponse,
   type CaseStatus,
-  type StaffAccess,
 } from "@mckesson/api-types";
 import {
   Alert,
@@ -39,7 +38,6 @@ import { CASE, RELEASE } from "../../content/caseCopy";
 import { useCaseDetail } from "../../lib/caseApi";
 import { PriorityValue } from "../queue/columns";
 import { clockTime } from "../queue/format";
-import { queueRolesOf, roleFromSlug, roleSlug } from "../queue/landing";
 import { lastQueue, noteCaseOpened } from "../queue/returnTo";
 import { isQueueRole, type QueueRole } from "../queue/roles";
 import { CaseOverview, ContactsDrawer } from "./CaseOverview";
@@ -94,12 +92,7 @@ function BackLink({ role }: { role: QueueRole | null }) {
   }
   const from = place && place.role === role ? place.search : {};
   return (
-    <TextLink
-      to="/internal/dashboard/$role"
-      params={{ role: roleSlug(role) }}
-      search={from}
-      chevron="left"
-    >
+    <TextLink to="/internal/dashboard" search={from} chevron="left">
       {CASE.myQueue}
     </TextLink>
   );
@@ -193,34 +186,27 @@ function Shell({ role, children }: { role: QueueRole | null; children: ReactNode
   );
 }
 
-/** The page of one case, in one role. Keyed by both, so opening another case, or the same case
- * in another of the person's roles, starts clean: no saved message, open drawer or half-written
- * review of the one before is carried over. (A tab change keeps the page.) */
+/** The page of one case. Keyed by the case, so opening another one starts clean: no saved
+ * message, open drawer or half-written review of the one before is carried over. (A tab change
+ * keeps the page.) */
 export function CaseDetailsPage() {
   const { caseId } = route.useParams();
-  const { role } = route.useSearch();
-  return <CasePage key={`${caseId}:${role ?? ""}`} caseId={caseId} />;
+  return <CasePage key={caseId} caseId={caseId} />;
 }
 
 function CasePage({ caseId }: { caseId: string }) {
-  const { access }: { access: StaffAccess } = route.useRouteContext();
   const search = route.useSearch();
   const navigate = useNavigate();
 
-  const held = queueRolesOf(access);
-  // The role named in the address (the route has checked the person holds it; the dashboard's
-  // links name theirs). With none, the server opens the case in the first of the person's roles
-  // that may see it.
-  const asked = search.role ? roleFromSlug(search.role, held) : null;
-
-  const query = useCaseDetail(caseId, asked);
+  // No role is in the address or in the request: the server opens the case in the first of the
+  // person's roles that may see it, and says which in the response.
+  const query = useCaseDetail(caseId);
   const detail = query.data;
   // Sales "Start onboarding", offered on the next step and under Review & release.
   const start = useStartOnboarding(caseId, detail);
   // Sales' review before the release: the issues are action items, the settings a table.
   const review = useReleaseEditing(detail, caseId);
-  const shown = detail && isQueueRole(detail.role) ? detail.role : null;
-  const role = shown ?? asked;
+  const role = detail && isQueueRole(detail.role) ? detail.role : null;
 
   // The content beside the rail scrolls on its own from `lg`; below it, the window does.
   const content = useRef<HTMLDivElement>(null);
@@ -229,19 +215,6 @@ function CasePage({ caseId }: { caseId: string }) {
     window.scrollTo(0, 0);
     content.current?.scrollTo?.(0, 0);
   }, [caseId]);
-
-  // Name the role in the address once the server has said which one the case opened in, so the
-  // link can be shared and a reload opens the same view.
-  const slug = shown ? roleSlug(shown) : null;
-  useEffect(() => {
-    if (!slug || search.role === slug) return;
-    void navigate({
-      to: "/internal/cases/$caseId",
-      params: { caseId },
-      search: { ...search, role: slug },
-      replace: true,
-    });
-  }, [slug, search, caseId, navigate]);
 
   // The role is not the person's any more (403): the access-denied screen, as everywhere.
   const forbidden = query.error?.status === 403;
@@ -303,10 +276,7 @@ function CasePage({ caseId }: { caseId: string }) {
                   key={item.tab}
                   to="/internal/cases/$caseId"
                   params={{ caseId }}
-                  search={{
-                    role: search.role,
-                    tab: item.tab === "overview" ? undefined : item.tab,
-                  }}
+                  search={{ tab: item.tab === "overview" ? undefined : item.tab }}
                   active={item.tab === current.tab}
                   icon={TAB_ICON[item.tab]}
                   count={item.count}
@@ -346,17 +316,11 @@ function CasePage({ caseId }: { caseId: string }) {
           {current.tab === "overview" ? (
             <CaseOverview
               detail={detail}
-              role={search.role}
               nextAction={start.button}
               actionItems={releaseIssueItems(detail, review)}
               work={
                 detail.releaseReview ? (
-                  <ReleaseReviewSection
-                    detail={detail}
-                    start={start.button}
-                    role={search.role}
-                    editing={review}
-                  />
+                  <ReleaseReviewSection detail={detail} start={start.button} editing={review} />
                 ) : null
               }
             />

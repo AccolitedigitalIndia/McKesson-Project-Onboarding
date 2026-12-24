@@ -26,16 +26,15 @@ describe("the API's response", () => {
 });
 
 describe("parseCaseSearch", () => {
-  it("keeps a role slug and a known section", () => {
+  it("keeps a known section and takes no role from the address", () => {
     expect(parseCaseSearch({ role: "onboarding-specialist", tab: "tasks" })).toEqual({
-      role: "onboarding-specialist",
       tab: "tasks",
     });
   });
 
   it("drops what it does not know, and the Overview (the default)", () => {
-    expect(parseCaseSearch({ role: "../admin", tab: "nope" })).toEqual({});
-    expect(parseCaseSearch({ role: 7, tab: "overview" })).toEqual({});
+    expect(parseCaseSearch({ tab: "nope" })).toEqual({});
+    expect(parseCaseSearch({ tab: "overview" })).toEqual({});
   });
 });
 

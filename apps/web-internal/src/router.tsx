@@ -3,7 +3,6 @@ import {
   createRoute,
   createRouter,
   Outlet,
-  notFound,
   redirect,
   useNavigate,
   useRouterState,
@@ -59,9 +58,8 @@ import { setSessionExpiredHandler } from "./lib/queryClient";
 import { useAdminSettings } from "./lib/staffApi";
 import { CaseDetailsPage } from "./features/case/CaseDetailsPage";
 import { parseCaseSearch } from "./features/case/search";
-import { MyQueuePage, NoQueuePage } from "./features/queue/MyQueuePage";
-import { landingFor, queueRolesOf, roleFromSlug } from "./features/queue/landing";
-import { QUEUE_ROLES } from "./features/queue/roles";
+import { MyQueuePage } from "./features/queue/MyQueuePage";
+import { currentRoleOf, landingFor } from "./features/queue/landing";
 import { parseQueueSearch } from "./features/queue/search";
 import { START_ONBOARDING_PLACEHOLDER } from "./content/queueCopy";
 
@@ -90,6 +88,7 @@ const REFUSED: StaffAccess = {
   email: "",
   tenants: [],
   is_super: false,
+  current_role: null,
 };
 
 // Loads the caller's access for a guard; a dead session goes back to sign-in, a refused one is
@@ -367,54 +366,44 @@ export const routeTree = rootRoute.addChildren([
     pendingMinMs: 400,
     pendingComponent: RoleResolutionScreen,
   }),
-  // /internal/dashboard with no role named: on to the person's own dashboard (their first
-  // role), or Admin settings for an administrator with no dashboard role. Someone with neither
-  // stays here, on the "no queue" page.
+  // 1.5 Command Center "My Queue": one address for every role. It shows the dashboard of the role
+  // the person works in (the one they chose with the role switcher, else their first role; the
+  // server keeps the choice with the session). An administrator with no dashboard role goes on to
+  // Admin settings; someone with neither stays here, on the "no queue" page. Tab, filters, search,
+  // sort and view live in the URL. The server checks the role on every queue call.
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/internal/dashboard",
+    validateSearch: parseQueueSearch,
     async beforeLoad() {
       const access = await accessOrSignIn();
       if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
-      const landing = landingFor(access);
-      if (landing.to !== "/internal/dashboard") throw redirect(landing);
-      return { access };
-    },
-    pendingComponent: RoleResolutionScreen,
-    component: NoQueuePage,
-  }),
-  // 1.5 Command Center "My Queue": one address per role, e.g.
-  // /internal/dashboard/onboarding-specialist. An address that names no role is "page not found";
-  // one that names a role the person does not hold is "access denied" (1.8). The server checks
-  // the same thing on every queue call. Tab, filters, search, sort and view live in the URL.
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: "/internal/dashboard/$role",
-    validateSearch: parseQueueSearch,
-    async beforeLoad({ params }) {
-      const access = await accessOrSignIn();
-      if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
-      const role = roleFromSlug(params.role, QUEUE_ROLES);
-      if (!role) throw notFound();
-      if (!queueRolesOf(access).includes(role)) throw redirect({ to: "/access-denied" });
+      const role = currentRoleOf(access);
+      if (!role && landingFor(access).to !== "/internal/dashboard")
+        throw redirect(landingFor(access));
       return { access, role };
     },
     pendingComponent: RoleResolutionScreen,
     component: MyQueuePage,
   }),
-  // Case Details: one case, opened in one of the person's roles (?role=, as in the dashboard's
-  // address). A role the person does not hold is "access denied" (1.8); the server checks the
-  // same thing, and that the role may see the case, on the case call. The open section (?tab=)
-  // lives in the URL too.
+  // The old address of a role's dashboard (a bookmark): the same dashboard, with no role in it.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/internal/dashboard/$role",
+    beforeLoad() {
+      throw redirect({ to: "/internal/dashboard" });
+    },
+  }),
+  // Case Details: one case. The address names no role: the server opens it in the first of the
+  // person's roles that may see it (and answers 403 or 404 itself). The open section (?tab=)
+  // lives in the URL.
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/internal/cases/$caseId",
     validateSearch: parseCaseSearch,
-    async beforeLoad({ search }) {
+    async beforeLoad() {
       const access = await accessOrSignIn();
       if (access.status !== "granted") throw redirect({ to: SCREEN_FOR[access.status] });
-      if (search.role && !roleFromSlug(search.role, queueRolesOf(access)))
-        throw redirect({ to: "/access-denied" });
       return { access };
     },
     pendingComponent: RoleResolutionScreen,

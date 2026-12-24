@@ -541,5 +541,6 @@ def _context(view: SessionView, identity: UserIdentity | None, has_permission: b
         "groups": [],
         "is_internal": view.user_type == UserType.INTERNAL and has_permission,
         "user_uid": view.user_uid,
+        "session_uid": view.uid,
     }
     return AuthContext(**context)

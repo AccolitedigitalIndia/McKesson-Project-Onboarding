@@ -141,8 +141,8 @@ describe("Case Details", () => {
       OVERVIEW.recordsTitle,
     ]);
     expect(region(OVERVIEW.handoffTitle)?.querySelectorAll("h3")).toHaveLength(3);
-    // The address now names the role the server opened the case in.
-    expect(router.state.location.search).toEqual({ role: "onboarding-specialist" });
+    // The address names no role, though the page opened in the specialist's.
+    expect(router.state.location.search).toEqual({});
     const nav = container.querySelector(`nav[aria-label="${CASE.navLabel}"]`);
     expect(nav?.querySelector('[aria-current="page"]')?.textContent).toContain("Overview");
   });
@@ -191,9 +191,9 @@ describe("Case Details", () => {
   it("shows a function role its own milestones and no customer people", async () => {
     roles = ["credit.specialist"];
     caseResponse = () => json(fixture.credit);
-    await renderAt("/internal/cases/c04?role=credit-specialist");
+    await renderAt("/internal/cases/c04");
 
-    expect(caseCalls()).toEqual(["/api/cases/c04?role=credit.specialist"]);
+    expect(caseCalls()).toEqual(["/api/cases/c04"]);
     expect(region(OVERVIEW.handoffTitle)?.querySelectorAll("h3")).toHaveLength(1);
     // The one action item is the viewer's next step, under none of the filters' categories:
     // the filters are not shown.
@@ -216,7 +216,7 @@ describe("Case Details", () => {
     ]);
   });
 
-  it("opens in the role the address names, and leads back to the dashboard that was left", async () => {
+  it("opens in the server's role, and leads back to the dashboard that was left", async () => {
     roles = ["onboarding.specialist", "onboarding.team_lead"];
     caseResponse = () => json({ ...fixture.specialist, role: "onboarding.team_lead" });
     rememberQueue({
@@ -225,13 +225,14 @@ describe("Case Details", () => {
       page: 1,
       scrollY: 0,
     });
-    // As the dashboard's links do: the role is in the address.
-    await renderAt("/internal/cases/c05?role=onboarding-team-lead");
+    // As the dashboard's links do: no role in the address.
+    await renderAt("/internal/cases/c05");
 
-    expect(caseCalls()[0]).toBe("/api/cases/c05?role=onboarding.team_lead");
+    // The role in the address is for the way back only: the request carries none.
+    expect(caseCalls()[0]).toBe("/api/cases/c05");
     // The way back is the view that was left.
     const back = container.querySelector("aside a");
-    expect(back?.getAttribute("href")).toBe("/internal/dashboard/onboarding-team-lead?q=lake");
+    expect(back?.getAttribute("href")).toBe("/internal/dashboard?q=lake");
     // And it reads the same whichever tab that was.
     expect(back?.textContent).toBe("My Queue");
   });
@@ -248,9 +249,7 @@ describe("Case Details", () => {
     queryClient.clear();
     await act(async () => answer(json(fixture.specialist)));
     for (let i = 0; i < 5; i++) await act(async () => new Promise((r) => setTimeout(r, 0)));
-    expect(
-      queryClient.getQueryData(caseKeys.detail("c05", "onboarding.specialist")),
-    ).toBeUndefined();
+    expect(queryClient.getQueryData(caseKeys.detail("c05"))).toBeUndefined();
   });
 
   it("does not take a role from the dashboard that was open before", async () => {
@@ -267,29 +266,15 @@ describe("Case Details", () => {
     expect(caseCalls()[0]).toBe("/api/cases/c05");
   });
 
-  it("stays on screen while the address takes the role the server chose", async () => {
-    // The first answer names the role; the page then asks again under that role. That second
-    // request never answers here: the case must still be showing, not a loading skeleton.
-    let asked = 0;
-    caseResponse = () =>
-      asked++ === 0 ? json(fixture.specialist) : new Promise<Response>(() => {});
+  it("sends the person to access denied when the server refuses the case (403)", async () => {
+    caseResponse = () => json({ detail: "not_allowed" }, 403);
     const router = await renderAt("/internal/cases/c05");
-    expect(router.state.location.search).toMatchObject({ role: "onboarding-specialist" });
-    expect(container.querySelector(`[aria-label="${CASE.loading}"]`)).toBeNull();
-    expect(container.querySelector("aside")?.textContent).toContain(
-      fixture.specialist.case.practice,
-    );
-  });
-
-  it("sends a role the person does not hold to access denied, without asking for the case", async () => {
-    const router = await renderAt("/internal/cases/c05?role=credit-specialist");
 
     expect(router.state.location.pathname).toBe("/access-denied");
-    expect(caseCalls()).toEqual([]);
   });
 
   it("takes the case down at once when a refresh is refused", async () => {
-    await renderAt("/internal/cases/c05?role=onboarding-specialist");
+    await renderAt("/internal/cases/c05");
     expect(container.textContent).toContain(fixture.specialist.case.practice);
     // The role is no longer the person's: a 403 on refresh.
     caseResponse = () => json({ detail: "not_allowed" }, 403);
@@ -302,7 +287,7 @@ describe("Case Details", () => {
   });
 
   it("takes the case down when a refresh says it is gone", async () => {
-    await renderAt("/internal/cases/c05?role=onboarding-specialist");
+    await renderAt("/internal/cases/c05");
     expect(container.textContent).toContain(fixture.specialist.case.practice);
     // The person lost sight of the case (its tenant, its role, the queue): a 404 on refresh.
     caseResponse = () => json({ detail: "Case not found" }, 404);

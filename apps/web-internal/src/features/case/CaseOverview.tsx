@@ -175,12 +175,10 @@ function actionItems(detail: CaseDetailResponse, extra: ExtraActionItem[]): Acti
 
 function ActionItems({
   detail,
-  role,
   nextAction,
   extra,
 }: {
   detail: CaseDetailResponse;
-  role?: string;
   nextAction?: ReactNode;
   extra: ExtraActionItem[];
 }) {
@@ -208,7 +206,7 @@ function ActionItems({
         <ButtonLink
           to="/internal/cases/$caseId"
           params={{ caseId: detail.case.id }}
-          search={{ role, tab: "tasks" }}
+          search={{ tab: "tasks" }}
           variant="tertiary"
           compact
           aria-label={OVERVIEW.reviewOf(item.title)}
@@ -582,16 +580,13 @@ function AtAGlance({ detail }: { detail: CaseDetailResponse }) {
   );
 }
 
-/** `role`: the role in the page's address, kept on the links to the page's other sections. */
 export function CaseOverview({
   detail,
-  role,
   work,
   nextAction,
   actionItems: extra = [],
 }: {
   detail: CaseDetailResponse;
-  role?: string;
   /** Action items the page adds after the viewer's next step (Sales: the differences). */
   actionItems?: ExtraActionItem[];
   /** The button that takes the viewer's next step (Sales: Start Onboarding). */
@@ -601,7 +596,7 @@ export function CaseOverview({
 }) {
   return (
     <PageSections>
-      <ActionItems detail={detail} role={role} nextAction={nextAction} extra={extra} />
+      <ActionItems detail={detail} nextAction={nextAction} extra={extra} />
       {work}
       <AtAGlance detail={detail} />
       <FunctionProgress detail={detail} />

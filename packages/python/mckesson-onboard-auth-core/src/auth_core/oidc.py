@@ -52,6 +52,10 @@ class AuthContext:
     user_uid: uuid.UUID | None = None
     # Display name from the ID token or the user row; empty when unknown.
     name: str = ""
+    # The `onboard.user_session` row of this request, when the backend keeps sessions in the
+    # database (a Bearer token and the in-memory login have none). An id only: it names the row
+    # that holds per-session choices such as the role whose dashboard the person works in.
+    session_uid: uuid.UUID | None = None
 
     @property
     def link_key(self) -> str:

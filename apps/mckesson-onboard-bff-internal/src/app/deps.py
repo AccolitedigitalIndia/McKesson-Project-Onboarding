@@ -11,6 +11,7 @@ from app.authz_wiring import LOOKUP_TIMEOUT_SECONDS, STAFF_ROW_STATE, StaffRow
 from app.cases.acting import set_acting
 from app.db.engine import get_sessionmaker, is_db_enabled
 from app.mock import users as mock_staff
+from app.view_state import ViewStore, read_view_role
 from authz_core import Caller, get_caller
 from fastapi import Depends, HTTPException, Request
 from mckesson_db.access import (
@@ -70,6 +71,9 @@ class StaffContext:
     permissions: tuple[str, ...]
     # The active internal tenants the person belongs to (Provider Solutions, SES, ...).
     tenants: tuple[TenantInfo, ...] = ()
+    # The role whose dashboard the person works in, as they last chose it (None: no choice). Only a
+    # selector among the roles they hold; ``queue_roles`` ignores one they no longer hold.
+    view_role: str | None = None
 
     def has(self, permission: str) -> bool:
         return permission in self.permissions
@@ -117,6 +121,7 @@ async def current_staff(
             # The mock staff work in Provider Solutions, the tenant that owns the cases of
             # phase 1 and holds new staff (ADR-0008). Without a tenant they would see nothing.
             tenants=(MOCK_STAFF_TENANT,),
+            view_role=await read_view_role(None, user_uid, None),
         )
     if db is None:  # never: only a mock staff member has no database session
         raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
@@ -124,12 +129,13 @@ async def current_staff(
 
     # Like every permission read, bounded and fail-closed: a store failure is a 503, never a 500
     # and never an allow.
-    async def read_access() -> tuple[tuple[TenantInfo, ...], StaffAccess]:
+    async def read_access() -> tuple[tuple[TenantInfo, ...], StaffAccess, str | None]:
         # A staff member's roles are added together over every internal tenant they belong to.
         tenants = await load_staff_tenants(db, user_uid)
-        return tenants, await load_staff_access(db, user_uid, [t.uid for t in tenants])
+        access = await load_staff_access(db, user_uid, [t.uid for t in tenants])
+        return tenants, access, await read_view_role(db, user_uid, caller.session_uid)
 
-    tenants, access = await run_lookup(
+    tenants, access, view_role = await run_lookup(
         read_access,
         timeout=LOOKUP_TIMEOUT_SECONDS,
         error_event="staff_access_lookup_failed",
@@ -147,7 +153,17 @@ async def current_staff(
         groups=access.groups,
         permissions=access.permissions,
         tenants=tenants,
+        view_role=view_role,
     )
+
+
+async def view_store(
+    caller: Annotated[Caller, Depends(get_caller)],
+    db: Annotated[AsyncSession | None, Depends(_session_unless_mock)],
+) -> ViewStore:
+    """Where the person's choice of dashboard role is saved: their session row (memory for a mock
+    staff member, who has none)."""
+    return ViewStore(db, caller)
 
 
 Staff = Annotated[StaffContext, Depends(current_staff)]

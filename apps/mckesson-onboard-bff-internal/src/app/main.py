@@ -169,6 +169,9 @@ def create_app(
             "email": staff.email,
             "tenants": [{"code": t.code, "name": t.name} for t in staff.tenants],
             "is_super": staff.is_super,
+            # The role whose dashboard the person works in: the one they chose and still hold,
+            # else their highest-priority role. None for someone with no dashboard role.
+            "current_role": next((r.value for r in queue.queue_roles(staff)), None),
         }
 
     @app.get("/api/admin/settings")

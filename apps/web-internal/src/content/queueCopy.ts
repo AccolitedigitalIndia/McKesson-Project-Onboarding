@@ -7,6 +7,7 @@ export const QUEUE = {
   heroLabel: "Command Center summary",
   welcome: (name: string) => `Welcome, ${name}`,
   viewAs: "Dashboard for",
+  viewFailed: "We could not switch your dashboard. Try again.",
   tabsLabel: "Queue views",
   tableLabel: (tab: string) => `${tab} cases`,
   loading: "Loading your queue…",

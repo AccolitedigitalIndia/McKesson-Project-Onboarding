@@ -7,19 +7,12 @@ import { isQueueRole, type QueueRole } from "./roles";
 // person in the portal's own tables. Nothing here is hard-coded per person and nothing is read
 // from the sign-in token, so when the real data is behind /api/access this file does not change.
 //
-//   /internal/dashboard/<role>   one address per role, e.g. /internal/dashboard/bd-sales-ae
-//   /internal/dashboard          no role named: goes to the person's first role
+//   /internal/dashboard          one address for every role: the dashboard of the role the person
+//                                works in (`access.current_role`, kept by the server with the
+//                                session: the highest-priority role until they switch)
 //   /                            after sign-in: the same decision
-
-/** The dashboard address segment of a role: "onboarding.team_lead" -> "onboarding-team-lead". */
-export function roleSlug(role: QueueRole): string {
-  return role.replace(/[._]/g, "-");
-}
-
-/** The role a dashboard address names, or null when it names none. */
-export function roleFromSlug(slug: string, roles: readonly QueueRole[]): QueueRole | null {
-  return roles.find((role) => roleSlug(role) === slug) ?? null;
-}
+//
+// No role is in an address or a request. The role switcher saves the choice with PUT /api/me/view.
 
 /** The roles with a dashboard that this person holds, in dashboard order (the first is theirs
  * by default). */
@@ -27,17 +20,20 @@ export function queueRolesOf(access: StaffAccess): QueueRole[] {
   return access.status === "granted" ? staffRolesIn(access.roles).filter(isQueueRole) : [];
 }
 
-export type Landing =
-  | { to: "/internal/dashboard/$role"; params: { role: string } }
-  | { to: "/internal/admin" }
-  | { to: "/internal/dashboard" };
+/** The role whose dashboard the person works in: the one the server says (`current_role`) when
+ * they still hold it, else their first role in priority order. Null when they have no dashboard. */
+export function currentRoleOf(access: StaffAccess): QueueRole | null {
+  const held = queueRolesOf(access);
+  return held.find((role) => role === access.current_role) ?? held[0] ?? null;
+}
 
-/** Where someone with granted access goes when no page was asked for: their first role's
- * dashboard; an administrator with no dashboard role goes to Admin settings; anyone else (a role
- * this app has no dashboard for yet) gets the "no queue" page. */
+export type Landing = { to: "/internal/admin" } | { to: "/internal/dashboard" };
+
+/** Where someone with granted access goes when no page was asked for: the dashboard (of the role
+ * they work in); an administrator with no dashboard role goes to Admin settings; anyone else (a
+ * role this app has no dashboard for yet) gets the "no queue" page, on the dashboard address. */
 export function landingFor(access: StaffAccess): Landing {
-  const [first] = queueRolesOf(access);
-  if (first) return { to: "/internal/dashboard/$role", params: { role: roleSlug(first) } };
+  if (currentRoleOf(access)) return { to: "/internal/dashboard" };
   if (access.roles.includes(STAFF_ROLES.admin)) return { to: "/internal/admin" };
   return { to: "/internal/dashboard" };
 }

@@ -44,6 +44,8 @@ export const API_PATHS = {
   // Command Center: the caller's work queue for one of their roles, the dashboard actions,
   // and notifications.
   staffQueue: "/api/queue",
+  // Choose the role whose dashboard the person works in (the server keeps it with the session).
+  staffView: "/api/me/view",
   // Case Details: one case, for the role it is opened in.
   staffCase: "/api/cases/:caseId",
   staffCaseAssign: "/api/cases/:caseId/assign",

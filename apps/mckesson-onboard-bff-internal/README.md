@@ -104,9 +104,12 @@ database through a fake Okta), see `testing/support.py` and `testing/db_fixtures
 The My Queue dashboards read cases through one seam, `CaseSource`; today it is either the
 mock (`CASE_SOURCE=mock`, local and dev only) or the database (`CASE_SOURCE=db`, which needs
 `DATABASE_URL`, checked at start-up). What is real, what is mock and how to plug in the real
-case system: [`src/app/cases/README.md`](src/app/cases/README.md). After sign-in each role lands
-on its own dashboard address (`/internal/dashboard/<role>`), decided in the staff app from
-`GET /api/access`.
+case system: [`src/app/cases/README.md`](src/app/cases/README.md). After sign-in everyone lands on
+one address, `/internal/dashboard`, which shows the dashboard of the role the person works in:
+the one they chose and still hold, else their first role in priority order (`current_role` of
+`GET /api/access`). The role switcher saves the choice with `PUT /api/me/view`; the server keeps
+it with the session (`onboard.user_session.view_role`) and no role is sent in an address or a
+request. The older `/internal/dashboard/<role>` addresses only redirect.
 
 ### Running locally: profiles `local` and `local_mock`
 
@@ -127,17 +130,17 @@ The app still loads its sign-in settings, so it also needs `SESSION_BACKEND=memo
 and a value for `OKTA_ISSUER`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` and `OKTA_REDIRECT_URI`. Any
 placeholder does for the client id and secret: the mock sign-in never calls Okta.
 
-| Email (`@mckesson.example`) | Role                             | Lands on                                    |
-| --------------------------- | -------------------------------- | ------------------------------------------- |
-| `specialist`                | Onboarding Specialist            | `/internal/dashboard/onboarding-specialist` |
-| `onboarding.lead`           | Onboarding Team Lead             | `/internal/dashboard/onboarding-team-lead`  |
-| `account.manager`           | Sales / Account Manager          | `/internal/dashboard/bd-sales-ae`           |
-| `underwriting`              | Credit / Underwriting Specialist | `/internal/dashboard/credit-specialist`     |
-| `gpo.specialist`            | GPO Specialist                   | `/internal/dashboard/gpo-specialist`        |
-| `mdm.specialist`            | MDM Specialist                   | `/internal/dashboard/mdm-specialist`        |
-| `lead.and.specialist`       | Team Lead and Specialist         | first role, with the role switch            |
-| `admin`                     | Portal administrator             | `/internal/admin`                           |
-| `pending.role`              | no role                          | refused at sign-in (failure screen, `R01`)  |
+| Email (`@mckesson.example`) | Role                             | Lands on                                   |
+| --------------------------- | -------------------------------- | ------------------------------------------ |
+| `specialist`                | Onboarding Specialist            | `/internal/dashboard` (its own dashboard)  |
+| `onboarding.lead`           | Onboarding Team Lead             | `/internal/dashboard` (its own dashboard)  |
+| `account.manager`           | Sales / Account Manager          | `/internal/dashboard` (its own dashboard)  |
+| `underwriting`              | Credit / Underwriting Specialist | `/internal/dashboard` (its own dashboard)  |
+| `gpo.specialist`            | GPO Specialist                   | `/internal/dashboard` (its own dashboard)  |
+| `mdm.specialist`            | MDM Specialist                   | `/internal/dashboard` (its own dashboard)  |
+| `lead.and.specialist`       | Team Lead and Specialist         | `/internal/dashboard`, Team Lead first, with the role switch |
+| `admin`                     | Portal administrator             | `/internal/admin`                          |
+| `pending.role`              | no role                          | refused at sign-in (failure screen, `R01`) |
 
 ## Tests
 

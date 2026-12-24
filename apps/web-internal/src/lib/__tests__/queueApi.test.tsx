@@ -2,7 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QueueApiError, UNREADABLE_RESPONSE, useCaseAction, useRoleQueue } from "../queueApi";
+import {
+  QueueApiError,
+  UNREADABLE_RESPONSE,
+  useCaseAction,
+  useChooseView,
+  useRoleQueue,
+} from "../queueApi";
 
 function wrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -26,14 +32,14 @@ function respond(status: number, body?: unknown) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("queue API", () => {
-  it("asks for the role's queue and reports the API's detail and reference", async () => {
+  it("asks for the queue with no role in the request and reports the API's detail and reference", async () => {
     const fetchMock = respond(503, { error: { code: "x", message: "y", reference: "MCK-1234" } });
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useRoleQueue("credit.specialist"), {
       wrapper: wrapper(),
     });
     await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 6000 });
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/queue?role=credit.specialist");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/queue");
     expect(result.current.error).toBeInstanceOf(QueueApiError);
     expect(result.current.error?.status).toBe(503);
     expect(result.current.error?.reference).toBe("MCK-1234");
@@ -90,5 +96,28 @@ describe("queue API", () => {
       });
     });
     expect(assigned).toEqual({ caseId: "c13", ownerId: "stf-avery" });
+  });
+});
+
+describe("choosing the dashboard role", () => {
+  it("sends the role in the body of PUT /api/me/view, never in the address", async () => {
+    const fetchMock = respond(200, { role: "onboarding.specialist" });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useChooseView(), { wrapper: wrapper() });
+    await act(async () => result.current.mutateAsync("onboarding.specialist"));
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/me/view");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(String(init.body))).toEqual({ role: "onboarding.specialist" });
+  });
+
+  it("reports a refusal with the API's detail", async () => {
+    vi.stubGlobal("fetch", respond(403, { detail: "role_not_permitted" }));
+    const { result } = renderHook(() => useChooseView(), { wrapper: wrapper() });
+    await act(async () => {
+      await result.current.mutateAsync("bd.sales_ae").catch(() => {});
+    });
+    await waitFor(() => expect(result.current.error?.status).toBe(403));
+    expect(result.current.error?.detail).toBe("role_not_permitted");
   });
 });

@@ -89,14 +89,11 @@ function needRole(role: StaffRole | null): StaffRole {
   return role;
 }
 
-export const withRole = (path: string, role: StaffRole) =>
-  `${path}?${new URLSearchParams({ role })}`;
-
 export const queueKeys = {
   all: ["staff", "queue"] as const,
   queue: (role: StaffRole) => ["staff", "queue", role] as const,
   allNotifications: ["staff", "notifications"] as const,
-  notifications: (role: StaffRole) => ["staff", "notifications", role] as const,
+  notifications: ["staff", "notifications"] as const,
 };
 
 const POLL_MS = 60_000;
@@ -116,32 +113,52 @@ function usePolling(keys: readonly unknown[], enabled: boolean): number | false 
   return active ? POLL_MS : false;
 }
 
-/** The caller's queue for one of their roles. Refreshes every minute while the page is in use. */
+/** The queue of the role the person works in. No role is sent: the server reads it from the
+ * session (the role switcher saves it, see `useChooseView`). `role` only keys the cache, so the
+ * rows of one role are never shown under another. Refreshes every minute while the page is in use. */
 export function useRoleQueue(role: StaffRole | null) {
   const queryKey = role ? queueKeys.queue(role) : ["staff", "queue", "none"];
   const refetchInterval = usePolling(queryKey, role !== null);
   return useQuery<RoleQueueResponse, QueueApiError>({
     queryKey,
-    queryFn: () =>
-      getJson(withRole(API_PATHS.staffQueue, needRole(role)), (v) =>
-        RoleQueueResponseSchema.parse(v),
-      ),
+    queryFn: () => {
+      needRole(role);
+      return getJson(API_PATHS.staffQueue, (v) => RoleQueueResponseSchema.parse(v));
+    },
     enabled: role !== null,
     refetchInterval,
     retry: (count, error) => (error.status === 0 || error.status >= 500) && count < 2,
   });
 }
 
-export function useNotifications(role: StaffRole | null) {
-  const queryKey = role ? queueKeys.notifications(role) : ["staff", "notifications", "none"];
-  const refetchInterval = usePolling(queryKey, role !== null);
+/** Work in one of the person's roles: the server keeps the choice with the session, so no later
+ * call carries a role. The caller re-reads access afterwards (`current_role`). */
+export function useChooseView() {
+  return useMutation<unknown, QueueApiError, StaffRole>({
+    mutationFn: (role) =>
+      guarded(async () => {
+        const res = await fetch(API_PATHS.staffView, {
+          method: "PUT",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ role }),
+        });
+        if (!res.ok) throw await failure(res);
+        return {};
+      }),
+  });
+}
+
+/** The newest notifications over all the person's roles (the server reads the roles from the
+ * session; none is sent). `enabled`: false on a page with no role of its own, which has no bell. */
+export function useNotifications(enabled: boolean) {
+  const queryKey = enabled ? queueKeys.notifications : ["staff", "notifications", "none"];
+  const refetchInterval = usePolling(queryKey, enabled);
   return useQuery<StaffNotificationsResponse, QueueApiError>({
     queryKey,
     queryFn: () =>
-      getJson(withRole(API_PATHS.staffNotifications, needRole(role)), (v) =>
-        StaffNotificationsResponseSchema.parse(v),
-      ),
-    enabled: role !== null,
+      getJson(API_PATHS.staffNotifications, (v) => StaffNotificationsResponseSchema.parse(v)),
+    enabled,
     refetchInterval,
     retry: false,
   });
@@ -150,7 +167,7 @@ export function useNotifications(role: StaffRole | null) {
 /** The most ids one "mark read" call may carry (the API refuses more). */
 export const MARK_READ_MAX = 100;
 
-export function useMarkNotificationsRead(role: StaffRole | null) {
+export function useMarkNotificationsRead() {
   const client = useQueryClient();
   return useMutation<unknown, QueueApiError, string[]>({
     // Every id is sent, in calls of at most MARK_READ_MAX: "mark all read" never leaves the
@@ -164,7 +181,7 @@ export function useMarkNotificationsRead(role: StaffRole | null) {
         );
     },
     onSettled: () => {
-      if (role) void client.invalidateQueries({ queryKey: queueKeys.notifications(role) });
+      void client.invalidateQueries({ queryKey: queueKeys.notifications });
     },
   });
 }
