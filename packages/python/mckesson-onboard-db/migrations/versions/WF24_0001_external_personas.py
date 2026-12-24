@@ -35,8 +35,8 @@ external.gpo_signatory              no               no                   no    
 ==================================  ===============  ===================  ===============  ==================  =============
 
 What this changes for people: for now only the ``primary`` and ``secondary`` mappings take effect.
-``mckesson_db.access.load_permission_codes`` gives an external user the permissions of the
-``primary`` or ``secondary`` group only (chosen from ``user_addon_info.is_primary``) and does not
+The permission loader for external users (``load_permission_codes`` in the db package's ``access``
+module) gives an external user the permissions of the ``primary`` or ``secondary`` group only (chosen from ``user_addon_info.is_primary``) and does not
 read ``user_group`` roles, so the mappings of the five other customer roles
 (``external.licensing_compliance``, ``external.accounts_payable`` and the three new roles) are
 stored but not read: a member of one of those roles gets no permission and no session, as before.

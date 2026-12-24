@@ -77,11 +77,14 @@ async def test_the_roles_left_out_of_the_list_are_gone(conn: AsyncConnection) ->
 
 
 # ROLE_0003 (it takes back what ROLE_0002 mapped), CCD_0002 (case.release for Sales),
-# ROLE_0005 (the two onboarding roles) and PERM_0002 (case.hold and case.cancel for the team lead).
+# ROLE_0005 (the two onboarding roles), PERM_0002 (case.hold and case.cancel for the team lead) and
+# WF24_0001 (the five other customer roles, besides primary and secondary).
 _MAPPED_SINCE = (
     "('primary', 'secondary', 'onboarding.specialist', 'onboarding.team_lead', 'bd.sales_ae', 'credit.team_lead', 'mdm.team_lead', 'gpo.team_lead', "
     "'technology.team_lead', 'customer_success.team_lead', 'credit.specialist', 'mdm.specialist', "
-    "'gpo.specialist', 'technology.specialist', 'customer_success.specialist')"
+    "'gpo.specialist', 'technology.specialist', 'customer_success.specialist', "
+    "'external.licensing_compliance', 'external.accounts_payable', 'external.business_operations', "
+    "'external.credit_signatory', 'external.gpo_signatory')"
 )
 _OTHER_MAPPINGS = (
     "SELECT count(*) FROM onboard.auth_group_permission gp JOIN onboard.auth_group g "
