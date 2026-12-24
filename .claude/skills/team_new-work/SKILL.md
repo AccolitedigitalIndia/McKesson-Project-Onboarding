@@ -19,13 +19,13 @@ If `$ARGUMENTS` is not empty, say once that this skill asks everything itself, a
 
 ## 0. Is there unfinished work?
 
-Before asking anything new, look (no questions yet) for `.claude/work/*/*_PROGRESS.md` that is unfinished per `work-files.md`, "What counts as unfinished work" (it decides from the PRs once the directory is on `origin/dev`; read `<WORK_ID>_PROGRESS.local.md` instead of the tracked file when it exists). None: go to step 1. Any: list each in one line (id, phase, last updated, waiting on) and ask with buttons: **Resume `<id>`** (one button per item, at most three, newest first), **Start something new**. *Resume* means: hand over to the Skill `team_resume-work` with that id, and stop. Never delete or overwrite an earlier work's files.
+Before asking anything new, look (no questions yet) for `.claude/work/*/*_PROGRESS.md` that is unfinished per `work-files.md`, "What counts as unfinished work" (it decides from the PRs once the directory is on `origin/dev`; read `<WORK_ID>_PROGRESS.local.md` instead of the tracked file when it exists). None: go to step 1. Any: list each in one line (id, phase, last updated, waiting on) and ask with buttons: **Resume `<id>`** (one button per item, at most two, newest first; any others are listed and resumed by typing the id), **Start something new**, **Ask something first**. *Resume* means: hand over to the Skill `team_resume-work` with that id, and stop. Never delete or overwrite an earlier work's files.
 
 ## 1. Ask everything once
 
 **Self-learning** (`references/self-learning.md`): read the newest lessons from `claude_space` once, as advisory hints (silently skipped when there are none), keep the `## Lessons` section of the progress file as the run goes, and offer to write one lessons file at the end. Say so in the two-line summary below (*"at the end I'll ask whether to save this run's lessons to the `claude_space` branch"*).
 
-Create the app's task list when available (`mcp__ccd_turn__update_plan`): Questions, Requirements, Plan approved, Build, PRs and review, Report. Tell the developer in two lines what will happen and when you are needed: *"I'll ask a few questions, then agree what to build with you, then agents build it and open the PRs. I need you for the answers, one yes on the plan, a yes or no on Auto-fix and, if you chose it, a yes before each push; after the plan is approved you can step away."*
+Create the app's task list when available (`mcp__ccd_turn__update_plan`): Questions, Requirements, Plan approved, Build, PRs and review, Report. Tell the developer in two lines what will happen and when you are needed: *"I'll ask a few questions, then agree what to build with you, then agents build it and open the PRs. I need you for the answers, one yes on the plan, a yes or no on Auto-fix and, if you chose it, a yes before each push; after the plan is approved you can step away."* (In VS Code the build's agents open in tabs that need an Enter: `team_start-build` says so when it starts, so leave out "you can step away" there.)
 
 Ask in **one message**, in plain words, and say that every item except the first is optional:
 
@@ -37,10 +37,12 @@ Ask in **one message**, in plain words, and say that every item except the first
 6. **Are there acceptance criteria already?** Where (or paste them), and whether they are agreed or a first draft.
 7. **Anything else I should read or know?** Design pages, mock-ups, related tickets or PRs, emails, a deadline, something already decided or ruled out.
 
-Then, with `AskUserQuestion` (these four together, recommended answer first):
+**Asking** (`.claude/skills/team_new-work/references/asking-questions.md`, read it before the first question): one question per dialog, always with the option `Ask something first`. When the developer asks something back, in "Other" or in chat, stop, answer it, and leave the question open until they answer it; never go on to the next one.
+
+If the reply to that message contains a question, answer it before going on. Then ask these four with `AskUserQuestion`, **one dialog each** (recommended answer first, `Ask something first` last):
 
 - **How clear is the task?** *Rough or vague: work out the requirements with me* (recommended; full `team_what-to-build`), *Mostly clear: confirm the requirements quickly* (`--quick`), *Completely clear and small: skip requirements* (straight to the build; `team_start-build` still asks what it needs).
-- **How careful should the build be?** (several can be chosen; none means normal) *Ask me before every push* (`--confirm-pushes`; recommended for a first run), *Also run the unit tests locally* (`--local-tests`; default is that the PR build runs the tests).
+- **How careful should the build be?** (several can be chosen) *Normal: neither of these*, *Ask me before every push* (`--confirm-pushes`; recommended for a first run), *Also run the unit tests locally* (`--local-tests`; default is that the PR build runs the tests).
 - **Pull requests:** *Split into small PRs when it makes sense* (recommended), *One PR* (`--single-pr`).
 - **Review:** *Run the code review on each PR* (recommended), *Skip it* (`--no-review`; for docs-only or tiny changes).
 
@@ -63,7 +65,7 @@ If the developer stops (says "not yet", or leaves), the plan stays `draft`; writ
 
 ## 4. Gate: build it now?
 
-One question with buttons: **Build it now** (recommended), **Stop here, keep the plan**. Show, in three lines, what the build will do (the plan's goal, how many PRs and units are likely from its split hints, and that the developer is needed only for the plan yes, an Auto-fix answer and, with `--confirm-pushes`, each push). *Stop here* ends the run: write the lessons file (`references/self-learning.md`, section 2) and print the resume block of step 2.3.
+One question with buttons: **Build it now** (recommended), **Stop here, keep the plan**, **Ask something first**. Show, in three lines, what the build will do (the plan's goal, how many PRs and units are likely from its split hints, and that the developer is needed only for the plan yes, an Auto-fix answer and, with `--confirm-pushes`, each push; in VS Code also to press Enter and answer the permission prompts in each agent's tab). *Stop here* ends the run: write the lessons file (`references/self-learning.md`, section 2) and print the resume block of step 2.3.
 
 ## 5. Build: `team_start-build`
 

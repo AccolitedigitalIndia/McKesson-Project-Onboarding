@@ -30,7 +30,7 @@ The file is where the work **was**; the world may have moved. Refresh, read-only
 
 ## 3. Say where it is, then continue
 
-In at most 8 lines: the work and its id, the phase and the step, what is done, what changed since the file was last written (a PR merged, a check failed, a unit lost), and the next action with who does it. Then ask once with buttons: **Continue** (recommended), **Show me the progress file first**, **Stop**.
+In at most 8 lines: the work and its id, the phase and the step, what is done, what changed since the file was last written (a PR merged, a check failed, a unit lost), and the next action with who does it. Then ask once with buttons: **Continue** (recommended), **Show me the progress file first**, **Stop**, **Ask something first**.
 
 On *Continue*, if slice 1's PR has merged and the progress file is still the tracked one, make the `.local.md` copy first (`work-files.md`, "Who creates it"); then write the refreshed facts into the progress file (`Updated`, `Where we are`, one agent-log row `resume: ...`), then hand over by phase:
 
@@ -51,6 +51,7 @@ A resume is itself a lesson (what interrupted the work, what was lost). Add one 
 
 ## Rules
 
+- **Asking** (`.claude/skills/team_new-work/references/asking-questions.md`, read it before the first question): one question per dialog, always with the option `Ask something first`. When the developer asks something back, in "Other" or in chat, stop, answer it, and leave the question open until they answer it; never go on to the next one.
 - **Read first, ask second:** never ask the developer what the progress file or git already says.
 - **Never delete, rename or reuse a branch, a worktree or a file of the work** without a yes; never force-push; never merge a PR. The rules of the skills you hand over to apply unchanged.
 - **No secrets and no PII/PHI** in anything you write.

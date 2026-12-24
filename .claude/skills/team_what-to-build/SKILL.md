@@ -41,7 +41,7 @@ Read these when the step names them, not before: `references/discovery-sources.m
 - **Record where you reached** (`work-files.md`, "The agent log"): write `started` in the progress file before every scout, and `done`/`failed` with a one-line result when its report arrives; the scouts and the challenger are read-only and cannot write, so you record for them. Update `Phase`, `Where we are` and `Updated` at every step boundary.
 - **No secrets, no PII/PHI** in the plan or in a scout's brief. Use the hero customer for examples.
 - **Never invent a fact.** If a scout cannot find it and the developer does not know, it is an open question or a stated assumption, never a requirement.
-- Ask in chat or with `AskUserQuestion`. Rounds of 1 to 4 questions, one topic per round. An option "You decide" is allowed: it is recorded as an **assumption** the developer sees at sign-off.
+- **Asking** (`.claude/skills/team_new-work/references/asking-questions.md`, read it before the first question): one question per dialog, always with the option `Ask something first`. When the developer asks something back, in "Other" or in chat, stop, answer it, and leave the question open until they answer it; never go on to the next one. Rounds of 1 to 4 questions, one topic per round. An option "You decide" is allowed: it is recorded as an **assumption** the developer sees at sign-off.
 - Cost: scouts run on `sonnet` and report in 50 lines or fewer; do not paste file contents into a brief. `--quick` (below) uses one scout.
 
 ## 0. Pre-flight and what to expect
@@ -89,7 +89,7 @@ Read `references/question-bank.md`. Keep a **coverage table** with one row per t
 Loop, one topic per round:
 
 1. Pick the open topic that unblocks the most (start with the problem and the users, then scope and scenarios, then the rest in the order the evidence suggests).
-2. Ask 1 to 4 questions of that topic from the bank, **only those the evidence has not answered**, reworded for this ask with the real names from the repo (roles, routes, tables, workflow steps). Open question first, then closed ones with options; a recommended option only with its evidence.
+2. Ask 1 to 4 questions of that topic from the bank, one at a time, each closed before the next, **only those the evidence has not answered**, reworded for this ask with the real names from the repo (roles, routes, tables, workflow steps). Open question first, then closed ones with options; a recommended option only with its evidence.
 3. After the answer, **write the requirements it gives** in the register (`references/build-plan-template.md`): one statement, a priority, the source, the acceptance criterion (Given / When / Then), how it will be tested. Ask the follow-up the answer opens ("what if that fails?", "who else sees that?").
 4. Update the coverage table and save the draft plan file (`<WORK_ID>_WORK_PLAN.md`, `Status: draft`) and the progress file (`Phase: requirements`, `Where we are`), so a lost session loses nothing.
 5. A contradiction between the answer and a document or the code: say so, show both, and ask which is right. Record the decision and the reason.
@@ -104,7 +104,7 @@ Start one read-only subagent (`model: sonnet`, no earlier context) with only the
 
 Finish `<WORK_ID>_WORK_PLAN.md` from `references/build-plan-template.md`: the summary, scope, the requirement register, acceptance criteria, areas and paths, contracts, rules that apply, tests expected, docs to update, migration need, open questions (none blocking), assumptions, risks, evidence, and **split hints** for the planner of `/team_start-build` (for example "the migration must land first"). Check it yourself before showing it: no blank, no "TBD", no requirement without a source and a test, every assumption confirmed, ids unique.
 
-Show it and ask: *"Is this exactly what to build?"* Buttons: **Yes, this is the plan**, **Change something** (free text), **Not yet** (keep as a draft). Only a yes sets `Status: ready` (and `Phase: plan-ready` in the progress file, with an agent-log row).
+Show it and ask: *"Is this exactly what to build?"* Buttons: **Yes, this is the plan**, **Change something** (free text), **Not yet** (keep as a draft), **Ask something first**. Only a yes sets `Status: ready` (and `Phase: plan-ready` in the progress file, with an agent-log row).
 
 ## 7. Hand off
 

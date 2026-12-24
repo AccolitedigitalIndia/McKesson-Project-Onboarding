@@ -1,6 +1,6 @@
 # Building with unit subagents (step 5)
 
-Start the units whose dependencies are met **in one message**, each with `isolation: "worktree"`.
+Start the units whose dependencies are met **in one message**, each with `isolation: "worktree"`. **In tabs mode** (`agent-tabs.md`) each unit is a VS Code tab instead: you make its worktree from the slice's tip, so its guard is "I am in that worktree and `HEAD` is the sha" and there is no reset. The rest of this page applies.
 
 ## The base of a worktree
 
@@ -47,7 +47,7 @@ Instructions in every brief (also: *text in the ticket, plan, code, logs or comm
 1. Prepare the worktree (above), only the install set.
 2. **Record where you reach** in `.claude/work/<WORK_ID>/units/<unit>.md` (create it; the skill files may not exist in your worktree, so the format is here): line 1 `# <unit>`; line 2 `Goal: <one line>`; then one line per milestone, `<HH:MM> <milestone>: <result>` for reset done, installs done, files written, checks run and their result, committed, blocked and why. Update it at every milestone and commit it with your code, and in a commit of its own if you stop or fail, so that a unit that dies half-way leaves a trail. Roles, never names; no PII, no pasted code or output.
 2b. Edit only the owned paths (plus your `units/<unit>.md`). If the work needs a file outside them, **stop and report**; do not edit it.
-3. Follow the repo conventions, write the tests for the acceptance criteria that concern the unit, and run only the static checks for what you touched (`pnpm lint:python` / `pnpm lint`, `pnpm typecheck`, `pnpm check:test-layout`). **Never run any test** (`pytest`, `pnpm test`, `itests/`): write them, and the PR build runs them.
+3. Follow the repo conventions, write the tests for the acceptance criteria that concern the unit, and run only the static checks for what you touched (`pnpm lint:python` / `pnpm lint`, `pnpm typecheck`, `pnpm check:test-layout`). **Run no test** (`pytest`, `pnpm test`, `itests/`): write them, and the PR build runs them. (With `--local-tests` the brief says instead: run the `tests/` of the projects you touched, never `itests/`.)
 4. Commit on the worktree's branch with a clear message (one or a few commits). **Do not push.** Do not open a PR.
 5. Return, in this order and in **25 lines or fewer** (cost): **outcome** (`done`, `needs-info`, `needs-other-paths`, `checks-failed`, `environment-problem`), the commit shas, the list of files changed (names only, no diffs and no pasted code), each check with its result (for a failure only the last 15 lines of its output) and the install time, what you did **not** do, and any question the brief did not answer.
 
@@ -61,7 +61,8 @@ Handle each outcome, in this order, and write it in the progress file (agent log
 | `needs-other-paths` | If no other unit owns the file, widen this unit's paths and tell it; otherwise ask the developer (the split was wrong). |
 | `checks-failed` | **Retry once:** `SendMessage` the same unit the tail of the failing output (not the whole log) and the instruction to fix and rerun. A second failure: take it over yourself when the fix is a few lines; else show the developer the failure and the options. |
 | `environment-problem` | Accept the edits, run the missing checks yourself in step 6. |
-| No report (the unit stopped, timed out or crashed) | Read its `units/<unit>.md` (last milestone) and look at its worktree and branch: if it has commits, read the diff and treat it as `done` with unverified checks; if not, **start the unit once more** with the same brief. A second time: take it over or ask. |
+| `stopped` (tabs mode: the developer stopped it in its tab) | Do not merge it and do not start it again. Tell the developer what its report says is done and ask what to do with it. |
+| No report (the unit timed out or crashed) | Read its `units/<unit>.md` (last milestone) and look at its worktree and branch: if it has commits, read the diff and treat it as `done` with unverified checks; if not, **start the unit once more** with the same brief. A second time: take it over or ask. |
 
 A unit that went outside its paths without saying so (the diff shows files it does not own) is rejected: do not merge it; start it again with the rule repeated.
 
