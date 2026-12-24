@@ -21,7 +21,10 @@ from app.schemas import EventIn
 
 TENANT, CASE = uuid.uuid4(), uuid.uuid4()
 DEFINITION = SimpleNamespace(
-    uid=uuid.uuid4(), event_type="salesforce.opportunity.secure_voc", statuses=None
+    uid=uuid.uuid4(),
+    event_type="salesforce.opportunity.secure_voc",
+    statuses=None,
+    dedupe_rule=None,
 )
 
 

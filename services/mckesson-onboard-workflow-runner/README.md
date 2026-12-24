@@ -55,7 +55,7 @@ The format is also in the OpenAPI document (`/openapi.json`, schema `EventIn`).
 | Field | | Meaning |
 |---|---|---|
 | `event_type` | required | the key of an event definition (`config.event_definition`), such as `portal.customer.signed_in` |
-| `dedupe_key` | required | the sender's own id for the event. The same key is accepted **once**: a retry returns 200 |
+| `dedupe_key` | required | the sender's own id for the event. The same key is accepted **once**: a retry returns 200. An event type with a duplicate rule (below) ignores the sender's key: the runner builds it from the fields the rule names |
 | `subject` | required | which onboarding the event is about: **exactly one** of `opportunity_id`, `onboarding_id` (uuid), `external_ref` (`{"system", "id"}`, an id recorded against the onboarding, such as a DocuSign envelope) |
 | `occurred_at` | optional | when it happened at the source (ISO 8601) |
 | `status` | by event type | required and one of the definition's `statuses` if the event type has statuses (for example `approved` or `denied` on `salesforce.credit.decided`); refused if it has none |
@@ -73,7 +73,18 @@ What happens, in one transaction:
 1. The definition is found by `event_type` (else **422** `unknown_event_type`) and the `status` is checked
    (**422** `invalid_status` or `status_not_allowed`).
 2. The event goes into `runtime.event_inbox` (`status = new`) once, as the whole envelope. A repeated
-   `dedupe_key` changes nothing.
+   `dedupe_key` changes nothing. What makes a repeat is the event type's **duplicate rule** when it has one
+   (`config.event_definition.dedupe_rule`, `app/runtime/dedupe.py`): `{"parts": [...], "on_duplicate": "ignore"}`.
+   The runner builds the key as a hash of the `parts` (`event_type`, `status`, `subject.system`, `subject.ident`,
+   `occurred_at`, `values.<data field key>` of a data field that is not personal data), so every sender gets the
+   same answer and no business id sits in the `dedupe_key` column. A part the event lacks is **422**
+   `dedupe_field_missing`; a rule the runner cannot apply (an unknown part, a personal-data field) is **500**
+   `dedupe_rule_invalid`, logged at ERROR. `on_duplicate` is `ignore` (the first is kept, the repeat gets 200) or
+   `accept_as_correction` (the repeat is stored as a new event under the key and `#2`, `#3`; only for an event
+   type whose actions are safe to run again). Without a rule the sender's key is used. A rule applies to events
+   received after it is set: an event stored under an earlier key is not matched against the new one. The rule is
+   set in the release SQL with the rest of the event definition (`itests/db/056_events.sql`); no event type has
+   one yet, so E01 keeps the key the ingest builds.
 3. The event type's **prerequisite actions** run, in order (next section). **E01 runs three** (the cut-over, MPL-1061):
    `check_start_event` (the shape: **422** `tenant_required`, `salesforce_account_id_required`, `contact_required`;
    and the gate: an opportunity that already has an onboarding is an *existing customer*, so the event is kept in
@@ -90,9 +101,19 @@ What happens, in one transaction:
    values) and record the opportunity id as an external ref. An opportunity that already has an onboarding does not
    start a second one.
 4. An event type with **no** actions just has its onboarding looked up from the `subject`. **No match is not an
-   error**: the event may have arrived before its start event, so it is stored with `onboarding_case_uid: null`
-   for the consumer to try again. (An event whose actions need an onboarding that is not there is refused with
-   **409** `onboarding_not_found` instead, so the sender tries again.)
+   error**: the event may have arrived before its start event, so it is **parked**: stored with
+   `onboarding_case_uid: null`, and the bridge does not wake a case for it. The event that **creates** the case
+   links every parked event of the same subject (`external_system`, `external_id`) to it in the same transaction
+   (`parked_events_linked`), and the case is woken once; they are read in the order they were received. A parked
+   event whose case never comes is expired after `pending_event_max_age_seconds` (`runtime/no_case.py`): `ignored`
+   with `last_error = no_case_expired`, an ERROR line `pending_event_expired` (id and type only) and visible in the
+   console inbox. A case with no start event is still logged (`onboarding_cases_without_start_event`); with
+   `orphan_case_action = task` it also gets one task for `orphan_case_task_role` (default `onboarding.team_lead`).
+   The four settings are foundation-scope `config.config_parameter` rows, read on every pass:
+   `pending_event_max_age_seconds` (default 86400), `orphan_case_age_seconds` (default `ORPHAN_CASE_AGE_SECONDS`,
+   3600), `orphan_case_action` (`log` or `task`, default `log`), `orphan_case_task_role`. (An event whose actions
+   need an onboarding that is not there is refused with **409** `onboarding_not_found` instead, so the sender tries
+   again.)
 5. `pg_notify('workflow_inbox', <inbox uid>)` wakes the consumer when the transaction commits.
 
 Responses: **202** accepted (`inbox_uid`, `status`, `onboarding_case_uid`, `started`), **200** duplicate,
@@ -298,9 +319,6 @@ against a real broker (`KAFKA_TEST_BOOTSTRAP=localhost:9092`, skipped without it
 
 ### Open points
 
-- **Out-of-order events.** An event with no onboarding yet is stored, but nothing retries it: the consumer is
-  not written, and how long to wait before giving up is not decided (the parameter `inbox_max_attempts` limits
-  attempts after a failure, not the wait for a start event).
 - **Who may send.** One shared token for every caller. Per-source credentials (a DocuSign webhook signature)
   belong to the transformer's edge, not here.
 - **Values after the start.** An event type records its `values` only if it has a `record_values` row (E01, E04

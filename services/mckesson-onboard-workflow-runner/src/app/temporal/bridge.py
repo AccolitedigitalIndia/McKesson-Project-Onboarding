@@ -25,11 +25,11 @@ from temporalio.client import Client
 
 from app.config import Settings
 from app.runtime.inbox_signal import InboxSignal
+from app.runtime.no_case import check_no_case
 from app.runtime.owner_release import release_cases_of_lost_owners
 from app.runtime.scheduled import (
     DEFAULT_ALERT_EVERY_SECONDS,
     DEFAULT_OVERDUE_GRACE_SECONDS,
-    alert_orphan_cases,
     alert_overdue,
 )
 from app.temporal.client import load_labels, wake_case
@@ -43,11 +43,14 @@ WAKE_PARALLELISM = 20
 
 
 async def due_cases(sessions: Sessions) -> list[uuid.UUID]:
-    """The cases that have a new event, the one that has waited longest first."""
+    """The cases that have a new event, the one that has waited longest first. An event with no
+    case yet (it came before its start event) is not a case: it waits, parked, until the start
+    event links it (``IntakeRepository.link_parked_events``)."""
     async with sessions() as session:
         rows = await session.execute(
             text(
-                "SELECT onboarding_case_uid FROM runtime.event_inbox WHERE status = 'new' "
+                "SELECT onboarding_case_uid FROM runtime.event_inbox "
+                "WHERE status = 'new' AND onboarding_case_uid IS NOT NULL "
                 "GROUP BY onboarding_case_uid ORDER BY min(received_at)"
             )
         )
@@ -133,7 +136,7 @@ async def run_bridge(
                 await alert_overdue(sessions, overdue_grace_seconds)
                 # a case whose start event never committed (case-service made it, the inbox row
                 # did not follow): nothing else finds it
-                await alert_orphan_cases(sessions, settings.orphan_case_age_seconds)
+                await check_no_case(sessions, settings.orphan_case_age_seconds)
                 last_alert = began
         except Exception:
             log.exception("inbox_bridge_failed")  # the database is away: the next pass retries

@@ -36,6 +36,11 @@ Reference for `sree_reviews`. A round reads the checks it owns (SKILL.md step 6)
   the "Markdown lines" part of the Facts, which also lists `docs/public` HTML lines, as the starting point and `grep -n` the
   rest by hand (a page is often one very long line: use `grep -o` with context). A change that touches only tests, comments or
   internals no page mentions needs no page edit: say nothing.
+  The Facts also carry a **Published-docs impact** report (`sree_upd_docs`'s `docs_impact.py`, run against the PR's own pages): read every page it
+  lists as naming something the PR removed or changed, and every data-model page it says lacks a column or table the PR adds (a changed
+  column or table that `1.ER_Diagram.html` and `2.Data_Model.html` do not show is a finding: name the table and the column). Two false
+  positives to rule out first: a column a migration both adds (its downgrade) and drops, and a setting removed from one file but still read in
+  another.
 
 ### C. Edge-case bugs
 For every changed function, route and query, walk these and report the ones that can really happen:

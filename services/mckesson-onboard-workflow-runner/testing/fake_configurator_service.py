@@ -54,7 +54,7 @@ class FakeConfiguratorService:
     # ---- events
     async def _definitions(self, where: str, **params: Any) -> list[EventDefinition]:
         definitions = await self._rows(
-            "SELECT uid, event_type, source_system, statuses, description "
+            "SELECT uid, event_type, source_system, statuses, description, dedupe_rule "
             f"FROM config.event_definition {where} ORDER BY event_type",
             **params,
         )
@@ -70,7 +70,13 @@ class FakeConfiguratorService:
             )
         return [
             EventDefinition(
-                d[0], d[1], d[2], list(d[3]) if d[3] else None, d[4], tuple(by_event.get(d[0], []))
+                d[0],
+                d[1],
+                d[2],
+                list(d[3]) if d[3] else None,
+                d[4],
+                tuple(by_event.get(d[0], [])),
+                _dict(d[5]) or None,
             )
             for d in definitions
         ]
