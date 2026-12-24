@@ -230,7 +230,9 @@ an active internal `portal.admin` exists. If none exists, the release records it
 
 **Production:** `WFR_0005` is skipped there (`applyWorkflowReleases: false`), but `WFV22_0001` runs on the next prod
 migrate: it adds a CHECK on `onboard.user_group` (the role's type must equal the user's type), the `complete_tasks` action
-type, and two external roles (`external.licensing_compliance`, `external.accounts_payable`) that hold no permissions.
+type, and two external roles (`external.licensing_compliance`, `external.accounts_payable`) that hold no permissions
+(revision `WF24_0001` later maps some to them, but the sign-in loader reads only the `primary` and
+`secondary` groups for an external user, so these roles still give no session).
 
 **If `WFR_0001`-`WFR_0004` were also skipped for `no_approver` on the same database,** each needs its own retry; `WFR_0005`'s
 retry loads only version 4 (its release folder is self-contained).

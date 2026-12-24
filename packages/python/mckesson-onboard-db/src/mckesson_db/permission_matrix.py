@@ -28,13 +28,17 @@ Nothing here is signed off yet.
   is no code for MDM picking up work: the workflow assigns it to the designated MDM person.
 * Two more are not in the grid (migration PERM_0002, MPL-1064): ``case.hold`` and ``case.cancel``
   (the case action door's hold/resume and cancel), held by the Onboarding Team Lead. PERM_0001
-  created them with ``document.upload``, which no role holds and which is not in this module yet.
-  In the database the Team Lead holds these two and what ROLE_0005 maps (ROLE_0001 emptied its
-  0011 set).
+  created them with ``document.upload``, which is not in this module yet (migration WF24_0001
+  maps it to the customer roles, see the last bullet). In the database the Team Lead holds these
+  two and what ROLE_0005 maps (ROLE_0001 emptied its 0011 set).
 * ``portal.admin`` is the document's Admin. It already exists (migration 0008) and keeps the
   permissions that migration gave it (``onboarding.*``, ``rules.edit``); 0011 only adds to it.
 * Customer contacts: the document says a customer's role (primary, signer, financial) does not
-  change access, so ``primary`` and ``secondary`` hold exactly the same permissions.
+  change access, so ``primary`` and ``secondary`` hold exactly the same permissions here. In the
+  database they now differ: migration WF24_0001 (Flow v2.4 external personas, proposed, pending
+  sign-off) also maps ``onboarding.view``, ``document.upload`` and ``task.complete_own`` to both,
+  ``document.sign`` to ``primary`` only, and permissions to five other customer roles. ``ROLES``
+  below lists only the older mappings; ``itests/test_roles_at_head.py`` has the list at head.
 """
 
 from __future__ import annotations
