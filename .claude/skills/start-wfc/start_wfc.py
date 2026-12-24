@@ -11,7 +11,7 @@ Profiles (what the staff API runs with; both keep ENVIRONMENT=local for the deve
               sessions) and the mock cases. The mock administrator gets a database row so the console works.
 
 Starts, in this order, each only if its port is free (a port already in use is reported, never killed):
-Temporal dev server 7233, user-service 8003, configurator-service 8010, workflow runner 8004 (scripts/dev-start.ps1),
+Temporal dev server 7233, user-service 8003, case-service 8006, configurator-service 8010, workflow runner 8004 (scripts/dev-start.ps1),
 bff-internal 8001 (email + password sign-in), web-internal 5174. Logs go to <repo>/logs/wfc-<name>.log (git-ignored);
 the process ids this script started go to logs/wfc-pids.json, and --stop ends only those.
 
