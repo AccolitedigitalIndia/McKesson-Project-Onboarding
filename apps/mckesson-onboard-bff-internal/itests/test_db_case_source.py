@@ -520,7 +520,9 @@ async def test_a_revoked_specialist_is_neither_offered_nor_assigned(
     await _revoke(engine, bob, ASSIGNABLE_GROUP)
 
     staff = {s.id: s for s in await source.staff()}
-    assert bob not in staff
+    # still listed, so a case they own shows their name, but with nothing to act with
+    assert staff[bob].roles == ()
+    assert staff[bob].assignable_tenant_uids == frozenset()
     assert PROVIDER_SOLUTIONS_TENANT_UID in staff[world["alice"]].assignable_tenant_uids
     with pytest.raises(CaseActionRefusedError) as refused:
         await source.assign_owner(IDS["live"], bob, actor_id=world["lead"])
@@ -551,3 +553,26 @@ async def test_a_revoked_sales_ae_is_no_longer_the_sales_rep(
 
     [after] = [c for c in await source.cases(EVERYTHING) if c.id == IDS["live"]]
     assert after.sales_rep_id is None
+
+
+async def test_an_inactive_group_gives_no_role_and_no_assignment(
+    engine: AsyncEngine, world: dict[str, str]
+) -> None:
+    async def set_active(active: bool) -> None:
+        async with engine.begin() as c:
+            await c.execute(
+                text("UPDATE onboard.auth_group SET is_active = :a WHERE group_name = :g"),
+                {"a": active, "g": ASSIGNABLE_GROUP},
+            )
+
+    source = DbCaseSource()
+    await set_active(False)
+    try:
+        [alice] = [s for s in await source.staff() if s.id == world["alice"]]
+        assert StaffRole.onboarding_specialist not in alice.roles
+        assert alice.assignable_tenant_uids == frozenset()
+        with pytest.raises(CaseActionRefusedError) as refused:
+            await source.assign_owner(IDS["live"], world["alice"], actor_id=world["lead"])
+        assert refused.value.reason == "unknown_assignee"
+    finally:
+        await set_active(True)
