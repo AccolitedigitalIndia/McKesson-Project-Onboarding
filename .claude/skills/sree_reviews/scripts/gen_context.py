@@ -35,6 +35,11 @@ METHODS = {"get", "post", "put", "patch", "delete"}
 SKIP_DIRS = {".venv", "node_modules", "__pycache__", "tests", "itests", "testing", "migrations", "dist"}
 
 
+def skipped(parts: tuple[str, ...], names: set[str]) -> bool:
+    """A folder to leave out; a virtualenv may be called `.venv`, `.venv-311`, `venv`, ..."""
+    return any(part in names or part.startswith((".venv", "venv")) for part in parts[:-1])
+
+
 def write_file(path: Path, text: str) -> None:
     """Always LF, so the output is the same on Windows and Linux (the CI drift check compares it)."""
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
@@ -43,7 +48,7 @@ def write_file(path: Path, text: str) -> None:
 
 def py_files(base: Path):
     for path in sorted(base.rglob("*.py")):
-        if not (set(path.relative_to(base).parts) & SKIP_DIRS):
+        if not skipped(path.relative_to(base).parts, SKIP_DIRS):
             yield path
 
 
@@ -577,7 +582,7 @@ def write_known_gaps() -> None:
     skip = SKIP_DIRS | {"build", ".turbo"}
     for base in [ROOT / "apps", ROOT / "services", ROOT / "packages"]:
         for path in sorted(base.rglob("*")):
-            if path.suffix not in (".py", ".ts", ".tsx") or (set(path.parts) & skip):
+            if path.suffix not in (".py", ".ts", ".tsx") or skipped(path.relative_to(base).parts, skip):
                 continue
             for i, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
                 if pat.search(line) and not re.search(r"placeholder\s*[=:]|placeholder-", line, re.I):

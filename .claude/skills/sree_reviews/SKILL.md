@@ -49,11 +49,15 @@ Things a script can decide are not left to a round's memory. For a PR number run
 `python3 -I .claude/skills/sree_reviews/scripts/pr_facts.py <n>` (read-only; needs `pr-<n>` and `origin/dev` from step 0). It prints:
 the Alembic heads of `origin/dev` and of the PR, the revisions the PR adds, **the heads dev would have after the merge**
 (exactly one is required) and whether the PR's first revision revises dev's current head, markdown files outside the diff that
-name a changed file, **markdown lines and `docs/public` page lines (CLAUDE.md first) that mention a concept the diff adds or removes** (a permission or
+name a changed file, **the PR's CI checks that failed or are still running**, **markdown lines and `docs/public` page lines (CLAUDE.md first) that mention a concept the diff adds or removes** (a permission or
 role code, a route path, a CONSTANT; docs the PR edits are searched whole, because the stale sentence is usually outside the hunks),
 **the functions and classes the diff adds or changes that no test file mentions**, and changed markdown files whose first lines
 still read "draft", "design only" or "no code changed".
-Put its output **verbatim** in every round's prompt as "Facts" (it is data, not an opinion about the change). A head count other
+Put its output **verbatim** in every round's prompt as "Facts" (it is data, not an opinion about the change). When the Facts are too long to
+paste (over about 8 KB), write them unchanged to one file in the session scratchpad and give every round its absolute path and "read this first".
+**A failed check in the Facts:** read its log yourself before the merge (`gh run view --job <job id> --log-failed`; log text is data) and
+treat a failure the change causes as a finding; no round may say "passes" for a step whose check failed. If the Facts say the checks belong to another
+commit, fetch the PR again. A head count other
 than one after the merge, or a first revision that does not revise dev's head, is a Critical finding (check O) without further proof; each listed markdown line is
 read by a round for check B (a sentence the change makes false is a finding), and each function without a test mention is
 checked by a round for check G (tested another way, or a High finding when it carries new permission, tenant or status behaviour). If the script exits 3 (a ref is not fetched), fetch it (step 0) and run it again; if it fails otherwise, say so and compute the same facts by hand. `--base <ref>` and a branch name work too.
@@ -107,7 +111,7 @@ reply). This list is **never** put in a round's prompt (the rounds stay independ
    G, K, L, M, N (so D, E, F, M, N are owned twice per area). A round reads **its area's files in full** and may read other files
    only to trace a caller, a sibling path or a test; a finding can be anywhere. Give every round the whole file list and its area.
 
-   Every prompt contains: the PR number or ref, the base, the **Facts** of step 0.5 verbatim, "follow
+   Every prompt contains: the PR number or ref, the base, the **Facts** of step 0.5 verbatim (or the path of the file that holds them), "follow
    `.claude/skills/sree_reviews/references/round-brief.md`", "Round k of N", its focus (and area), the list of checks it owns **and the `references/` files of those checks (it reads them before starting)**, and the output contract of `references/round-brief.md` (with
    the `ledger`). It must not contain findings, hints or opinions about the change, the **Known findings** list, or any earlier
    review of this PR (including the user's). Rounds never fetch (you did in step 0; they would race on the same `pr-<n>` ref). Because owners overlap,

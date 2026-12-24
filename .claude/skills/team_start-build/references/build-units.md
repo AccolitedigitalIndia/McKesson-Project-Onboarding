@@ -28,11 +28,11 @@ A unit gets only its slice, not the whole brief: the one-paragraph goal, its own
 
 ## Migrations (Alembic revision names)
 
-Every Alembic revision this run creates is named **`DDMMYY-<SPRINT>-<TICKET>`**, for example `241226-14-MPL-1234`. Only the main session decides the name, so units never invent one:
+Every Alembic revision this run creates is named **`DDMMYY_<SPRINT>_<TICKET>`**, for example `241226_14_MPL_1234`. Underscores only, also inside the ticket (`MPL-1234` becomes `MPL_1234`): Alembic refuses an id with `-`, `@`, `+` or `:`, and then every Alembic command fails. Only the main session decides the name, so units never invent one:
 
 - `DDMMYY` is **today's date**, read from the machine (`date +%d%m%y`), never guessed, taken when the unit is started. `<SPRINT>` and `<TICKET>` come from the progress file. With no ticket use `NOTICKET`; with an unknown sprint ask before the unit starts.
 - **Before naming it, check the id is free:** `git ls-remote --heads origin` is not enough, so run `git grep -n "<id>" origin/dev -- packages/python/mckesson-onboard-db/migrations/versions` and look at open PR branches for the same ticket (`gh pr list --state open --json number,headRefName` filtered on the prefix `feat/<WORK_ID>/` and `git ls-tree` of their migration folder); two people on one ticket the same day would otherwise pick the same id.
-- **A second or third revision for the same ticket on the same day gets `-2`, `-3`** (`241226-14-MPL-1234-2`), because a revision id must be unique. Tell the developer when that happens.
+- **A second or third revision for the same ticket on the same day gets `_2`, `_3`** (`241226_14_MPL_1234_2`), because a revision id must be unique. Tell the developer when that happens.
 - The revision id must stay within 32 characters (the width of `alembic_version.version_num`); a longer ticket or sprint is a stop-and-ask, not a trim.
 - The brief of the unit that adds a migration states the **exact id** and tells it to create the file with `poetry run alembic revision --rev-id "<id>" -m "<what it changes>"` from `packages/python/mckesson-onboard-db`, so the file is `migrations/versions/<id>_<slug>.py`, `revision = "<id>"`, and `down_revision` is the one head at its base (after the reset to the slice's branch tip). It writes the migration by hand as `packages/python/mckesson-onboard-db/README.md` says (DDL, the downgrade, the model change that goes with it) and never edits an existing revision.
 - Not covered: workflow releases (`WFR_*`), which `sree_release_wf` generates with its own names.
