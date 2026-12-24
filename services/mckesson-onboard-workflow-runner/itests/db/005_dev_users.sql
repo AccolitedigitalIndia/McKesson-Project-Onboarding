@@ -1,5 +1,5 @@
 -- A dev user who approves rule versions. Safe to run again.
--- The author of every row in this folder is the system user (seeded by migration 0003), and an author cannot approve their own
+-- The author of every row in this folder is the system user (seeded by the baseline reference data, BASE_0002), and an author cannot approve their own
 -- rule version, so approval needs a second user. This one is internal, a member of the McKesson (super) tenant and of Provider Solutions (the tenant that owns
 -- the cases of phase 1, ADR-0008), and cannot be reached: .invalid never resolves.
 

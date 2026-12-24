@@ -1,7 +1,8 @@
 # Baseline schema
 
 The schema as the 72 earlier revisions (`0001` to `WF24_0001`, kept in `../archive/`) left it, in two files that the
-revision `BASE_0001` runs in this order:
+revision `BASE_0001` runs in this order (a third file, `0003_reference_data.sql`, is the rows every environment has,
+loaded by `BASE_0002`; `sql_script.py` splits these files into statements):
 
 1. `0001_tables.sql`: schemas, the `btree_gist` extension, functions, tables, constraints (primary, unique, check,
    exclusion, foreign keys) and triggers.

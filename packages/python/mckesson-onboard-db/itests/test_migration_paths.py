@@ -79,6 +79,31 @@ async def test_a_database_at_an_archived_revision_is_refused_with_a_clear_messag
             await c.execute(text("UPDATE alembic_version SET version_num = :v"), {"v": HEAD})
 
 
+async def test_a_database_with_an_older_schema_at_a_kept_revision_is_refused(
+    engine: AsyncEngine,
+) -> None:
+    """Left at a revision that is still in the chain but with the schema of before the baseline: refused.
+    A database with the whole schema, stamped back for a release retry, is not."""
+    import pytest
+
+    async with engine.begin() as c:
+        await c.execute(text("UPDATE alembic_version SET version_num = 'WFR_0003'"))
+        await c.execute(
+            text("ALTER TABLE config.event_definition RENAME COLUMN dedupe_rule TO dedupe_rule_x")
+        )
+    try:
+        with pytest.raises(AssertionError, match="older than the baseline"):
+            alembic("upgrade", "head")
+    finally:
+        async with engine.begin() as c:
+            await c.execute(
+                text(
+                    "ALTER TABLE config.event_definition RENAME COLUMN dedupe_rule_x TO dedupe_rule"
+                )
+            )
+            await c.execute(text("UPDATE alembic_version SET version_num = :v"), {"v": HEAD})
+
+
 async def test_every_migration_can_be_undone_and_redone(engine: AsyncEngine) -> None:
     """All the way down to an empty database, then all the way back up."""
     alembic("downgrade", "base")

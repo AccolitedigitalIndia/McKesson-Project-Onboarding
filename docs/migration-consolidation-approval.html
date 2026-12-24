@@ -102,7 +102,8 @@
     <tr><td>ruff on the changed code</td><td><span class="tag ok">clean</span></td></tr>
     <tr><td>Independent review (sree_reviews, 4 rounds)</td><td><span class="tag ok">3 High found and fixed</span> (see 6a)</td></tr>
     <tr><td>Second review pass (4 fresh rounds, merge preview against the newer <code>origin/dev</code>)</td><td><span class="tag ok">4 findings addressed</span>; merge with <code>origin/dev</code> has no conflicts and gives one head (see 6b)</td></tr>
-    <tr><td>Guard for a database at an archived revision</td><td><span class="tag ok">integration test passes</span></td></tr>
+    <tr><td>Third review pass (4 fresh rounds)</td><td><span class="tag ok">3 High addressed</span> (see 6c)</td></tr>
+    <tr><td>Guard for a database at an archived revision, or with an older schema at a kept revision</td><td><span class="tag ok">2 integration tests pass; a retry-style stamp is let through</span></td></tr>
     <tr><td><code>downgrade base</code> then <code>upgrade head</code> on a throwaway database (what the service fixtures now do)</td><td><span class="tag ok">passes</span></td></tr>
     <tr><td>Service test suites (workflow-runner, configurator-service) after the fixture change</td><td><span class="tag warn">not run: they need their own databases and Temporal</span> Only the alembic path they use was exercised.</td></tr>
     <tr><td><code>pnpm check:test-layout</code></td><td><span class="tag warn">not run: the script is not in this checkout</span></td></tr>
@@ -155,6 +156,21 @@
 </section>
 
 <section>
+  <h2>6c. Third review pass (after the fixes in 6b)</h2>
+  <p>Four fresh rounds read commit <code>08ccbc21</code> with a merge preview against the current <code>origin/dev</code> (still no conflicts, one head <code>VIEW_0001</code>). The two rounds on the services, apps and other packages found nothing at Critical or High. The two rounds on the db package found three High issues, all addressed:</p>
+  <table>
+    <tr><th>#</th><th>Finding</th><th>Fix</th><th>Status</th></tr>
+    <tr><td>1</td><td>The <code>env.py</code> guard only refused revision ids that left the chain. A database left at a revision that is still in the chain but with a pre-baseline schema (for example stamped at <code>WFR_0003</code> by the old chain) would upgrade silently along the new order.</td>
+        <td>The guard now also checks that the schema is complete (the last old schema change, <code>config.event_definition.dedupe_rule</code>). A database stamped back for a release retry still has the whole schema and is let through. New integration test.</td><td><span class="tag ok">fixed</span></td></tr>
+    <tr><td>2</td><td>Deleting the per-revision integration tests removed the only regression tests of constraints that still exist (an external role cannot be given to staff, role type rules, onboarding settings, scheduled event, case owner).</td>
+        <td>25 test functions that run at head were restored (see 8); the stepping ones stay deleted.</td><td><span class="tag ok">fixed</span></td></tr>
+    <tr><td>3</td><td>The documented recovery <code>alembic stamp BASE_0002</code> for a database in the old revision order (commit <code>73caab7</code>) cannot work: such a database holds an archived revision, so the guard (and Alembic) refuse it, and stamping would claim a baseline it does not have.</td>
+        <td>The three places (<code>db-migrate.yaml</code>, ADR-0009, the runner README) now say to bring such a database to <code>WF24_0001</code> with the release that still has the old revisions.</td><td><span class="tag ok">fixed</span></td></tr>
+  </table>
+  <p><b>Still open (yours):</b> the real <code>alembic_version</code> of dev, QA and production (see 6b, finding 4 and risk 2). Small items also fixed: the baseline README now lists the reference-data file, and two comments no longer say "migration 0003".</p>
+</section>
+
+<section>
   <h2>7. Risks and things to approve</h2>
   <table>
     <tr><th>#</th><th>Item</th><th>Impact</th></tr>
@@ -171,14 +187,15 @@
 </section>
 
 <section>
-  <h2>8. Integration test files deleted, and tests removed</h2>
+  <h2>8. Integration tests deleted, restored and removed</h2>
   <p><b>Deleted (15 files):</b> <code>test_role_0001</code>, <code>0002</code>, <code>0003</code>, <code>0004</code>, <code>0005</code>, <code>test_sales_0001</code>, <code>test_task_0001</code>, <code>test_task_0002</code>, <code>test_task_0003_0004</code>, <code>test_perm_0002</code>, <code>test_oset_0001</code>, <code>test_wfe_0004_to_0008</code>, <code>test_mtis_0001_internal_tenants</code>, <code>test_mpl971_0001_primary_only_triggers</code>, <code>test_permission_matrix</code>.</p>
+  <p><b>Restored after the third review pass (25 test functions, 45 cases):</b> the tests from those files that do not step through archived revisions and run against the head schema, so the constraints they cover still have a regression test: <code>test_role_0001</code> (role type rules, an external role cannot be given to staff, the type of a held role cannot change), <code>test_role_0003</code>, <code>test_role_0004</code>, <code>test_role_0005</code>, <code>test_oset_0001</code> (one current onboarding-settings row, <code>is_current</code> follows status), <code>test_wfe_0004_to_0008</code> (failed scheduled event needs its reason, case owner must be a user) and <code>test_permission_matrix</code>. The rest stepped through archived revisions and stay deleted (<code>test_task_0002</code> had nothing else, so it is gone).</p>
   <p><b>Individual tests removed or rewritten:</b> <code>test_migration_paths</code> (7 stepping tests removed, the downgrade test now goes to <code>base</code>), <code>test_system_user</code> (1 removed, 1 repointed to <code>base</code>), <code>test_user_session</code> (1 removed), <code>test_workflow_schema</code> (3 removed), <code>test_wfe_0011_check_start_event</code> (2 removed), <code>test_wfr_0001</code> (1 test adjusted), <code>test_wfr_0005</code> (revision names updated), <code>test_orm</code> (accepts either FK error).</p>
 </section>
 
 <section>
   <h2>9. Rollback</h2>
-  <p>Nothing is committed. Rolling back means discarding the working-tree changes (the old revisions are unchanged in <code>archive/</code>). After a merge, a revert of the PR restores the old chain, because no database was changed: existing databases stay at <code>WF24_0001</code>, which is the head of both chains.</p>
+  <p>The work is on the branch <code>feature/database_cleanup</code> (pushed, no PR). Before a merge, rolling back means discarding the branch (the old revisions are unchanged in <code>archive/</code>). After a merge, a revert of the PR restores the old chain, because no database was changed: existing databases stay at <code>WF24_0001</code>, which is the head of both chains.</p>
 </section>
 
 <section>

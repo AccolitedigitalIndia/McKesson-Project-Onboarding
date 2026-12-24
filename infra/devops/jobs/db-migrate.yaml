@@ -49,8 +49,9 @@ spec:
             # log has `workflow_release_skipped ... reason=no_approver retry_from=<revision>` and run-job.sh warns. Create
             # the first administrator (PWLOGIN_0002 lists it in dev and QA; else python -m session_login.import_cli), then run workflow-release-retry.yaml.
             # The chart's hook Job sets the same (migration.applyWorkflowReleases). A laptop, a test database and CI
-            # migrate without it and skip the releases. A database that ran the earlier revision order (commit 73caab7) needs
-            # `alembic stamp BASE_0002` once before this Job.
+            # migrate without it and skip the releases. A database that is behind WF24_0001 (an older revision order, commit 73caab7, or any
+            # archived revision) is refused by migrations/env.py with a message: bring it to WF24_0001 with the release that
+            # still has the old revisions first.
             # This Job sets it true whatever the environment. Production goes through the chart hook, which is off there
             # (values-prod.yaml). Do NOT run this Job against production until its approver is agreed: it would load the release.
             - name: APPLY_WORKFLOW_RELEASES

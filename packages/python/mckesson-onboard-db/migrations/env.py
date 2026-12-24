@@ -64,16 +64,32 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
-def _refuse_a_database_behind_the_baseline() -> None:
-    """A clear message for a database whose ``alembic_version`` names a revision that moved to ``archive/``.
+# The last column the old chain added (DEDUPE_0001): a database that has it holds the whole baseline schema.
+_LAST_OLD_SCHEMA_CHANGE = (
+    "SELECT 1 FROM information_schema.columns WHERE table_schema = 'config' "
+    "AND table_name = 'event_definition' AND column_name = 'dedupe_rule'"
+)
 
-    The revisions before the baseline are not in this chain (``migrations/archive/``): Alembic would
-    only say "Can't locate revision". ``alembic stamp --purge`` is not refused: it is the way out.
+
+def _refuse_a_database_behind_the_baseline(connection: Connection) -> None:
+    """A clear message for a database that is behind the baseline, instead of a half-run upgrade.
+
+    The revisions before the baseline are not in this chain (``migrations/archive/``). Two cases:
+
+    * ``alembic_version`` names a revision that moved to the archive: Alembic would only say
+      "Can't locate revision".
+    * ``alembic_version`` names a revision that is still in the chain, but the schema is older than the
+      baseline (it was left at, say, ``WFR_0003`` by the old chain): the data revisions that follow would
+      run against a schema they do not expect. A database that is merely stamped back for a release retry
+      has the whole schema and is let through.
+
+    ``alembic stamp --purge`` is not refused: it is the way out.
     """
     if getattr(context.config.cmd_opts, "purge", False):
         return
     migration_context = context.get_context()
-    for current in migration_context.get_current_heads():
+    current_heads = migration_context.get_current_heads()
+    for current in current_heads:
         try:
             migration_context.script.get_revision(current)
         except CommandError:
@@ -82,6 +98,12 @@ def _refuse_a_database_behind_the_baseline() -> None:
                 "revisions before the baseline moved to migrations/archive/. Bring the database "
                 "to WF24_0001 with the release that still has them, then run this again."
             ) from None
+    if current_heads and connection.execute(text(_LAST_OLD_SCHEMA_CHANGE)).first() is None:
+        raise RuntimeError(
+            f"alembic_version holds {', '.join(current_heads)} but the schema is older than the "
+            "baseline. Bring the database to WF24_0001 with the release that still has the old "
+            "revisions, then run this again."
+        )
 
 
 def _run(connection: Connection) -> None:
@@ -93,7 +115,7 @@ def _run(connection: Connection) -> None:
             {"timeout": f"{LOCK_TIMEOUT_SECONDS}s"},
         )
         connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK_KEY})
-        _refuse_a_database_behind_the_baseline()
+        _refuse_a_database_behind_the_baseline(connection)
         context.run_migrations()
 
 
