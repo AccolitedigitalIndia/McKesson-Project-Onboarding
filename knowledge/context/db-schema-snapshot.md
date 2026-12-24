@@ -843,7 +843,7 @@ Columns: uid uuid, user_uid uuid, okta_event_id text, event_type text, okta_user
 
 ### onboard.user_session
 
-Columns: uid uuid, user_uid uuid, token_hash bytea, idp_issuer text, idp_session_id text?, expires_at timestamptz, last_seen_at timestamptz, role_refreshed_at timestamptz, idp_refresh_token_enc bytea?, created_at timestamptz, updated_at timestamptz, created_by uuid?, updated_by uuid?, retention_days int4?
+Columns: uid uuid, user_uid uuid, token_hash bytea, idp_issuer text, idp_session_id text?, expires_at timestamptz, last_seen_at timestamptz, role_refreshed_at timestamptz, idp_refresh_token_enc bytea?, view_role text?, created_at timestamptz, updated_at timestamptz, created_by uuid?, updated_by uuid?, retention_days int4?
 
 - CHECK: `CHECK ((expires_at > created_at))`
 - CHECK: `CHECK (((retention_days IS NULL) OR (retention_days > 0)))`

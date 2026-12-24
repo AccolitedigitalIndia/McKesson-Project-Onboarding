@@ -1,9 +1,11 @@
 """Command Center "My Queue": the caller's work queue, the dashboard actions, notifications.
 
-GET  /api/queue?role=                 the queue for one of the caller's roles (default: primary)
+GET  /api/queue                       the queue of the role the caller works in (see the view)
+GET  /api/queue?role=                 the queue for one of the caller's roles
+PUT  /api/me/view                     choose the role whose dashboard the caller works in
 POST /api/cases/{id}/assign           Onboarding Team Lead: assign or change the owner
 POST /api/cases/{id}/release          Sales / Account Manager: "Start onboarding"
-GET  /api/notifications?role=         newest notifications for that role
+GET  /api/notifications               newest notifications over all the caller's roles
 POST /api/notifications/read          mark notifications read
 
 Access (MPL-351): the shared interceptor has already verified the staff member and the permission
@@ -31,7 +33,7 @@ from app.cases import (
     get_case_source,
     get_notification_reads,
 )
-from app.cases.notifications import NotificationReadStore, build_notifications
+from app.cases.notifications import MAX_NOTIFICATIONS, NotificationReadStore, build_notifications
 from app.cases.records import CaseRecord, StaffRecord
 from app.cases.rules import (
     ACTION_PERMISSION,
@@ -42,7 +44,8 @@ from app.cases.rules import (
     build_queue,
     visible_cases,
 )
-from app.deps import Staff, StaffContext
+from app.deps import Staff, StaffContext, view_store
+from app.view_state import ViewStore
 from authz_core import requires
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from mckesson_logging import get_logger
@@ -53,8 +56,11 @@ from shared_api import (
     CaseActionResult,
     MarkNotificationsReadRequest,
     RoleQueueResponse,
+    StaffNotification,
     StaffNotificationsResponse,
     StaffRole,
+    StaffViewRequest,
+    StaffViewResponse,
 )
 
 log = get_logger(__name__)
@@ -130,8 +136,12 @@ def staff_in_scope(staff: StaffContext, people: Sequence[StaffRecord]) -> list[S
 
 
 def queue_roles(staff: StaffContext) -> list[StaffRole]:
-    """The caller's roles that have a queue, in STAFF_ROLE_ORDER (the first is their default)."""
-    return [r for r in QUEUE_STAFF_ROLES if r.value in staff.groups]
+    """The caller's roles that have a queue, in STAFF_ROLE_ORDER (the highest priority first). The
+    role they chose to work in (``staff.view_role``) goes first, if they still hold it: the first is
+    their default for every call that names no role."""
+    held = [r for r in QUEUE_STAFF_ROLES if r.value in staff.groups]
+    chosen = [r for r in held if r.value == staff.view_role]
+    return chosen + [r for r in held if r not in chosen]
 
 
 def queue_role(staff: StaffContext, requested: StaffRole | None) -> StaffRole:
@@ -322,6 +332,31 @@ async def release_case(case_id: str, staff: Staff, source: Source) -> CaseAction
     return CaseActionResult(case_id=case.id, owner_id=updated.owner_id)
 
 
+# ── the current view ──────────────────────────────────────────────────────────────────────────
+
+
+@router.put("/me/view", response_model=StaffViewResponse)
+@requires(VIEW_QUEUE)
+async def choose_view(
+    body: StaffViewRequest, staff: Staff, store: Annotated[ViewStore, Depends(view_store)]
+) -> StaffViewResponse:
+    """Work in one of the caller's roles. The server keeps the choice with the session, so no call
+    after this one carries a role. A role the caller does not hold is a 403
+    (``role_not_permitted``)."""
+    role = queue_role(staff, body.role)
+    started = time.perf_counter()
+    await store.save(role.value)
+    log.info(
+        "staff_view_changed",
+        category="business",
+        outcome="success",
+        user_id=str(staff.user_uid),
+        role=role.value,
+        duration_ms=_ms(started),
+    )
+    return StaffViewResponse(role=role)
+
+
 # ── notifications ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -330,21 +365,44 @@ async def release_case(case_id: str, staff: Staff, source: Source) -> CaseAction
 async def notifications(
     staff: Staff, source: Source, reads: Reads, role: RoleParam = None
 ) -> StaffNotificationsResponse:
-    role = queue_role(staff, role)
-    me = await _me(source, role, staff)
-    items = build_notifications(
-        role=role,
-        me=me,
-        staff=staff_in_scope(staff, await source.staff()),
-        cases=(await cases_for(staff, source, [role]))[role],
-        permissions=staff.permissions,
-        read_ids=reads.read_ids(str(staff.user_uid)),
-    )
+    # The notifications of all the caller's roles together: the role comes from the session, never
+    # from the request. A role named in the query is still checked (a role not held is a 403, as
+    # before) but not used.
+    if role is not None:
+        queue_role(staff, role)
+    roles = queue_roles(staff)
+    if not roles:
+        queue_role(staff, None)  # raises 403 no_queue_role
+    cases_by_role = await cases_for(staff, source, roles)
+    people = staff_in_scope(staff, await source.staff())
+    read_ids = reads.read_ids(str(staff.user_uid))
+    items: list[StaffNotification] = []
+    no_record: HTTPException | None = None
+    for each in roles:
+        try:
+            me = await _me(source, each, staff)
+        except HTTPException as exc:
+            no_record = exc  # no staff record in this role: the others still count
+            continue
+        items.extend(
+            build_notifications(
+                role=each,
+                me=me,
+                staff=people,
+                cases=cases_by_role[each],
+                permissions=staff.permissions,
+                read_ids=read_ids,
+            )
+        )
+    if not items and no_record is not None and len(roles) == 1:
+        raise no_record
+    items.sort(key=lambda n: n.created_at, reverse=True)
+    items = items[:MAX_NOTIFICATIONS]
     unread = sum(1 for n in items if not n.read)
     log.info(
         "staff_notifications_viewed",
         user_id=str(staff.user_uid),
-        role=role.value,
+        roles=[r.value for r in roles],
         count=len(items),
         unread=unread,
     )

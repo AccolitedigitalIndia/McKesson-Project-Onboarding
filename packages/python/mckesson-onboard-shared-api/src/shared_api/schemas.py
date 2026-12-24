@@ -1021,8 +1021,8 @@ class StaffRole(StrEnum):
     Show `STAFF_ROLE_LABELS` to people, never the key.
     """
 
-    onboarding_specialist = "onboarding.specialist"
     onboarding_team_lead = "onboarding.team_lead"
+    onboarding_specialist = "onboarding.specialist"
     bd_sales_ae = "bd.sales_ae"
     credit_specialist = "credit.specialist"
     gpo_specialist = "gpo.specialist"
@@ -1031,8 +1031,8 @@ class StaffRole(StrEnum):
 
 
 STAFF_ROLE_LABELS: dict[StaffRole, str] = {
-    StaffRole.onboarding_specialist: "Onboarding Specialist",
     StaffRole.onboarding_team_lead: "Onboarding Team Lead",
+    StaffRole.onboarding_specialist: "Onboarding Specialist",
     StaffRole.bd_sales_ae: "Sales / Account Manager",
     StaffRole.credit_specialist: "Credit / Underwriting Specialist",
     StaffRole.gpo_specialist: "GPO Specialist",
@@ -1041,7 +1041,8 @@ STAFF_ROLE_LABELS: dict[StaffRole, str] = {
 }
 
 # A staff member may hold several roles. The first of theirs in this order is the one whose
-# Command Center dashboard they land on.
+# Command Center dashboard they land on, so the order is a priority: a Team Lead who is also a
+# Specialist lands on the Team Lead dashboard.
 STAFF_ROLE_ORDER: tuple[StaffRole, ...] = tuple(StaffRole)
 
 
@@ -1342,6 +1343,22 @@ class StaffNotificationsResponse(BaseModel):
 
     items: list[StaffNotification]
     unread: int
+
+
+class StaffViewRequest(BaseModel):
+    """PUT /api/me/view: work in this role (one the caller holds)."""
+
+    model_config = _CAMEL
+
+    role: StaffRole
+
+
+class StaffViewResponse(BaseModel):
+    """The role the caller now works in. The server keeps it with the session."""
+
+    model_config = _CAMEL
+
+    role: StaffRole
 
 
 class MarkNotificationsReadRequest(BaseModel):

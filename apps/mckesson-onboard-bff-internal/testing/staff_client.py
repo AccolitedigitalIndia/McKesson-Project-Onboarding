@@ -12,9 +12,10 @@ from datetime import date
 
 import pytest
 from app.cases import reset_case_source
-from app.deps import StaffContext, current_staff
+from app.deps import StaffContext, current_staff, view_store
 from app.routes import cases as case_routes
 from app.routes import queue as queue_routes
+from app.view_state import ViewStore, read_view_role, reset_memory_views
 from authz_core import Caller, Interceptor, assert_routes_declared
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
@@ -107,14 +108,23 @@ def client_for(
     app.include_router(queue_routes.router)
     app.include_router(case_routes.router)
     assert_routes_declared(app)
-    app.dependency_overrides[current_staff] = lambda: StaffContext(
-        user_uid=user_uid,
-        email=email,
-        name="Staff Person",
-        groups=groups,
-        permissions=tuple(sorted(codes)),
-        tenants=tenants,
-    )
+    reset_memory_views()
+    caller = _SignedIn(user_uid)._caller
+
+    # The saved choice of dashboard role is kept in memory here (no session row, no database).
+    async def staff() -> StaffContext:
+        return StaffContext(
+            user_uid=user_uid,
+            email=email,
+            name="Staff Person",
+            groups=groups,
+            permissions=tuple(sorted(codes)),
+            tenants=tenants,
+            view_role=await read_view_role(None, user_uid, None),
+        )
+
+    app.dependency_overrides[current_staff] = staff
+    app.dependency_overrides[view_store] = lambda: ViewStore(None, caller)
     return TestClient(app, follow_redirects=False)
 
 

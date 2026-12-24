@@ -1,6 +1,5 @@
 import type { QueueCase } from "@mckesson/api-types";
 import { ArrowForwardGlyph, ButtonLink, IconButtonLink } from "@mckesson/ui";
-import { useParams } from "@tanstack/react-router";
 import { ACTIONS, EXPANDED, QUEUE } from "../../content/queueCopy";
 
 // What a role does with a case from the queue: the Sales / Account Manager's "Review & Release"
@@ -16,11 +15,10 @@ import { ACTIONS, EXPANDED, QUEUE } from "../../content/queueCopy";
  * itself once the opportunity reaches Secure VOC, so there is nothing for them to start. */
 const releases = (c: QueueCase) => c.actions.includes("release");
 
-/** Where a case opens from the dashboard: in the role of the dashboard it is on, named in the
- * address, so the case page never has to guess it from where the person was last. */
+/** Where a case opens from the dashboard. The address names no role: the server opens the case
+ * in the first of the person's roles that may see it. */
 function useCaseLink(c: QueueCase) {
-  const { role } = useParams({ strict: false });
-  return { to: "/internal/cases/$caseId", params: { caseId: c.id }, search: { role } } as const;
+  return { to: "/internal/cases/$caseId", params: { caseId: c.id } } as const;
 }
 
 /** The main button for a case, if the caller has one (else null). */

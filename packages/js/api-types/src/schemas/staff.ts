@@ -20,6 +20,10 @@ export const StaffAccessSchema = z.object({
   // shows as "no tenants" and must never decide access; the services enforce visibility.
   tenants: z.array(TenantRefSchema).catch([]),
   is_super: z.boolean().catch(false),
+  // The role whose dashboard the person works in (the one they chose, else their highest-priority
+  // role); null for someone with no dashboard role. Display and routing only: the server decides
+  // what any call may see.
+  current_role: z.string().nullable().catch(null),
 });
 export type StaffAccess = z.infer<typeof StaffAccessSchema>;
 
@@ -69,8 +73,8 @@ export const STAFF_ROLES = {
 // (shared_api/schemas.py). Show STAFF_ROLE_LABELS to people, never the key.
 // Listed in STAFF_ROLE_ORDER: the first one a person holds is the dashboard they land on.
 export const StaffRoleEnum = z.enum([
-  "onboarding.specialist",
   "onboarding.team_lead",
+  "onboarding.specialist",
   "bd.sales_ae",
   "credit.specialist",
   "gpo.specialist",

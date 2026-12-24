@@ -94,7 +94,8 @@ def caller_from_context(context: AuthContext) -> Caller:
         user_uid=context.user_uid,
         user_type=(UserType.INTERNAL if is_internal(context) else UserType.EXTERNAL).value,
         tenant_uids=frozenset(),
-        session_uid=None,
+        # The session row, for a database-backed session (None for a Bearer token).
+        session_uid=context.session_uid,
         # The Okta uid only: a Bearer token's `sub` can be the login email.
         idp_user_id=context.idp_user_id or None,
         trusted_service=False,

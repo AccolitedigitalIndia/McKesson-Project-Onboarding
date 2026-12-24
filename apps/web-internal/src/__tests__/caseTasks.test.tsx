@@ -137,7 +137,7 @@ async function renderTasks() {
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({
-      initialEntries: ["/internal/cases/c05?role=onboarding-specialist&tab=tasks"],
+      initialEntries: ["/internal/cases/c05?tab=tasks"],
     }),
   });
   await act(async () => {
@@ -163,7 +163,7 @@ describe("Case Details action items", () => {
     const router = createRouter({
       routeTree,
       history: createMemoryHistory({
-        initialEntries: ["/internal/cases/c05?role=onboarding-specialist"],
+        initialEntries: ["/internal/cases/c05"],
       }),
     });
     await act(async () => {
@@ -199,7 +199,7 @@ describe("Case Details next step", () => {
     const router = createRouter({
       routeTree,
       history: createMemoryHistory({
-        initialEntries: ["/internal/cases/c05?role=onboarding-specialist"],
+        initialEntries: ["/internal/cases/c05"],
       }),
     });
     await act(async () => {

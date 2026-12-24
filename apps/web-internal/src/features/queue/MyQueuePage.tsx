@@ -19,12 +19,12 @@ import {
   Pagination,
   TextButton,
 } from "@mckesson/ui";
-import { getRouteApi, useNavigate } from "@tanstack/react-router";
+import { getRouteApi, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { InternalTopNav } from "../../components/InternalTopNav";
 import { ACTIONS, COLUMNS, QUEUE, TAB_LABELS } from "../../content/queueCopy";
 import { forgetAccess, loadAccess } from "../../lib/access";
-import { QueueApiError, useCaseAction, useRoleQueue } from "../../lib/queueApi";
+import { QueueApiError, useCaseAction, useChooseView, useRoleQueue } from "../../lib/queueApi";
 import { DetailsLink, RowActions, rowCallToAction } from "./CaseActions";
 import { AssignOwnerDrawer } from "./CaseDialogs";
 import { CaseSummary } from "./CaseSummary";
@@ -38,7 +38,7 @@ import {
   surfaceFirst,
   type StatusContext,
 } from "./filters";
-import { queueRolesOf, roleSlug } from "./landing";
+import { queueRolesOf } from "./landing";
 import { clockTime } from "./format";
 import { IncomingCards, QueueCards } from "./QueueCards";
 import { QueueHero } from "./QueueHero";
@@ -54,8 +54,7 @@ import {
 } from "./roles";
 import { activeFilters, FILTER_KEYS, type QueueFilters, type QueueSearch } from "./search";
 
-const route = getRouteApi("/internal/dashboard/$role");
-const noQueueRoute = getRouteApi("/internal/dashboard");
+const route = getRouteApi("/internal/dashboard");
 
 const STAGE_ROLES: QueueRole[] = ["credit.specialist", "gpo.specialist", "mdm.specialist"];
 const PANEL_ID = "queue-panel";
@@ -73,22 +72,25 @@ interface Notice {
   text: string;
 }
 
-/** One dashboard per role: switching role starts a fresh page, so nothing of the other role's
- * (open rows, a notice, an open drawer, the page number) carries over. */
+/** The dashboard of the role the person works in. Switching role starts a fresh page, so nothing of
+ * the other role's (open rows, a notice, an open drawer, the page number) carries over. Someone
+ * with no dashboard role gets the "no queue" page. */
 export function MyQueuePage() {
-  const { role }: { role: QueueRole } = route.useRouteContext();
-  return <RoleQueuePage key={role} />;
+  const { role }: { role: QueueRole | null } = route.useRouteContext();
+  return role ? <RoleQueuePage key={role} /> : <NoQueuePage />;
 }
 
 function RoleQueuePage() {
-  // The route has already checked that the address names a role this person holds.
+  // The route has already read the role the person works in from their access (`current_role`).
   const { access, role }: { access: StaffAccess; role: QueueRole } = route.useRouteContext();
   const search = route.useSearch();
   const navigate = useNavigate();
+  const router = useRouter();
+  const chooseView = useChooseView();
   const panel = useRef<HTMLDivElement>(null);
 
   const queueRoles = queueRolesOf(access);
-  const here = { to: "/internal/dashboard/$role", params: { role: roleSlug(role) } } as const;
+  const here = { to: "/internal/dashboard" } as const;
 
   const query = useRoleQueue(role);
   // A 403 means this person may no longer see the queue: nothing loaded before is shown (no hero,
@@ -139,6 +141,15 @@ function RoleQueuePage() {
     restored.current = true;
     window.scrollTo(0, returned.scrollY);
   }, [returned, loaded]);
+  // The queue answers for the role the server has saved. If it is not the one this page was opened
+  // for (another tab switched role), read access again: the page then follows the saved role.
+  const answeredFor = query.data?.role;
+  useEffect(() => {
+    if (!answeredFor || answeredFor === role) return;
+    void loadAccess({ fresh: true })
+      .then(() => router.invalidate())
+      .catch(() => {});
+  }, [answeredFor, role, router]);
   // A 403 from the queue: re-read access once for that error. If the role is gone, the landing
   // rule sends the person where they now belong. If they still hold it (no staff record, a
   // missing permission), going anywhere would only come back here, so the page stays and shows
@@ -337,7 +348,15 @@ function RoleQueuePage() {
           role={role}
           queueRoles={queueRoles}
           onRoleChange={(r) =>
-            void navigate({ to: "/internal/dashboard/$role", params: { role: roleSlug(r) } })
+            chooseView.mutate(r, {
+              // The server now keeps the choice: re-read access (`current_role`) and reload the
+              // route, which opens the other role's dashboard in the same address.
+              onSuccess: () =>
+                loadAccess({ fresh: true })
+                  .then(() => router.invalidate())
+                  .catch(() => setNotice({ type: "error", text: QUEUE.viewFailed })),
+              onError: () => setNotice({ type: "error", text: QUEUE.viewFailed }),
+            })
           }
           hero={hero}
           loading={query.isPending}
@@ -589,10 +608,10 @@ function emptyFilters(): QueueFilters {
   return Object.fromEntries(FILTER_KEYS.map((k) => [k, undefined]));
 }
 
-/** /internal/dashboard for someone with no dashboard role (the route sends everyone else to
- * their own dashboard, and an administrator to Admin settings). */
-export function NoQueuePage() {
-  const { access } = noQueueRoute.useRouteContext();
+/** /internal/dashboard for someone with no dashboard role (an administrator with none goes on to
+ * Admin settings). */
+function NoQueuePage() {
+  const { access } = route.useRouteContext();
   return (
     <AppPage>
       <InternalTopNav />

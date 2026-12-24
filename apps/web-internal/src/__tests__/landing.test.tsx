@@ -5,50 +5,53 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authProvider } from "../auth";
 import { ADMIN_SETTINGS, NOT_FOUND, SIGN_OUT } from "../content/staffCopy";
-import { landingFor, queueRolesOf, roleFromSlug, roleSlug } from "../features/queue/landing";
+import { currentRoleOf, landingFor, queueRolesOf } from "../features/queue/landing";
 import { QUEUE_ROLES } from "../features/queue/roles";
 import { queryClient } from "../lib/queryClient";
 import { routeTree } from "../router";
 
-// After sign-in each role lands on its own dashboard, and a dashboard address only opens for
-// someone who holds its role. The roles come from GET /api/access, as the real server sends them.
+// After sign-in everyone lands on the one dashboard address, which shows the dashboard of the role
+// they work in (`current_role` of GET /api/access, as the real server sends it): no role is in an
+// address.
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const access = (roles: string[]) => ({
+const access = (roles: string[], current_role: string | null = null) => ({
   status: "granted" as const,
   roles,
   name: "Staff Person",
   email: "staff@mckesson.example",
   tenants: [],
   is_super: false,
+  current_role,
 });
 
 describe("where a role lands", () => {
-  it("gives every dashboard role its own address", () => {
-    expect(QUEUE_ROLES.map(roleSlug)).toEqual([
-      "onboarding-specialist",
-      "onboarding-team-lead",
-      "bd-sales-ae",
-      "credit-specialist",
-      "gpo-specialist",
-      "mdm-specialist",
-    ]);
-    for (const role of QUEUE_ROLES) expect(roleFromSlug(roleSlug(role), QUEUE_ROLES)).toBe(role);
-    expect(roleFromSlug("portal-admin", QUEUE_ROLES)).toBeNull();
-  });
-
-  it.each(QUEUE_ROLES)("%s lands on its own dashboard", (role) => {
-    expect(landingFor(access([role]))).toEqual({
-      to: "/internal/dashboard/$role",
-      params: { role: roleSlug(role) },
-    });
+  it.each(QUEUE_ROLES)("%s lands on the dashboard, which is its own", (role) => {
+    expect(landingFor(access([role]))).toEqual({ to: "/internal/dashboard" });
+    expect(currentRoleOf(access([role]))).toBe(role);
   });
 
   it("someone with several roles lands on the first in dashboard order", () => {
     const both = access(["mdm.specialist", "onboarding.team_lead"]);
     expect(queueRolesOf(both)).toEqual(["onboarding.team_lead", "mdm.specialist"]);
-    expect(landingFor(both)).toMatchObject({ params: { role: "onboarding-team-lead" } });
+    expect(currentRoleOf(both)).toBe("onboarding.team_lead");
+  });
+
+  it("a Team Lead who is also a Specialist lands on the Team Lead dashboard", () => {
+    const both = access(["onboarding.specialist", "onboarding.team_lead"]);
+    expect(queueRolesOf(both)).toEqual(["onboarding.team_lead", "onboarding.specialist"]);
+    expect(currentRoleOf(both)).toBe("onboarding.team_lead");
+  });
+
+  it("works in the role the server says, while it is still held", () => {
+    const roles = ["onboarding.specialist", "onboarding.team_lead"];
+    expect(currentRoleOf(access(roles, "onboarding.specialist"))).toBe("onboarding.specialist");
+    // A role no longer held (an administrator took it away) falls back to the first in priority order.
+    expect(currentRoleOf(access(["onboarding.team_lead"], "onboarding.specialist"))).toBe(
+      "onboarding.team_lead",
+    );
+    expect(currentRoleOf(access(["portal.admin", "admin"]))).toBeNull();
   });
 
   it("an administrator with no dashboard role lands on Admin settings", () => {
@@ -112,32 +115,17 @@ describe("dashboard routes", () => {
   }
 
   it.each(QUEUE_ROLES)("sign-in as %s opens that role's dashboard", async (role) => {
-    expect(await pathAfterOpening("/", [role])).toBe(`/internal/dashboard/${roleSlug(role)}`);
+    expect(await pathAfterOpening("/", [role])).toBe("/internal/dashboard");
   });
 
-  it("the bare dashboard address goes to the person's own dashboard", async () => {
+  it("the dashboard address stays as it is: no role is added to it", async () => {
     expect(await pathAfterOpening("/internal/dashboard", ["bd.sales_ae"])).toBe(
-      "/internal/dashboard/bd-sales-ae",
+      "/internal/dashboard",
     );
   });
 
   it("an administrator is sent to Admin settings", async () => {
     expect(await pathAfterOpening("/", ["portal.admin", "admin"])).toBe("/internal/admin");
-  });
-
-  it("another role's dashboard is access denied", async () => {
-    expect(await pathAfterOpening("/internal/dashboard/bd-sales-ae", ["mdm.specialist"])).toBe(
-      "/access-denied",
-    );
-  });
-
-  it("a second role's dashboard opens for someone who holds it", async () => {
-    expect(
-      await pathAfterOpening("/internal/dashboard/onboarding-team-lead", [
-        "onboarding.specialist",
-        "onboarding.team_lead",
-      ]),
-    ).toBe("/internal/dashboard/onboarding-team-lead");
   });
 
   async function accountMenuAfterOpening(path: string, held: string[]): Promise<string[]> {
@@ -167,9 +155,11 @@ describe("dashboard routes", () => {
     ]);
   });
 
-  it("an address that names no role is page not found", async () => {
-    await pathAfterOpening("/internal/dashboard/nobody", ["mdm.specialist"]);
-    expect(container.textContent).toContain(NOT_FOUND.title);
+  it("an old address that names a role goes to the dashboard, with no role in it", async () => {
+    expect(await pathAfterOpening("/internal/dashboard/bd-sales-ae", ["bd.sales_ae"])).toBe(
+      "/internal/dashboard",
+    );
+    expect(container.textContent).not.toContain(NOT_FOUND.title);
   });
 });
 
@@ -218,7 +208,7 @@ describe("a 403 from the queue", () => {
     );
     const router = createRouter({
       routeTree,
-      history: createMemoryHistory({ initialEntries: ["/internal/dashboard/gpo-specialist"] }),
+      history: createMemoryHistory({ initialEntries: ["/internal/dashboard"] }),
     });
     await act(async () => {
       root.render(
@@ -235,14 +225,15 @@ describe("a 403 from the queue", () => {
 
   it("stays on the dashboard with the reference when the role is still held", async () => {
     const { path, calls } = await open(["gpo.specialist"]);
-    expect(path).toBe("/internal/dashboard/gpo-specialist");
+    expect(path).toBe("/internal/dashboard");
     expect(container.textContent).toContain("REF-1");
     expect(calls.queue).toBe(1); // no loop: the queue is not asked again and again
     expect(calls.access).toBeLessThanOrEqual(2);
   });
 
   it("goes to the person's new landing when the role is gone", async () => {
-    const { path } = await open(["mdm.specialist"]);
-    expect(path).toBe("/internal/dashboard/mdm-specialist");
+    const { path, calls } = await open(["mdm.specialist"]);
+    expect(path).toBe("/internal/dashboard");
+    expect(calls.queue).toBe(2); // asked once more, for the role they now work in
   });
 });
