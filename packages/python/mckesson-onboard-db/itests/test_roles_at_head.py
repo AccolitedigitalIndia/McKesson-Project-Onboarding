@@ -2,7 +2,7 @@
 
 The migrations (ROLE_0001 to ROLE_0005, CCD_0002, SALES_0001, TASK_0001, WFV22_0001, PWLOGIN_0002,
 WFRUNNER_0001) each add or take back a few mappings, and the other tests check one of them at a
-time. This one states the result for all 18 roles of the test database, so a mapping that changes
+time. This one states the result for all 21 roles of the test database, so a mapping that changes
 (or a role that appears) without this list changing fails here.
 
 The test database is migrated with ``PWLOGIN_SEED=off`` (the tests need empty tables), which skips
@@ -54,10 +54,25 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "customer_success.team_lead": _LEAD,
     "bd.sales_ae": {"queue.view_own", "signoff.business_unit", "case.release"},
     "portal.admin": set(),  # its dev, QA and local grant (PWLOGIN_0002) is off in this database
-    "primary": {"access.send_invitation"},
-    "secondary": {"access.send_invitation"},
-    "external.licensing_compliance": set(),
-    "external.accounts_payable": set(),
+    # 241224-04-WF_ReleaseV2.4: the external personas of Flow v2.4 (proposed, pending sign-off)
+    "primary": {
+        "access.send_invitation",
+        "onboarding.view",
+        "document.upload",
+        "task.complete_own",
+        "document.sign",
+    },
+    "secondary": {
+        "access.send_invitation",
+        "onboarding.view",
+        "document.upload",
+        "task.complete_own",
+    },
+    "external.licensing_compliance": {"document.upload", "task.complete_own"},
+    "external.accounts_payable": {"document.upload", "task.complete_own", "document.sign"},
+    "external.business_operations": {"task.complete_own", "document.sign"},
+    "external.credit_signatory": {"task.complete_own", "document.sign"},
+    "external.gpo_signatory": {"task.complete_own", "document.sign"},
 }
 
 _CODES_OF_ROLE = (
