@@ -23,7 +23,7 @@ import {
   useUploadDocument,
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
-import { Card, ConsoleButton, Muted, errorText } from "./consoleParts";
+import { ConsoleButton, Muted, errorText } from "./consoleParts";
 
 const TICK_MS = 1500;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -44,6 +44,7 @@ export function FastForwardBar({ detail }: { detail: WfWorkflowDetail }) {
   const [target, setTarget] = useState("4");
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState("");
+  const [open, setOpen] = useState(true);
   const stopped = useRef(false);
 
   // leaving the page stops the loop
@@ -152,45 +153,63 @@ export function FastForwardBar({ detail }: { detail: WfWorkflowDetail }) {
   }
 
   return (
-    <Card title="Fast forward">
-      <div className="flex flex-wrap items-center gap-2">
-        <label title={FAST_FORWARD_TIP} className="text-sm">
-          Fast forward to{" "}
-          <select
-            aria-label="Fast forward to"
-            value={target}
-            disabled={running}
-            onChange={(event) => setTarget(event.target.value)}
-            className="border-slate-40 rounded border bg-white px-2 py-1"
-          >
-            {FAST_FORWARD_TARGETS.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <ConsoleButton
-          primary
-          disabled={over && !running}
-          title={FAST_FORWARD_TIP}
-          onClick={() => {
-            if (running) stopped.current = true;
-            else void run();
-          }}
-        >
-          {running ? "Stop" : "Go"}
-        </ConsoleButton>
-        {status ? (
-          <span role="status" className="text-slate-80 text-sm">
-            {status}
+    <section className="border-slate-20 mb-4 rounded-lg border bg-white p-4">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="text-slate flex w-full items-center gap-2 text-left text-lg font-semibold"
+      >
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+        Fast forward
+        {!open && running ? (
+          <span role="status" className="text-slate-80 text-sm font-normal">
+            Running… {status}
           </span>
         ) : null}
-      </div>
-      <Muted>
-        Plays this case on its own: the first (expected) answer of every task, and the outside
-        events a started step waits for, until the chosen step starts.
-      </Muted>
-    </Card>
+      </button>
+      {open ? (
+        <div className="mt-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label title={FAST_FORWARD_TIP} className="text-sm">
+              Fast forward to{" "}
+              <select
+                aria-label="Fast forward to"
+                value={target}
+                disabled={running}
+                onChange={(event) => setTarget(event.target.value)}
+                className="border-slate-40 rounded border bg-white px-2 py-1"
+              >
+                {FAST_FORWARD_TARGETS.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <ConsoleButton
+              primary
+              disabled={over && !running}
+              title={FAST_FORWARD_TIP}
+              onClick={() => {
+                if (running) stopped.current = true;
+                else void run();
+              }}
+            >
+              {running ? "Stop" : "Go"}
+            </ConsoleButton>
+            {status ? (
+              <span role="status" className="text-slate-80 text-sm">
+                {status}
+              </span>
+            ) : null}
+          </div>
+          <Muted>
+            Plays this case on its own: the first (expected) answer of every task, and the outside
+            events a started step waits for, until the chosen step starts.
+          </Muted>
+        </div>
+      ) : null}
+    </section>
   );
 }
