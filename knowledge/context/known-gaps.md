@@ -12,8 +12,8 @@ TODO / FIXME / XXX / HACK, "pending product / sign-off / confirmation", "not yet
 | `apps/mckesson-onboard-bff-customer/src/app/llm/client.py` | 40 | # H1 TODO: add per-user/per-session rate limiting at the FastAPI layer (e.g. |
 | `apps/mckesson-onboard-bff-customer/src/app/okta_events/factory.py` | 14 | TODO: processors are a stopgap. All Okta events should be driven by the workflow engine; handling |
 | `apps/mckesson-onboard-bff-customer/src/app/routes/okta_events.py` | 128 | # TODO: drive every Okta event through the workflow engine instead of acting on it here. |
-| `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py` | 513 | # TODO H1: enforce required requirements server-side before save/submit. |
-| `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py` | 890 | # The permission each reviewer action needs. PROPOSAL pending product confirmation: change a value |
+| `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py` | 534 | # TODO H1: enforce required requirements server-side before save/submit. |
+| `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py` | 935 | # The permission each reviewer action needs. PROPOSAL pending product confirmation: change a value |
 | `apps/mckesson-onboard-bff-customer/src/app/signin/__init__.py` | 63 | # The Okta IDX gateway is a placeholder (okta_idx_gateway.py). Until it is |
 | `apps/mckesson-onboard-bff-customer/src/app/signin/passkey_replacement.py` | 105 | def _is_placeholder(value: str) -> bool: |
 | `apps/mckesson-onboard-bff-customer/src/app/signin/passkey_replacement.py` | 108 | return v.startswith(("REPLACE-ME", "CHANGE-ME", "CHANGEME", "TODO")) or ( |

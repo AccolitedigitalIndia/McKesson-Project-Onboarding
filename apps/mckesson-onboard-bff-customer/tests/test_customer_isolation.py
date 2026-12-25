@@ -359,6 +359,32 @@ def ps_only_staff(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("method", "path"),
     [
+        ("get", f"/customer/{PATEL}"),
+        ("get", f"/validation/{PATEL}"),
+        ("get", f"/insights/{PATEL}"),
+        ("post", "/onboarding/save"),
+        ("post", "/onboarding/submit"),
+        ("upload", "/documents/upload"),
+    ],
+)
+def test_staff_outside_the_super_tenant_are_refused_on_customer_routes(
+    links: FakeLinks, ps_only_staff: None, mock_jwt_secret: str, method: str, path: str
+) -> None:
+    staff = _headers(mock_jwt_secret, "00u-staff", ["onboarding:admin"])
+    with TestClient(app) as client:
+        if method == "upload":
+            response = _upload(client, staff, PATEL)
+        elif method == "post":
+            body = {"customerId": PATEL, "step": "intake", "data": {}}
+            response = client.post(path, json=body, headers=staff)
+        else:
+            response = client.get(path, headers=staff)
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
         ("get", "/customers"),
         ("get", "/onboarding/sub-1/status"),
         ("post", "/onboarding/sub-1/action"),
