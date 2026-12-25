@@ -247,6 +247,9 @@ export function useWorkflows(trashed: boolean) {
         WfWorkflowListSchema,
       ),
     retry: false,
+    // The Workflows tab opens again after a start: its list is read again, not taken from the cache,
+    // or a workflow started a moment ago is missing from it.
+    refetchOnMount: "always",
   });
 }
 
