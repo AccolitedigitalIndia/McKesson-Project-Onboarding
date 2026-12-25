@@ -10,7 +10,7 @@ import {
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
 import { DocumentValidationCard } from "./DocumentValidationCard";
-import { tabEventLabel } from "../../lib/consoleEventLabels";
+import { outsideEventStates, tabEventLabel } from "../../lib/consoleEventLabels";
 import { inStepOrder } from "../../lib/consoleTaskOrder";
 import { FastForwardBar } from "./FastForwardBar";
 import { PayloadEditorDialog } from "./PayloadEditorDialog";
@@ -254,6 +254,16 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
   const [playing, setPlaying] = useState<{ title: string; payload: object } | null>(null);
   return (
     <Card title="Play an event">
+      <div className="mb-2 flex flex-wrap gap-2" data-testid="outside-event-states">
+        {outsideEventStates(detail.expected_events.map((e) => e.event_type)).map((s) => (
+          <span
+            key={s.eventType}
+            className={`rounded px-2 py-0.5 text-xs ${s.ready ? "bg-green-100 font-semibold text-green-800" : "bg-slate-100 text-slate-500"}`}
+          >
+            {s.label}: {s.ready ? "ready to fire" : `not ready (waits for Step ${s.tabStep})`}
+          </span>
+        ))}
+      </div>
       {offers.length === 0 ? (
         <Muted>
           No outside system is waited for right now. An event shows here when a started step waits
@@ -282,6 +292,9 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
               >
                 <span className="mr-1 rounded bg-slate-100 px-1 text-xs font-semibold">
                   {stepLabel(o.for_steps)}
+                </span>
+                <span className="mr-1 rounded bg-green-100 px-1 text-xs font-semibold text-green-800">
+                  ready to fire
                 </span>
                 {tabEventLabel(o.event_type) ? (
                   <b className="mr-1">{tabEventLabel(o.event_type)}: </b>
