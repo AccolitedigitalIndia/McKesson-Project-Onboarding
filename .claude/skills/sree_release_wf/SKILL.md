@@ -52,6 +52,8 @@ workflow `onboarding_v2`, then loads it locally. Steps 1-5 change files; step 6 
 - The tab, its change log and its open items are the specification. Where the tab is silent or an open item (`Qn`) is still open, do
   not invent a rule: list it for the user and keep the current behaviour.
 
+- **The check scripts have unit tests** (`tests/test_scripts.py`: `python -m pytest .claude/skills/sree_release_wf/tests`, fixture files only, no database). Change a script, change its test in the same edit; run it once after the change (it takes seconds).
+
 ## Gaps found in earlier runs: look for each again, every run
 
 Each line is a thing an earlier run of this skill missed or got wrong (v2.4). Find out in step 2 whether it is still a gap, and list it with the others.
