@@ -852,6 +852,9 @@ AP_DOC = "voided_check"
 SECONDARY = "Invite secondary users"
 APPROVE_CONTACTS = "Approve each contact"
 CREDIT_REVIEW = "Credit review of the customer's data"
+# the customer roles that may sign each packet, sorted (flow v2.4)
+CREDIT_SIGNERS = [AP_ROLE, "external.credit_signatory", "primary"]
+GPO_SIGNERS = ["external.business_operations", "external.gpo_signatory", "primary"]
 CREDIT_SIGN = "Credit: sign the Credit documents (2 in one signing request)"
 GPO_SIGN = "GPO: sign the GPO documents (3 in one signing request)"
 
@@ -1070,7 +1073,7 @@ async def test_credit_signing_is_one_task_for_each_signer_and_waits_for_every_do
     status = await step_status(db, case)
     assert status["S42"] == "started" and status["S41"] == "started"
     # the same task for each signer persona that has a role: any one of them signs
-    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
+    assert await signing_roles(db, case, CREDIT_SIGN) == CREDIT_SIGNERS
     assert "docusign.send_prefilled_form" in await outbox_calls(db, case)
     await upload(client, db, case, "credit_application")
     assert await doc_state(db, case, "credit_application") == ("passed", True)
@@ -1094,7 +1097,7 @@ async def test_declining_the_optional_guarantee_completes_the_credit_packet(
     declined, the packet is complete and the task closes for every signer."""
     case = await credit_reviewed(client, db, "v23-s4-decline")
     await upload(client, db, case, "credit_application")
-    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
+    assert await signing_roles(db, case, CREDIT_SIGN) == CREDIT_SIGNERS
     declined = event("portal.credit_guarantee.declined", {"onboarding_id": case})
     assert (await post(client, declined)).status_code == 202
     await settle(db, case)
@@ -1112,7 +1115,7 @@ async def test_a_docusign_decline_webhook_completes_the_credit_packet(
     and the signing task closes for every signer."""
     case = await credit_reviewed(client, db, "v24-s4-decline-hook")
     await upload(client, db, case, "credit_application")
-    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
+    assert await signing_roles(db, case, CREDIT_SIGN) == CREDIT_SIGNERS
     declined = event("docusign.document.declined", {"onboarding_id": case})
     assert (await post(client, declined)).status_code == 202
     await settle(db, case)
@@ -1182,7 +1185,7 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_does_not_w
     await settle(db, case)
     tasks = await open_tasks(db, case)
     assert GPO_SIGN in tasks  # one task for each signer persona that has a role
-    assert await signing_roles(db, case, GPO_SIGN) == [LIC_ROLE, "primary"]
+    assert await signing_roles(db, case, GPO_SIGN) == GPO_SIGNERS
     calls = await outbox_calls(db, case)
     assert "docusign.send_prefilled_form" in calls and "docusign.send_declarations" in calls
     assert not titled(tasks, "Manufacturer declaration review")

@@ -1,3 +1,4 @@
+import { roleLabel } from "../../lib/consoleRoles";
 import type { WfAnswerOption, WfTask } from "@mckesson/api-types";
 import { useState } from "react";
 import { hinSample, lookupAnswerSample } from "../../lib/consolePayloads";
@@ -194,7 +195,7 @@ export function TaskRow({
       ) : null}
       <div>
         <b>{task.title}</b> {task.simulated ? <Tag>outside system (simulated)</Tag> : null}
-        <Tag>{`Role code: ${task.role ?? "none"}${task.user_type ? ` (${task.user_type})` : ""}`}</Tag>
+        <Tag>{`Role: ${roleLabel(task.role)}${task.user_type ? `, ${task.user_type}` : ""}`}</Tag>
         {task.step ? <Tag>{task.step}</Tag> : null}{" "}
         <button
           type="button"

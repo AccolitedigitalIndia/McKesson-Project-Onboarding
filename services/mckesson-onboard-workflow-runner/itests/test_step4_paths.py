@@ -28,8 +28,9 @@ from itests.test_workflow_v2 import (  # noqa: F401  (fixtures)
     AP_ROLE,
     CREDIT_REVIEW,
     CREDIT_SIGN,
+    CREDIT_SIGNERS,
     GPO_SIGN,
-    LIC_ROLE,
+    GPO_SIGNERS,
     answer,
     both_teams_done,
     case_status,
@@ -245,9 +246,9 @@ async def test_each_signer_persona_with_a_role_gets_the_same_signing_task(
     """Flow v2.3 (Q11): any one of the listed signers can sign. The primary user and the team's
     own role each get the task (same title); the first to finish closes it for the others."""
     case = await credit_reviewed(client, db, "f4-sign-1")
-    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
+    assert await signing_roles(db, case, CREDIT_SIGN) == CREDIT_SIGNERS
     await to_gpo_signed_up_to_the_task(client, db, case)
-    assert await signing_roles(db, case, GPO_SIGN) == [LIC_ROLE, "primary"]
+    assert await signing_roles(db, case, GPO_SIGN) == GPO_SIGNERS
 
 
 async def to_gpo_signed_up_to_the_task(
