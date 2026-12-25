@@ -52,6 +52,30 @@ workflow `onboarding_v2`, then loads it locally. Steps 1-5 change files; step 6 
 - The tab, its change log and its open items are the specification. Where the tab is silent or an open item (`Qn`) is still open, do
   not invent a rule: list it for the user and keep the current behaviour.
 
+## Gaps found in earlier runs: look for each again, every run
+
+Each line is a thing an earlier run of this skill missed or got wrong (v2.4). Find out in step 2 whether it is still a gap, and list it with the others.
+
+1. **Open items and their tags.** Closed items shown (Q10), open items not shown, no tag, no owner, paraphrased text. The note is the tab's tooltip: tag (`TBD`, `TBD-UI`, `FOR-DEV`), `Open item Qn (owner: X)`, title, bullets. A new open item is added to the tab (with the user's yes) when a decision is missing (Q18: the fields of the team intake forms).
+2. **Roles.** Signer roles of a packet (`SIGN.<packet>.roles`: Credit: primary, accounts payable, credit signatory; GPO: primary, business operations, GPO signatory), the case owner for the owner tasks, the tab's role name in the queue.
+3. **Signing.** One document per signing request, no batch: no task title with "(N in one signing request)"; the signer task is titled as the tab titles it ("Signer: sign the Credit forms in DocuSign"); each document is confirmed by its own DocuSign webhook; the manual override and the decline webhook exist.
+4. **Exception path.** Credit's "Needs more information (exception)", the exception tasks of the case owner and their "Resolved" answers (Credit, MDM, GPO), and for a failed task the lead's three answers (Terminate the case, Restart the task with a reason, Return to onboarding).
+5. **Reminders.** The 48-hour task has both answers, including "still nothing at 72 hours: the link locks out".
+6. **Customer data form.** Sales' "Modify the customer data and run the lookups again" asks for the data; the tab's separate "Customer data form" task (Submit the corrected data, Leave the form without changes) is listed as not built until it is.
+7. **Documents.** No step binds a rule's document list (the generic "Upload W-9" for the primary user was a leftover of v2.2); each team uploads only its own document (State pharmacy licence, Voided cheque). The questionnaire asks no field the tab does not name.
+8. **Document validation in the console.** The states Waiting for upload, Validation in progress, Passed, Validation failed: upload again, and the buttons that play the outcomes (`DocumentValidationCard.tsx`); the unavailable service is said to be not simulated.
+9. **Outside events and decision outcomes of the tab** (webhooks, bounce, timers, pricing, shell account number, the lookup outcomes): each is playable or shown; `check_playable.py` lists what is not.
+10. **The tab's controls.** Fast forward (frozen screen, one overlay at a time, Stop stays clickable, collapsible), Restart, Step by step, Credit decline override.
+11. **The queue.** User's Queue lists by step, then first come, first served.
+12. **Defaults.** The Start tab's customer name is "Mother Mary 01" (the user's choice for local testing).
+13. **Every step of this skill leaves no unrun check:** the PR build must pass after the release (ruff line length of new test names, the release-roles test knows every role the release names, the web tests that assert defaults).
+
+## 0. Stop the servers that are already running (first step, always)
+
+Before anything is read or changed: `python .claude/skills/start-wfc/start_wfc.py --stop` and `powershell -NoProfile -File services/mckesson-onboard-workflow-runner/scripts/dev-stop.ps1`
+(only what the script started is stopped; say which services were running). A running runner or console keeps the old workflow, holds connections to the database and hides a
+change; step 6 resets the database and step 7 starts everything again.
+
 ## 1. Read the tab (fails here if the version is not in the page)
 
 ```bash
@@ -108,8 +132,8 @@ revision `WFR_000x`; read the revision docstring (the list of statements that ch
 
 ## 6. Reset the local database
 
-Call the Skill tool: skill `reset-local-db`. It drops and rebuilds `mckasson_dev` and publishes the **draft** (a laptop does not
-apply the frozen release: `APPLY_WORKFLOW_RELEASES` is off). Tell the user to stop a running worker first.
+Call the Skill tool: skill `reset-local-db` (the servers were stopped in step 0; stop them again if a fix restarted them). It drops and rebuilds `mckasson_dev` and publishes the **draft** (a laptop does not
+apply the frozen release: `APPLY_WORKFLOW_RELEASES` is off).
 
 ## 7. Start the Workflow Test Console
 

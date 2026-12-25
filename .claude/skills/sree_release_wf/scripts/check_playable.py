@@ -49,6 +49,14 @@ def main() -> int:
             continue
         gaps += 1
         print(f"{what}: {text[:110]}")
+    # a step that asks for documents of its own (a rule's list, a fixed type): the tab must name that document
+    for m in re.finditer(r"SET documents = '([^']*)'.*?s\.code = '(\w+)'", sql, re.S):
+        gaps += 1
+        print(f"step {m.group(2)} binds documents {m.group(1)[:70]}: raises upload tasks; is it on the tab? (the tab's documents are each team's own)")
+    # a task title that counts documents in one request: the tab has one document per signing request
+    for m in set(re.findall(r'"title": "([^"]*\d+ in one[^"]*)"', sql)):
+        gaps += 1
+        print(f"task title with a batch count: {m[:100]}")
     print(f"\n{gaps} text(s) of the tab found neither in the draft SQL nor in the console")
     return 1 if gaps else 0
 

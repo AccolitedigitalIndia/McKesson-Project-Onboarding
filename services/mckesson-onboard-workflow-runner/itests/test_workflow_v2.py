@@ -855,8 +855,8 @@ CREDIT_REVIEW = "Credit review of the customer's data"
 # the customer roles that may sign each packet, sorted (flow v2.4)
 CREDIT_SIGNERS = [AP_ROLE, "external.credit_signatory", "primary"]
 GPO_SIGNERS = ["external.business_operations", "external.gpo_signatory", "primary"]
-CREDIT_SIGN = "Credit: sign the Credit documents (2 in one signing request)"
-GPO_SIGN = "GPO: sign the GPO documents (3 in one signing request)"
+CREDIT_SIGN = "Signer: sign the Credit forms in DocuSign"
+GPO_SIGN = "Signer: sign the GPO forms in DocuSign"
 
 
 async def signing_roles(db: AsyncConnection, case: str, title: str) -> list[str]:  # noqa: F811
