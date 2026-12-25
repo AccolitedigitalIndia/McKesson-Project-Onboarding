@@ -464,3 +464,23 @@ async def test_customer_success_gets_a_send_and_a_read_only_task_after_credit_is
     assert titled(tasks, "Customer Success: read") and titled(tasks, "Technology: read")
     assert not titled(tasks, "Request Customer Center")
     assert not titled(tasks, "Activate the customer")
+
+
+async def test_credit_needs_more_information_opens_an_owner_task_and_resolving_it_restarts_the_review(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,  # noqa: F811
+) -> None:
+    """Flow v2.4 exception path: "Needs more information (exception)" gives the case owner a task;
+    "Resolved: send the work back to Credit" restarts the Credit review."""
+    case = await both_teams_done(client, db, "f4-credit-exception-1")
+    assert (await answer(client, db, case, CREDIT_REVIEW, "exception")).status_code == 200
+    await settle(db, case)
+    tasks = await open_tasks(db, case)
+    assert titled(tasks, "Credit needs more information")
+    assert not titled(tasks, CREDIT_REVIEW)
+
+    await send(client, db, case, "command_center.credit.resolved", {"onboarding_id": case})
+    tasks = await open_tasks(db, case)
+    assert not titled(tasks, "Credit needs more information")
+    assert titled(tasks, CREDIT_REVIEW)
