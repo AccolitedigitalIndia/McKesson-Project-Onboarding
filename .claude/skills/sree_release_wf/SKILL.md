@@ -78,6 +78,7 @@ Each line is a thing an earlier run of this skill missed or got wrong (v2.4). Fi
 17. **The console words outside events and validation outcomes as the tab does** (`lib/consoleEventLabels.ts`; validation card buttons "All validations pass" / "A validation fails: the member can upload again").
 18. **Read-only team tasks** are titled as the tab titles them, first line only: "Technology: read the setup information (a read-only task)", "Customer Success: read the customer's setup and training information (a read-only task)"; the tab's bullets go into the context `Note`. `check_labels.py` prints the tab's whole multi-line title, so compare the first line only.
 19. **Always-listed, never fixable here:** lookup outcomes (All fields present, HIN found, Several HINs, ...), Q11 and Q15 without a task, the missing controls, the two or three false hits of `check_roles.py`.
+20. **The grid filter must be honoured by the "Play an event" section** (found on the first manual run, v2.4): when a person filters the console grid (by step, team or status), the events offered in "Play an event" are limited to that filter, as on the tab. Not fixed yet: in step 2 open the console, filter the grid and check the card; list it as a gap, and fix it (`apps/web-internal/src/components/console/`) with the user's yes.
 
 ## 0. Stop the servers that are already running (first step, always)
 
