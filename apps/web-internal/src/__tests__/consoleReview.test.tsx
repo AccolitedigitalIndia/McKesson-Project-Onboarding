@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PayloadEditorDialog } from "../components/console/PayloadEditorDialog";
 import { WorkflowDetailView } from "../components/console/WorkflowDetailView";
-import { cancelCasePayload } from "../lib/consolePayloads";
+import { cancelCasePayload, hinSample, lookupAnswerSample } from "../lib/consolePayloads";
 import {
   ConsoleError,
   REFRESH_AGAIN_MS,
@@ -410,5 +410,27 @@ describe("cancelCasePayload", () => {
     const a = cancelCasePayload("o1") as { dedupe_key: string };
     const b = cancelCasePayload("o1") as { dedupe_key: string };
     expect(a.dedupe_key).not.toBe(b.dedupe_key);
+  });
+});
+
+describe("lookupAnswerSample", () => {
+  it("builds the system's answer from the lookup's own inputs, so it matches the customer", () => {
+    const address = { line1: "1 Main St", city: "Dallas", state: "TX", zip: "75001" };
+    expect(lookupAnswerSample({ "Legal name": "Patel Ophthalmology", Address: address })).toEqual({
+      legal_name: "Patel Ophthalmology",
+      address,
+    });
+    expect(lookupAnswerSample({ Npi: "1234567893" })).toEqual({ npi: "1234567893" });
+  });
+
+  it("gives nothing when the task shows no lookup input", () => {
+    expect(lookupAnswerSample({ Customer: "Patel Ophthalmology" })).toBeNull();
+  });
+});
+
+describe("hinSample", () => {
+  it("is made from the customer code, so it matches the customer", () => {
+    expect(hinSample("C_MIMS05")).toBe("HINCMIMS05");
+    expect(hinSample("")).toBe("");
   });
 });

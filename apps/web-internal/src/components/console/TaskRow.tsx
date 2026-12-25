@@ -1,5 +1,6 @@
 import type { WfAnswerOption, WfTask } from "@mckesson/api-types";
 import { useState } from "react";
+import { hinSample, lookupAnswerSample } from "../../lib/consolePayloads";
 import { useApproveTask, useStaffWithRole, useUploadDocument } from "../../lib/wfConsoleApi";
 import { ConsoleButton, EventTag, Tag, errorText, inputClass } from "./consoleParts";
 
@@ -51,7 +52,15 @@ function Boxes({
 }
 
 /** One open task: a person's task or a choice a simulated outside system waits for. */
-export function TaskRow({ onboardingId, task }: { onboardingId: string; task: WfTask }) {
+export function TaskRow({
+  onboardingId,
+  tenantCode = "",
+  task,
+}: {
+  onboardingId: string;
+  tenantCode?: string;
+  task: WfTask;
+}) {
   const approve = useApproveTask();
   const upload = useUploadDocument();
   const [message, setMessage] = useState<string | null>(null);
@@ -227,7 +236,17 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
                   key={o.status}
                   type="button"
                   aria-pressed={chosen === o.status}
-                  onClick={() => setChosen(o.status)}
+                  onClick={() => {
+                    setChosen(o.status);
+                    // a lookup answered by a person: start from data that matches the customer
+                    const sample =
+                      o.ask_data && !dataText.trim() ? lookupAnswerSample(task.context) : null;
+                    if (sample) setDataText(JSON.stringify(sample, null, 2));
+                    // the HIN HIBCC holds: a number made from the customer code
+                    if (o.ask_identifiers.includes("hin") && !ids.hin?.trim() && tenantCode) {
+                      setIds((s) => ({ ...s, hin: hinSample(tenantCode) }));
+                    }
+                  }}
                   className={
                     "rounded-full border px-3 py-0.5 text-sm " +
                     (chosen === o.status
@@ -259,7 +278,7 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
                     placeholder='Data received from the system, as JSON (optional), e.g. {"name": "..."}'
                     value={dataText}
                     onChange={(event) => setDataText(event.target.value)}
-                    rows={3}
+                    rows={6}
                     className={inputClass + " w-full font-mono text-xs"}
                   />
                 ) : null}

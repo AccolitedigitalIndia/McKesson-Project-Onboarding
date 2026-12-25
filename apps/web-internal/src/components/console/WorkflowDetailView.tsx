@@ -316,11 +316,13 @@ function DocumentsCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
 }
 
 function TasksCards({
+  tenantCode,
   onboardingId,
   tasks,
   selected,
 }: {
   onboardingId: string;
+  tenantCode: string;
   tasks: { data?: WfTask[]; error: unknown; isPending: boolean };
   selected: Selection;
 }) {
@@ -347,13 +349,15 @@ function TasksCards({
         ) : people.length === 0 ? (
           <Muted>No open task for a person.</Muted>
         ) : (
-          people.map((t) => <TaskRow key={t.task_id} onboardingId={onboardingId} task={t} />)
+          people.map((t) => (
+            <TaskRow key={t.task_id} onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
+          ))
         )}
       </Card>
       {systems.length > 0 ? (
         <Card title="Needs your choice">
           {systems.map((t) => (
-            <TaskRow key={t.task_id} onboardingId={onboardingId} task={t} />
+            <TaskRow key={t.task_id} onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
           ))}
         </Card>
       ) : null}
@@ -442,7 +446,12 @@ export function WorkflowDetailView({
       <div>
         <CaseStateCard detail={d} />
         <StepsCard detail={d} selected={selected} onSelect={setSelected} />
-        <TasksCards onboardingId={d.onboarding_id} tasks={tasks} selected={selected} />
+        <TasksCards
+          onboardingId={d.onboarding_id}
+          tenantCode={d.tenant_code}
+          tasks={tasks}
+          selected={selected}
+        />
         <TimersCard detail={d} />
         <PlayEventCard detail={d} selected={selected} />
         <DocumentsCard detail={d} selected={selected} />
