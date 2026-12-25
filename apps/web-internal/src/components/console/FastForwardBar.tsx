@@ -15,6 +15,7 @@ import {
   verdictAfter,
   type FastForwardState,
 } from "../../lib/consoleFastForward";
+import { setFastForwardFrozen } from "../../lib/consoleFreeze";
 import { playEventPayload } from "../../lib/consolePayloads";
 import {
   fetchStaffWithRole,
@@ -61,6 +62,11 @@ export function FastForwardBar({ detail }: { detail: WfWorkflowDetail }) {
     const timer = setTimeout(() => setHolding(false), 800);
     return () => clearTimeout(timer);
   }, [running, holding, mutating, fetching]);
+  // the general overlay stays away while this one is drawn; leaving the page lets it go
+  useEffect(() => {
+    setFastForwardFrozen(running || holding);
+    return () => setFastForwardFrozen(false);
+  }, [running, holding]);
   const stopped = useRef(false);
 
   // leaving the page stops the loop

@@ -1,5 +1,6 @@
 import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { useFastForwardFrozen } from "../../lib/consoleFreeze";
 import { REFRESH_AGAIN_MS, useConsoleKey } from "../../lib/wfConsoleApi";
 
 /** The longest the screen stays frozen: a call that hangs must not lock the page for good. */
@@ -10,6 +11,7 @@ const MAX_FREEZE_MS = 15_000;
  *  refresh the page makes a moment later (the controller takes a while to answer an event). */
 export function BusyOverlay() {
   const base = useConsoleKey();
+  const fastForward = useFastForwardFrozen();
   const mutating = useIsMutating();
   const fetching = useIsFetching({ queryKey: base });
   const [frozen, setFrozen] = useState(false);
@@ -53,7 +55,7 @@ export function BusyOverlay() {
     return () => clearTimeout(timer);
   }, [frozen]);
 
-  if (!frozen) return null;
+  if (!frozen || fastForward) return null;
   return (
     <div
       role="status"
