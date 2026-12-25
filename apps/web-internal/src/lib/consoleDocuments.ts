@@ -3,6 +3,7 @@
  *  Read from the facts of the case (the draft workflow defines d_<team>_pending, _passed and _failed). */
 export interface TeamDocument {
   team: string;
+  step: string;
   documentType: string;
   name: string;
   submittedFact: string;
@@ -14,6 +15,7 @@ export interface TeamDocument {
 export const TEAM_DOCUMENTS: readonly TeamDocument[] = [
   {
     team: "Licensing and compliance",
+    step: "S31",
     documentType: "state_license_copy",
     name: "State pharmacy licence",
     submittedFact: "t_lic_submitted",
@@ -23,6 +25,7 @@ export const TEAM_DOCUMENTS: readonly TeamDocument[] = [
   },
   {
     team: "Accounts payable",
+    step: "S32",
     documentType: "voided_check",
     name: "Voided cheque",
     submittedFact: "t_ap_submitted",

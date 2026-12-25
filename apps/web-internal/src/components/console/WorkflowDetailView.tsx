@@ -7,9 +7,10 @@ import {
   useMoveTime,
   useOnboardingTasks,
   useTrashCase,
+  useUploadDocument,
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
-import { DocumentValidationCard } from "./DocumentValidationCard";
+import { STANDING_TEXT, fileFor, teamDocumentRows } from "../../lib/consoleDocuments";
 import { outsideEventStates, tabEventLabel } from "../../lib/consoleEventLabels";
 import { inStepOrder } from "../../lib/consoleTaskOrder";
 import { FastForwardBar } from "./FastForwardBar";
@@ -247,6 +248,8 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
 
 function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selected: Selection }) {
   const offers = playableEvents(detail.expected_events, selected);
+  const upload = useUploadDocument();
+  const docRows = teamDocumentRows(detail.facts);
   const stepNames = new Map(detail.step_instances.map((s) => [s.code, s.name]));
   const stepLabel = (codes: string[]) =>
     [...new Set(codes)].map((c) => `${c} ${stepNames.get(c) ?? ""}`.trim()).join(", ");
@@ -264,6 +267,38 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
           </span>
         ))}
       </div>
+      {docRows.length > 0 ? (
+        <div className="mb-2" data-testid="document-events">
+          <Muted>
+            Document uploaded (event portal.document.uploaded): the validation of a team&apos;s
+            document. The validation is SIMULATED; the unavailable-service outcome is not simulated
+            here.
+          </Muted>
+          {docRows.map(({ doc, standing }) => {
+            const ready = standing === "waiting" || standing === "failed";
+            const send = (passes: boolean) =>
+              upload.mutate({
+                onboardingId: detail.onboarding_id,
+                documentType: doc.documentType,
+                fileName: fileFor(doc.documentType, passes),
+              });
+            return (
+              <div key={doc.documentType} className="mt-1 flex flex-wrap items-center gap-2">
+                <span className="rounded bg-slate-100 px-1 text-xs font-semibold">{doc.step}</span>
+                <b>{doc.name}</b>
+                <span className="text-sm">{STANDING_TEXT[standing]}</span>
+                <ConsoleButton disabled={!ready || upload.isPending} onClick={() => send(true)}>
+                  All validations pass
+                </ConsoleButton>
+                <ConsoleButton disabled={!ready || upload.isPending} onClick={() => send(false)}>
+                  A validation fails: the member can upload again
+                </ConsoleButton>
+              </div>
+            );
+          })}
+          {upload.error ? <Problem>{errorText(upload.error)}</Problem> : null}
+        </div>
+      ) : null}
       {offers.length === 0 ? (
         <Muted>
           No outside system is waited for right now. An event shows here when a started step waits
@@ -346,7 +381,9 @@ function TasksCards({
   onboardingId,
   tasks,
   selected,
+  facts,
 }: {
+  facts: Readonly<Record<string, boolean>>;
   onboardingId: string;
   tenantCode: string;
   tasks: { data?: WfTask[]; error: unknown; isPending: boolean };
@@ -361,6 +398,7 @@ function TasksCards({
   }
   const all = tasks.data ?? [];
   const visible = inStepOrder(all.filter((t) => shown(selected, t.step)));
+  const standings = new Map(teamDocumentRows(facts).map((r) => [r.doc.step, r]));
   const people = visible.filter((t) => !t.simulated);
   const systems = visible.filter((t) => t.simulated);
   return (
@@ -376,7 +414,15 @@ function TasksCards({
           <Muted>No open task for a person.</Muted>
         ) : (
           people.map((t) => (
-            <TaskRow key={t.task_id} onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
+            <div key={t.task_id}>
+              <TaskRow onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
+              {t.step && standings.has(t.step) ? (
+                <Muted>
+                  Document ({standings.get(t.step)!.doc.name}):{" "}
+                  {STANDING_TEXT[standings.get(t.step)!.standing]}
+                </Muted>
+              ) : null}
+            </div>
           ))
         )}
       </Card>
@@ -478,11 +524,11 @@ export function WorkflowDetailView({
           tenantCode={d.tenant_code}
           tasks={tasks}
           selected={selected}
+          facts={d.facts}
         />
         <TimersCard detail={d} />
         <PlayEventCard detail={d} selected={selected} />
         <DocumentsCard detail={d} selected={selected} />
-        <DocumentValidationCard detail={d} />
       </div>
       <aside>
         <HandoffCard query={milestones} />
