@@ -466,7 +466,7 @@ async def test_customer_success_gets_a_send_and_a_read_only_task_after_credit_is
     assert not titled(tasks, "Activate the customer")
 
 
-async def test_credit_needs_more_information_opens_an_owner_task_and_resolving_it_restarts_the_review(
+async def test_credit_exception_opens_an_owner_task_and_resolving_it_restarts_review(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811

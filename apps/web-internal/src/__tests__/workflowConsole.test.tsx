@@ -451,6 +451,7 @@ describe("the Workflows tab", () => {
     await act(async () =>
       [...row.querySelectorAll("button")].find((b) => b.textContent === "HIN issued")!.click(),
     );
+    await type(row.querySelector('[aria-label="HIN number"]')!, ""); // the console fills one in
     await act(async () => answer.click());
     expect(row.textContent).toContain("Enter the HIN first.");
     await type(row.querySelector('[aria-label="HIN number"]')!, "H123");
