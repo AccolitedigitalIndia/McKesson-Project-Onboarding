@@ -357,6 +357,19 @@ async def test_running_the_lookups_again_restarts_step_1_and_raises_a_new_review
     assert await run_no(db, case, "S01") == 1
     assert (await answer(client, db, case, SALES_REVIEW, "rerun")).status_code == 200
     await settle(db, case)
+    assert await run_no(db, case, "S01") == 1  # the form is open: nothing restarted yet
+    assert not titled(await open_tasks(db, case), SALES_REVIEW)
+    assert titled(await open_tasks(db, case), CUSTOMER_FORM)
+    values = {
+        "legal_name": "Patel Ophthalmology",
+        "address": {"city": "Austin", "state": "TX"},
+        "primary_contact_email": EMAIL,
+        "specialty": "ophthalmology",
+        "location_count": 3,
+    }
+    form = await answer(client, db, case, CUSTOMER_FORM, "submit", values=values)
+    assert form.status_code == 200, form.text
+    await settle(db, case)
     assert await run_no(db, case, "S01") == 2
     assert await step_status(db, case) == {"S01": "started"}
     # the lookups were asked again, in the new run, and Sales has one open review again
@@ -367,6 +380,22 @@ async def test_running_the_lookups_again_restarts_step_1_and_raises_a_new_review
         "SELECT count(*) FROM runtime.task WHERE title LIKE 'Sales review%' "
         f"AND onboarding_case_uid = '{case}'",
     ) == [(2,)]
+
+
+async def test_leaving_the_customer_data_form_goes_back_to_the_review(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await to_review(client, db, "v24-leave-form-1")
+    assert (await answer(client, db, case, SALES_REVIEW, "rerun")).status_code == 200
+    await settle(db, case)
+    assert titled(await open_tasks(db, case), CUSTOMER_FORM)
+    assert (await answer(client, db, case, CUSTOMER_FORM, "leave")).status_code == 200
+    await settle(db, case)
+    tasks = await open_tasks(db, case)
+    assert not titled(tasks, CUSTOMER_FORM)
+    assert len(titled(tasks, SALES_REVIEW)) == 1
 
 
 async def test_releasing_the_case_ends_step_1_and_starts_step_2(
@@ -851,6 +880,7 @@ LIC_DOC = "state_license_copy"
 AP_DOC = "voided_check"
 SECONDARY = "Invite secondary users"
 APPROVE_CONTACTS = "Approve each contact"
+CUSTOMER_FORM = "Customer data form: edit the data, then submit"
 CREDIT_REVIEW = "Credit review of the customer's data"
 # the customer roles that may sign each packet, sorted (flow v2.4)
 CREDIT_SIGNERS = [AP_ROLE, "external.credit_signatory", "primary"]

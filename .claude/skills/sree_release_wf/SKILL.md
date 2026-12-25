@@ -61,7 +61,7 @@ Each line is a thing an earlier run of this skill missed or got wrong (v2.4). Fi
 3. **Signing.** One document per signing request, no batch: no task title with "(N in one signing request)"; the signer task is titled as the tab titles it ("Signer: sign the Credit forms in DocuSign"); each document is confirmed by its own DocuSign webhook; the manual override and the decline webhook exist.
 4. **Exception path.** Credit's "Needs more information (exception)", the exception tasks of the case owner and their "Resolved" answers (Credit, MDM, GPO), and for a failed task the lead's three answers (Terminate the case, Restart the task with a reason, Return to onboarding).
 5. **Reminders.** The 48-hour task has both answers, including "still nothing at 72 hours: the link locks out".
-6. **Customer data form.** Sales' "Modify the customer data and run the lookups again" asks for the data; the tab's separate "Customer data form" task (Submit the corrected data, Leave the form without changes) is listed as not built until it is.
+6. **Customer data form.** Sales' "Modify the customer data and run the lookups again" asks for the data; the tab's separate "Customer data form" task exists (see item 14).
 7. **Documents.** No step binds a rule's document list (the generic "Upload W-9" for the primary user was a leftover of v2.2); each team uploads only its own document (State pharmacy licence, Voided cheque). The questionnaire asks no field the tab does not name.
 8. **Document validation in the console.** The states Waiting for upload, Validation in progress, Passed, Validation failed: upload again, and the buttons that play the outcomes (`DocumentValidationCard.tsx`); the unavailable service is said to be not simulated.
 9. **Outside events and decision outcomes of the tab** (webhooks, bounce, timers, pricing, shell account number, the lookup outcomes): each is playable or shown; `check_playable.py` lists what is not.
@@ -69,6 +69,11 @@ Each line is a thing an earlier run of this skill missed or got wrong (v2.4). Fi
 11. **The queue.** User's Queue lists by step, then first come, first served.
 12. **Defaults.** The Start tab's customer name is "Mother Mary 01" (the user's choice for local testing).
 13. **Every step of this skill leaves no unrun check:** the PR build must pass after the release (ruff line length of new test names, the release-roles test knows every role the release names, the web tests that assert defaults).
+
+14. **Customer data form.** Built: Sales' "Modify the customer data..." raises `command_center.customer_data.edit_requested` (fact `customer_data_edit_open`); the task "Customer data form: edit the data, then submit" answers Submit (`customer_data.corrected`, restarts S01) or Leave (`customer_data.edit_left`, restarts S01 so the review is raised again; the tab says "back to the review" without lookups: a known difference).
+15. **Failed-task and close titles are the tab's:** "Credit task failed: the lead decides", "MDM task failed: the lead decides", "GPO enrollment failed: the lead decides", "Manufacturer Declaration failed: the lead decides", "Credit declined: Sales is told and decides", "Close the case: confirm that every manufacturer response has been received and the account is unblocked". `check_labels.py` finds the rest.
+16. **HIBCC outcomes** ("HIN found: stored", "Several HINs found: the best one is stored", "No HIN: the system requests one itself") are simulated by the runner, not played in the console: list as a gap for the user each run.
+17. **The console words outside events and validation outcomes as the tab does** (`lib/consoleEventLabels.ts`; validation card buttons "All validations pass" / "A validation fails: the member can upload again").
 
 ## 0. Stop the servers that are already running (first step, always)
 

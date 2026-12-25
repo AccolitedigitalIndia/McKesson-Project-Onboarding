@@ -46,7 +46,7 @@ from itests.test_workflow_v2 import (  # noqa: F401  (fixtures)
     upload,
 )
 
-DECLINED = "Credit declined: Sales decides"
+DECLINED = "Credit declined: Sales is told and decides"
 
 
 async def override(client: httpx.AsyncClient, db: AsyncConnection, case: str) -> None:  # noqa: F811
