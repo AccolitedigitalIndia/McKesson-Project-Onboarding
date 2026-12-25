@@ -13,7 +13,8 @@ import {
 import { stepWithSubSteps, tabStepSelected } from "../../lib/consoleStepGroups";
 import { STANDING_TEXT, fileFor, teamDocumentRows } from "../../lib/consoleDocuments";
 import { outsideEventStates, tabEventLabel } from "../../lib/consoleEventLabels";
-import { inStepOrder } from "../../lib/consoleTaskOrder";
+import { groupByRole, inStepOrder } from "../../lib/consoleTaskOrder";
+import { roleBoxNote, roleLabel } from "../../lib/consoleRoles";
 import { FastForwardBar } from "./FastForwardBar";
 import { PayloadEditorDialog } from "./PayloadEditorDialog";
 import { TaskRow } from "./TaskRow";
@@ -407,15 +408,32 @@ function TasksCards({
           {tasks.isPending ? (
             <Muted>Loading...</Muted>
           ) : (
-            people.map((t) => (
-              <div key={t.task_id}>
-                <TaskRow onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
-                {t.step && standings.has(t.step) ? (
-                  <Muted>
-                    Document ({standings.get(t.step)!.doc.name}):{" "}
-                    {STANDING_TEXT[standings.get(t.step)!.standing]}
-                  </Muted>
-                ) : null}
+            groupByRole(people).map((g) => (
+              <div
+                key={g.role ?? "none"}
+                className="border-slate-40 mb-2 rounded border-l-4 pl-2"
+                data-testid="role-box"
+              >
+                <div className="font-semibold">
+                  {roleLabel(g.role)}
+                  {g.tasks[0]?.user_type ? `, ${g.tasks[0].user_type}` : ""}
+                  {roleBoxNote(g.role) ? (
+                    <span className="text-slate-80 ml-1 text-sm font-normal">
+                      ({roleBoxNote(g.role)})
+                    </span>
+                  ) : null}
+                </div>
+                {g.tasks.map((t) => (
+                  <div key={t.task_id}>
+                    <TaskRow onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
+                    {t.step && standings.has(t.step) ? (
+                      <Muted>
+                        Document ({standings.get(t.step)!.doc.name}):{" "}
+                        {STANDING_TEXT[standings.get(t.step)!.standing]}
+                      </Muted>
+                    ) : null}
+                  </div>
+                ))}
               </div>
             ))
           )}

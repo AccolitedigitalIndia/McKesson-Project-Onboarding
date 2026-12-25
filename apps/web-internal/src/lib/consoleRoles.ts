@@ -24,3 +24,16 @@ export function roleLabel(role: string | null | undefined): string {
   const name = ROLE_NAMES[role];
   return name ? `${name} (${role})` : role;
 }
+
+const TEAM_MEMBER_ROLES = new Set([
+  "external.licensing_compliance",
+  "external.accounts_payable",
+  "external.business_operations",
+]);
+
+/** The line under a role box on the page: a team's task goes to a member of the team, assigned automatically. */
+export function roleBoxNote(role: string | null | undefined): string | null {
+  return role && TEAM_MEMBER_ROLES.has(role)
+    ? "a member of the team, assigned automatically"
+    : null;
+}

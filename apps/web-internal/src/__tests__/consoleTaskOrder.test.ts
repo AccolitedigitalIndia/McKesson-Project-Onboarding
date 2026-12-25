@@ -1,6 +1,6 @@
 import type { WfTask } from "@mckesson/api-types";
 import { describe, expect, it } from "vitest";
-import { inStepOrder, stepRank } from "../lib/consoleTaskOrder";
+import { groupByRole, inStepOrder, stepRank } from "../lib/consoleTaskOrder";
 
 const task = (id: string, step: string | null) => ({ task_id: id, step }) as WfTask;
 
@@ -20,5 +20,20 @@ describe("the queue order", () => {
       task("e", "S02"),
     ]);
     expect(sorted.map((t) => t.task_id)).toEqual(["e", "b", "d", "a", "c"]);
+  });
+});
+
+describe("groupByRole", () => {
+  it("makes one box per role, in the order the roles first appear, keeping each role's order", () => {
+    const t = (id: string, role: string) => ({ task_id: id, role }) as never;
+    const groups = groupByRole([
+      t("a", "sales"),
+      t("b", "primary"),
+      t("c", "sales"),
+      t("d", "primary"),
+    ]);
+    expect(groups.map((g) => g.role)).toEqual(["sales", "primary"]);
+    expect(groups[0]!.tasks.map((x) => x.task_id)).toEqual(["a", "c"]);
+    expect(groups[1]!.tasks.map((x) => x.task_id)).toEqual(["b", "d"]);
   });
 });

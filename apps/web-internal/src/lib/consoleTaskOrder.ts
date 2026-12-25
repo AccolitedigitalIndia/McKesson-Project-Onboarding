@@ -14,3 +14,21 @@ export function inStepOrder(tasks: readonly WfTask[]): WfTask[] {
     .sort((a, b) => stepRank(a.task.step) - stepRank(b.task.step) || a.index - b.index)
     .map(({ task }) => task);
 }
+
+export interface RoleGroup {
+  role: string | null;
+  tasks: WfTask[];
+}
+
+/** The playback page's queue panel: the open tasks grouped in a box per role (a role keeps its place at the
+ *  first of its tasks, so the step order of the list is kept), the tasks of a role in their given order. */
+export function groupByRole(tasks: readonly WfTask[]): RoleGroup[] {
+  const groups: RoleGroup[] = [];
+  for (const task of tasks) {
+    const role = task.role ?? null;
+    const group = groups.find((g) => g.role === role);
+    if (group) group.tasks.push(task);
+    else groups.push({ role, tasks: [task] });
+  }
+  return groups;
+}

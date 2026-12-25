@@ -806,4 +806,18 @@ describe("the step filter follows the playback page's steps", () => {
     expect(text).not.toContain("Scheduled events");
     expect(text).not.toContain("No open task");
   });
+
+  it("draws one box per role in the User's Queue, as the playback page's queue panel", async () => {
+    tasksOverride = [
+      ...INTAKE_TASKS,
+      TASK("q-ap2", "S32", "Accounts payable: upload Voided cheque"),
+    ];
+    await render(<Workflows />);
+    const boxes = [...container.querySelectorAll('[data-testid="role-box"]')];
+    expect(boxes).toHaveLength(1); // all three tasks hold the one role of the helper
+    expect(boxes[0]!.textContent).toContain("Customer team member (persona role)");
+    expect(boxes[0]!.textContent).toContain("(external.accounts_payable), external");
+    expect(boxes[0]!.textContent).toContain("a member of the team, assigned automatically");
+    expect(boxes[0]!.textContent).toContain("Accounts payable: upload Voided cheque");
+  });
 });
