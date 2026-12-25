@@ -581,7 +581,7 @@ describe("the Start tab", () => {
     });
     expect(
       (sent[0]!.body as { tenant: { salesforce_account_id: string } }).tenant.salesforce_account_id,
-    ).toBe("001_MOTHER_MARY_01");
+    ).toBe("001_MOTHER_MARY01");
     expect(started).toEqual(["o2"]);
     expect(container.textContent).toContain("accepted: onboarding created");
   });

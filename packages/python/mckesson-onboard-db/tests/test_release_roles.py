@@ -24,9 +24,16 @@ RELEASES = Path(__file__).resolve().parents[1] / "migrations" / "releases"
 # Roles that exist in the database: the matrix, and the department team leads TASK_0001 added.
 KNOWN_ROLES = frozenset(ROLES) | {team_lead_role(d) for d in DEPARTMENTS}
 # A label for tasks that stand in for an outside system (adapters/base.py ADAPTER_ROLE).
-# external.* are customer-contact roles created by WFV22_0001 (not in the staff matrix).
+# external.* are customer-contact roles made by WFV22_0001 and WF24_0001 (not in the staff matrix).
 LABEL_ROLES = frozenset(
-    {"simulated_systems", "external.accounts_payable", "external.licensing_compliance"}
+    {
+        "simulated_systems",
+        "external.accounts_payable",
+        "external.licensing_compliance",
+        "external.business_operations",
+        "external.credit_signatory",
+        "external.gpo_signatory",
+    }
 )
 # Keys a published version still names after the role was renamed (ROLE_0004).
 RENAMED_KEYS = frozenset({"sales.account_manager"})
