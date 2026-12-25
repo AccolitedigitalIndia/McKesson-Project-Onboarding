@@ -1043,14 +1043,15 @@ async def test_every_team_intake_passed_classifies_the_answers_and_finishes_step
     case = await signed_in(client, db, "v22-s3-5")
     await intake_complete(client, db, case, AP, AP_DOC)
     status = await step_status(db, case)
-    assert status["S32"] == "done" and status["S41"] == "started"  # Credit needs only this team
+    # Credit waits for the whole intake, classified (flow v2.4, as the playback page draws it)
+    assert status["S32"] == "done" and status.get("S41") != "started"
     assert "intake.classify" not in await outbox_calls(db, case)
     await intake_complete(client, db, case, LIC, LIC_DOC)
     assert "intake.classify" in await outbox_calls(db, case)
     status = await step_status(db, case)
     assert status["S31"] == "done" and status["S03"] == "done"
-    # GPO enrollment needs the HIN and the classified intake (flow v2.4)
-    assert status["S44"] == "started"
+    # GPO enrollment needs the HIN and the classified intake; Credit the classified intake (v2.4)
+    assert status["S44"] == "started" and status["S41"] == "started"
     assert await case_status(db, case) == "active"
 
 

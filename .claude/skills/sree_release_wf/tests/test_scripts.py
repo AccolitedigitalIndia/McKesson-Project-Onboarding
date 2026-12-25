@@ -187,3 +187,50 @@ def test_extract_flow_tab_fails_and_lists_tabs_when_the_version_is_missing(tmp_p
     assert res.returncode == 2
     assert "no tab for flow version v2.9" in res.stdout
     assert "v2.3" in res.stdout
+
+
+# --- check_flow ---------------------------------------------------------------------------------
+
+FLOW = """\
+wait('w_in',4,'Waits until the intake is classified',c=>c.flags.intake,'fk');
+fork('fk',4,'Each function becomes ready',['cr','gw']);
+task('cr',4,'credit','Credit review (readiness: ready, 0%)',[O('Done','stop')]);
+wait('gw',4,'GPO waits for the HIN',c=>c.flags.hin,'gp');
+task('gp',4,'gpo','GPO enrollment (readiness: ready, 0%)',[O('Done','stop')]);
+"""
+
+FACTS = """\
+  ('intake_classified', 'Classified', '{"event_seen": "adapters.intake.classified"}', 'x'),
+  ('hin_present', 'HIN', '{"value_present": "hin"}', 'x'),
+  ('gpo_start', 'GPO can start', '{"all": [{"fact": "hin_present"}, {"fact": "intake_classified"}]}', 'x'),
+"""
+
+
+def _flow_sql(credit_when: str) -> str:
+    return (
+        FACTS
+        + f"""  ('S41', 1, 'create_task', NULL::text, '{{"title": "Credit review of the data", "when": {credit_when}, "role": "credit.specialist"}}'),\n"""
+        + """  ('S44', 1, 'create_task', NULL::text, '{"title": "GPO enrollment review", "when": {"fact": "gpo_start"}, "role": "gpo.specialist"}'),\n"""
+    )
+
+
+def test_check_flow_reports_a_task_that_starts_before_the_page_lets_it(tmp_path: Path) -> None:
+    nodes = write(tmp_path / "n.js", FLOW)
+    sql = write(tmp_path / "w.sql", _flow_sql('{"fact": "t_ap_done"}'))
+    res = run("check_flow.py", nodes, sql)
+    assert res.returncode == 1
+    assert "cr: 'Credit review" in res.stdout and "intake_classified" in res.stdout
+    assert "gp:" not in res.stdout  # GPO waits for both through its composite fact
+
+
+def test_check_flow_is_quiet_when_every_task_waits_as_the_page_does(tmp_path: Path) -> None:
+    nodes = write(tmp_path / "n.js", FLOW)
+    sql = write(tmp_path / "w.sql", _flow_sql('{"all": [{"fact": "intake_classified"}]}'))
+    res = run("check_flow.py", nodes, sql)
+    assert res.returncode == 0, res.stdout
+
+
+def test_check_flow_does_not_count_a_negated_fact(tmp_path: Path) -> None:
+    nodes = write(tmp_path / "n.js", FLOW)
+    sql = write(tmp_path / "w.sql", _flow_sql('{"not": {"fact": "intake_classified"}}'))
+    assert run("check_flow.py", nodes, sql).returncode == 1
