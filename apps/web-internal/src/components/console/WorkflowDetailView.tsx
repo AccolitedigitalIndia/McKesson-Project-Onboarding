@@ -249,7 +249,10 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
 function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selected: Selection }) {
   const offers = playableEvents(detail.expected_events, selected);
   const upload = useUploadDocument();
-  const docRows = teamDocumentRows(detail.facts).filter((r) => shown(selected, r.doc.step));
+  const docRows = teamDocumentRows(detail.facts).filter(
+    // A document that passed (or was not asked for yet) has nothing left to play: it is not listed.
+    (r) => shown(selected, r.doc.step) && r.standing !== "passed" && r.standing !== "not_asked",
+  );
   const states = outsideEventStates(detail.expected_events.map((e) => e.event_type)).filter((s) =>
     tabStepSelected(selected, s.tabStep),
   );

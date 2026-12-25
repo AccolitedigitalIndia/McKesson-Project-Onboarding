@@ -820,4 +820,15 @@ describe("the step filter follows the playback page's steps", () => {
     expect(boxes[0]!.textContent).toContain("a member of the team, assigned automatically");
     expect(boxes[0]!.textContent).toContain("Accounts payable: upload Voided cheque");
   });
+
+  it("does not list a document that passed, or that was not asked for yet, in Play an event", async () => {
+    detailOverride = {
+      ...INTAKE_CASE,
+      facts: { ...INTAKE_CASE.facts, d_lic_passed: true, t_lic_submitted: true },
+    };
+    await render(<Workflows />);
+    // S31's document passed and S32's questionnaire is not answered yet: nothing is left to play
+    expect(container.querySelector('[data-testid="document-events"]')).toBeNull();
+    expect(container.textContent).not.toContain("All validations pass");
+  });
 });
