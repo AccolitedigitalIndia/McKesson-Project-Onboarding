@@ -135,3 +135,5 @@ async def test_the_gpo_specialist_closing_the_case_completes_it(
     await close_the_case(client, db, case)
     assert (await step_status(db, case))["S06"] == "done"
     assert await case_status(db, case) == "complete"
+    # nothing stays open on a closed case: the read-only notices nobody read are cancelled
+    assert await open_tasks(db, case) == []

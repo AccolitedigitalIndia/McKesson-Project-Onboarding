@@ -185,6 +185,10 @@ class DecisionWriter:
             await self._resume_task_clocks(case_uid)
         if change.status == "cancelled":
             await self._end_open_work(case_uid)
+        elif change.status == "complete":
+            # closed: no task stays open on a finished case (the read-only notices too), but
+            # the actions already queued (the last notifications) still go
+            await self._end_open_work(case_uid, keep_queued=True)
 
     async def _pause_task_clocks(self, case_uid: uuid.UUID) -> None:
         """The case is on hold: its tasks' clocks stop and keep the time that was left (wall-clock
@@ -228,10 +232,11 @@ class DecisionWriter:
             )
             log.info("task_clocks_resumed", onboarding_case_uid=str(case_uid), clocks=count)
 
-    async def _end_open_work(self, case_uid: uuid.UUID) -> None:
-        """The case ended (cancelled): what was open is cancelled with it. Nothing is deleted, and
-        what is already done stays done. The tasks nobody finished, the events scheduled for
-        later and the actions queued but not yet sent are marked cancelled."""
+    async def _end_open_work(self, case_uid: uuid.UUID, *, keep_queued: bool = False) -> None:
+        """The case ended (cancelled or closed): what was open is cancelled with it. Nothing is
+        deleted, and what is already done stays done. The tasks nobody finished and the events
+        scheduled for later are marked cancelled; the actions queued but not yet sent too, unless
+        `keep_queued` (a closed case still sends its last notifications)."""
         tasks = await self.session.execute(
             text(
                 "UPDATE runtime.task SET status = 'cancelled', cancelled_at = now(), "
@@ -249,19 +254,23 @@ class DecisionWriter:
             ),
             {"sys": SYSTEM, "c": case_uid},
         )
-        queued = await self.session.execute(
-            text(
-                "UPDATE runtime.outbox_action SET status = 'cancelled', updated_by = :sys "
-                "WHERE onboarding_case_uid = :c AND status = 'pending' RETURNING uid"
-            ),
-            {"sys": SYSTEM, "c": case_uid},
-        )
+        queued_count = 0
+        if not keep_queued:
+            queued = await self.session.execute(
+                text(
+                    "UPDATE runtime.outbox_action SET status = 'cancelled', updated_by = :sys "
+                    "WHERE onboarding_case_uid = :c AND status = 'pending' RETURNING uid"
+                ),
+                {"sys": SYSTEM, "c": case_uid},
+            )
+            queued_count = len(queued.all())
         log.info(
             "case_work_cancelled",
             onboarding_case_uid=str(case_uid),
             tasks=len(tasks.all()),
             scheduled_events=len(scheduled.all()),
-            queued_actions=len(queued.all()),
+            queued_actions=queued_count,
+            queued_actions_kept=keep_queued,
         )
 
     async def _write_clock_events(

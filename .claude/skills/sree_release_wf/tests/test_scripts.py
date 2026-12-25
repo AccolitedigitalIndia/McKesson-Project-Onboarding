@@ -167,7 +167,9 @@ def test_check_playable_flags_a_batch_title_and_a_bound_document_list(tmp_path: 
 
 
 def _page(tab_html: str, tab: str = "v24") -> str:
-    return f'<script type="application/json" id="page-{tab}">{json.dumps(tab_html).replace("</", "<\\/")}</script>'
+    # computed outside the f-string: a backslash inside one is a SyntaxError on Python 3.11
+    payload = json.dumps(tab_html).replace("</", "<\\/")
+    return f'<script type="application/json" id="page-{tab}">{payload}</script>'
 
 
 def test_extract_flow_tab_writes_the_files(tmp_path: Path) -> None:

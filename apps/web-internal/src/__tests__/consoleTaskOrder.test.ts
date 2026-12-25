@@ -6,8 +6,12 @@ const task = (id: string, step: string | null) => ({ task_id: id, step }) as WfT
 
 describe("the queue order", () => {
   it("ranks a step code by its number", () => {
-    expect(stepRank("S03")).toBe(3);
-    expect(stepRank("S41")).toBe(41);
+    expect(stepRank("S03")).toBe(303);
+    expect(stepRank("S41")).toBe(441);
+    // the page's step comes first: Step 3 intake (S31) before Step 4 (S41), Step 4 (S48) before Step 5 (S05)
+    expect(stepRank("S31")).toBeLessThan(stepRank("S41"));
+    expect(stepRank("S48")).toBeLessThan(stepRank("S05"));
+    expect(stepRank("S03")).toBeLessThan(stepRank("S31"));
     expect(stepRank(null)).toBe(Number.POSITIVE_INFINITY);
   });
 

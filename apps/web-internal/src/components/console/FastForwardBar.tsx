@@ -3,6 +3,7 @@ import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
   FAST_FORWARD_TIP,
+  REFIRE_AFTER_TICKS,
   STOP_TEXT,
   eventsToFire,
   isMine,
@@ -15,7 +16,9 @@ import {
   verdictAfter,
   type FastForwardState,
 } from "../../lib/consoleFastForward";
+import { fileFor, teamDocumentRows } from "../../lib/consoleDocuments";
 import { setFastForwardFrozen } from "../../lib/consoleFreeze";
+import { signingRows } from "../../lib/consoleSigning";
 import { playEventPayload } from "../../lib/consolePayloads";
 import {
   fetchStaffWithRole,
@@ -94,6 +97,7 @@ export function FastForwardBar({ detail }: { detail: WfWorkflowDetail }) {
     setStatus("Fast forward started.");
     const state: FastForwardState = { tick: 0, reachedAtTick: null, quiet: 0, idle: 0 };
     const firedAt = new Map<string, number>();
+    const uploadedAt = new Map<string, number>();
     const answered = new Set<string>();
     const owners = new Map<string, string | null>();
     const ownerFor = async (role: string): Promise<string | null> => {
@@ -144,6 +148,33 @@ export function FastForwardBar({ detail }: { detail: WfWorkflowDetail }) {
           } catch (error) {
             answered.add(task.task_id); // not tried again: a person looks at it
             setStatus(`Could not answer "${task.title.split("\n")[0]}": ${errorText(error)}`);
+          }
+        }
+        // The documents nobody answers with a task: the team documents of Step 3 (waiting for upload, or
+        // failed) and the documents of an open signing packet (S42, S45). Each is uploaded so that its
+        // simulated check passes; the check (and, for a packet, DocuSign's webhook) follows on its own.
+        const documents = [
+          ...teamDocumentRows(d.facts)
+            .filter((r) => r.standing === "waiting" || r.standing === "failed")
+            .map((r) => ({ step: r.doc.step, documentType: r.doc.documentType })),
+          ...signingRows(d.facts, tasks),
+        ];
+        for (const doc of documents) {
+          if (stopped.current) break;
+          if (!isMine(goal, reached, doc.step, d.step_instances)) continue;
+          const last = uploadedAt.get(doc.documentType);
+          if (last !== undefined && state.tick - last < REFIRE_AFTER_TICKS) continue;
+          uploadedAt.set(doc.documentType, state.tick);
+          try {
+            await upload.mutateAsync({
+              onboardingId,
+              documentType: doc.documentType,
+              fileName: fileFor(doc.documentType, true),
+            });
+            moves += 1;
+            setStatus(`Uploaded: ${doc.documentType}`);
+          } catch (error) {
+            setStatus(`Could not upload ${doc.documentType}: ${errorText(error)}`);
           }
         }
         const offers = eventsToFire({

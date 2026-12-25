@@ -167,6 +167,8 @@ describe("fast forward: the outside events", () => {
       offer("portal.customer.signed_in", ["S02"]),
       offer("okta.invitation.bounced", ["S02"]),
       offer("workflow.timer.due", ["S02"]),
+      offer("portal.credit_guarantee.declined", ["S02"]), // the happy path signs every document
+      offer("docusign.document.declined", ["S02"]),
     ];
     expect(eventsToFire({ ...base, expected }).map((o) => o.event_type)).toEqual([
       "portal.customer.signed_in",

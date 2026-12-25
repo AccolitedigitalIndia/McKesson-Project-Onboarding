@@ -31,8 +31,9 @@ export const FAST_FORWARD_NOTE = "Fast forward (Workflow Test Console)";
 export const parseTarget = (value: string): FastForwardTarget =>
   value === "end" ? "end" : (Number(value) as FastForwardTarget);
 
-/** The events the playback page does not fire (its SKIP_EXT): the reminder, the bounce, the expiry. */
-const SKIPPED_EVENTS = /(bounced|reminder|expired|lockout|locked_out|\.due$)/;
+/** The events the playback page does not fire (its SKIP_EXT): the reminder, the bounce, the expiry, and a declined
+ *  document (the happy path signs every document). */
+export const SKIPPED_EVENTS = /(bounced|reminder|expired|lockout|locked_out|declined|\.due$)/;
 
 /** An answer that leaves the happy path: never chosen while another answer exists. */
 const UNHAPPY =

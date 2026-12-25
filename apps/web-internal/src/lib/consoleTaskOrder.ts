@@ -1,9 +1,14 @@
 import type { WfTask } from "@mckesson/api-types";
 
-/** The number of a step code ("S03" is 3, "S41" is 41); a task with no step goes last. */
+import { stepNumberOf } from "./consoleStepGroups";
+
+/** The place of a step code in the playback page's order: first the page's step (S03, S31 and S32 are Step 3; S41 to S48
+ *  Step 4; S05 Step 5), then the code's own number, so S03 comes before S31 and S48 before S05. A task with no step goes last. */
 export function stepRank(step: string | null | undefined): number {
   const match = /(\d+)/.exec(step ?? "");
-  return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+  if (!match) return Number.POSITIVE_INFINITY;
+  const page = stepNumberOf(step ?? "");
+  return (page ?? Number(match[1])) * 100 + Number(match[1]);
 }
 
 /** The queue in step order, and inside a step first come, first served: the API sends the tasks in the order

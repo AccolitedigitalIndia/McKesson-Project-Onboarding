@@ -832,6 +832,22 @@ describe("the step filter follows the playback page's steps", () => {
     expect(container.textContent).not.toContain("All validations pass");
   });
 
+  it("lists each document of an open signing packet under its step, and not once DocuSign confirmed it", async () => {
+    tasksOverride = [TASK("q-sign", "S42", "Signer: sign the Credit forms in DocuSign")];
+    detailOverride = {
+      ...INTAKE_CASE,
+      facts: { ...INTAKE_CASE.facts, sg_credit_application_signed: true },
+    };
+    await render(<Workflows />);
+    const rows = container.querySelector('[data-testid="signing-events"]')?.textContent ?? "";
+    expect(rows).toContain("Personal guarantee (optional)");
+    expect(rows).not.toContain("Credit application"); // confirmed by DocuSign already
+    expect(rows).toContain("Signed: DocuSign confirms it");
+    await tick("S03"); // another step: the packet is not listed
+    await quiet();
+    expect(container.querySelector('[data-testid="signing-events"]')).toBeNull();
+  });
+
   it("opens and closes the Case state card from its heading", async () => {
     await render(<Workflows />);
     const heading = [...container.querySelectorAll("button")].find((b) =>

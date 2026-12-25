@@ -12,6 +12,7 @@ import {
 } from "../../lib/wfConsoleApi";
 import { stepWithSubSteps, tabStepSelected } from "../../lib/consoleStepGroups";
 import { STANDING_TEXT, fileFor, teamDocumentRows } from "../../lib/consoleDocuments";
+import { signingRows } from "../../lib/consoleSigning";
 import { outsideEventStates, tabEventLabel } from "../../lib/consoleEventLabels";
 import { groupByRole, inStepOrder } from "../../lib/consoleTaskOrder";
 import { roleBoxNote, roleLabel } from "../../lib/consoleRoles";
@@ -253,6 +254,9 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
     // A document that passed (or was not asked for yet) has nothing left to play: it is not listed.
     (r) => shown(selected, r.doc.step) && r.standing !== "passed" && r.standing !== "not_asked",
   );
+  const openTasks = useOnboardingTasks(detail.onboarding_id).data ?? [];
+  // The documents of an open signing packet (S42, S45) that are still to sign: one row each, as the page plays them.
+  const signRows = signingRows(detail.facts, openTasks).filter((r) => shown(selected, r.step));
   const states = outsideEventStates(detail.expected_events.map((e) => e.event_type)).filter((s) =>
     tabStepSelected(selected, s.tabStep),
   );
@@ -261,7 +265,7 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
     [...new Set(codes)].map((c) => `${c} ${stepNames.get(c) ?? ""}`.trim()).join(", ");
   // The payload is built when the dialog opens, once: its dedupe key must not change on re-render.
   const [playing, setPlaying] = useState<{ title: string; payload: object } | null>(null);
-  if (offers.length === 0 && docRows.length === 0) return null;
+  if (offers.length === 0 && docRows.length === 0 && signRows.length === 0) return null;
   return (
     <Card title="Play an event">
       <div className="mb-2 flex flex-wrap gap-2" data-testid="outside-event-states">
@@ -305,6 +309,36 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
             );
           })}
           {upload.error ? <Problem>{errorText(upload.error)}</Problem> : null}
+        </div>
+      ) : null}
+      {signRows.length > 0 ? (
+        <div className="mb-2" data-testid="signing-events">
+          <Muted>
+            DocuSign signature (event docusign.signature.checked): one document per signing request.
+            The signature is SIMULATED: the signed document comes in and the simulated DocuSign
+            check confirms it with the webhook.
+          </Muted>
+          {signRows.map((row) => (
+            <div key={row.documentType} className="mt-1 flex flex-wrap items-center gap-2">
+              <span className="rounded bg-slate-100 px-1 text-xs font-semibold">{row.step}</span>
+              <b>{row.name}</b>
+              <ConsoleButton
+                disabled={upload.isPending}
+                onClick={() =>
+                  upload.mutate({
+                    onboardingId: detail.onboarding_id,
+                    documentType: row.documentType,
+                    fileName: fileFor(row.documentType, true),
+                  })
+                }
+              >
+                Signed: DocuSign confirms it
+              </ConsoleButton>
+            </div>
+          ))}
+          {upload.error && docRows.length === 0 ? (
+            <Problem>{errorText(upload.error)}</Problem>
+          ) : null}
         </div>
       ) : null}
       {offers.length > 0 ? (
