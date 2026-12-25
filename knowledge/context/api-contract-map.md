@@ -47,9 +47,9 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | POST | `/auth/signin/resend-invitation` | no decorator: declared in `apps/mckesson-onboard-bff-customer/src/app/authz_wiring.py` / `main.py` (check there) |  | `apps/mckesson-onboard-bff-customer/src/app/signin/router.py:931` |
 | GET | `/auth/signin/state` | no decorator: declared in `apps/mckesson-onboard-bff-customer/src/app/authz_wiring.py` / `main.py` (check there) |  | `apps/mckesson-onboard-bff-customer/src/app/signin/router.py:314` |
 | GET | `/auth/whoami` | `public` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/auth.py:72` |
-| GET | `/brokers/accreditation/{npi}` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/brokers.py:303` |
-| GET | `/brokers/credit/{tax_id}` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/brokers.py:423` |
-| GET | `/brokers/dea/{license_number}` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/brokers.py:179` |
+| GET | `/brokers/accreditation/{npi}` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/brokers.py:305` |
+| GET | `/brokers/credit/{tax_id}` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/brokers.py:426` |
+| GET | `/brokers/dea/{license_number}` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/brokers.py:180` |
 | GET | `/customer/{customer_id}` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/customer.py:196` |
 | GET | `/customers` | `requires('case.view_cross_team')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/customer.py:181` |
 | POST | `/documents/upload` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/documents.py:262` |
@@ -59,10 +59,10 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | POST | `/intake/classify` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/intake.py:156` |
 | GET | `/legal/{slug}` | `public` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/legal.py:28` |
 | GET | `/me` | `authenticated` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/current_user.py:34` |
-| POST | `/onboarding/save` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:464` |
-| POST | `/onboarding/submit` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:779` |
-| POST | `/onboarding/{submission_id}/action` | `requires_any(*sorted(set(ACTION_PERMISSION.values())))` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:933` |
-| GET | `/onboarding/{submission_id}/status` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:870` |
+| POST | `/onboarding/save` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:485` |
+| POST | `/onboarding/submit` | `requires('access.send_invitation')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:800` |
+| POST | `/onboarding/{submission_id}/action` | `requires_any(*sorted(set(ACTION_PERMISSION.values())))` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:978` |
+| GET | `/onboarding/{submission_id}/status` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/onboarding.py:915` |
 | GET | `/requirements/config` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/requirements.py:76` |
 | GET | `/settings/document-upload` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/settings.py:80` |
 | GET | `/settings/intake` | `requires_any('access.send_invitation', 'queue.view_own')` |  | `apps/mckesson-onboard-bff-customer/src/app/routes/settings.py:46` |
@@ -339,14 +339,14 @@ through a FastAPI dependency instead of a decorator (the runner). A route with n
 | POST | `/invitation-bounces` | `trusted_service_for(bff-customer)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/invitation_bounces.py:42` |
 | GET | `/onboardings/{onboarding_id}/milestones` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*VIEW)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/milestones.py:77` |
 | GET | `/outbox` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-workflow-runner/src/app/console/routes.py:237` |
-| POST | `/outbox/{action_id}/retry` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*RETRY)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/outbox.py:44` |
+| POST | `/outbox/{action_id}/retry` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*RETRY)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/outbox.py:47` |
 | GET | `/ready` | `public` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/health.py:23` |
 | GET | `/salesforce-id` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-workflow-runner/src/app/console/routes.py:196` |
 | GET | `/staff` | `trusted_service_for(bff-internal)`<br>`dep:required_scope` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/staff.py:39` |
 | GET | `/start-options` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-workflow-runner/src/app/console/routes.py:189` |
-| GET | `/tasks` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*VIEW)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:280` |
-| POST | `/tasks/{task_id}/approve` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*ACT)` | yes | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:355` |
-| POST | `/tasks/{task_id}/assign` | `trusted_service_for(bff-internal)`<br>`dep:needs_any('task.reassign')` | yes | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:553` |
+| GET | `/tasks` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*VIEW)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:282` |
+| POST | `/tasks/{task_id}/approve` | `trusted_service_for(bff-internal)`<br>`dep:needs_any(*ACT)` | yes | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:392` |
+| POST | `/tasks/{task_id}/assign` | `trusted_service_for(bff-internal)`<br>`dep:needs_any('task.reassign')` | yes | `services/mckesson-onboard-workflow-runner/src/app/routes/tasks.py:598` |
 | GET | `/tenant-code` | `trusted_service_for(bff-internal)` |  | `services/mckesson-onboard-workflow-runner/src/app/console/routes.py:220` |
 | POST | `/timer-events` | `trusted_service_for(timer-listener)` |  | `services/mckesson-onboard-workflow-runner/src/app/routes/timer_events.py:45` |
 

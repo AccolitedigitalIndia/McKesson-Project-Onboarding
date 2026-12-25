@@ -21,7 +21,7 @@ from app.auth import AuthContext, CurrentUser
 from app.data.fixtures import load_customers
 from app.logging import get_logger
 from authz_core import requires
-from fastapi import APIRouter, Path
+from fastapi import APIRouter, Path, Request
 from shared_api.schemas import (
     AccreditationLookupResponse,
     AccreditationLookupStatusEnum,
@@ -87,18 +87,19 @@ def _find_customer_by_tax_id(value: str) -> CustomerProfile | None:
 
 
 async def _visible_to(
-    customer: CustomerProfile | None, user: AuthContext
+    customer: CustomerProfile | None, user: AuthContext, request: Request
 ) -> CustomerProfile | None:
     """The customer behind an identifier, only if this caller may see it.
 
     A lookup must not reveal another customer's data (their legal name) to anyone who knows an
     identifier of theirs: for a customer that is not the caller's own, the answer is the same as
-    for an identifier nobody holds. Staff and the unscoped fixture mode see every customer.
+    for an identifier nobody holds. Super-tenant staff and the unscoped fixture mode see every
+    customer.
 
     The rule, and its timing guarantee (the caller's own customer is read first, found or not), is
     `access.may_access_customer`: it is the same rule every customer-scoped route applies.
     """
-    allowed = await access.may_access_customer(customer.id if customer else None, user)
+    allowed = await access.may_access_customer(customer.id if customer else None, user, request)
     return customer if allowed and customer is not None else None
 
 
@@ -177,6 +178,7 @@ _DEA_RESPONSES: dict[int | str, dict[str, Any]] = {
 )
 @requires("access.send_invitation")
 async def broker_dea(
+    request: Request,
     user: CurrentUser,
     license_number: str = Path(..., min_length=1, max_length=64),
 ) -> DeaLookupResponse:
@@ -194,7 +196,7 @@ async def broker_dea(
             checked_at=_now_iso(),
         )
     else:
-        customer = await _visible_to(_find_customer_by_dea(license_number), user)
+        customer = await _visible_to(_find_customer_by_dea(license_number), user, request)
         if customer is not None:
             path = "fixture"
             result = DeaLookupResponse(
@@ -301,6 +303,7 @@ _ACCREDITATION_RESPONSES: dict[int | str, dict[str, Any]] = {
 )
 @requires("access.send_invitation")
 async def broker_accreditation(
+    request: Request,
     user: CurrentUser,
     npi: str = Path(..., min_length=1, max_length=32),
 ) -> AccreditationLookupResponse:
@@ -316,7 +319,7 @@ async def broker_accreditation(
             checked_at=_now_iso(),
         )
     else:
-        customer = await _visible_to(_find_customer_by_npi(npi), user)
+        customer = await _visible_to(_find_customer_by_npi(npi), user, request)
         if customer is not None:
             path = "fixture"
             result = AccreditationLookupResponse(
@@ -421,6 +424,7 @@ _CREDIT_RESPONSES: dict[int | str, dict[str, Any]] = {
 )
 @requires("access.send_invitation")
 async def broker_credit(
+    request: Request,
     user: CurrentUser,
     tax_id: str = Path(..., min_length=1, max_length=32),
 ) -> CreditLookupResponse:
@@ -438,7 +442,7 @@ async def broker_credit(
         # Fixture and generic fallbacks intentionally return the same shape —
         # credit has no equivalent of DEA's `registrant_name` to differentiate
         # them. Don't add a discriminating field here without updating both.
-        customer = await _visible_to(_find_customer_by_tax_id(tax_id), user)
+        customer = await _visible_to(_find_customer_by_tax_id(tax_id), user, request)
         path = "fixture" if customer is not None else "generic"
         result = CreditLookupResponse(
             tax_id=tax_id,

@@ -55,6 +55,7 @@ from itests.helpers import (
     EVENT_TOKEN,
     SUPER_SCOPE,
     TEST_ACTOR,
+    TEST_ACTOR_EXTRA,
     TEST_TOKEN,
     live_clients,
     start_event,
@@ -93,7 +94,8 @@ class Rig:
         app.state.session_factory = self.sessions
 
         async def held(_s: AsyncSession, user_uid: uuid.UUID) -> frozenset[str]:
-            return ALL_PERMISSIONS if str(user_uid) == TEST_ACTOR else frozenset()
+            held_now = ALL_PERMISSIONS | TEST_ACTOR_EXTRA
+            return held_now if str(user_uid) == TEST_ACTOR else frozenset()
 
         app.state.permission_loader = held
         transport = httpx.ASGITransport(app=app)

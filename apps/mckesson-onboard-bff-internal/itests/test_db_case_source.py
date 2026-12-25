@@ -23,6 +23,7 @@ from mckesson_db.constants import (
     PROVIDER_SOLUTIONS_TENANT_UID,
     SES_TENANT_UID,
 )
+from shared_api import StaffRole
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from structlog.testing import capture_logs
@@ -498,3 +499,80 @@ async def test_the_list_holds_only_the_cases_of_the_scope(world: dict[str, str])
     assert ses == {IDS["ses_case"]}
     assert await source.cases(tenant_scope([])) == [], "no tenants means nothing"
     assert IDS["ses_case"] in {c.id for c in await source.cases(EVERYTHING)}
+
+
+async def _revoke(engine: AsyncEngine, user_uid: str, group: str) -> None:
+    async with engine.begin() as c:
+        await c.execute(
+            text(
+                "UPDATE onboard.user_group SET is_active = false WHERE user_uid = :u "
+                "AND group_uid = (SELECT uid FROM onboard.auth_group WHERE group_name = :g)"
+            ),
+            {"u": user_uid, "g": group},
+        )
+
+
+async def test_a_revoked_specialist_is_neither_offered_nor_assigned(
+    engine: AsyncEngine, world: dict[str, str]
+) -> None:
+    source = DbCaseSource()
+    bob = await _user(engine, "bob@example.com", [(ASSIGNABLE_GROUP, PS)])
+    await _revoke(engine, bob, ASSIGNABLE_GROUP)
+
+    staff = {s.id: s for s in await source.staff()}
+    # still listed, so a case they own shows their name, but with nothing to act with
+    assert staff[bob].roles == ()
+    assert staff[bob].assignable_tenant_uids == frozenset()
+    assert PROVIDER_SOLUTIONS_TENANT_UID in staff[world["alice"]].assignable_tenant_uids
+    with pytest.raises(CaseActionRefusedError) as refused:
+        await source.assign_owner(IDS["live"], bob, actor_id=world["lead"])
+    assert refused.value.reason == "unknown_assignee"
+    case = await source.assign_owner(IDS["live"], world["alice"], actor_id=world["lead"])
+    assert case.owner_id == world["alice"]
+
+
+async def test_a_revoked_role_leaves_the_other_roles_in_place(
+    engine: AsyncEngine, world: dict[str, str]
+) -> None:
+    await _revoke(engine, world["alice"], ASSIGNABLE_GROUP)
+    source = DbCaseSource()
+
+    [alice] = [s for s in await source.staff() if s.id == world["alice"]]
+    assert alice.roles == (StaffRole.onboarding_team_lead,)
+    assert alice.assignable_tenant_uids == frozenset()
+
+
+async def test_a_revoked_sales_ae_is_no_longer_the_sales_rep(
+    engine: AsyncEngine, world: dict[str, str]
+) -> None:
+    source = DbCaseSource()
+    [before] = [c for c in await source.cases(EVERYTHING) if c.id == IDS["live"]]
+    assert before.sales_rep_id == world["rep"]
+
+    await _revoke(engine, world["rep"], SALES_REP_GROUP)
+
+    [after] = [c for c in await source.cases(EVERYTHING) if c.id == IDS["live"]]
+    assert after.sales_rep_id is None
+
+
+async def test_an_inactive_group_gives_no_role_and_no_assignment(
+    engine: AsyncEngine, world: dict[str, str]
+) -> None:
+    async def set_active(active: bool) -> None:
+        async with engine.begin() as c:
+            await c.execute(
+                text("UPDATE onboard.auth_group SET is_active = :a WHERE group_name = :g"),
+                {"a": active, "g": ASSIGNABLE_GROUP},
+            )
+
+    source = DbCaseSource()
+    await set_active(False)
+    try:
+        [alice] = [s for s in await source.staff() if s.id == world["alice"]]
+        assert StaffRole.onboarding_specialist not in alice.roles
+        assert alice.assignable_tenant_uids == frozenset()
+        with pytest.raises(CaseActionRefusedError) as refused:
+            await source.assign_owner(IDS["live"], world["alice"], actor_id=world["lead"])
+        assert refused.value.reason == "unknown_assignee"
+    finally:
+        await set_active(True)

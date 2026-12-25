@@ -1,8 +1,9 @@
 """Customer-scoped authorization.
 
 An external user may only touch the customer their Okta identity is linked to
-(`customer_users`, keyed on the immutable `sub`). Staff are recognised by an
-Okta group and are not scoped.
+(`customer_users`, keyed on the immutable `sub`). Staff are scoped by tenant
+(ADR-0008): a customer record here carries no owning internal tenant, so only
+staff who see every tenant (the McKesson super tenant) may access one.
 
 Enforcement is active only when a database is configured (that is where the
 links live). With no DATABASE_URL the in-memory fixture mode keeps its old, unscoped
@@ -24,8 +25,7 @@ from app.mock import users as mock_users
 from auth_core.oidc import internal_groups, is_internal  # noqa: F401 (re-exported)
 from authz_core import get_caller
 from fastapi import HTTPException, Request
-from mckesson_db import SUPER_TENANT_UID
-from mckesson_db.access import load_staff_tenants
+from mckesson_db.access import load_staff_tenants, tenant_scope
 from mckesson_logging import AccessDenied
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -105,16 +105,28 @@ async def resolve_link(user: AuthContext) -> CustomerLink | None:
     return link
 
 
-async def may_access_customer(customer_id: str | None, user: AuthContext) -> bool:
-    """The one customer-isolation rule: may `user` see `customer_id`? Staff and the unscoped
-    fixture mode may see every customer; anyone else only their own.
+async def may_access_customer(customer_id: str | None, user: AuthContext, request: Request) -> bool:
+    """The one customer-isolation rule: may `user` see `customer_id`? The unscoped fixture mode
+    and super-tenant staff may see every customer; other staff none; anyone else only their own.
 
     The caller's own customer is read FIRST, even when `customer_id` is None (an identifier nobody
     holds): an unknown id and another customer's id then cost the same database work, so timing
     reveals nothing about who holds what. A None id is never allowed (and is not logged).
     """
-    if not enforcement_enabled() or is_internal(user):
+    if not enforcement_enabled():
         return True
+    if is_internal(user):
+        if await _sees_every_tenant(request):
+            return True
+        if customer_id is not None:
+            logger.info(
+                "access_denied",
+                category="security",
+                outcome="denied",
+                reason="not_super_tenant_staff",
+                customer_id=customer_id,
+            )
+        return False
     link = await resolve_link(user)
     if customer_id is None:
         return False
@@ -131,9 +143,9 @@ async def may_access_customer(customer_id: str | None, user: AuthContext) -> boo
     return True
 
 
-async def require_customer_access(customer_id: str, user: AuthContext) -> None:
+async def require_customer_access(customer_id: str, user: AuthContext, request: Request) -> None:
     """404 unless `user` may access `customer_id` (404, not 403: don't confirm existence)."""
-    if not await may_access_customer(customer_id, user):
+    if not await may_access_customer(customer_id, user, request):
         raise HTTPException(status_code=404, detail="Customer not found")
 
 
@@ -151,11 +163,18 @@ async def require_super_tenant_staff(request: Request, user: AuthContext) -> Non
     anyway may use them. A store error is a 503, never an allow. The local mock sign-in keeps
     its users (dev only; they have no tenant rows). Not enforced without a database."""
     require_internal(user)
+    if not await _sees_every_tenant(request):
+        raise AccessDenied(reason="not_super_tenant_staff")
+
+
+async def _sees_every_tenant(request: Request) -> bool:
+    """Is this staff caller's tenant scope every tenant? A store error is a 503, never an allow.
+    True without a database (no tenants to read) and for a local mock user."""
     if not is_db_enabled():  # tenants live in the database: nothing to check without one
-        return
+        return True
     caller = get_caller(request)
     if mock_users.by_uid(caller.user_uid) is not None:
-        return
+        return True
     try:
         async with get_sessionmaker()() as session:
             tenants = await load_staff_tenants(session, caller.user_uid)
@@ -163,6 +182,4 @@ async def require_super_tenant_staff(request: Request, user: AuthContext) -> Non
         # Fail closed: a store error is never an allow (ADR-0007).
         logger.error("super_tenant_check_failed", error_type=type(exc).__name__, exc_info=True)
         raise HTTPException(status_code=503, detail="Access check unavailable") from exc
-    if any(t.uid == SUPER_TENANT_UID for t in tenants):
-        return
-    raise AccessDenied(reason="not_super_tenant_staff")
+    return tenant_scope(t.uid for t in tenants).everything

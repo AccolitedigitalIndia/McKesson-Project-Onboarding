@@ -17,3 +17,11 @@ CASE_VIEW_MANAGE = ("roles.manage",)
 HOLD = ("case.hold",)
 CANCEL = ("case.cancel",)
 CASE_ACTION = ACT + HOLD + CANCEL
+# A task answer that raises one of these events also needs the code of the same action elsewhere:
+# the release is "Start onboarding" (CCD_0002), the assignment is "Assign owner". A cancel answer
+# has no code here: roles that are offered it do not hold case.cancel, so the task's role decides.
+# The staff API lists the same pairs (EVENT_PERMISSION, cases/tasks.py): keep equal.
+ANSWER_EVENT_PERMISSION = {
+    "command_center.case.released": "case.release",
+    "command_center.case.assigned": "task.reassign",
+}

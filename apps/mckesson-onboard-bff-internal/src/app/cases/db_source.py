@@ -51,7 +51,7 @@ from shared_api import (
     WaitingOnParty,
     WorkFunction,
 )
-from sqlalchemy import Select, func, literal_column, or_, select, text, update
+from sqlalchemy import Select, and_, func, literal_column, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 log = get_logger(__name__)
@@ -79,7 +79,8 @@ def _holds_group_in_owning_tenant(
     user_uid: Any, group_name: str, also_in: frozenset[uuid.UUID] = frozenset()
 ) -> Any:
     """EXISTS: `user_uid` is an active internal user holding `group_name` in the tenant that owns
-    the case (correlated to `OnboardingCase`)."""
+    the case (correlated to `OnboardingCase`). A revoked assignment or an inactive group does not
+    count."""
     return (
         select(UserGroup.uid)
         .join(AuthGroup, AuthGroup.uid == UserGroup.group_uid)
@@ -92,6 +93,8 @@ def _holds_group_in_owning_tenant(
             ),
             User.user_type == "internal",
             User.status == "active",
+            UserGroup.is_active.is_(True),
+            AuthGroup.is_active.is_(True),
             AuthGroup.group_name == group_name,
         )
         .correlate(OnboardingCase)
@@ -301,6 +304,7 @@ class _Person:
     groups: list[str] = field(default_factory=list)
     tenants: set[uuid.UUID] = field(default_factory=set)
     specialist_tenants: set[uuid.UUID] = field(default_factory=set)
+    former_tenants: set[uuid.UUID] = field(default_factory=set)
 
 
 def aggregate_staff(rows: Iterable[Mapping[str, Any]]) -> list[StaffRecord]:
@@ -310,10 +314,17 @@ def aggregate_staff(rows: Iterable[Mapping[str, Any]]) -> list[StaffRecord]:
     person in several internal tenants is offered for the cases of each one the database guard of
     `assign_owner` accepts. `tenant_uid` is chosen deterministically: the first specialist tenant,
     else the first tenant, by uuid.
+
+    A row with `active` false (a revoked assignment or an inactive group) gives no role and no
+    tenant. A person with only such rows is still returned, with no roles, so a case they still
+    own keeps showing their name.
     """
     people: dict[uuid.UUID, _Person] = {}
     for r in rows:
         person = people.setdefault(r["uid"], _Person(name=r["display_name"], email=r["email"]))
+        if not r.get("active", True):
+            person.former_tenants.add(r["tenant_uid"])
+            continue
         person.groups.append(r["group_name"])
         person.tenants.add(r["tenant_uid"])
         if r["group_name"] == ASSIGNABLE_GROUP:
@@ -324,9 +335,9 @@ def aggregate_staff(rows: Iterable[Mapping[str, Any]]) -> list[StaffRecord]:
             name=str(p.name),
             email=str(p.email),
             roles=_staff_roles(sorted(p.groups)),
-            tenant_uid=min(p.specialist_tenants or p.tenants),
+            tenant_uid=min(p.specialist_tenants or p.tenants or p.former_tenants),
             assignable_tenant_uids=frozenset(p.specialist_tenants),
-            tenant_uids=frozenset(p.tenants),
+            tenant_uids=frozenset(p.tenants or p.former_tenants),
         )
         for uid, p in sorted(people.items(), key=lambda item: (item[1].email.lower(), item[0]))
     ]
@@ -396,7 +407,8 @@ class DbCaseSource:
     name = "db"
 
     async def _staff_rows(self, email: str | None = None) -> list[StaffRecord]:
-        """Every active internal staff member, or only the one with this (lower-case) email."""
+        """Every active internal staff member who has or had a role, or only the one with this
+        (lower-case) email. Only active assignments of active groups give roles."""
         started = time.perf_counter()
         async with get_sessionmaker()() as db:
             rows = (
@@ -408,6 +420,7 @@ class DbCaseSource:
                             User.email,
                             AuthGroup.group_name,
                             UserGroup.tenant_uid,
+                            and_(UserGroup.is_active, AuthGroup.is_active).label("active"),
                         )
                         .select_from(UserGroup)
                         .join(User, User.uid == UserGroup.user_uid)

@@ -21,7 +21,7 @@ from app.cases.records import TaskAnswerDef, TaskRecord
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError
 from app.routes.workflow import ACTOR_HEADER, SCOPE_HEADER, worker_token, worker_url
 from fastapi import HTTPException
-from mckesson_logging import get_logger
+from mckesson_logging import Category, Outcome, get_logger
 
 log = get_logger(__name__)
 
@@ -30,6 +30,10 @@ TIMEOUT_SECONDS = 15.0
 # 50,000 cases, far above any tenant, so a runner that never ends a page cannot loop us forever.
 VISIBLE_PAGE_SIZE = 1000
 VISIBLE_MAX_PAGES = 50
+# `GET /tasks` pages (the runner's maximum page is 500); 40 pages is a safety stop of 20,000 open
+# tasks.
+TASK_PAGE_SIZE = 500
+TASK_MAX_PAGES = 40
 
 
 def _unavailable(status: int, text: str) -> HTTPException:
@@ -165,16 +169,40 @@ class RunnerTasks:
         return []
 
     async def open_tasks(self, who: Acting) -> list[TaskRecord]:
-        """Every open task the person may see (the runner applies their roles and tenants)."""
-        try:
-            response = await self._send(
-                who, "GET", "/tasks", route="tasks.list", params={"status": "open"}
-            )
-        except HTTPException:
-            return self._degraded("tasks.list")
-        if response.status_code != 200:
-            return self._no_tasks("tasks.list", response)
-        return [to_task_record(t) for t in response.json()]
+        """Every open task the person may see (the runner applies their roles and tenants), read
+        page by page until a short page. A page that fails or is refused shows no tasks, never a
+        part of the list."""
+        tasks: list[TaskRecord] = []
+        for page in range(TASK_MAX_PAGES):
+            try:
+                response = await self._send(
+                    who,
+                    "GET",
+                    "/tasks",
+                    route="tasks.list",
+                    params={
+                        "status": "open",
+                        "limit": str(TASK_PAGE_SIZE),
+                        "offset": str(page * TASK_PAGE_SIZE),
+                    },
+                )
+            except HTTPException:
+                return self._degraded("tasks.list")
+            if response.status_code != 200:
+                return self._no_tasks("tasks.list", response)
+            rows = response.json()
+            tasks.extend(to_task_record(t) for t in rows)
+            if len(rows) < TASK_PAGE_SIZE:
+                return tasks
+        log.warning(
+            "open_tasks_truncated",
+            target="workflow_runner",
+            route="tasks.list",
+            tasks=len(tasks),
+            category=Category.INTEGRATION,
+            outcome=Outcome.FAILURE,
+        )
+        return tasks
 
     async def visible_cases(
         self, who: Acting, case_id: str | None = None
