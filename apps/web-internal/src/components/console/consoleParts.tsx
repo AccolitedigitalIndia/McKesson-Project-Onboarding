@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 // Small building blocks shared by the Workflow Test Console tabs.
 
@@ -22,11 +22,29 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
 
-export function Card({ title, children }: { title?: ReactNode; children: ReactNode }) {
+export function Card({
+  title,
+  children,
+  collapsible = false,
+}: {
+  title?: ReactNode;
+  children: ReactNode;
+  /** The heading opens and closes the card (open at first). */
+  collapsible?: boolean;
+}) {
+  const [open, setOpen] = useState(true);
   return (
     <section className="border-slate-20 mb-4 rounded-lg border bg-white p-4">
-      {title ? <h2 className="text-slate mb-2 text-lg font-semibold">{title}</h2> : null}
-      {children}
+      {title && collapsible ? (
+        <h2 className="text-slate mb-2 text-lg font-semibold">
+          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+            {open ? "\u25be" : "\u25b8"} {title}
+          </button>
+        </h2>
+      ) : title ? (
+        <h2 className="text-slate mb-2 text-lg font-semibold">{title}</h2>
+      ) : null}
+      {open ? children : null}
     </section>
   );
 }

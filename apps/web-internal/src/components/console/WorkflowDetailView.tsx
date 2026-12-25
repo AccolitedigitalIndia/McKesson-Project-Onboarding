@@ -60,7 +60,7 @@ function CaseStateCard({ detail }: { detail: WfWorkflowDetail }) {
   const [cancelPayload, setCancelPayload] = useState<object | null>(null);
   const failed = trash.error ?? restore.error;
   return (
-    <Card title="Case state">
+    <Card title="Case state" collapsible>
       <div>
         Status: <b>{detail.status}</b> &nbsp; Owning team: <b>{detail.owning_tenant}</b>
       </div>

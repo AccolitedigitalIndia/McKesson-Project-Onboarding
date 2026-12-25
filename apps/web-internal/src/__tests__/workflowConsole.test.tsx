@@ -831,4 +831,18 @@ describe("the step filter follows the playback page's steps", () => {
     expect(container.querySelector('[data-testid="document-events"]')).toBeNull();
     expect(container.textContent).not.toContain("All validations pass");
   });
+
+  it("opens and closes the Case state card from its heading", async () => {
+    await render(<Workflows />);
+    const heading = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Case state"),
+    )!;
+    expect(heading.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain("Provider Solutions");
+    await act(async () => heading.click());
+    expect(heading.getAttribute("aria-expanded")).toBe("false");
+    expect(container.textContent).not.toContain("Provider Solutions");
+    await act(async () => heading.click());
+    expect(container.textContent).toContain("Provider Solutions");
+  });
 });
