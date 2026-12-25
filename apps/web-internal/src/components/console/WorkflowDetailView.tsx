@@ -247,6 +247,9 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
 
 function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selected: Selection }) {
   const offers = playableEvents(detail.expected_events, selected);
+  const stepNames = new Map(detail.step_instances.map((s) => [s.code, s.name]));
+  const stepLabel = (codes: string[]) =>
+    [...new Set(codes)].map((c) => `${c} ${stepNames.get(c) ?? ""}`.trim()).join(", ");
   // The payload is built when the dialog opens, once: its dedupe key must not change on re-render.
   const [playing, setPlaying] = useState<{ title: string; payload: object } | null>(null);
   return (
@@ -277,6 +280,9 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
                 }
                 className="border-slate-40 rounded border bg-white px-2 py-1 text-sm"
               >
+                <span className="mr-1 rounded bg-slate-100 px-1 text-xs font-semibold">
+                  {stepLabel(o.for_steps)}
+                </span>
                 {tabEventLabel(o.event_type) ? (
                   <b className="mr-1">{tabEventLabel(o.event_type)}: </b>
                 ) : null}
