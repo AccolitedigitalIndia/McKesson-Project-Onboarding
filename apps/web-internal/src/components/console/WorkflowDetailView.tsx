@@ -9,6 +9,7 @@ import {
   useTrashCase,
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
+import { FastForwardBar } from "./FastForwardBar";
 import { PayloadEditorDialog } from "./PayloadEditorDialog";
 import { TaskRow } from "./TaskRow";
 import {
@@ -444,6 +445,7 @@ export function WorkflowDetailView({
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
       <div>
+        <FastForwardBar detail={d} />
         <CaseStateCard detail={d} />
         <StepsCard detail={d} selected={selected} onSelect={setSelected} />
         <TasksCards

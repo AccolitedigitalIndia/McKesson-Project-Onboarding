@@ -392,6 +392,13 @@ export function useOutbox(onboardingId: string | null) {
   });
 }
 
+/** The staff who hold a role, fetched once (the fast forward picks the first one as the case owner). */
+export async function fetchStaffWithRole(
+  role: string,
+): Promise<{ user_id: string; display_name: string }[]> {
+  return send(withQuery(WF_CONSOLE_PATHS.staff, { role }), WfStaffListSchema);
+}
+
 /** The staff who hold a role: the choices of a task that asks who owns the case. */
 export function useStaffWithRole(role: string | null) {
   const base = useConsoleKey();
