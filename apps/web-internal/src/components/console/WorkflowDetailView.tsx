@@ -10,6 +10,7 @@ import {
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
 import { DocumentValidationCard } from "./DocumentValidationCard";
+import { inStepOrder } from "../../lib/consoleTaskOrder";
 import { FastForwardBar } from "./FastForwardBar";
 import { PayloadEditorDialog } from "./PayloadEditorDialog";
 import { TaskRow } from "./TaskRow";
@@ -336,7 +337,7 @@ function TasksCards({
     );
   }
   const all = tasks.data ?? [];
-  const visible = all.filter((t) => shown(selected, t.step));
+  const visible = inStepOrder(all.filter((t) => shown(selected, t.step)));
   const people = visible.filter((t) => !t.simulated);
   const systems = visible.filter((t) => t.simulated);
   return (
