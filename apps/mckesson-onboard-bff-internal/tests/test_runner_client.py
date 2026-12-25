@@ -7,10 +7,12 @@ import uuid
 
 import httpx
 import pytest
+from app.cases import runner_client
 from app.cases.acting import Acting
 from app.cases.runner_client import RunnerTasks, to_task_record
 from app.cases.source import CaseActionRefusedError, CaseNotFoundError
 from fastapi import HTTPException
+from structlog.testing import capture_logs
 
 USER = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
 TENANT = uuid.UUID("00000000-0000-0000-0000-0000000000b2")
@@ -250,3 +252,60 @@ async def test_a_runner_outage_degrades_reads_but_never_an_answer(status: int) -
     with pytest.raises(HTTPException) as down:
         await client.answer(WHO, TASK, answer="release")
     assert down.value.status_code == 503
+
+
+def _paged_tasks(total: int, seen: list[dict[str, str]]) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        seen.append(params)
+        start = int(params.get("offset", "0"))
+        end = min(start + int(params.get("limit", "100")), total)
+        rows = [{**RAW_TASK, "task_id": str(uuid.UUID(int=i))} for i in range(start, end)]
+        return httpx.Response(200, json=rows)
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("total", "requests"), [(0, 1), (101, 1), (500, 2), (1100, 3)])
+async def test_open_tasks_are_read_until_a_short_page(total: int, requests: int) -> None:
+    seen: list[dict[str, str]] = []
+
+    tasks = await _client(_paged_tasks(total, seen)).open_tasks(WHO)
+
+    assert len({t.id for t in tasks}) == len(tasks) == total
+    assert [(p["status"], p["limit"], p["offset"]) for p in seen] == [
+        ("open", "500", str(500 * page)) for page in range(requests)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_open_tasks_stop_at_the_page_bound_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner_client, "TASK_PAGE_SIZE", 2)
+    monkeypatch.setattr(runner_client, "TASK_MAX_PAGES", 3)
+    seen: list[dict[str, str]] = []
+
+    with capture_logs() as logs:
+        tasks = await _client(_paged_tasks(10, seen)).open_tasks(WHO)
+
+    assert len(tasks) == 6
+    assert len(seen) == 3
+    [line] = [e for e in logs if e["event"] == "open_tasks_truncated"]
+    assert line["log_level"] == "warning"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 500])
+async def test_a_later_page_that_fails_shows_no_tasks(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    monkeypatch.setattr(runner_client, "TASK_PAGE_SIZE", 1)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params["offset"] == "0":
+            return httpx.Response(200, json=[RAW_TASK])
+        return httpx.Response(status, json={})
+
+    assert await _client(httpx.MockTransport(handler)).open_tasks(WHO) == []
