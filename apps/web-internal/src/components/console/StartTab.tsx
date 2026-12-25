@@ -138,7 +138,7 @@ export function StartTab({ onStarted }: { onStarted: (onboardingId: string) => v
   const [form, setForm] = useState<StartState>(() => ({
     opportunityId: "",
     customerType: "",
-    customerName: "Patel Ophthalmology",
+    customerName: "Mother Mary 01",
     customerCode: "",
     contactEmail: "",
     // one of ten real, active organisations of the public NPI registry, so the live lookup finds it

@@ -574,14 +574,14 @@ describe("the Start tab", () => {
     expect(sent[0]!.body).toMatchObject({
       event_type: "salesforce.opportunity.secure_voc",
       customer_type: "independent_pharmacy",
-      tenant: { name: "Patel Ophthalmology" },
-      contact: { email: "contact@po.accolite.com" },
+      tenant: { name: "Mother Mary 01" },
+      contact: { email: "contact@mm01.accolite.com" },
       identifiers: { npi: expect.stringMatching(/^\d{10}$/) },
       accounts: [],
     });
     expect(
       (sent[0]!.body as { tenant: { salesforce_account_id: string } }).tenant.salesforce_account_id,
-    ).toBe("001_PATEL_OPHTHALMOLOGY");
+    ).toBe("001_MOTHER_MARY_01");
     expect(started).toEqual(["o2"]);
     expect(container.textContent).toContain("accepted: onboarding created");
   });
