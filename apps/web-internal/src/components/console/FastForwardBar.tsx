@@ -2,12 +2,12 @@ import type { WfWorkflowDetail } from "@mckesson/api-types";
 import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
-  FAST_FORWARD_TARGETS,
   FAST_FORWARD_TIP,
   STOP_TEXT,
   eventsToFire,
   isMine,
   offerKey,
+  openTargets,
   parseTarget,
   planTask,
   targetReached,
@@ -46,6 +46,14 @@ export function FastForwardBar({ detail }: { detail: WfWorkflowDetail }) {
   const upload = useUploadDocument();
   const [target, setTarget] = useState("4");
   const [running, setRunning] = useState(false);
+  // Steps already finished are not offered; while it plays the list stays as it was when it started.
+  const [offered, setOffered] = useState(() => openTargets(detail.step_instances));
+  useEffect(() => {
+    if (running) return;
+    const next = openTargets(detail.step_instances);
+    setOffered(next);
+    setTarget((cur) => (next.some((t) => t.value === cur) ? cur : (next[0]?.value ?? "end")));
+  }, [detail.step_instances, running]);
   const [status, setStatus] = useState("");
   const [open, setOpen] = useState(true);
   // The screen stays frozen while the fast forward plays and until the last refresh has come in.
@@ -228,7 +236,7 @@ export function FastForwardBar({ detail }: { detail: WfWorkflowDetail }) {
                 onChange={(event) => setTarget(event.target.value)}
                 className="border-slate-40 rounded border bg-white px-2 py-1"
               >
-                {FAST_FORWARD_TARGETS.map((t) => (
+                {offered.map((t) => (
                   <option key={t.value} value={t.value}>
                     {t.label}
                   </option>

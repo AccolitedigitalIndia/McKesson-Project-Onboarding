@@ -204,3 +204,14 @@ export const STOP_TEXT: Record<string, string> = {
   too_long: "Fast forward stopped: it ran too long.",
   stopped: "Fast forward stopped.",
 };
+
+/** The targets still worth choosing: a step number whose steps have all finished is left out ("end" always stays). */
+export function openTargets(
+  instances: readonly WfStepInstance[],
+): { value: string; label: string }[] {
+  return FAST_FORWARD_TARGETS.filter((t) => {
+    if (t.value === "end") return true;
+    const mine = instances.filter((s) => stepNumber(s.code, instances) === Number(t.value));
+    return !(mine.length > 0 && mine.every((s) => s.done_at !== null));
+  });
+}

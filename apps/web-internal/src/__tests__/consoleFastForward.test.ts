@@ -5,6 +5,7 @@ import {
   eventsToFire,
   expectedAnswer,
   isMine,
+  openTargets,
   parseTarget,
   planTask,
   stepNumber,
@@ -244,5 +245,27 @@ describe("fast forward: when to stop", () => {
         state: { ...state, tick: 400 },
       }),
     ).toEqual({ done: true, reason: "too_long" });
+  });
+});
+
+describe("openTargets", () => {
+  const step = (code: string, name: string, done: boolean) =>
+    ({
+      code,
+      name,
+      started_at: "2026-01-01T10:00:00Z",
+      done_at: done ? "2026-01-01T11:00:00Z" : null,
+    }) as never;
+  it("leaves out a step whose steps are all done, keeps the others and the end", () => {
+    const values = openTargets([
+      step("S01", "Step 1: ON SVOC", true),
+      step("S02", "Step 2: Invitation", true),
+      step("S03", "Step 3: Customer setup", false),
+      step("S31", "Step 3: Intake", true),
+    ]).map((t) => t.value);
+    expect(values).not.toContain("2");
+    expect(values).toContain("3"); // S03 is not done
+    expect(values).toContain("4");
+    expect(values).toContain("end");
   });
 });
