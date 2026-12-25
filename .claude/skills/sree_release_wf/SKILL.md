@@ -40,6 +40,7 @@ workflow `onboarding_v2`, then loads it locally. Steps 1-5 change files; step 6 
   the Sales review answer "Modify the customer data and run the lookups again" asks for the data and restarts the lookups; it is not "Run the lookups
   again"). A difference is a gap row in step 2 and is fixed or listed for the user; it is never left because the old behaviour worked. Step 2 runs
   `scripts/check_labels.py` to find them.
+- **Open items and decisions are part of the console.** The text a task shows under "NOT DECIDED YET" (`open_question` in the task action) is only for an item that is open on the tab: an item in `<tab>_open_items.txt`, on the nodes its `nodes:[...]` lists. An item the change log or the tab says is closed or decided (for example Q10 in v2.4) must not be shown; a plain note is not an open question and goes into the task context (`Note`), not into `open_question`. Step 2 lists every `open_question` of the draft, every `Qn` it names and every open item of the tab, and each one open on the tab has its note on its tasks while none that is closed has one.
 - The tab, its change log and its open items are the specification. Where the tab is silent or an open item (`Qn`) is still open, do
   not invent a rule: list it for the user and keep the current behaviour.
 
@@ -66,6 +67,7 @@ Then run `python -I .claude/skills/sree_release_wf/scripts/check_labels.py <scra
 it lists the task titles and answer labels of the tab that the SQL does not carry word for word. Read every line: a real difference (a label, an input, a
 behaviour the SQL lacks) becomes a "change needed" row; a line that only words the tab longer than the console needs (a trailing note) is not one. Also play
 the tab's path in the console once the release is loaded (step 7), answer by answer, and compare what the person sees with the tab.
+Also reconcile the open items (rule above): the open items of the tab against the `open_question` texts and the `Qn` named in the draft (comments too).
 Show the table to the user and wait for a yes before editing (the user may drop a row).
 
 ## 3. Edit the draft
