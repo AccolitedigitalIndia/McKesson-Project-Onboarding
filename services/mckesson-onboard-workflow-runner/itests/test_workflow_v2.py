@@ -949,38 +949,6 @@ async def test_step_3_starts_one_intake_step_per_external_team_and_the_secondary
     assert not any(s in status for s in ("S04", "S07"))  # the old Documents step is gone
 
 
-async def test_the_rule_engine_decides_the_documents_step_3_asks_for(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-    hibcc_has_a_hin: None,
-) -> None:
-    """S03's documents come from the rule required_documents, fed by the questionnaires."""
-    from app.rules.engine import EngineRules
-
-    rules = EngineRules()
-    case = await signed_in(client, db, "v22-s3-rules")
-    await settle(db, case, rules=rules)
-    before = sorted(t for t in await open_tasks(db, case) if t.startswith("Upload "))
-    for team, values in (
-        (LIC, {"license_state": "Texas"}),
-        (AP, {"number_of_owners": 1, "existing_customer": False}),
-    ):
-        assert (
-            await answer(
-                client,
-                db,
-                case,
-                f"{team}: answer the team's questionnaire",
-                "submit",
-                values=values,
-            )
-        ).status_code == 200
-        await settle(db, case, rules=rules)
-    after = sorted(t for t in await open_tasks(db, case) if t.startswith("Upload "))
-    assert before == ["Upload Bank statement", "Upload W-9"], before  # the customer type's own
-    assert set(after) > set(before), (before, after)  # the license state added documents
-
-
 async def test_a_member_answers_and_uploads_and_the_step_is_done_without_an_approval(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
@@ -1430,3 +1398,14 @@ async def test_an_event_of_one_case_with_another_cases_timer_key_leaves_that_row
     key_b, _ = await reminder_row(db, case_b)
     assert (await post(client, timer_event(case_a, key_b))).status_code in (200, 202)
     assert (await reminder_row(db, case_b)) == (key_b, "scheduled")
+
+
+async def test_step_3_raises_no_generic_document_upload_for_the_primary_user(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """Flow v2.4: no "Upload W-9" or other archetype document task; only the teams' own uploads."""
+    case = await signed_in(client, db, "v24-s3-nogeneric")
+    await settle(db, case)
+    assert not [t for t in await open_tasks(db, case) if t.startswith("Upload ")]

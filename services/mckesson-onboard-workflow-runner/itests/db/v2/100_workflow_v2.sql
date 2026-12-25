@@ -868,12 +868,9 @@ LEFT JOIN config.adapter_operation o ON o.uid = (
   WHERE ad.adapter_key || '.' || ao.operation_key = x.operation)
 WHERE w.workflow_key = 'onboarding_v2' AND wv.version_no = 7 AND s.code = 'S06';
 
--- S03: the documents come from the rule. One upload task per document required_documents asks for, once the team questionnaires
--- gave it the license state (before that the rule has no answer and asks for nothing). A step's documents do not gate its done_when.
-UPDATE config.workflow_step s SET documents = '[{"from_rule": "required_documents"}]'::jsonb, updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
-FROM config.workflow_version wv, config.workflow w
-WHERE wv.uid = s.workflow_version_uid AND w.uid = wv.workflow_uid
-  AND w.workflow_key = 'onboarding_v2' AND wv.version_no = 7 AND s.code = 'S03';
+-- S03 asks for no document of its own (flow v2.4: the primary user is not involved in Step 3). The documents of Step 3 are each team's:
+-- Licensing and compliance uploads the State pharmacy licence and Accounts payable the voided cheque, from their intake task.
+-- The rule required_documents stays defined, but no step binds it, so no generic Upload W-9 / Bank statement task is raised.
 
 -- ---------------------------------------------------------------- which customer types start on it (all five archetypes)
 INSERT INTO config.workflow_for_customer_type
