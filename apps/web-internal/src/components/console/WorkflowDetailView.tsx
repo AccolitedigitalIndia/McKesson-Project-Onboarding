@@ -204,12 +204,7 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
   if (events.length === 0) return null;
   return (
     <Card title="Scheduled events">
-      {events.length === 0 ? (
-        <Muted>
-          No event is scheduled. A step schedules one when it asks for a reminder or an expiry, and
-          an SLA clock schedules a warning and a breach when it starts.
-        </Muted>
-      ) : (
+      {
         <>
           <Muted>
             Time is not a trigger. These events arrive at their due time through the same door as
@@ -242,7 +237,7 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
           </div>
           {move.error ? <Problem>{errorText(move.error)}</Problem> : null}
         </>
-      )}
+      }
     </Card>
   );
 }
@@ -273,8 +268,9 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
         <div className="mb-2" data-testid="document-events">
           <Muted>
             Document uploaded (event portal.document.uploaded): the validation of a team&apos;s
-            document. The validation is SIMULATED; the unavailable-service outcome is not simulated
-            here.
+            document. The validation is SIMULATED. The validation service is unavailable: the engine
+            retries and raises an alert. No task, nobody reviews the document (this outcome is not
+            simulated here).
           </Muted>
           {docRows.map(({ doc, standing }) => {
             const ready = standing === "waiting" || standing === "failed";
@@ -301,12 +297,7 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
           {upload.error ? <Problem>{errorText(upload.error)}</Problem> : null}
         </div>
       ) : null}
-      {offers.length === 0 ? (
-        <Muted>
-          No outside system is waited for right now. An event shows here when a started step waits
-          for one.
-        </Muted>
-      ) : (
+      {offers.length > 0 ? (
         <>
           <Muted>
             Dev only: an event from an outside system that a started step is waiting for, sent to
@@ -342,7 +333,7 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
             ))}
           </div>
         </>
-      )}
+      ) : null}
       {playing ? (
         <PayloadEditorDialog
           open
