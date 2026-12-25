@@ -236,3 +236,47 @@ def test_check_flow_does_not_count_a_negated_fact(tmp_path: Path) -> None:
     nodes = write(tmp_path / "n.js", FLOW)
     sql = write(tmp_path / "w.sql", _flow_sql('{"not": {"fact": "intake_classified"}}'))
     assert run("check_flow.py", nodes, sql).returncode == 1
+
+
+OLD_ROWS = """\
+INSERT INTO config.event_prerequisite_action (x) SELECT 1 FROM (VALUES
+  ('a.retry', 1, 'restart_step', '{"step": "S41", "forget_events": ["a.done"]}'),
+  ('b.checked', 3, 'complete_tasks', '{"step": "S42", "title": "Old title"}')
+) AS x ON CONFLICT DO NOTHING;
+"""
+
+
+def test_check_release_rows_reports_a_changed_row_with_no_update_and_a_retitled_task(
+    tmp_path: Path,
+) -> None:
+    new = """\
+INSERT INTO config.event_prerequisite_action (x) SELECT 1 FROM (VALUES
+  ('a.retry', 1, 'restart_step', '{"step": "S41", "forget_events": ["a.done", "a.resolved"]}'),
+  ('b.checked', 3, 'complete_tasks', '{"step": "S42", "title": "New title"}')
+) AS x ON CONFLICT DO NOTHING;
+"""
+    old_file, new_file = write(tmp_path / "old.sql", OLD_ROWS), write(tmp_path / "new.sql", new)
+    result = run("check_release_rows.py", old_file, new_file)
+    assert result.returncode == 1
+    assert "a.retry 1: changed, but the release has no UPDATE" in result.stdout
+    assert "b.checked 3: the task title changed in place" in result.stdout
+
+
+def test_check_release_rows_accepts_an_update_and_a_new_position(tmp_path: Path) -> None:
+    new = """\
+INSERT INTO config.event_prerequisite_action (x) SELECT 1 FROM (VALUES
+  ('a.retry', 1, 'restart_step', '{"step": "S41", "forget_events": ["a.done", "a.resolved"]}'),
+  ('b.checked', 3, 'complete_tasks', '{"step": "S42", "title": "Old title"}'),
+  ('b.checked', 10, 'complete_tasks', '{"step": "S42", "title": "New title"}')
+) AS x ON CONFLICT DO NOTHING;
+UPDATE config.event_prerequisite_action p
+SET params = x.params::jsonb
+FROM config.event_definition d
+JOIN (VALUES
+  ('a.retry', 1, '{"step": "S41", "forget_events": ["a.done", "a.resolved"]}')
+) AS x(event_type, position, params) ON x.event_type = d.event_type
+WHERE p.position = x.position;
+"""
+    old_file, new_file = write(tmp_path / "old.sql", OLD_ROWS), write(tmp_path / "new.sql", new)
+    result = run("check_release_rows.py", old_file, new_file)
+    assert result.returncode == 0, result.stdout

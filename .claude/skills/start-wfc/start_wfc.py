@@ -222,17 +222,21 @@ def main() -> None:
     # what each service launched by this run needs to be started again (the settle check below)
     specs: dict[str, tuple[int, str, list[str], Path, dict[str, str], int]] = {}
 
+    def record(name: str, cmd: list[str], cwd: Path, env: dict[str, str]) -> None:
+        """Start the process; write its pid and launch time (--stop checks both)."""
+        started[name] = spawn(name, cmd, cwd, env)
+        PIDS.write_text(json.dumps(started))
+        times = json.loads(STARTS.read_text()) if STARTS.exists() else {}
+        times[name] = time.time()
+        STARTS.write_text(json.dumps(times))
+
     def launch(name: str, port: int, path: str, cmd: list[str], cwd: Path, env: dict[str, str], wait: int = 90):
         if listening(port):
             report.append((name, port, "already running (left alone)"))
             return
         print(f"starting {name} on {port} ...")
         specs[name] = (port, path, cmd, cwd, env, wait)
-        started[name] = spawn(name, cmd, cwd, env)
-        PIDS.write_text(json.dumps(started))
-        times = json.loads(STARTS.read_text()) if STARTS.exists() else {}
-        times[name] = time.time()
-        STARTS.write_text(json.dumps(times))
+        record(name, cmd, cwd, env)
         ok = wait_for(name, port, path, wait)
         report.append((name, port, "up" if ok else "NOT UP, see logs/wfc-" + name + ".log"))
 
@@ -353,8 +357,8 @@ def main() -> None:
             if spec is None or state != "up" or answers(spec[0], spec[1]):
                 continue
             print(f"{name} stopped after it started: starting it again")
-            started[name] = spawn(name, spec[2], spec[3], spec[4])
-            PIDS.write_text(json.dumps(started))
+            # a new launch time too, or --stop would not end it
+            record(name, spec[2], spec[3], spec[4])
             ok = wait_for(name, spec[0], spec[1], spec[5])
             report[i] = (name, port, "up (started again after it had stopped)" if ok else f"NOT UP, see logs/wfc-{name}.log")
 

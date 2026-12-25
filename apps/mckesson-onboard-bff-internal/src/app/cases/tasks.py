@@ -58,8 +58,8 @@ ANSWER_PERMISSIONS = (
 )
 # An answer whose event is one of the dashboard's actions also needs that action's own code, so
 # the Tasks page and the dashboard agree: releasing a case is "Start onboarding" (`case.release`,
-# CCD_0002), assigning its owner is "Assign owner" (`task.reassign`). The runner does not ask for
-# these yet (see the cases README).
+# CCD_0002), assigning its owner is "Assign owner" (`task.reassign`). The runner asks for the
+# same two (`ANSWER_EVENT_PERMISSION` in its `app/permissions.py`).
 EVENT_PERMISSION: dict[str, str] = {
     "command_center.case.released": ACTION_PERMISSION[CaseAction.release],
     "command_center.case.assigned": ACTION_PERMISSION[CaseAction.assign_owner],

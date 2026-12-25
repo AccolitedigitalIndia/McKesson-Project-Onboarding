@@ -48,8 +48,8 @@
 --   Step 4  Team review (the functions work in parallel):
 --     S41 Credit review -> S42 Credit signing (Credit application and an optional personal guarantee; any one of the signers)
 --     S44 GPO enrollment review -> S45 GPO signing (3 documents; any one of the signers) -> S46 manufacturer declaration review
---     S43 MDM (it no longer waits for GPO); S47 Technology and S48 Customer Success send their information (no task, no failure task;
---        S48 is held until the paperwork is signed and the customer asked for Customer Center access)
+--     S43 MDM (it no longer waits for GPO); S47 Technology and S48 Customer Success start once Credit is green and send their
+--        information, each with a read-only task for the team (flow v2.4; no failure task, and the Customer Center request is gone)
 --     Signing: one task per signer persona holds every document of the packet (the first to finish closes the others, by title). Each signed document is a DocuSign webhook
 --        (docusign.signature.checked, passed). A manual override (portal.document.uploaded) makes a system task validate the signature with
 --        docusign.check_signature (a mock); not valid leaves that document open (the step restarts) and keeps the others. The task closes by itself
@@ -290,13 +290,16 @@ FROM (VALUES
   ('portal.document.uploaded', 3, 'complete_tasks', '{"step": "S32", "title": "Accounts payable: the validation of Voided cheque failed, upload it again", "only_document": "voided_check"}'),
   ('docusign.signature.checked', 1, 'record_document', '{"mode": "checked"}'),
   ('docusign.signature.checked', 2, 'record_document', '{"mode": "signed", "only_status": "passed"}'),
-  ('docusign.signature.checked', 3, 'complete_tasks', '{"step": "S42", "title": "Signer: sign the Credit forms in DocuSign", "only_status": "passed", "require_signed": ["credit_application", "personal_guarantee"]}'),
-  ('docusign.signature.checked', 4, 'complete_tasks', '{"step": "S45", "title": "Signer: sign the GPO forms in DocuSign", "only_status": "passed", "require_signed": ["gpo_enrollment_form", "declaration_merck", "declaration_pfizer"]}'),
+  ('docusign.signature.checked', 3, 'complete_tasks', '{"step": "S42", "title": "Credit: sign the Credit documents (2 in one signing request)", "only_status": "passed", "require_signed": ["credit_application", "personal_guarantee"]}'),
+  ('docusign.signature.checked', 4, 'complete_tasks', '{"step": "S45", "title": "GPO: sign the GPO documents (3 in one signing request)", "only_status": "passed", "require_signed": ["gpo_enrollment_form", "declaration_merck", "declaration_pfizer"]}'),
   ('docusign.signature.checked', 5, 'restart_step', '{"step": "S42", "only_status": "failed", "only_document": "credit_application", "cancel_open_tasks": true}'),
   ('docusign.signature.checked', 6, 'restart_step', '{"step": "S42", "only_status": "failed", "only_document": "personal_guarantee", "cancel_open_tasks": true}'),
   ('docusign.signature.checked', 7, 'restart_step', '{"step": "S45", "only_status": "failed", "only_document": "gpo_enrollment_form", "cancel_open_tasks": true}'),
   ('docusign.signature.checked', 8, 'restart_step', '{"step": "S45", "only_status": "failed", "only_document": "declaration_merck", "cancel_open_tasks": true}'),
   ('docusign.signature.checked', 9, 'restart_step', '{"step": "S45", "only_status": "failed", "only_document": "declaration_pfizer", "cancel_open_tasks": true}'),
+  -- the signer tasks of version 7 (flow v2.4); positions 3 and 4 keep the titles of version 6, so a case still on it closes its own task
+  ('docusign.signature.checked', 10, 'complete_tasks', '{"step": "S42", "title": "Signer: sign the Credit forms in DocuSign", "only_status": "passed", "require_signed": ["credit_application", "personal_guarantee"]}'),
+  ('docusign.signature.checked', 11, 'complete_tasks', '{"step": "S45", "title": "Signer: sign the GPO forms in DocuSign", "only_status": "passed", "require_signed": ["gpo_enrollment_form", "declaration_merck", "declaration_pfizer"]}'),
   -- credit.retry does NOT forget credit.decline_overridden: the engine never re-opens a step that is saved as done, and an override
   -- finishes S42 at once (credit_paper_done = cr_signed OR credit_overridden). Forgetting the override later would turn credit_paper_done
   -- false with S42 still done, and S48 / cs_ready would wait for a signature no task asks for. The override is Sales' decision and sticks.
@@ -309,7 +312,8 @@ FROM (VALUES
   ('command_center.mdm.retry', 1, 'restart_step', '{"step": "S43", "forget_events": ["command_center.mdm.account_created", "command_center.mdm.failed", "command_center.mdm.returned", "command_center.mdm.resolved", "command_center.mdm.retry"], "cancel_open_tasks": true}'),
   ('command_center.mdm.resolved', 1, 'restart_step', '{"step": "S43", "forget_events": ["command_center.mdm.account_created", "command_center.mdm.failed", "command_center.mdm.returned", "command_center.mdm.resolved", "command_center.mdm.retry"], "cancel_open_tasks": true}'),
   -- the customer chose not to sign the optional personal guarantee: if the Credit application is signed, the signing task is done
-  ('portal.credit_guarantee.declined', 1, 'complete_tasks', '{"step": "S42", "title": "Signer: sign the Credit forms in DocuSign", "require_signed": ["credit_application"]}'),
+  ('portal.credit_guarantee.declined', 1, 'complete_tasks', '{"step": "S42", "title": "Credit: sign the Credit documents (2 in one signing request)", "require_signed": ["credit_application"]}'),
+  ('portal.credit_guarantee.declined', 2, 'complete_tasks', '{"step": "S42", "title": "Signer: sign the Credit forms in DocuSign", "require_signed": ["credit_application"]}'),
   ('docusign.document.declined', 1, 'complete_tasks', '{"step": "S42", "title": "Signer: sign the Credit forms in DocuSign", "require_signed": ["credit_application"]}')
 ) AS x(event_type, position, action_type, params)
 JOIN config.event_definition d ON d.event_type = x.event_type
@@ -322,16 +326,22 @@ SET description = 'DocuSign called OnBoard (a webhook) for one document: signed 
     updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
 WHERE event_type = 'docusign.signature.checked' AND updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
 
--- Flow v2.3 changes three rows of the DocuSign check that already exist on a database that ran the earlier releases (reference data is insert-only in a
--- release, so the INSERT above leaves them as they were): the signing tasks have new titles and the ACH form gave way to the optional personal guarantee.
--- Only rows nobody edited since the seed (updated_by is the system user) are changed.
+-- Rows of the DocuSign check and of the restarts that already exist on a database that ran the earlier releases (reference data is insert-only in a
+-- release, so the INSERT above leaves them as they were). These rows are global, shared by every workflow version: positions 3 and 4 keep the
+-- signer titles of version 6 (version 7's are new positions 10 and 11), and each restart now also forgets the events flow v2.4 added (a resolved
+-- exception, a customer data form), which no version 6 case raises. Only rows nobody edited since the seed (updated_by is the system user) are changed.
 UPDATE config.event_prerequisite_action p
 SET params = x.params::jsonb, updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
 FROM config.event_definition d
 JOIN (VALUES
-  ('docusign.signature.checked', 3, '{"step": "S42", "title": "Signer: sign the Credit forms in DocuSign", "only_status": "passed", "require_signed": ["credit_application", "personal_guarantee"]}'),
-  ('docusign.signature.checked', 4, '{"step": "S45", "title": "Signer: sign the GPO forms in DocuSign", "only_status": "passed", "require_signed": ["gpo_enrollment_form", "declaration_merck", "declaration_pfizer"]}'),
-  ('docusign.signature.checked', 6, '{"step": "S42", "only_status": "failed", "only_document": "personal_guarantee", "cancel_open_tasks": true}')
+  ('docusign.signature.checked', 3, '{"step": "S42", "title": "Credit: sign the Credit documents (2 in one signing request)", "only_status": "passed", "require_signed": ["credit_application", "personal_guarantee"]}'),
+  ('docusign.signature.checked', 4, '{"step": "S45", "title": "GPO: sign the GPO documents (3 in one signing request)", "only_status": "passed", "require_signed": ["gpo_enrollment_form", "declaration_merck", "declaration_pfizer"]}'),
+  ('docusign.signature.checked', 6, '{"step": "S42", "only_status": "failed", "only_document": "personal_guarantee", "cancel_open_tasks": true}'),
+  ('command_center.customer_data.corrected', 2, '{"step": "S01", "reset_values": ["lexisnexis_failed", "hibcc_failed", "npi_failed"], "forget_events": ["onboard.%", "command_center.case.released", "adapters.contact_email.%", "command_center.customer_data.edit_%"], "clear_values": ["lexisnexis_result", "hibcc_result", "npi_result", "contact_email_check"]}'),
+  ('command_center.credit.retry', 1, '{"step": "S41", "forget_events": ["command_center.credit.reviewed", "command_center.credit.declined", "command_center.credit.failed", "command_center.credit.returned", "command_center.credit.resolved", "command_center.credit.exception_raised", "command_center.credit.retry"], "cancel_open_tasks": true}'),
+  ('command_center.gpo_enrol.retry', 1, '{"step": "S44", "forget_events": ["command_center.gpo_enrol.reviewed", "command_center.gpo_enrol.failed", "command_center.gpo_enrol.returned", "command_center.gpo_enrol.resolved", "command_center.gpo_enrol.retry"], "cancel_open_tasks": true}'),
+  ('command_center.gpo_decl.retry', 1, '{"step": "S46", "forget_events": ["command_center.gpo_decl.passed", "command_center.gpo_decl.failed", "command_center.gpo_decl.returned", "command_center.gpo_decl.resolved", "command_center.gpo_decl.retry"], "cancel_open_tasks": true}'),
+  ('command_center.mdm.retry', 1, '{"step": "S43", "forget_events": ["command_center.mdm.account_created", "command_center.mdm.failed", "command_center.mdm.returned", "command_center.mdm.resolved", "command_center.mdm.retry"], "cancel_open_tasks": true}')
 ) AS x(event_type, position, params) ON x.event_type = d.event_type
 WHERE p.event_definition_uid = d.uid AND p.position = x.position
   AND p.updated_by = 'ffffffff-ffff-ffff-ffff-ffffffffffff'; -- a row someone edited since the seed is left alone

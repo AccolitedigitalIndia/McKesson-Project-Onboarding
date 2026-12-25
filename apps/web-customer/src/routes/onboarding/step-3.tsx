@@ -234,6 +234,12 @@ function Step3Page() {
           dispatch({ type: "SET_RECIPIENT_EMAIL", payload: email || undefined })
         }
       />
+      {state.selectedChannels.email && (
+        <p className="text-text-secondary text-sm">
+          The invite email itself is a standard McKesson message with the onboarding link; the
+          preview above shows the tone of your outreach, not the exact email text.
+        </p>
+      )}
 
       {/* Launch-ready confirmation */}
       {canSend && !submitSuccess && (

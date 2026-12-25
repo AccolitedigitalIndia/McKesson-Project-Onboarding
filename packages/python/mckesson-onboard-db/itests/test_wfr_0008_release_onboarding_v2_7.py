@@ -115,3 +115,46 @@ async def test_the_close_event_records_the_case_status_complete(
     finally:
         monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
         await _rebuild()
+
+
+ACTION_PARAMS = (
+    "SELECT a.params::text FROM config.event_prerequisite_action a "
+    "JOIN config.event_definition d ON d.uid = a.event_definition_uid "
+    "WHERE d.event_type = :e AND a.position = :p"
+)
+
+
+async def test_the_shared_event_actions_serve_both_versions_after_every_release(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Event actions are global and a release inserts them with DO NOTHING: a row an earlier
+    release already wrote changes only through its own UPDATE. After releases 1 to 8 the signer
+    tasks of version 6 and of version 7 are both closed, and the restarts forget the new events."""
+    v6_credit = "Credit: sign the Credit documents (2 in one signing request)"
+    v6_gpo = "GPO: sign the GPO documents (3 in one signing request)"
+    v7_credit = "Signer: sign the Credit forms in DocuSign"
+    v7_gpo = "Signer: sign the GPO forms in DocuSign"
+    expected = {
+        ("docusign.signature.checked", 3): v6_credit,
+        ("docusign.signature.checked", 4): v6_gpo,
+        ("docusign.signature.checked", 10): v7_credit,
+        ("docusign.signature.checked", 11): v7_gpo,
+        ("portal.credit_guarantee.declined", 1): v6_credit,
+        ("portal.credit_guarantee.declined", 2): v7_credit,
+        ("command_center.customer_data.corrected", 2): "command_center.customer_data.edit_%",
+        ("command_center.credit.retry", 1): "command_center.credit.resolved",
+        ("command_center.mdm.retry", 1): "command_center.mdm.resolved",
+        ("command_center.gpo_enrol.retry", 1): "command_center.gpo_enrol.resolved",
+        ("command_center.gpo_decl.retry", 1): "command_center.gpo_decl.resolved",
+    }
+    try:
+        await _release_all(engine, monkeypatch)
+        async with engine.connect() as c:
+            for (event, position), needle in expected.items():
+                params = (
+                    await c.execute(text(ACTION_PARAMS), {"e": event, "p": position})
+                ).scalar_one()
+                assert needle in params, (event, position)
+    finally:
+        monkeypatch.delenv("APPLY_WORKFLOW_RELEASES", raising=False)
+        await _rebuild()

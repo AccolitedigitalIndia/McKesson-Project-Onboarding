@@ -95,6 +95,7 @@ Each line is a thing an earlier run of this skill missed or got wrong (v2.4). Fi
 33. **The queue sorts by the page's step, then the code** (`stepRank` in `lib/consoleTaskOrder.ts`: S03, S31, S32, S41..S48, S05, S06), never by the raw digits (S05 before S41 was wrong).
 34. **Each task action is in the block of the step that raises it.** A task whose `when` is true only while a step runs (the Customer data form, raised at the Sales review of S01) must sit in that step's `VALUES` list: placed under a step that waits (S02 waits for the release), it is never created. In step 2 check every new task row's block against the step its `when` belongs to.
 35. **A close ends the open work**: the close event (`command_center.onboarding.closed`) marks S06 done (the engine keeps the step changes of a close, `controller.py`) and cancels the tasks still open (the read-only notices included), keeping the queued notifications (`writes.py`). Check it in the console: after the close no task is left in the queue.
+36. **Shared rows of a release** (found by `/sree_reviews`, 2026-12-25): six global event actions of release 7 changed in place and were never applied on dev and QA (the restarts' new forget lists, the Customer data form's, and the signer titles, which also broke version 6 cases). `check_release_rows.py` (step 5) lists them; the draft has the UPDATE block and positions 10 and 11 for the version 7 signer titles.
 
 ## 0. Stop the servers that are already running (first step, always)
 
@@ -151,6 +152,7 @@ revision `WFR_000x`; read the revision docstring (the list of statements that ch
 - Exactly **one** Alembic head after the change (list every `revision` / `down_revision` in `migrations/versions`; the new
   revision revises the head of `dev`, not a stale one). If the head is not the one on `origin/dev`, fix the generated revision's `down_revision`.
 - The frozen folder equals the draft with `DO UPDATE` turned into `DO NOTHING` (diff them; nothing else may differ).
+- The shared event actions: `python -I .claude/skills/sree_release_wf/scripts/check_release_rows.py migrations/releases/onboarding_v2_<N-1>/100_workflow_v2.sql migrations/releases/onboarding_v2_<N>/100_workflow_v2.sql` (from `packages/python/mckesson-onboard-db`). Each row it lists keeps its old content on dev and QA: give it an `UPDATE` in the draft (system-user rows only), or, for a `complete_tasks` title, keep the old title and put the new one at a new position (a case on the older version still closes its task). Regenerate and run it again until it says ok. `itests/test_wfr_000x_*.py` asserts the rows after every release.
 - `ruff check` and `ruff format --check` on the changed Python files, if `ruff` is installed (`poetry run ruff` in the runner project).
 - Docs that name the version or the flow (`itests/db/README.md` "Releases so far", `CLAUDE.md` where it names the release) still hold;
   update the lines this release makes false.
