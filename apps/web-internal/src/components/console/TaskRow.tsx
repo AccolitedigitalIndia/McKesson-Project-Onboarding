@@ -52,6 +52,11 @@ function Boxes({
 }
 
 /** One open task: a person's task or a choice a simulated outside system waits for. */
+/** The tag the playback page gives an open item: TBD, TBD-UI (the UI team) or FOR-DEV (the dev team). */
+function openItemTag(note: string): string {
+  return /^(TBD-UI|FOR-DEV|TBD)\n/.exec(note)?.[1] ?? "TBD";
+}
+
 export function TaskRow({
   onboardingId,
   tenantCode = "",
@@ -183,8 +188,8 @@ export function TaskRow({
     <div className="border-slate-10 mb-3 border-b pb-3">
       {task.open_question ? (
         <div role="alert" className="text-error-text mb-1 whitespace-pre-line text-sm">
-          <b>NOT DECIDED YET: </b>
-          {task.open_question}
+          <b>{openItemTag(task.open_question)}: </b>
+          {task.open_question.replace(/^(TBD-UI|FOR-DEV|TBD)\n/, "")}
         </div>
       ) : null}
       <div>

@@ -4,7 +4,7 @@ Usage: check_open_items.py <tab>_nodes.js <tab>_open_items.txt <100_workflow_v2.
 
 The tab is the source of truth. For every open item (Qn) of the tab it prints the nodes the tab marks and the
 task titles of those nodes, and how many `open_question` texts of the SQL carry it ("Qn: <the tab's own wording>"). It also
-lists every Qn the SQL names that is not open on the tab (closed or unknown): those must go. Read-only; exit 1
+lists every Qn the SQL names that is not open on the tab (closed or unknown): those must go. The note must start with the tab's badge line (TBD, TBD-UI or FOR-DEV). Read-only; exit 1
 when something differs.
 """
 
@@ -31,6 +31,7 @@ def main() -> int:
     questions = re.findall(r'"open_question": "((?:[^"\\]|\\.)*)"', sql)
     shown = {q: sum(bool(re.search(rf"\b{q}\b", t)) for t in questions) for q in open_items}
     bad = 0
+    badges = {m.group(1): (re.search(r"badge:'([^']*)'", m.group(0)) or [None, 'TBD'])[1] for m in re.finditer(r"\{id:'(Q\d+)'.*?nodes:", items, re.S)}
     print(f"{len(open_items)} open items on the tab; {len(questions)} open_question texts in the SQL\n")
     for q, ns in open_items.items():
         print(f"{q}: nodes {ns}")
@@ -39,6 +40,10 @@ def main() -> int:
         flag = "" if shown[q] else "   <-- no open_question names it (a task of these nodes must show it; a system node goes in the step text)"
         bad += 0 if shown[q] else 1
         print(f"     open_question texts naming it: {shown[q]}{flag}")
+        wrong = [t for t in questions if re.search(rf"\b{q}\b", t) and not t.startswith(badges[q] + "\\n")]
+        if wrong:
+            bad += 1
+            print(f"     <-- the note must start with the tab's badge {badges[q]} on its own line")
     named = set(re.findall(r"\b(Q\d+)\b", " ".join(questions)))
     stale = sorted(named - set(open_items))
     for q in stale:
