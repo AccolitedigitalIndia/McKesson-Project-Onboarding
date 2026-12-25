@@ -9,6 +9,7 @@ import {
   useTrashCase,
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
+import { DocumentValidationCard } from "./DocumentValidationCard";
 import { FastForwardBar } from "./FastForwardBar";
 import { PayloadEditorDialog } from "./PayloadEditorDialog";
 import { TaskRow } from "./TaskRow";
@@ -457,6 +458,7 @@ export function WorkflowDetailView({
         <TimersCard detail={d} />
         <PlayEventCard detail={d} selected={selected} />
         <DocumentsCard detail={d} selected={selected} />
+        <DocumentValidationCard detail={d} />
       </div>
       <aside>
         <HandoffCard query={milestones} />
