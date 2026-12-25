@@ -202,6 +202,8 @@ let qc: QueryClient;
 let container: HTMLDivElement;
 let root: Root;
 let eventAnswer: Record<string, unknown>;
+let detailOverride: Record<string, unknown> | null;
+let tasksOverride: unknown[] | null;
 
 const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
@@ -210,9 +212,11 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
   const [path = "", query = ""] = url.split("?");
   const params = new URLSearchParams(query);
   if (path === `${CONSOLE}/cases`) return json(200, WORKFLOWS);
-  if (path === `${CONSOLE}/cases/o1`) return json(200, detail("o1"));
+  if (path === `${CONSOLE}/cases/o1`) return json(200, { ...detail("o1"), ...detailOverride });
   if (path === `${CONSOLE}/cases/o2`) return json(200, detail("o2"));
-  if (path === `${BASE}/tasks`) return json(200, params.get("onboarding_id") === "o1" ? TASKS : []);
+  if (path === `${BASE}/tasks`) {
+    return json(200, params.get("onboarding_id") === "o1" ? (tasksOverride ?? TASKS) : []);
+  }
   if (path.endsWith("/milestones")) {
     return json(200, {
       onboarding_id: "o1",
@@ -275,6 +279,8 @@ const fetchFake = vi.fn(async (url: string, init?: RequestInit) => {
 
 beforeEach(() => {
   calls = [];
+  detailOverride = null;
+  tasksOverride = null;
   nameChecks = [];
   eventAnswer = { inbox_uid: "i9", status: "accepted", onboarding_case_uid: "o2", started: true };
   vi.stubGlobal("fetch", fetchFake);
@@ -672,5 +678,132 @@ describe("the Start tab", () => {
     >;
     expect(shown.event_type).toBe("salesforce.opportunity.secure_voc");
     expect(posted("/events")).toHaveLength(0);
+  });
+});
+
+// The filter of the steps table: Step 3 of the playback page holds the intake of each external team (S31, S32),
+// and every section that lists steps (the queue, the events, the documents) follows the ticked steps.
+const STEP = (code: string, name: string) => ({
+  code,
+  name,
+  status: "in_progress",
+  run_no: 1,
+  waiting_on: [],
+  started_at: "2026-01-01T10:00:00Z",
+  done_at: null,
+  mocks: [],
+});
+const TASK = (id: string, step: string, title: string) => ({
+  ...TASKS[0]!,
+  task_id: id,
+  step,
+  title,
+  role: "external.accounts_payable",
+  user_type: "external",
+});
+const INTAKE_CASE = {
+  step_instances: [
+    STEP("S02", "Invitation"),
+    STEP("S03", "Step 3: Customer setup"),
+    STEP("S31", "Step 3: Intake, Licensing and compliance"),
+    STEP("S32", "Step 3: Intake, Accounts payable"),
+    STEP("S41", "Step 4: Credit review"),
+  ],
+  facts: {
+    t_lic_submitted: true,
+    d_lic_pending: false,
+    d_lic_passed: false,
+    d_lic_failed: false,
+    t_ap_submitted: false,
+    d_ap_pending: false,
+    d_ap_passed: false,
+    d_ap_failed: false,
+  },
+  expected_events: [
+    {
+      ...detail("o1").expected_events[0]!,
+      event_type: "portal.customer.signed_in",
+      for_steps: ["S02"],
+    },
+    {
+      ...detail("o1").expected_events[0]!,
+      event_type: "salesforce.pricing.approved",
+      for_steps: ["S41"],
+    },
+  ],
+};
+const INTAKE_TASKS = [
+  TASK("q-lic", "S31", "Licensing and compliance: upload State pharmacy licence"),
+  TASK("q-ap", "S32", "Accounts payable: answer the team's questionnaire"),
+  TASK("q-cr", "S41", "Credit review of the customer's data"),
+];
+const tick = (code: string) =>
+  act(async () =>
+    (container.querySelector(`[aria-label="Show only ${code}"]`) as HTMLInputElement).click(),
+  );
+
+describe("the step filter follows the playback page's steps", () => {
+  beforeEach(() => {
+    detailOverride = INTAKE_CASE;
+    tasksOverride = INTAKE_TASKS;
+  });
+
+  it("shows the intake tasks of S31 and S32 when Step 3 is ticked, and ticks them", async () => {
+    await render(<Workflows />);
+    await tick("S03");
+    await quiet();
+    const text = container.textContent ?? "";
+    expect(text).toContain("Accounts payable: answer the team's questionnaire");
+    expect(text).toContain("Licensing and compliance: upload State pharmacy licence");
+    expect(text).not.toContain("Credit review of the customer's data"); // Step 4
+    for (const code of ["S03", "S31", "S32"]) {
+      expect(
+        (container.querySelector(`[aria-label="Show only ${code}"]`) as HTMLInputElement).checked,
+      ).toBe(true);
+    }
+    expect(
+      (container.querySelector('[aria-label="Show only S41"]') as HTMLInputElement).checked,
+    ).toBe(false);
+  });
+
+  it("shows only the events of the ticked step in Play an event, and none of the other steps'", async () => {
+    await render(<Workflows />);
+    expect(container.textContent).toContain("Customer activates"); // no filter: everything
+    expect(container.textContent).toContain("Salesforce E04");
+    await tick("S03");
+    await quiet();
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("Customer activates"); // an event of Step 2
+    expect(text).not.toContain("Salesforce E04"); // an event of Step 4
+    expect(text).not.toContain("48 hours pass with no activation");
+    await tick("S03"); // unticked: everything again
+    await quiet();
+    expect(container.textContent).toContain("Customer activates");
+  });
+
+  it("lists the document to validate only under its own step", async () => {
+    await render(<Workflows />);
+    expect(container.querySelector('[data-testid="document-events"]')?.textContent).toContain(
+      "State pharmacy licence",
+    );
+    await tick("S41");
+    await quiet();
+    expect(container.querySelector('[data-testid="document-events"]')).toBeNull();
+    await tick("S41");
+    await tick("S03");
+    await quiet();
+    expect(container.querySelector('[data-testid="document-events"]')?.textContent).toContain(
+      "State pharmacy licence",
+    );
+  });
+
+  it("draws no section that has nothing to show for the ticked step", async () => {
+    await render(<Workflows />);
+    await tick("S02");
+    await quiet();
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("User's Queue"); // no task of S02 for a person
+    expect(text).not.toContain("Scheduled events");
+    expect(text).not.toContain("No open task");
   });
 });

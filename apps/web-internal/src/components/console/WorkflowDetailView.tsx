@@ -10,6 +10,7 @@ import {
   useUploadDocument,
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
+import { stepWithSubSteps, tabStepSelected } from "../../lib/consoleStepGroups";
 import { STANDING_TEXT, fileFor, teamDocumentRows } from "../../lib/consoleDocuments";
 import { outsideEventStates, tabEventLabel } from "../../lib/consoleEventLabels";
 import { inStepOrder } from "../../lib/consoleTaskOrder";
@@ -127,8 +128,10 @@ function StepsCard({
   const codes = instances.map((s) => s.code);
   const toggle = (code: string, on: boolean) => {
     const next = new Set(selected);
-    if (on) next.add(code);
-    else next.delete(code);
+    for (const c of stepWithSubSteps(code, codes)) {
+      if (on) next.add(c);
+      else next.delete(c);
+    }
     onSelect(next);
   };
   return (
@@ -245,7 +248,10 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
 function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selected: Selection }) {
   const offers = playableEvents(detail.expected_events, selected);
   const upload = useUploadDocument();
-  const docRows = teamDocumentRows(detail.facts);
+  const docRows = teamDocumentRows(detail.facts).filter((r) => shown(selected, r.doc.step));
+  const states = outsideEventStates(detail.expected_events.map((e) => e.event_type)).filter((s) =>
+    tabStepSelected(selected, s.tabStep),
+  );
   const stepNames = new Map(detail.step_instances.map((s) => [s.code, s.name]));
   const stepLabel = (codes: string[]) =>
     [...new Set(codes)].map((c) => `${c} ${stepNames.get(c) ?? ""}`.trim()).join(", ");
@@ -255,7 +261,7 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
   return (
     <Card title="Play an event">
       <div className="mb-2 flex flex-wrap gap-2" data-testid="outside-event-states">
-        {outsideEventStates(detail.expected_events.map((e) => e.event_type)).map((s) => (
+        {states.map((s) => (
           <span
             key={s.eventType}
             className={`rounded px-2 py-0.5 text-xs ${s.ready ? "bg-green-100 font-semibold text-green-800" : "bg-slate-100 text-slate-500"}`}
