@@ -1,4 +1,5 @@
 import type { WfWorkflowDetail } from "@mckesson/api-types";
+import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
   FAST_FORWARD_TARGETS,
@@ -21,6 +22,7 @@ import {
   useOnboardingTasks,
   useSendEvent,
   useUploadDocument,
+  useConsoleKey,
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
 import { ConsoleButton, Muted, errorText } from "./consoleParts";
@@ -45,6 +47,20 @@ export function FastForwardBar({ detail }: { detail: WfWorkflowDetail }) {
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState("");
   const [open, setOpen] = useState(true);
+  // The screen stays frozen while the fast forward plays and until the last refresh has come in.
+  const base = useConsoleKey();
+  const mutating = useIsMutating();
+  const fetching = useIsFetching({ queryKey: base });
+  const [holding, setHolding] = useState(false);
+  useEffect(() => {
+    if (running) {
+      setHolding(true);
+      return;
+    }
+    if (!holding || mutating > 0 || fetching > 0) return;
+    const timer = setTimeout(() => setHolding(false), 800);
+    return () => clearTimeout(timer);
+  }, [running, holding, mutating, fetching]);
   const stopped = useRef(false);
 
   // leaving the page stops the loop
@@ -154,6 +170,32 @@ export function FastForwardBar({ detail }: { detail: WfWorkflowDetail }) {
 
   return (
     <section className="border-slate-20 mb-4 rounded-lg border bg-white p-4">
+      {running || holding ? (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          className="fixed inset-0 z-[60] flex cursor-wait flex-col items-center justify-center gap-3 bg-white/80"
+        >
+          <div
+            aria-hidden="true"
+            className="border-slate-40 size-10 animate-spin rounded-full border-4 border-t-sky-700"
+          />
+          <span className="text-slate text-sm font-semibold">
+            Fast forward is playing the case. The screen is frozen until everything is ready.
+          </span>
+          {status ? <span className="text-slate-80 text-sm">{status}</span> : null}
+          {running ? (
+            <ConsoleButton
+              onClick={() => {
+                stopped.current = true;
+              }}
+            >
+              Stop
+            </ConsoleButton>
+          ) : null}
+        </div>
+      ) : null}
       <button
         type="button"
         aria-expanded={open}
