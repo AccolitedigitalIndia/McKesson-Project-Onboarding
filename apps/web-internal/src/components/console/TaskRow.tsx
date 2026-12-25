@@ -182,7 +182,7 @@ export function TaskRow({
   return (
     <div className="border-slate-10 mb-3 border-b pb-3">
       {task.open_question ? (
-        <div role="alert" className="text-error-text mb-1 text-sm">
+        <div role="alert" className="text-error-text mb-1 whitespace-pre-line text-sm">
           <b>NOT DECIDED YET: </b>
           {task.open_question}
         </div>
