@@ -35,13 +35,13 @@ export function DocumentValidationCard({ detail }: { detail: WfWorkflowDetail })
               STANDING_TEXT[standing],
               <span key="a" className="flex flex-wrap gap-2">
                 <ConsoleButton disabled={!canUpload || upload.isPending} onClick={() => send(true)}>
-                  Upload the document: all validations pass
+                  All validations pass
                 </ConsoleButton>
                 <ConsoleButton
                   disabled={!canUpload || upload.isPending}
                   onClick={() => send(false)}
                 >
-                  Upload the document: a validation fails
+                  A validation fails: the member can upload again
                 </ConsoleButton>
               </span>,
             ],
@@ -50,8 +50,8 @@ export function DocumentValidationCard({ detail }: { detail: WfWorkflowDetail })
       />
       {upload.error ? <Muted>{errorText(upload.error)}</Muted> : null}
       <Muted>
-        The validation service being unavailable (the engine retries and raises an alert) is not
-        simulated here.
+        The validation service is unavailable: the engine retries and raises an alert. No task,
+        nobody reviews the document. This outcome is not simulated here.
       </Muted>
     </Card>
   );

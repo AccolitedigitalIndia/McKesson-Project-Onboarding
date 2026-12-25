@@ -10,6 +10,7 @@ import {
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
 import { DocumentValidationCard } from "./DocumentValidationCard";
+import { tabEventLabel } from "../../lib/consoleEventLabels";
 import { inStepOrder } from "../../lib/consoleTaskOrder";
 import { FastForwardBar } from "./FastForwardBar";
 import { PayloadEditorDialog } from "./PayloadEditorDialog";
@@ -276,6 +277,9 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
                 }
                 className="border-slate-40 rounded border bg-white px-2 py-1 text-sm"
               >
+                {tabEventLabel(o.event_type) ? (
+                  <b className="mr-1">{tabEventLabel(o.event_type)}: </b>
+                ) : null}
                 <EventTag type={o.event_type} />
                 {o.status ? ` (${o.status})` : ""}
               </button>
