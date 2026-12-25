@@ -201,6 +201,7 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
   const move = useMoveTime();
   // A cancelled event (a restarted step cancelled it before it was due) did nothing: not listed.
   const events = detail.scheduled_events.filter((t) => t.status !== "cancelled");
+  if (events.length === 0) return null;
   return (
     <Card title="Scheduled events">
       {events.length === 0 ? (
@@ -255,6 +256,7 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
     [...new Set(codes)].map((c) => `${c} ${stepNames.get(c) ?? ""}`.trim()).join(", ");
   // The payload is built when the dialog opens, once: its dedupe key must not change on re-render.
   const [playing, setPlaying] = useState<{ title: string; payload: object } | null>(null);
+  if (offers.length === 0 && docRows.length === 0) return null;
   return (
     <Card title="Play an event">
       <div className="mb-2 flex flex-wrap gap-2" data-testid="outside-event-states">
@@ -403,29 +405,25 @@ function TasksCards({
   const systems = visible.filter((t) => t.simulated);
   return (
     <>
-      <Card title="User's Queue">
-        {tasks.isPending ? (
-          <Muted>Loading...</Muted>
-        ) : all.length === 0 ? (
-          <Muted>No open task.</Muted>
-        ) : visible.length === 0 ? (
-          <Muted>No open task for the selected steps.</Muted>
-        ) : people.length === 0 ? (
-          <Muted>No open task for a person.</Muted>
-        ) : (
-          people.map((t) => (
-            <div key={t.task_id}>
-              <TaskRow onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
-              {t.step && standings.has(t.step) ? (
-                <Muted>
-                  Document ({standings.get(t.step)!.doc.name}):{" "}
-                  {STANDING_TEXT[standings.get(t.step)!.standing]}
-                </Muted>
-              ) : null}
-            </div>
-          ))
-        )}
-      </Card>
+      {tasks.isPending || people.length > 0 ? (
+        <Card title="User's Queue">
+          {tasks.isPending ? (
+            <Muted>Loading...</Muted>
+          ) : (
+            people.map((t) => (
+              <div key={t.task_id}>
+                <TaskRow onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
+                {t.step && standings.has(t.step) ? (
+                  <Muted>
+                    Document ({standings.get(t.step)!.doc.name}):{" "}
+                    {STANDING_TEXT[standings.get(t.step)!.standing]}
+                  </Muted>
+                ) : null}
+              </div>
+            ))
+          )}
+        </Card>
+      ) : null}
       {systems.length > 0 ? (
         <Card title="Needs your choice">
           {systems.map((t) => (
@@ -446,13 +444,7 @@ function HandoffCard({ query }: { query: { data?: HandoffReadiness; error: unkno
     );
   }
   const functions = query.data?.functions ?? [];
-  if (functions.length === 0) {
-    return (
-      <Card title="Handoff readiness">
-        <Muted>No milestones are defined for this workflow.</Muted>
-      </Card>
-    );
-  }
+  if (functions.length === 0) return null;
   return (
     <Card title="Handoff readiness">
       <Muted>Milestones each function needs. The next one is marked.</Muted>
