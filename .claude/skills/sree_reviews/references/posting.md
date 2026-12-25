@@ -4,6 +4,8 @@ Reference for `sree_reviews` (SKILL.md steps 7 and 8). **Orchestrator only**: a 
 
 ## 7. Post the review on the PR (as the user)
 
+**Not on the user's own PR** (its author is the signed-in user): nothing is posted there. SKILL.md, "Your own PR", says what to do instead (fix, push, review again).
+
 Only for a PR number (or a branch that has an open PR: `gh pr view <branch> --json number,headRefOid`); for a local-only
 branch, or with `--no-post`, stop after step 6. With no Critical or High finding, submit an **approval** (step 7.5) instead of comments.
 

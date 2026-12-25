@@ -11,7 +11,7 @@ Profiles (what the staff API runs with; both keep ENVIRONMENT=local for the deve
               sessions) and the mock cases. The mock administrator gets a database row so the console works.
 
 Starts, in this order, each only if its port is free (a port already in use is reported, never killed):
-Temporal dev server 7233, user-service 8003, configurator-service 8010, workflow runner 8004 (scripts/dev-start.ps1),
+Temporal dev server 7233, user-service 8003, case-service 8006, configurator-service 8010, workflow runner 8004 (scripts/dev-start.ps1),
 bff-internal 8001 (email + password sign-in), web-internal 5174. Logs go to <repo>/logs/wfc-<name>.log (git-ignored);
 the process ids this script started go to logs/wfc-pids.json, and --stop ends only those.
 
@@ -219,17 +219,24 @@ def main() -> None:
         )
     started: dict[str, int] = json.loads(PIDS.read_text()) if PIDS.exists() else {}
     report: list[tuple[str, int, str]] = []
+    # what each service launched by this run needs to be started again (the settle check below)
+    specs: dict[str, tuple[int, str, list[str], Path, dict[str, str], int]] = {}
+
+    def record(name: str, cmd: list[str], cwd: Path, env: dict[str, str]) -> None:
+        """Start the process; write its pid and launch time (--stop checks both)."""
+        started[name] = spawn(name, cmd, cwd, env)
+        PIDS.write_text(json.dumps(started))
+        times = json.loads(STARTS.read_text()) if STARTS.exists() else {}
+        times[name] = time.time()
+        STARTS.write_text(json.dumps(times))
 
     def launch(name: str, port: int, path: str, cmd: list[str], cwd: Path, env: dict[str, str], wait: int = 90):
         if listening(port):
             report.append((name, port, "already running (left alone)"))
             return
         print(f"starting {name} on {port} ...")
-        started[name] = spawn(name, cmd, cwd, env)
-        PIDS.write_text(json.dumps(started))
-        times = json.loads(STARTS.read_text()) if STARTS.exists() else {}
-        times[name] = time.time()
-        STARTS.write_text(json.dumps(times))
+        specs[name] = (port, path, cmd, cwd, env, wait)
+        record(name, cmd, cwd, env)
         ok = wait_for(name, port, path, wait)
         report.append((name, port, "up" if ok else "NOT UP, see logs/wfc-" + name + ".log"))
 
@@ -258,8 +265,11 @@ def main() -> None:
             **base,
             "ENVIRONMENT": "local",
             "CASE_SERVICE_TOKENS": json.dumps({"workflow-runner": K_RUNNER_CASE}),
-            # mckesson_logging is not an installed package of this service (see its pyproject.toml): put its source on the path
-            "PYTHONPATH": str(REPO / "packages" / "python" / "mckesson-onboard-logging" / "src"),
+            # mckesson_logging and shared_api are not installed packages of this service (see its pyproject.toml): put their source on the path
+            "PYTHONPATH": os.pathsep.join(
+                str(REPO / "packages" / "python" / pkg / "src")
+                for pkg in ("mckesson-onboard-logging", "mckesson-onboard-shared-api")
+            ),
         },
     )
 
@@ -336,6 +346,21 @@ def main() -> None:
 
     # 6. web-internal
     launch("web-internal", 5174, "/", [pnpm, "--filter", "@mckesson/web-internal", "dev"], REPO, os.environ.copy(), 90)
+
+    # A service can answer once and still exit a moment later (a port held by an old process, a crash at the
+    # first request). Wait, look again, and start once more what is gone, so "up" below means up now.
+    if specs:
+        print("checking that every service is still up ...")
+        time.sleep(8)
+        for i, (name, port, state) in enumerate(report):
+            spec = specs.get(name)
+            if spec is None or state != "up" or answers(spec[0], spec[1]):
+                continue
+            print(f"{name} stopped after it started: starting it again")
+            # a new launch time too, or --stop would not end it
+            record(name, spec[2], spec[3], spec[4])
+            ok = wait_for(name, spec[0], spec[1], spec[5])
+            report[i] = (name, port, "up (started again after it had stopped)" if ok else f"NOT UP, see logs/wfc-{name}.log")
 
     print()
     for name, port, state in report:

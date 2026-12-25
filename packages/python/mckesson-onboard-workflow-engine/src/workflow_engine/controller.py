@@ -134,9 +134,12 @@ def evaluate(
     ctx = evaluation.ctx
 
     # Hold and cancel: the status moves and nothing else is decided, as for any onboarding that is
-    # not active (nothing new starts). The request is applied before anything is planned.
+    # not active (nothing new starts). The request is applied before anything is planned. A close
+    # (``complete``, flow v2.4: the GPO specialist closes the case) still records the steps it
+    # finishes (S06 done, its clocks stopped), but plans nothing new.
     status_change, status_ignored = plan_status(state)
-    if status_change is not None and status_change.status != "active":
+    closing = status_change is not None and status_change.status == "complete"
+    if status_change is not None and status_change.status != "active" and not closing:
         return Decision(
             evaluated_at=now,
             facts=evaluation.facts,
@@ -211,6 +214,9 @@ def evaluate(
     # SLA clocks, and the events a running clock schedules (planned like any other action).
     timed = timers.plan(snapshot, state, now, changes)
     actions += timed.actions
+    if closing:
+        # the case is closed: the step changes and clock stops are kept, nothing new is sent
+        actions, held = [], []
 
     # Complete: every enabled step that runs as a step is done (S20 alone is not enough). Final.
     if status_change is None and state.case_status == "active":

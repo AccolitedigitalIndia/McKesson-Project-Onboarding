@@ -125,7 +125,7 @@ async def get_validation(
     confidence score. Historical entries the engine has no opinion on —
     `credit`, `accreditation`, etc. — survive untouched.
     """
-    await require_customer_access(customer_id, user)
+    await require_customer_access(customer_id, user, request)
     customer: CustomerProfile | None = await customer_repo.get(customer_id)
     if customer is None:
         raise HTTPException(status_code=404, detail="Customer not found")

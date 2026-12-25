@@ -247,6 +247,9 @@ export function useWorkflows(trashed: boolean) {
         WfWorkflowListSchema,
       ),
     retry: false,
+    // The Workflows tab opens again after a start: its list is read again, not taken from the cache,
+    // or a workflow started a moment ago is missing from it.
+    refetchOnMount: "always",
   });
 }
 
@@ -387,6 +390,13 @@ export function useOutbox(onboardingId: string | null) {
       ),
     retry: false,
   });
+}
+
+/** The staff who hold a role, fetched once (the fast forward picks the first one as the case owner). */
+export async function fetchStaffWithRole(
+  role: string,
+): Promise<{ user_id: string; display_name: string }[]> {
+  return send(withQuery(WF_CONSOLE_PATHS.staff, { role }), WfStaffListSchema);
 }
 
 /** The staff who hold a role: the choices of a task that asks who owns the case. */

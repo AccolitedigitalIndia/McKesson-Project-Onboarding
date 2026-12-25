@@ -47,16 +47,24 @@ export function WorkflowsTab({
     setQuery(null); // the label of the chosen one stays in the box
   }
 
-  // The chosen one left the list (trashed, or the database was reset): nothing is chosen.
+  // The chosen one left the list (trashed, or the database was reset): nothing is chosen. Only a
+  // fresh list says so: right after a start the cached list is older than the new onboarding, and
+  // judging by it would drop the selection the Start tab just made.
   useEffect(() => {
-    if (items && selectedId && !items.some((w) => w.onboarding_id === selectedId)) onSelect("");
-  }, [items, selectedId, onSelect]);
+    if (
+      !list.isFetching &&
+      items &&
+      selectedId &&
+      !items.some((w) => w.onboarding_id === selectedId)
+    )
+      onSelect("");
+  }, [list.isFetching, items, selectedId, onSelect]);
 
   return (
     <div>
       <div className="relative mb-3 flex flex-wrap items-center gap-3">
         <label htmlFor="console-pick" className="font-semibold">
-          Active workflow
+          Active Cases
         </label>
         <div className="relative min-w-80 flex-1">
           <input

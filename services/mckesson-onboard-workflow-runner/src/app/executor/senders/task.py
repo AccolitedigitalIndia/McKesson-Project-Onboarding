@@ -9,7 +9,7 @@ its task. A retry (a row claimed again after a crash) finds the task it made and
 
 ``assign_round_robin`` (a role key) gives the task to one person: the active internal user of that
 role, in the tenant that works the case, who was given a task least recently (round robin). The
-task is then theirs: ``POST /tasks/{id}/approve`` refuses anyone else, except a person who may
+task is then theirs: ``POST /tasks/{id}/approve`` refuses anyone else, except a lead who may
 reassign tasks (``routes/tasks.py``). If
 nobody holds the role the task is addressed to ``role`` as any other, so it is never lost.
 

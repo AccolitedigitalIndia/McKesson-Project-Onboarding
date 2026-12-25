@@ -1,5 +1,7 @@
+import { roleLabel } from "../../lib/consoleRoles";
 import type { WfAnswerOption, WfTask } from "@mckesson/api-types";
 import { useState } from "react";
+import { hinSample, lookupAnswerSample } from "../../lib/consolePayloads";
 import { useApproveTask, useStaffWithRole, useUploadDocument } from "../../lib/wfConsoleApi";
 import { ConsoleButton, EventTag, Tag, errorText, inputClass } from "./consoleParts";
 
@@ -51,7 +53,20 @@ function Boxes({
 }
 
 /** One open task: a person's task or a choice a simulated outside system waits for. */
-export function TaskRow({ onboardingId, task }: { onboardingId: string; task: WfTask }) {
+/** The tag the playback page gives an open item: TBD, TBD-UI (the UI team) or FOR-DEV (the dev team). */
+function openItemTag(note: string): string {
+  return /^(TBD-UI|FOR-DEV|TBD)\n/.exec(note)?.[1] ?? "TBD";
+}
+
+export function TaskRow({
+  onboardingId,
+  tenantCode = "",
+  task,
+}: {
+  onboardingId: string;
+  tenantCode?: string;
+  task: WfTask;
+}) {
   const approve = useApproveTask();
   const upload = useUploadDocument();
   const [message, setMessage] = useState<string | null>(null);
@@ -173,14 +188,14 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
   return (
     <div className="border-slate-10 mb-3 border-b pb-3">
       {task.open_question ? (
-        <div role="alert" className="text-error-text mb-1 text-sm">
-          <b>NOT DECIDED YET: </b>
-          {task.open_question}
+        <div role="alert" className="text-error-text mb-1 whitespace-pre-line text-sm">
+          <b>{openItemTag(task.open_question)}: </b>
+          {task.open_question.replace(/^(TBD-UI|FOR-DEV|TBD)\n/, "")}
         </div>
       ) : null}
       <div>
         <b>{task.title}</b> {task.simulated ? <Tag>outside system (simulated)</Tag> : null}
-        <Tag>{`Role code: ${task.role ?? "none"}${task.user_type ? ` (${task.user_type})` : ""}`}</Tag>
+        <Tag>{`Role: ${roleLabel(task.role)}${task.user_type ? `, ${task.user_type}` : ""}`}</Tag>
         {task.step ? <Tag>{task.step}</Tag> : null}{" "}
         <button
           type="button"
@@ -227,7 +242,17 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
                   key={o.status}
                   type="button"
                   aria-pressed={chosen === o.status}
-                  onClick={() => setChosen(o.status)}
+                  onClick={() => {
+                    setChosen(o.status);
+                    // a lookup answered by a person: start from data that matches the customer
+                    const sample =
+                      o.ask_data && !dataText.trim() ? lookupAnswerSample(task.context) : null;
+                    if (sample) setDataText(JSON.stringify(sample, null, 2));
+                    // the HIN HIBCC holds: a number made from the customer code
+                    if (o.ask_identifiers.includes("hin") && !ids.hin?.trim() && tenantCode) {
+                      setIds((s) => ({ ...s, hin: hinSample(tenantCode) }));
+                    }
+                  }}
                   className={
                     "rounded-full border px-3 py-0.5 text-sm " +
                     (chosen === o.status
@@ -259,7 +284,7 @@ export function TaskRow({ onboardingId, task }: { onboardingId: string; task: Wf
                     placeholder='Data received from the system, as JSON (optional), e.g. {"name": "..."}'
                     value={dataText}
                     onChange={(event) => setDataText(event.target.value)}
-                    rows={3}
+                    rows={6}
                     className={inputClass + " w-full font-mono text-xs"}
                   />
                 ) : null}

@@ -1,4 +1,5 @@
 """A task given to one person (round robin) is theirs to complete; the Team Lead can still do it.
+A task given to no one is for its role.
 
 The tasks are the ones the workflow made for the case once the customer signed in: the task to
 invite secondary users stays open, and the test gives it to a person. Everything runs in a
@@ -72,10 +73,11 @@ async def test_someone_who_may_reassign_can_complete_it_for_the_person(
     task = await task_id(db, case, SECONDARY)
     await given_to(db, task, SPECIALIST)
 
-    assert (await approve(db, task, ACT_ONLY | {"task.reassign"})).status_code == 200
+    stand_in = ACT_ONLY | {"task.reassign", "case.view_all_in_tenant"}
+    assert (await approve(db, task, stand_in)).status_code == 200
 
 
-async def test_a_task_given_to_no_one_is_open_to_everyone_who_may_act(
+async def test_a_task_given_to_no_one_is_refused_without_its_role(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
@@ -83,7 +85,8 @@ async def test_a_task_given_to_no_one_is_open_to_everyone_who_may_act(
     case = await signed_in(client, db, "ta-4")
     task = await task_id(db, case, SECONDARY)
 
-    assert (await approve(db, task, ACT_ONLY)).status_code == 200
+    assert (await approve(db, task, ACT_ONLY)).status_code == 403
+    assert await rows(db, f"SELECT status FROM runtime.task WHERE uid = '{task}'") == [("open",)]
 
 
 async def test_the_list_can_be_kept_to_one_persons_tasks(

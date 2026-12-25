@@ -1,10 +1,11 @@
-"""Steps 5 and 6 of flow v2.3: lift the order block, the test order, the first order.
+"""Steps 5 and 6 of flow v2.4: lift the order block, then the GPO specialist closes the case.
 
 Step 5 (the order block) starts at the gate of Step 4: Credit and MDM green and the approved pricing
-loaded. MDM confirms the lift and the account is unlocked once; the specialist places the test
-order (Master data may reject it, E18). Step 6 waits for the first order, then the support period,
-then the hand-over. (Built for flow v2.1 as Steps 6 and 7; renumbered when Step 4 became the
-team review.)
+loaded. MDM confirms the lift and the account is unlocked once. There is no test order, no master
+data rejection, no first order and no hand-over any more (flow v2.4). Step 6 is one task: the GPO
+specialist closes the case once the manufacturer declaration review is green; the close event
+records the case status ``complete``. (Built for flow v2.1 as Steps 6 and 7; renumbered when Step 4
+became the team review. The file keeps its old name because other itests import its helpers.)
 """
 
 from __future__ import annotations
@@ -26,8 +27,8 @@ from itests.test_workflow_v2 import (  # noqa: F401  (fixtures)
 )
 
 LIFT = "Check the account record is complete"
-TEST_ORDER = "Place and cancel the $0.01 test order"
-REJECTION = "Master data rejection"
+CLOSE = "Close the case"
+DECLARATION_REVIEW = "Manufacturer declaration review"
 
 
 async def send(client: httpx.AsyncClient, db: AsyncConnection, case: str, *args, **kw) -> None:  # type: ignore[no-untyped-def]  # noqa: ANN002, ANN003, F811
@@ -65,15 +66,12 @@ async def finish_the_rest_of_step_4(
     db: AsyncConnection,  # noqa: F811
     case: str,
 ) -> None:
-    """The manufacturer declarations, Technology and Customer Success do not hold the order block,
-    but the case is complete only when every step is done. Technology and Customer Success are
-    sends (flow v2.3): only the customer's request for Customer Center access is a task."""
-    for title, status in (
-        ("Manufacturer declaration review", "pass"),
-        ("Request Customer Center access", "requested"),
-    ):
-        assert (await answer(client, db, case, title, status)).status_code == 200
-        await settle(db, case)
+    """The manufacturer declaration review does not hold the order block, but the case is complete
+    only when every step is done, and the GPO specialist closes it only after this review is green.
+    Technology and Customer Success are sends (flow v2.4) with a read-only task each: those tasks
+    do not gate the case."""
+    assert (await answer(client, db, case, DECLARATION_REVIEW, "pass")).status_code == 200
+    await settle(db, case)
 
 
 async def unlock(client: httpx.AsyncClient, db: AsyncConnection, case: str) -> None:  # noqa: F811
@@ -82,7 +80,14 @@ async def unlock(client: httpx.AsyncClient, db: AsyncConnection, case: str) -> N
     await send(client, db, case, "salesforce.account.unblocked", {"onboarding_id": case})
 
 
-async def test_confirming_the_lift_unlocks_the_account_once_and_asks_for_the_test_order(
+async def close_the_case(client: httpx.AsyncClient, db: AsyncConnection, case: str) -> None:  # noqa: F811
+    """The GPO specialist's last task: it raises ``command_center.onboarding.closed``."""
+    assert titled(await open_tasks(db, case), CLOSE)
+    assert (await answer(client, db, case, CLOSE, "closed")).status_code == 200
+    await settle(db, case)
+
+
+async def test_confirming_the_lift_unlocks_the_account_once_and_asks_for_no_test_order(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
@@ -95,67 +100,40 @@ async def test_confirming_the_lift_unlocks_the_account_once_and_asks_for_the_tes
     calls = await outbox_calls(db, case)
     assert calls.count("salesforce.unlock_account") == 1
     await send(client, db, case, "salesforce.account.unblocked", {"onboarding_id": case})
-    assert titled(await open_tasks(db, case), TEST_ORDER)
+    tasks = await open_tasks(db, case)
+    assert not titled(tasks, "Place and cancel"), "there is no test order any more (flow v2.4)"
+    assert titled(tasks, "CUSTOMER_READY"), "the account is ready to order once it is unlocked"
     assert (await outbox_calls(db, case)).count("salesforce.unlock_account") == 1
 
 
-async def test_a_test_order_makes_the_customer_ready_and_step_6_waits_for_the_first_order(
+async def test_step_5_is_done_when_the_account_is_unlocked_and_step_6_waits_for_the_declarations(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
     case = await at_step_5(client, db, "v22-s5-2")
     await unlock(client, db, case)
-    assert (await answer(client, db, case, TEST_ORDER, "done")).status_code == 200
-    await settle(db, case)
-    tasks = await open_tasks(db, case)
-    assert titled(tasks, "CUSTOMER_READY")
     status = await step_status(db, case)
     assert status["S05"] == "done" and status["S06"] == "started"
-    await send(client, db, case, "customer.first_order_placed", {"onboarding_id": case})
-    await send(client, db, case, "workflow.timer.s06_support.due", {"onboarding_id": case})
-    assert titled(await open_tasks(db, case), "Hand-over")
-    assert (await answer(client, db, case, "Hand-over", "ack")).status_code == 200
-    await settle(db, case)
-    assert (await step_status(db, case))["S06"] == "done"
-    assert await case_status(db, case) == "active", (
-        "Step 4 is not finished: the declarations review, Customer Center access"
+    assert not titled(await open_tasks(db, case), CLOSE), (
+        "the close task waits for the manufacturer declaration review"
     )
     await finish_the_rest_of_step_4(client, db, case)
-    assert await case_status(db, case) == "complete"
+    assert titled(await open_tasks(db, case), CLOSE)
+    assert await case_status(db, case) == "active"
 
 
-async def test_master_data_rejection_blocks_the_account_again_until_mdm_fixes_it(
+async def test_the_gpo_specialist_closing_the_case_completes_it(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,  # noqa: F811
 ) -> None:
     case = await at_step_5(client, db, "v22-s5-3")
     await unlock(client, db, case)
-    assert (await answer(client, db, case, TEST_ORDER, "rejected")).status_code == 200
-    await settle(db, case)
-    tasks = await open_tasks(db, case)
-    assert titled(tasks, REJECTION) and not titled(tasks, TEST_ORDER)
-    assert (await answer(client, db, case, REJECTION, "fixed")).status_code == 200
-    await settle(db, case)
-    assert titled(await open_tasks(db, case), LIFT), "blocked again: the lift is asked again"
-    await unlock(client, db, case)
-    assert titled(await open_tasks(db, case), TEST_ORDER)
-    assert (await outbox_calls(db, case)).count("salesforce.unlock_account") == 2
-
-
-async def test_late_first_order_only_tells_the_lead(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-    hibcc_has_a_hin: None,  # noqa: F811
-) -> None:
-    case = await at_step_5(client, db, "v22-s5-4")
-    await unlock(client, db, case)
-    assert (await answer(client, db, case, TEST_ORDER, "done")).status_code == 200
-    await settle(db, case)
-    assert (
-        await post(client, event("workflow.timer.s06_late_order.due", {"onboarding_id": case}))
-    ).status_code == 202
-    await settle(db, case)
-    assert titled(await open_tasks(db, case), "No first order yet")
-    assert await case_status(db, case) == "active"
+    await finish_the_rest_of_step_4(client, db, case)
+    assert await case_status(db, case) == "active", "nobody closed the case yet"
+    await close_the_case(client, db, case)
+    assert (await step_status(db, case))["S06"] == "done"
+    assert await case_status(db, case) == "complete"
+    # nothing stays open on a closed case: the read-only notices nobody read are cancelled
+    assert await open_tasks(db, case) == []

@@ -121,7 +121,7 @@ def test_the_customer_is_checked_before_the_document_type_is_looked_up(
     document type: the answer must not reveal which types exist or have a published rule."""
     from fastapi import HTTPException
 
-    async def refused(customer_id: str, user: object) -> None:
+    async def refused(customer_id: str, user: object, request: object) -> None:
         raise HTTPException(status_code=404, detail="Customer not found")
 
     looked_up: list[str | None] = []

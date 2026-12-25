@@ -3,7 +3,8 @@
 ``POST /outbox/{uid}/retry`` puts the action back in the queue with a clean attempt count. The
 executor sends it again (the row keeps its idempotency key, so the work is done once). 404: no
 such action, or one on a case the caller may not see (``app.visibility``). 409: it is not
-dead-lettered (only a dead letter is retried).
+dead-lettered (only a dead letter is retried), or its case is cancelled or complete. The case's
+workflow is woken after the commit, so it runs the action now.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import uuid
 from typing import Annotated
 
 from authz_core import trusted_service_for
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from mckesson_db.access import TenantScope
 from mckesson_logging import get_logger
 from pydantic import BaseModel
@@ -22,9 +23,11 @@ from app.callers import BFF_INTERNAL
 from app.db import get_session
 from app.deps import Actor, needs_any, required_scope
 from app.errors import ApiError
+from app.executor.outbox import CLOSED_STATUSES
 from app.permissions import RETRY
 from app.repository.intake import IntakeRepository
 from app.repository.outbox import OutboxRepository
+from app.temporal.wake import wake_after_commit
 from app.visibility import build_viewer, case_visible
 
 log = get_logger(__name__)
@@ -43,6 +46,7 @@ class Retried(BaseModel):
 @trusted_service_for(BFF_INTERNAL)
 async def retry_action(
     action_id: uuid.UUID,
+    request: Request,
     session: Session,
     scope: Scope,
     person: Annotated[Actor | None, Depends(needs_any(*RETRY))],
@@ -79,8 +83,19 @@ async def retry_action(
         raise ApiError(404, "action_not_found", "No such action")
     if action.status != "dead_letter":
         raise ApiError(409, "action_not_dead_letter", f"The action is {action.status}")
+    if await repo.case_status(action.onboarding_case_uid) in CLOSED_STATUSES:
+        log.info(
+            "outbox_retry_refused",
+            category="business",
+            outcome="denied",
+            reason="case_closed",
+            outbox_uid=str(action_id),
+            onboarding_case_uid=str(action.onboarding_case_uid),
+        )
+        raise ApiError(409, "case_closed", "The case is closed: its actions are not retried")
     await repo.requeue(action_id)
     await session.commit()
+    await wake_after_commit(request.app.state, action.onboarding_case_uid)
     log.info(
         "outbox_action_requeued",
         outbox_uid=str(action_id),

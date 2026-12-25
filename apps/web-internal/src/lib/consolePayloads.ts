@@ -38,6 +38,27 @@ export function playEventPayload(onboardingId: string, offer: WfExpectedEvent): 
   };
 }
 
+/** Dummy data for the JSON a person types in when a lookup is answered "found": what the system would
+ *  return, built from the lookup's own inputs (shown in the task's context), so it matches the
+ *  customer. None when the task shows no such input. */
+export function lookupAnswerSample(context: Record<string, unknown>): object | null {
+  const sample: Record<string, unknown> = {};
+  const name = context["Legal name"];
+  if (typeof name === "string" && name.trim()) sample.legal_name = name;
+  const address = context["Address"];
+  if (address && typeof address === "object") sample.address = address;
+  const npi = context["Npi"];
+  if (typeof npi === "string" && npi.trim()) sample.npi = npi;
+  return Object.keys(sample).length > 0 ? sample : null;
+}
+
+/** A HIN (Health Industry Number) for the "found" answer of the HIBCC lookup, made from the customer
+ *  code (C_MIMS05 gives HINCMIMS05), so the number matches the customer on the screen. */
+export function hinSample(tenantCode: string): string {
+  const code = tenantCode.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  return code ? `HIN${code}` : "";
+}
+
 /** The event that cancels a case at any step (it cancels the open tasks and timers with it). */
 export function cancelCasePayload(onboardingId: string): object {
   return {

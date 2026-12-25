@@ -80,6 +80,23 @@ async def test_without_a_database_nothing_is_checked(monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("tenant", "allowed"), [(SUPER_TENANT_UID, True), (PS_TENANT, False)])
+async def test_staff_access_to_a_customer_follows_the_tenant_scope(
+    monkeypatch: pytest.MonkeyPatch, tenant: uuid.UUID, allowed: bool
+) -> None:
+    _wire(monkeypatch, [tenant])
+    monkeypatch.setattr(access, "enforcement_enabled", lambda: True)
+    user = _staff(monkeypatch)
+    assert await access.may_access_customer("cust-1", user, SimpleNamespace()) is allowed
+    if allowed:
+        await access.require_customer_access("cust-1", user, SimpleNamespace())
+        return
+    with pytest.raises(HTTPException) as raised:
+        await access.require_customer_access("cust-1", user, SimpleNamespace())
+    assert raised.value.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_a_store_error_is_a_503_never_an_allow(monkeypatch: pytest.MonkeyPatch) -> None:
     _wire(monkeypatch, [SUPER_TENANT_UID])
 

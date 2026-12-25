@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 import pytest_asyncio
+from mckesson_db.permission_matrix import VIEW_ALL_IN_TENANT
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncEngine,
@@ -178,6 +179,9 @@ TEST_ACTOR = "00000000-0000-0000-0002-000000000001"  # the seeded dev user: the 
 ALL_PERMISSIONS = frozenset(
     {*VIEW, *ACT, *RETRY, *RUNNER}
 )  # what the test person holds unless a test says otherwise
+# With no task role of their own, the test person completes tasks as a lead who sees every case
+# does, and may give the release answer. Added to TEST_ACTOR only, with the default permissions.
+TEST_ACTOR_EXTRA = frozenset({VIEW_ALL_IN_TENANT, "case.release"})
 SUPER_SCOPE = "00000000-0000-0000-0000-000000010000"
 
 
@@ -214,6 +218,8 @@ def build_client(
                 raise
 
     async def held(user_uid: uuid.UUID) -> frozenset[str]:
+        if str(user_uid) == TEST_ACTOR and permissions == ALL_PERMISSIONS:
+            return permissions | TEST_ACTOR_EXTRA
         return permissions if str(user_uid) in {TEST_ACTOR, *also_permitted} else frozenset()
 
     app.state.permission_loader = held  # the database lookup has its own test (test_permissions)

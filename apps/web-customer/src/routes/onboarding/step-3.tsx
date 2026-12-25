@@ -234,6 +234,12 @@ function Step3Page() {
           dispatch({ type: "SET_RECIPIENT_EMAIL", payload: email || undefined })
         }
       />
+      {state.selectedChannels.email && (
+        <p className="text-text-secondary text-sm">
+          The invite email itself is a standard McKesson message with the onboarding link; the
+          preview above shows the tone of your outreach, not the exact email text.
+        </p>
+      )}
 
       {/* Launch-ready confirmation */}
       {canSend && !submitSuccess && (
@@ -262,7 +268,19 @@ function Step3Page() {
         )}
         {/* PoC ONLY — email-status banners only fire on the failure paths
             because we only call ACS when the user explicitly overrode the
-            recipient. Successful sends and unedited "skipped" go silent. */}
+            recipient. Successful sends and unedited "skipped" go silent.
+            "skipped" with a recipient sent means nothing was sent: the
+            address is not on record for this customer, or the onboarding
+            was already submitted (an idempotent re-submit sends nothing). */}
+        {submitSuccess &&
+          submitMutation.data?.emailSendStatus === "skipped" &&
+          submitMutation.variables?.recipientEmail && (
+            <Banner
+              variant="warning"
+              title="Invite email not sent"
+              message="Onboarding submitted, but no invite was sent: the address is not on record for this customer, or the onboarding had already been submitted."
+            />
+          )}
         {submitSuccess && submitMutation.data?.emailSendStatus === "failed" && (
           <Banner
             variant="warning"

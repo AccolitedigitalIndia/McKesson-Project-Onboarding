@@ -7,8 +7,16 @@ import {
   useMoveTime,
   useOnboardingTasks,
   useTrashCase,
+  useUploadDocument,
   useWorkflowDetail,
 } from "../../lib/wfConsoleApi";
+import { stepWithSubSteps, tabStepSelected } from "../../lib/consoleStepGroups";
+import { STANDING_TEXT, fileFor, teamDocumentRows } from "../../lib/consoleDocuments";
+import { signingRows } from "../../lib/consoleSigning";
+import { outsideEventStates, tabEventLabel } from "../../lib/consoleEventLabels";
+import { groupByRole, inStepOrder } from "../../lib/consoleTaskOrder";
+import { roleBoxNote, roleLabel } from "../../lib/consoleRoles";
+import { FastForwardBar } from "./FastForwardBar";
 import { PayloadEditorDialog } from "./PayloadEditorDialog";
 import { TaskRow } from "./TaskRow";
 import {
@@ -53,7 +61,7 @@ function CaseStateCard({ detail }: { detail: WfWorkflowDetail }) {
   const [cancelPayload, setCancelPayload] = useState<object | null>(null);
   const failed = trash.error ?? restore.error;
   return (
-    <Card title="Case state">
+    <Card title="Case state" collapsible>
       <div>
         Status: <b>{detail.status}</b> &nbsp; Owning team: <b>{detail.owning_tenant}</b>
       </div>
@@ -122,8 +130,10 @@ function StepsCard({
   const codes = instances.map((s) => s.code);
   const toggle = (code: string, on: boolean) => {
     const next = new Set(selected);
-    if (on) next.add(code);
-    else next.delete(code);
+    for (const c of stepWithSubSteps(code, codes)) {
+      if (on) next.add(c);
+      else next.delete(c);
+    }
     onSelect(next);
   };
   return (
@@ -196,14 +206,10 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
   const move = useMoveTime();
   // A cancelled event (a restarted step cancelled it before it was due) did nothing: not listed.
   const events = detail.scheduled_events.filter((t) => t.status !== "cancelled");
+  if (events.length === 0) return null;
   return (
     <Card title="Scheduled events">
-      {events.length === 0 ? (
-        <Muted>
-          No event is scheduled. A step schedules one when it asks for a reminder or an expiry, and
-          an SLA clock schedules a warning and a breach when it starts.
-        </Muted>
-      ) : (
+      {
         <>
           <Muted>
             Time is not a trigger. These events arrive at their due time through the same door as
@@ -236,23 +242,106 @@ function TimersCard({ detail }: { detail: WfWorkflowDetail }) {
           </div>
           {move.error ? <Problem>{errorText(move.error)}</Problem> : null}
         </>
-      )}
+      }
     </Card>
   );
 }
 
 function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selected: Selection }) {
   const offers = playableEvents(detail.expected_events, selected);
+  const upload = useUploadDocument();
+  const docRows = teamDocumentRows(detail.facts).filter(
+    // A document that passed (or was not asked for yet) has nothing left to play: it is not listed.
+    (r) => shown(selected, r.doc.step) && r.standing !== "passed" && r.standing !== "not_asked",
+  );
+  const openTasks = useOnboardingTasks(detail.onboarding_id).data ?? [];
+  // The documents of an open signing packet (S42, S45) that are still to sign: one row each, as the page plays them.
+  const signRows = signingRows(detail.facts, openTasks).filter((r) => shown(selected, r.step));
+  const states = outsideEventStates(detail.expected_events.map((e) => e.event_type)).filter((s) =>
+    tabStepSelected(selected, s.tabStep),
+  );
+  const stepNames = new Map(detail.step_instances.map((s) => [s.code, s.name]));
+  const stepLabel = (codes: string[]) =>
+    [...new Set(codes)].map((c) => `${c} ${stepNames.get(c) ?? ""}`.trim()).join(", ");
   // The payload is built when the dialog opens, once: its dedupe key must not change on re-render.
   const [playing, setPlaying] = useState<{ title: string; payload: object } | null>(null);
+  if (offers.length === 0 && docRows.length === 0 && signRows.length === 0) return null;
   return (
     <Card title="Play an event">
-      {offers.length === 0 ? (
-        <Muted>
-          No outside system is waited for right now. An event shows here when a started step waits
-          for one.
-        </Muted>
-      ) : (
+      <div className="mb-2 flex flex-wrap gap-2" data-testid="outside-event-states">
+        {states.map((s) => (
+          <span
+            key={s.eventType}
+            className={`rounded px-2 py-0.5 text-xs ${s.ready ? "bg-green-100 font-semibold text-green-800" : "bg-slate-100 text-slate-500"}`}
+          >
+            {s.label}: {s.ready ? "ready to fire" : `not ready (waits for Step ${s.tabStep})`}
+          </span>
+        ))}
+      </div>
+      {docRows.length > 0 ? (
+        <div className="mb-2" data-testid="document-events">
+          <Muted>
+            Document uploaded (event portal.document.uploaded): the validation of a team&apos;s
+            document. The validation is SIMULATED. The validation service is unavailable: the engine
+            retries and raises an alert. No task, nobody reviews the document (this outcome is not
+            simulated here).
+          </Muted>
+          {docRows.map(({ doc, standing }) => {
+            const ready = standing === "waiting" || standing === "failed";
+            const send = (passes: boolean) =>
+              upload.mutate({
+                onboardingId: detail.onboarding_id,
+                documentType: doc.documentType,
+                fileName: fileFor(doc.documentType, passes),
+              });
+            return (
+              <div key={doc.documentType} className="mt-1 flex flex-wrap items-center gap-2">
+                <span className="rounded bg-slate-100 px-1 text-xs font-semibold">{doc.step}</span>
+                <b>{doc.name}</b>
+                <span className="text-sm">{STANDING_TEXT[standing]}</span>
+                <ConsoleButton disabled={!ready || upload.isPending} onClick={() => send(true)}>
+                  All validations pass
+                </ConsoleButton>
+                <ConsoleButton disabled={!ready || upload.isPending} onClick={() => send(false)}>
+                  A validation fails: the member can upload again
+                </ConsoleButton>
+              </div>
+            );
+          })}
+          {upload.error ? <Problem>{errorText(upload.error)}</Problem> : null}
+        </div>
+      ) : null}
+      {signRows.length > 0 ? (
+        <div className="mb-2" data-testid="signing-events">
+          <Muted>
+            DocuSign signature (event docusign.signature.checked): one document per signing request.
+            The signature is SIMULATED: the signed document comes in and the simulated DocuSign
+            check confirms it with the webhook.
+          </Muted>
+          {signRows.map((row) => (
+            <div key={row.documentType} className="mt-1 flex flex-wrap items-center gap-2">
+              <span className="rounded bg-slate-100 px-1 text-xs font-semibold">{row.step}</span>
+              <b>{row.name}</b>
+              <ConsoleButton
+                disabled={upload.isPending}
+                onClick={() =>
+                  upload.mutate({
+                    onboardingId: detail.onboarding_id,
+                    documentType: row.documentType,
+                    fileName: fileFor(row.documentType, true),
+                  })
+                }
+              >
+                Signed: DocuSign confirms it
+              </ConsoleButton>
+            </div>
+          ))}
+          {upload.error && docRows.length === 0 ? (
+            <Problem>{errorText(upload.error)}</Problem>
+          ) : null}
+        </div>
+      ) : null}
+      {offers.length > 0 ? (
         <>
           <Muted>
             Dev only: an event from an outside system that a started step is waiting for, sent to
@@ -273,13 +362,22 @@ function PlayEventCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
                 }
                 className="border-slate-40 rounded border bg-white px-2 py-1 text-sm"
               >
+                <span className="mr-1 rounded bg-slate-100 px-1 text-xs font-semibold">
+                  {stepLabel(o.for_steps)}
+                </span>
+                <span className="mr-1 rounded bg-green-100 px-1 text-xs font-semibold text-green-800">
+                  ready to fire
+                </span>
+                {tabEventLabel(o.event_type) ? (
+                  <b className="mr-1">{tabEventLabel(o.event_type)}: </b>
+                ) : null}
                 <EventTag type={o.event_type} />
                 {o.status ? ` (${o.status})` : ""}
               </button>
             ))}
           </div>
         </>
-      )}
+      ) : null}
       {playing ? (
         <PayloadEditorDialog
           open
@@ -316,11 +414,15 @@ function DocumentsCard({ detail, selected }: { detail: WfWorkflowDetail; selecte
 }
 
 function TasksCards({
+  tenantCode,
   onboardingId,
   tasks,
   selected,
+  facts,
 }: {
+  facts: Readonly<Record<string, boolean>>;
   onboardingId: string;
+  tenantCode: string;
   tasks: { data?: WfTask[]; error: unknown; isPending: boolean };
   selected: Selection;
 }) {
@@ -332,28 +434,52 @@ function TasksCards({
     );
   }
   const all = tasks.data ?? [];
-  const visible = all.filter((t) => shown(selected, t.step));
+  const visible = inStepOrder(all.filter((t) => shown(selected, t.step)));
+  const standings = new Map(teamDocumentRows(facts).map((r) => [r.doc.step, r]));
   const people = visible.filter((t) => !t.simulated);
   const systems = visible.filter((t) => t.simulated);
   return (
     <>
-      <Card title="User's Queue">
-        {tasks.isPending ? (
-          <Muted>Loading...</Muted>
-        ) : all.length === 0 ? (
-          <Muted>No open task.</Muted>
-        ) : visible.length === 0 ? (
-          <Muted>No open task for the selected steps.</Muted>
-        ) : people.length === 0 ? (
-          <Muted>No open task for a person.</Muted>
-        ) : (
-          people.map((t) => <TaskRow key={t.task_id} onboardingId={onboardingId} task={t} />)
-        )}
-      </Card>
+      {tasks.isPending || people.length > 0 ? (
+        <Card title="User's Queue">
+          {tasks.isPending ? (
+            <Muted>Loading...</Muted>
+          ) : (
+            groupByRole(people).map((g) => (
+              <div
+                key={g.role ?? "none"}
+                className="border-slate-40 mb-2 rounded border-l-4 pl-2"
+                data-testid="role-box"
+              >
+                <div className="font-semibold">
+                  {roleLabel(g.role)}
+                  {g.tasks[0]?.user_type ? `, ${g.tasks[0].user_type}` : ""}
+                  {roleBoxNote(g.role) ? (
+                    <span className="text-slate-80 ml-1 text-sm font-normal">
+                      ({roleBoxNote(g.role)})
+                    </span>
+                  ) : null}
+                </div>
+                {g.tasks.map((t) => (
+                  <div key={t.task_id}>
+                    <TaskRow onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
+                    {t.step && standings.has(t.step) ? (
+                      <Muted>
+                        Document ({standings.get(t.step)!.doc.name}):{" "}
+                        {STANDING_TEXT[standings.get(t.step)!.standing]}
+                      </Muted>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ))
+          )}
+        </Card>
+      ) : null}
       {systems.length > 0 ? (
         <Card title="Needs your choice">
           {systems.map((t) => (
-            <TaskRow key={t.task_id} onboardingId={onboardingId} task={t} />
+            <TaskRow key={t.task_id} onboardingId={onboardingId} tenantCode={tenantCode} task={t} />
           ))}
         </Card>
       ) : null}
@@ -370,13 +496,7 @@ function HandoffCard({ query }: { query: { data?: HandoffReadiness; error: unkno
     );
   }
   const functions = query.data?.functions ?? [];
-  if (functions.length === 0) {
-    return (
-      <Card title="Handoff readiness">
-        <Muted>No milestones are defined for this workflow.</Muted>
-      </Card>
-    );
-  }
+  if (functions.length === 0) return null;
   return (
     <Card title="Handoff readiness">
       <Muted>Milestones each function needs. The next one is marked.</Muted>
@@ -440,9 +560,16 @@ export function WorkflowDetailView({
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
       <div>
+        <FastForwardBar detail={d} />
         <CaseStateCard detail={d} />
         <StepsCard detail={d} selected={selected} onSelect={setSelected} />
-        <TasksCards onboardingId={d.onboarding_id} tasks={tasks} selected={selected} />
+        <TasksCards
+          onboardingId={d.onboarding_id}
+          tenantCode={d.tenant_code}
+          tasks={tasks}
+          selected={selected}
+          facts={d.facts}
+        />
         <TimersCard detail={d} />
         <PlayEventCard detail={d} selected={selected} />
         <DocumentsCard detail={d} selected={selected} />

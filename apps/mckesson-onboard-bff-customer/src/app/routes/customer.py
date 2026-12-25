@@ -196,8 +196,9 @@ async def list_customers(request: Request, user: CurrentUser) -> list[CustomerPr
 async def get_customer(
     customer_id: Annotated[str, Path(min_length=1, max_length=64)],
     user: CurrentUser,
+    request: Request,
 ) -> CustomerProfile:
-    await require_customer_access(customer_id, user)
+    await require_customer_access(customer_id, user, request)
     customer: CustomerProfile | None = await customer_repo.get(customer_id)
     if customer is None:
         raise HTTPException(status_code=404, detail="Customer not found")

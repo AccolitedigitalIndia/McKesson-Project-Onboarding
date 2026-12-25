@@ -357,6 +357,19 @@ async def test_running_the_lookups_again_restarts_step_1_and_raises_a_new_review
     assert await run_no(db, case, "S01") == 1
     assert (await answer(client, db, case, SALES_REVIEW, "rerun")).status_code == 200
     await settle(db, case)
+    assert await run_no(db, case, "S01") == 1  # the form is open: nothing restarted yet
+    assert not titled(await open_tasks(db, case), SALES_REVIEW)
+    assert titled(await open_tasks(db, case), CUSTOMER_FORM)
+    values = {
+        "legal_name": "Patel Ophthalmology",
+        "address": {"city": "Austin", "state": "TX"},
+        "primary_contact_email": EMAIL,
+        "specialty": "ophthalmology",
+        "location_count": 3,
+    }
+    form = await answer(client, db, case, CUSTOMER_FORM, "submit", values=values)
+    assert form.status_code == 200, form.text
+    await settle(db, case)
     assert await run_no(db, case, "S01") == 2
     assert await step_status(db, case) == {"S01": "started"}
     # the lookups were asked again, in the new run, and Sales has one open review again
@@ -367,6 +380,22 @@ async def test_running_the_lookups_again_restarts_step_1_and_raises_a_new_review
         "SELECT count(*) FROM runtime.task WHERE title LIKE 'Sales review%' "
         f"AND onboarding_case_uid = '{case}'",
     ) == [(2,)]
+
+
+async def test_leaving_the_customer_data_form_goes_back_to_the_review(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    case = await to_review(client, db, "v24-leave-form-1")
+    assert (await answer(client, db, case, SALES_REVIEW, "rerun")).status_code == 200
+    await settle(db, case)
+    assert titled(await open_tasks(db, case), CUSTOMER_FORM)
+    assert (await answer(client, db, case, CUSTOMER_FORM, "leave")).status_code == 200
+    await settle(db, case)
+    tasks = await open_tasks(db, case)
+    assert not titled(tasks, CUSTOMER_FORM)
+    assert len(titled(tasks, SALES_REVIEW)) == 1
 
 
 async def test_releasing_the_case_ends_step_1_and_starts_step_2(
@@ -851,9 +880,13 @@ LIC_DOC = "state_license_copy"
 AP_DOC = "voided_check"
 SECONDARY = "Invite secondary users"
 APPROVE_CONTACTS = "Approve each contact"
+CUSTOMER_FORM = "Customer data form: edit the data, then submit"
 CREDIT_REVIEW = "Credit review of the customer's data"
-CREDIT_SIGN = "Credit: sign the Credit documents (2 in one signing request)"
-GPO_SIGN = "GPO: sign the GPO documents (3 in one signing request)"
+# the customer roles that may sign each packet, sorted (flow v2.4)
+CREDIT_SIGNERS = [AP_ROLE, "external.credit_signatory", "primary"]
+GPO_SIGNERS = ["external.business_operations", "external.gpo_signatory", "primary"]
+CREDIT_SIGN = "Signer: sign the Credit forms in DocuSign"
+GPO_SIGN = "Signer: sign the GPO forms in DocuSign"
 
 
 async def signing_roles(db: AsyncConnection, case: str, title: str) -> list[str]:  # noqa: F811
@@ -949,38 +982,6 @@ async def test_step_3_starts_one_intake_step_per_external_team_and_the_secondary
     assert not any(s in status for s in ("S04", "S07"))  # the old Documents step is gone
 
 
-async def test_the_rule_engine_decides_the_documents_step_3_asks_for(
-    client: httpx.AsyncClient,  # noqa: F811
-    db: AsyncConnection,  # noqa: F811
-    hibcc_has_a_hin: None,
-) -> None:
-    """S03's documents come from the rule required_documents, fed by the questionnaires."""
-    from app.rules.engine import EngineRules
-
-    rules = EngineRules()
-    case = await signed_in(client, db, "v22-s3-rules")
-    await settle(db, case, rules=rules)
-    before = sorted(t for t in await open_tasks(db, case) if t.startswith("Upload "))
-    for team, values in (
-        (LIC, {"license_state": "Texas"}),
-        (AP, {"number_of_owners": 1, "existing_customer": False}),
-    ):
-        assert (
-            await answer(
-                client,
-                db,
-                case,
-                f"{team}: answer the team's questionnaire",
-                "submit",
-                values=values,
-            )
-        ).status_code == 200
-        await settle(db, case, rules=rules)
-    after = sorted(t for t in await open_tasks(db, case) if t.startswith("Upload "))
-    assert before == ["Upload Bank statement", "Upload W-9"], before  # the customer type's own
-    assert set(after) > set(before), (before, after)  # the license state added documents
-
-
 async def test_a_member_answers_and_uploads_and_the_step_is_done_without_an_approval(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
@@ -1042,30 +1043,37 @@ async def test_every_team_intake_passed_classifies_the_answers_and_finishes_step
     case = await signed_in(client, db, "v22-s3-5")
     await intake_complete(client, db, case, AP, AP_DOC)
     status = await step_status(db, case)
-    assert status["S32"] == "done" and status["S41"] == "started"  # Credit needs only this team
+    # Credit waits for the whole intake, classified (flow v2.4, as the playback page draws it)
+    assert status["S32"] == "done" and status.get("S41") != "started"
     assert "intake.classify" not in await outbox_calls(db, case)
     await intake_complete(client, db, case, LIC, LIC_DOC)
     assert "intake.classify" in await outbox_calls(db, case)
     status = await step_status(db, case)
     assert status["S31"] == "done" and status["S03"] == "done"
-    assert "S44" not in status  # GPO enrollment also needs the SAP account number
+    # GPO enrollment needs the HIN and the classified intake; Credit the classified intake (v2.4)
+    assert status["S44"] == "started" and status["S41"] == "started"
     assert await case_status(db, case) == "active"
 
 
-async def test_technology_gets_a_send_when_the_intake_is_classified_and_no_task(
+async def test_technology_gets_a_send_and_a_read_only_task_after_credit_is_green(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
 ) -> None:
-    """Flow v2.3 (Q8): Technology works outside OnBoard. The system sends the setup information
-    once (a mock) and the step is done; there is no task and no failure task."""
-    case = await both_teams_done(client, db, "v23-tech-1")
+    """Flow v2.4: Technology starts after Credit is green (not when the intake is classified). The
+    system sends the setup information once (a mock), the step is done, and the team has a
+    read-only task to read it. It does not block the case."""
+    case = await credit_reviewed(client, db, "v24-tech-1")
+    # Credit is not green yet
+    assert "technology.send_setup_info" not in await outbox_calls(db, case)
+    for doc in ("credit_application", "personal_guarantee"):
+        await upload(client, db, case, doc)
     calls = await outbox_calls(db, case)
     assert calls.count("technology.send_setup_info") == 1
     assert (await step_status(db, case))["S47"] == "done"
     tasks = await open_tasks(db, case)
-    assert not titled(tasks, "Technology")
-    assert not [t for t, role in tasks.items() if role == "technology.specialist"]
+    assert titled(tasks, "Technology: read the setup information")
+    assert [t for t, role in tasks.items() if role == "technology.specialist"]
 
 
 async def test_contacts_the_customer_adds_need_no_approval(
@@ -1096,7 +1104,7 @@ async def test_credit_signing_is_one_task_for_each_signer_and_waits_for_every_do
     status = await step_status(db, case)
     assert status["S42"] == "started" and status["S41"] == "started"
     # the same task for each signer persona that has a role: any one of them signs
-    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
+    assert await signing_roles(db, case, CREDIT_SIGN) == CREDIT_SIGNERS
     assert "docusign.send_prefilled_form" in await outbox_calls(db, case)
     await upload(client, db, case, "credit_application")
     assert await doc_state(db, case, "credit_application") == ("passed", True)
@@ -1107,7 +1115,8 @@ async def test_credit_signing_is_one_task_for_each_signer_and_waits_for_every_do
     assert status["S42"] == "done" and status["S41"] == "done"
     calls = await outbox_calls(db, case)
     assert calls.count("docusign.check_signature") == 2
-    assert not titled(await open_tasks(db, case), "Customer Center")  # held for the GPO packet
+    # Customer Success starts after Credit (v2.4)
+    assert titled(await open_tasks(db, case), "Customer Success: read")
 
 
 async def test_declining_the_optional_guarantee_completes_the_credit_packet(
@@ -1119,8 +1128,26 @@ async def test_declining_the_optional_guarantee_completes_the_credit_packet(
     declined, the packet is complete and the task closes for every signer."""
     case = await credit_reviewed(client, db, "v23-s4-decline")
     await upload(client, db, case, "credit_application")
-    assert await signing_roles(db, case, CREDIT_SIGN) == [AP_ROLE, "primary"]
+    assert await signing_roles(db, case, CREDIT_SIGN) == CREDIT_SIGNERS
     declined = event("portal.credit_guarantee.declined", {"onboarding_id": case})
+    assert (await post(client, declined)).status_code == 202
+    await settle(db, case)
+    assert await signing_roles(db, case, CREDIT_SIGN) == []
+    assert (await step_status(db, case))["S42"] == "done"
+
+
+async def test_a_docusign_decline_webhook_completes_the_credit_packet(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """Flow v2.4: DocuSign tells OnBoard (a webhook) that the customer declined the optional
+    guarantee. It has the same effect as the earlier customer decline: the packet is complete
+    and the signing task closes for every signer."""
+    case = await credit_reviewed(client, db, "v24-s4-decline-hook")
+    await upload(client, db, case, "credit_application")
+    assert await signing_roles(db, case, CREDIT_SIGN) == CREDIT_SIGNERS
+    declined = event("docusign.document.declined", {"onboarding_id": case})
     assert (await post(client, declined)).status_code == 202
     await settle(db, case)
     assert await signing_roles(db, case, CREDIT_SIGN) == []
@@ -1142,7 +1169,7 @@ async def test_mdm_starts_without_waiting_for_gpo(
     assert (await post(client, pricing)).status_code == 202
     await settle(db, case)
     status = await step_status(db, case)
-    assert status["S43"] == "started" and "S44" not in status
+    assert status["S43"] == "started"
     assert titled(await open_tasks(db, case), "MDM: review and create")
 
 
@@ -1169,7 +1196,7 @@ async def test_a_signature_that_is_not_valid_leaves_that_document_open_and_keeps
     assert (await step_status(db, case))["S42"] == "done"
 
 
-async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_all_paperwork(
+async def test_the_gpo_packet_has_three_documents_and_customer_center_does_not_wait_for_it(
     client: httpx.AsyncClient,  # noqa: F811
     db: AsyncConnection,  # noqa: F811
     hibcc_has_a_hin: None,
@@ -1189,10 +1216,9 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_
     await settle(db, case)
     tasks = await open_tasks(db, case)
     assert GPO_SIGN in tasks  # one task for each signer persona that has a role
-    assert await signing_roles(db, case, GPO_SIGN) == [LIC_ROLE, "primary"]
+    assert await signing_roles(db, case, GPO_SIGN) == GPO_SIGNERS
     calls = await outbox_calls(db, case)
     assert "docusign.send_prefilled_form" in calls and "docusign.send_declarations" in calls
-    assert not titled(tasks, "Request Customer Center")  # the GPO packet is not signed yet
     assert not titled(tasks, "Manufacturer declaration review")
     for doc in ("gpo_enrollment_form", "declaration_merck"):
         await upload(client, db, case, doc)
@@ -1200,9 +1226,11 @@ async def test_the_gpo_packet_has_three_documents_and_customer_center_waits_for_
     await upload(client, db, case, "declaration_pfizer")
     tasks = await open_tasks(db, case)
     assert GPO_SIGN not in tasks
-    assert titled(tasks, "Request Customer Center") and titled(tasks, "Manufacturer declaration")
+    assert titled(tasks, "Manufacturer declaration")
+    assert not titled(tasks, "Request Customer Center"), "the request is automatic (flow v2.4)"
     status = await step_status(db, case)
-    assert status["S45"] == "done" and status["S44"] == "done" and status["S48"] == "started"
+    assert status["S45"] == "done" and status["S44"] == "done"
+    assert status["S48"] == "done", "Customer Success started after Credit, not the GPO packet"
     assert "S43" not in status  # MDM waits for the pricing, not for GPO
 
 
@@ -1404,3 +1432,14 @@ async def test_an_event_of_one_case_with_another_cases_timer_key_leaves_that_row
     key_b, _ = await reminder_row(db, case_b)
     assert (await post(client, timer_event(case_a, key_b))).status_code in (200, 202)
     assert (await reminder_row(db, case_b)) == (key_b, "scheduled")
+
+
+async def test_step_3_raises_no_generic_document_upload_for_the_primary_user(
+    client: httpx.AsyncClient,  # noqa: F811
+    db: AsyncConnection,  # noqa: F811
+    hibcc_has_a_hin: None,
+) -> None:
+    """Flow v2.4: no "Upload W-9" or other archetype document task; only the teams' own uploads."""
+    case = await signed_in(client, db, "v24-s3-nogeneric")
+    await settle(db, case)
+    assert not [t for t in await open_tasks(db, case) if t.startswith("Upload ")]

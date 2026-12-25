@@ -1,9 +1,9 @@
 """plan_status: the status of the onboarding, moved by a request.
 
-Hold, resume and cancel arrive as events that record a decision of kind ``case_status`` whose
-outcome is the status wanted (``on_hold``, ``active`` or ``cancelled``). The event door only
-records the request, a fact about the world. Whether it is applied is decided here, because the
-controller is the one writer of the status.
+Hold, resume, cancel and close arrive as events that record a decision of kind ``case_status`` whose
+outcome is the status wanted (``on_hold``, ``active``, ``cancelled`` or ``complete``). The event
+door only records the request, a fact about the world. Whether it is applied is decided here,
+because the controller is the one writer of the status.
 
 The moves allowed:
 
@@ -14,6 +14,8 @@ active     on_hold     hold
 on_hold    active      resume
 active     cancelled   cancel
 on_hold    cancelled   cancel
+active     complete    close
+on_hold    complete    close
 =========  ==========  =========
 
 Anything else is ignored and reported (``Decision.status_ignored``), not refused: a repeated or a
@@ -33,6 +35,8 @@ ALLOWED: frozenset[tuple[str, str]] = frozenset(
         ("on_hold", "active"),
         ("active", "cancelled"),
         ("on_hold", "cancelled"),
+        ("active", "complete"),
+        ("on_hold", "complete"),
     }
 )
 

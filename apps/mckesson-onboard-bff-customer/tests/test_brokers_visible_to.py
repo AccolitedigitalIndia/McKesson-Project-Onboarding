@@ -8,12 +8,17 @@ first. (MPL-351 review.)
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any
+
 import pytest
 from app import access
 from app.access import CustomerLink
 from app.auth import AuthContext
 from app.data.fixtures import load_customers
 from app.routes import brokers
+
+_REQUEST: Any = SimpleNamespace()
 
 
 def _user() -> AuthContext:
@@ -46,7 +51,7 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 @pytest.mark.asyncio
 async def test_an_unknown_identifier_reads_the_callers_customer_once(reads: list[str]) -> None:
-    assert await brokers._visible_to(None, _user()) is None
+    assert await brokers._visible_to(None, _user(), _REQUEST) is None
     assert reads == ["own_customer_read"]
 
 
@@ -55,14 +60,14 @@ async def test_another_customers_identifier_costs_the_same_and_answers_the_same(
     reads: list[str],
 ) -> None:
     other = load_customers()[1]
-    assert await brokers._visible_to(other, _user()) is None
+    assert await brokers._visible_to(other, _user(), _REQUEST) is None
     assert reads == ["own_customer_read"]  # identical work to the unknown case
 
 
 @pytest.mark.asyncio
 async def test_the_callers_own_customer_is_visible(reads: list[str]) -> None:
     mine = load_customers()[0]
-    assert await brokers._visible_to(mine, _user()) is mine
+    assert await brokers._visible_to(mine, _user(), _REQUEST) is mine
     assert reads == ["own_customer_read"]
 
 
@@ -72,4 +77,4 @@ async def test_staff_and_unscoped_mode_see_everything_without_a_read(
 ) -> None:
     other = load_customers()[1]
     monkeypatch.setattr(access, "enforcement_enabled", lambda: False)
-    assert await brokers._visible_to(other, _user()) is other
+    assert await brokers._visible_to(other, _user(), _REQUEST) is other

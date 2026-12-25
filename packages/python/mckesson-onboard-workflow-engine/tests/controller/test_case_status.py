@@ -1,4 +1,4 @@
-"""plan_status: hold, resume and cancel move the status, and nothing else does."""
+"""plan_status: hold, resume, cancel and close move the status, and nothing else does."""
 
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ def test_no_request_or_the_status_already_asked_for_changes_nothing() -> None:
         ("cancelled", "active"),
         ("cancelled", "on_hold"),
         ("cancelled", "complete"),
-        ("active", "complete"),
         ("active", "postponed"),
         ("postponed", "active"),
     ],
@@ -99,3 +98,15 @@ def test_the_onboarding_is_complete_only_when_every_enabled_step_is_done() -> No
 def test_a_complete_onboarding_stays_complete() -> None:
     decision = decide(snapshot(), replace(START, case_status="complete"))
     assert decision.status_change is None
+
+
+def test_a_close_records_the_steps_it_finishes_and_plans_nothing_new() -> None:
+    """Flow v2.4: the GPO specialist's close asks for ``complete`` while the case is active. The
+    steps that are done by then (S06 in the workflow) are written as done, but nothing is sent."""
+    snap = snapshot()
+    plain = decide(snap)
+    assert plain.changes, "the same state starts steps"
+    decision = decide(snap, asked("active", "complete"))
+    assert decision.status_change == StatusChange("active", "complete")
+    assert decision.changes == plain.changes
+    assert not decision.actions and not decision.held
