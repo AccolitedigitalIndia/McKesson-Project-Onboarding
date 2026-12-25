@@ -76,6 +76,8 @@ Each line is a thing an earlier run of this skill missed or got wrong (v2.4). Fi
 15. **Failed-task and close titles are the tab's:** "Credit task failed: the lead decides", "MDM task failed: the lead decides", "GPO enrollment failed: the lead decides", "Manufacturer Declaration failed: the lead decides", "Credit declined: Sales is told and decides", "Close the case: confirm that every manufacturer response has been received and the account is unblocked". `check_labels.py` finds the rest.
 16. **HIBCC outcomes** ("HIN found: stored", "Several HINs found: the best one is stored", "No HIN: the system requests one itself") are simulated by the runner, not played in the console: list as a gap for the user each run.
 17. **The console words outside events and validation outcomes as the tab does** (`lib/consoleEventLabels.ts`; validation card buttons "All validations pass" / "A validation fails: the member can upload again").
+18. **Read-only team tasks** are titled as the tab titles them, first line only: "Technology: read the setup information (a read-only task)", "Customer Success: read the customer's setup and training information (a read-only task)"; the tab's bullets go into the context `Note`. `check_labels.py` prints the tab's whole multi-line title, so compare the first line only.
+19. **Always-listed, never fixable here:** lookup outcomes (All fields present, HIN found, Several HINs, ...), Q11 and Q15 without a task, the missing controls, the two or three false hits of `check_roles.py`.
 
 ## 0. Stop the servers that are already running (first step, always)
 
