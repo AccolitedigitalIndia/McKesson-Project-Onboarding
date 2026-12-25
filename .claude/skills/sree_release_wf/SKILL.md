@@ -35,6 +35,11 @@ workflow `onboarding_v2`, then loads it locally. Steps 1-5 change files; step 6 
 - Also change `v2/190_publish_v2.sql` (it names the version) and the itests that read the draft (`itests/test_workflow_v2.py`, `test_step4_paths.py`, ...).
 - Follow CLAUDE.md for anything new in code: logging (ADR-0005), third-party integrations (ADR-0011: one connector and one
   parser per vendor, an `adapter_operation` row), `@audited` on a route that changes a value. This skill mostly writes SQL.
+- **The words and the behaviour of the tab are the words and the behaviour of the console.** Every answer a person can choose, every task title and
+  every extra input (a form, a typed value) of a node of the tab is in the draft SQL as the tab words it, and does what the tab says (for example
+  the Sales review answer "Modify the customer data and run the lookups again" asks for the data and restarts the lookups; it is not "Run the lookups
+  again"). A difference is a gap row in step 2 and is fixed or listed for the user; it is never left because the old behaviour worked. Step 2 runs
+  `scripts/check_labels.py` to find them.
 - The tab, its change log and its open items are the specification. Where the tab is silent or an open item (`Qn`) is still open, do
   not invent a rule: list it for the user and keep the current behaviour.
 
@@ -57,6 +62,10 @@ roles) and the reference scripts next to it (`040_data_fields`, `045_document_ty
 `056_events`, `071_onboarding_entities`). The draft is not plain v2.2: it also holds later changes, so compare it with the tab, not
 with the old tab. For each change-log row and each node write one line: **already in the draft / change needed (file, step) /
 needs new reference data (event, adapter operation, notification, data field, document type) / open item, left as is**.
+Then run `python -I .claude/skills/sree_release_wf/scripts/check_labels.py <scratchpad>/tab/<tab>_nodes.js services/mckesson-onboard-workflow-runner/itests/db/v2/100_workflow_v2.sql`:
+it lists the task titles and answer labels of the tab that the SQL does not carry word for word. Read every line: a real difference (a label, an input, a
+behaviour the SQL lacks) becomes a "change needed" row; a line that only words the tab longer than the console needs (a trailing note) is not one. Also play
+the tab's path in the console once the release is loaded (step 7), answer by answer, and compare what the person sees with the tab.
 Show the table to the user and wait for a yes before editing (the user may drop a row).
 
 ## 3. Edit the draft
